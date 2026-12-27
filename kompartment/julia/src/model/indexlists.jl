@@ -71,6 +71,16 @@ function scenario_root(lists)
     return root_of(lists, flagged[something(findfirst(n -> root_of(lists, n) == n, flagged), 1)])
 end
 
+"""
+The one of a model's scenarios that is called `name`, by the text of it: a file may have a number for an index's name --
+the year a scenario is of -- and what is asked of a run by its name is text (`scenarioCalled`). `nothing` where none is
+called so.
+"""
+function scenario_called(names, name)
+    at = name === nothing ? nothing : findfirst(n -> js_text(n) == js_text(name), names)
+    return at === nothing ? nothing : names[at]
+end
+
 """The list a run takes its scenarios from (`scenarioList`), `nothing` where the model has none."""
 function scenario_list(lists)
     root = scenario_root(lists)

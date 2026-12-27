@@ -19,7 +19,7 @@ double pdf_number(std::string_view s);
 /// Reads Ecolego's expression into a distribution, or none if it is not one. `expr` is the
 /// `<pdf-value>` text, `logt(min=1,max=9,mode=3)`; `function_name` the `function=` attribute,
 /// which names the kind (and tells the three log-normals apart). A list's values are separated
-/// by `;`: `pg(values=1;2;3,inorder=true,pos=0)`.
+/// by `;`: `pg(values=1;2;3,inorder=true,pos=0)`, and what stands empty between two is no value.
 std::optional<Json> parse_pdf(std::string_view expr, std::string_view function_name);
 
 /// `spec` with the numbers that Ecolego writes in percent and a model here keeps as probabilities

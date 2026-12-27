@@ -214,6 +214,166 @@ with(m -> (units(m); m["transfers"][2]["rate"] = "kn + 0 * (rate - 1e-3[1/year])
 with(m -> (units(m); m["simulation"]["time_unit"] = "d"; m["expressions"][1]["equation"] = "time + 2[d] + k * 0 + 3[km] * 0 + A * 0"), "a unit: against the clock")
 with(m -> (units(m); m["functions"][1]["equation"] = "2 * x + k + 10[cm]"; m["expressions"][1]["equation"] = "dbl(A) + dbl(1[mm])"), "a unit: in a function")
 
+# --- which block a name is, and in which order one that reads itself is worked out ---------------------------
+#
+# In an equation, in the body of a function wherever it is called from, in an initial
+# condition. First by hand, one rule at a time, over one compartment that nothing flows from.
+small(text) = merge(K.parse_json("""{"name":"small","simulation":{"end_time":10,"output_points":3,"spacing":"linear"},"compartments":[{"name":"C","initial":"1"}]}"""),
+                    K.parse_json("{$text}"))
+named(name, text) = record("names: $name", small(text))
+const TWICE = """"systems":["Bio"],"functions":[{"name":"Twice","system":"Bio","parameters":["x"],"equation":"x * Rain"}]"""
+for (what, rain) in ("the clock" => "1 + time", "a number" => "7", "the state" => "1 + C * C")
+    named("a body reads its own sub-system, $what", """$TWICE,"compartments":[{"name":"C","initial":"1","dydt":"A"}],"parameters":[{"name":"Rain","value":100}],
+        "expressions":[{"name":"A","equation":"Bio.Twice(2)"},{"name":"Rain","system":"Bio","equation":"$rain"}]""")
+end
+const MIX = """"systems":["Bio"],"functions":[{"name":"Mix","parameters":["x"],"equation":"x * Water"}]"""
+named("a body of the top level, called where its names are other blocks", """$MIX,"expressions":[{"name":"Water","system":"Bio","equation":"100"},
+    {"name":"A","system":"Bio","equation":"Mix(2)"},{"name":"Water","equation":"1 + time"}]""")
+named("a body called by the block that has the name it reads", """$MIX,"expressions":[{"name":"Water","system":"Bio","equation":"Mix(2)"},{"name":"Water","equation":"1 + time"}]""")
+named("an argument is read where it is written", """"systems":["Bio"],"functions":[{"name":"F","system":"Bio","parameters":["x"],"equation":"x * Water"}],
+    "expressions":[{"name":"A","equation":"Bio.F(Water)"},{"name":"Water","system":"Bio","equation":"3"},{"name":"Water","equation":"1 + time"}]""")
+curve(top, more="") = """{"name":"Curve","argument":"x","points":[[0,0],[10,$top]]$more}"""
+named("a table called in a body is the body's", """"systems":["Bio"],"functions":[{"name":"F","system":"Bio","parameters":["x"],"equation":"Curve(x)"}],
+    "lookups":[$(curve(100, ",\"system\":\"Bio\""))],"expressions":[{"name":"A","equation":"Bio.F(time)"}]""")
+named("and the top level's, called where there is another", """"systems":["NF"],"functions":[{"name":"F","parameters":["x"],"equation":"Curve(x)"}],
+    "lookups":[$(curve(1)),$(curve(100, ",\"system\":\"NF\""))],"expressions":[{"name":"A","system":"NF","equation":"F(time)"}]""")
+named("a table called in an argument is the caller's", """"systems":["Bio"],"functions":[{"name":"F","system":"Bio","parameters":["x"],"equation":"2 * x"}],
+    "lookups":[$(curve(1)),$(curve(100, ",\"system\":\"Bio\""))],"expressions":[{"name":"A","equation":"Bio.F(Curve(time))"}]""")
+named("a table called in an argument that has a number with a unit", """"systems":["Bio"],"functions":[{"name":"F","system":"Bio","parameters":["x"],"equation":"2 * x"}],
+    "lookups":[$(curve(1)),$(curve(100, ",\"system\":\"Bio\""))],"parameters":[{"name":"Depth","value":2,"unit":"m"}],
+    "expressions":[{"name":"A","equation":"Bio.F(Curve(Depth + 1000[mm]))"}]""")
+named("two functions of one name", """"systems":["Bio"],"functions":[{"name":"F","system":"Bio","parameters":["x"],"equation":"x * 2"},{"name":"F","parameters":["x","y"],"equation":"x * y"}],
+    "expressions":[{"name":"A","equation":"F(3, 4)"},{"name":"B","system":"Bio","equation":"F(3)"}]""")
+# What an equation reads is worked out before it, in the order it is written there, wherever in it a name stands.
+named("read under a minus, in a condition and in a call", """"expressions":[{"name":"A","equation":"(-P > Q ? R : max(2, S)) + if(T > 3, U, -V)"},
+    $(join(("{\"name\":\"$x\",\"equation\":\"$k + time\"}" for (k, x) in enumerate("VUTSRQP")), ","))]""")
+named("a name with dots is a block's whole path", """"systems":["NF","Bio","Bio.NF"],"expressions":[{"name":"A","system":"Bio","equation":"NF.Water"},
+    {"name":"Water","system":"NF","equation":"1 + time"},{"name":"Water","system":"Bio.NF","equation":"2 + time"}]""")
+named("the nearest block of a name is the one, whatever its kind", """"systems":["NF"],"expressions":[{"name":"Water","equation":"NF.A * 2"},{"name":"A","system":"NF","equation":"Water + 1"}],
+    "lookups":[{"name":"Water","system":"NF","points":[[0,4],[10,9]]}]""")
+
+const LENGTHS = """"systems":["Bio"],"parameters":[{"name":"Depth","value":2,"unit":"m"},{"name":"Wide","value":5,"unit":"cm"},{"name":"Depth","system":"Bio","value":5,"unit":"cm"}]"""
+united(name, equation, body, system="") = named("a unit $name", """$LENGTHS,"functions":[{"name":"F","system":"$system","parameters":["x"],"equation":"$body"}],
+    "expressions":[{"name":"A","equation":"$equation"}]""")
+united("in an argument, against two places of the body", "F(1000[mm])", "(x + Depth) * (x + Wide)")
+united("in a body that is called with two", "F(Depth) * F(Wide)", "x + 1000[mm]")
+united("in a body, against its own sub-system's", "Bio.F(1)", "x * (Depth + 1000[mm])", "Bio")
+
+const OVER = """"index_lists":[{"name":"D","indices":["a","b","c"]},{"name":"E","indices":["u","v"]}]"""
+"""A block over some lists that reads itself: its equation, and those of single indices."""
+head(equation, entries="", dims="\"D\""; more="") = """$OVER$more,"expressions":[{"name":"Head","equation":"$equation","index_lists":[$dims],"entries":[$entries]}]"""
+own(index, equation) = """{"index":{$index},"equation":"$equation"}"""
+for (what, order) in ("in the list's order" => "\"a\",\"b\",\"c\"", "backwards" => "\"c\",\"b\",\"a\"", "the middle first" => "\"b\",\"c\",\"a\"")
+    named("a block that reads itself, $what", replace(head("1 + time", own("\"D\":\"b\"", "Head[a] * 2") * "," * own("\"D\":\"c\"", "Head[b] * 2 + k"); more=",\"parameters\":[{\"name\":\"k\",\"value\":0.5}]"),
+                                                      "\"a\",\"b\",\"c\"" => order))
+end
+for (what, order) in ("in the list's order" => "\"a\",\"b\",\"c\"", "backwards" => "\"c\",\"b\",\"a\"", "between the two" => "\"b\",\"a\",\"c\"")
+    named("a block that reads itself at two indices, $what", replace(head("1 + time", own("\"D\":\"a\"", "Head[b] + 10 * Head[c]") * "," * own("\"D\":\"c\"", "3 * time")),
+                                                                     "\"a\",\"b\",\"c\"" => order))
+end
+named("a block that reads itself across one of two lists", """$(head("Head[b] + 1", own("\"D\":\"b\"", "p * (1 + time)"), "\"D\",\"E\""; more="")),
+    "parameters":[{"name":"p","value":1,"index_lists":["E"],"entries":[{"index":{"E":"v"},"value":10}]}]""")
+named("a block that reads itself and never changes", head("Head[b] * 3 + 1", own("\"D\":\"b\"", "2")))
+named("a block that reads itself, the state and a table", """$(head("Head[b] * 3 + Head[c]", own("\"D\":\"b\"", "C * C + Curve(Head[c])") * "," * own("\"D\":\"c\"", "C / 2 + time"))),
+    "lookups":[$(curve(5))],"compartments":[{"name":"C","initial":"1","dydt":"Head[a]"}]""")
+
+const VAULT = """"systems":["NF","Bio"]"""
+begins(initial, more; given="") = """$VAULT,"compartments":[{"name":"C","system":"NF","initial":"$initial"$given}]$more"""
+const WATER = ",\"parameters\":[{\"name\":\"Water\",\"value\":5}]"
+named("an initial condition reads the nearest", begins("Water", WATER))
+named("an initial condition calls a table", begins("Curve(Water) * 3", "$WATER,\"lookups\":[$(curve(10))]"))
+named("an initial condition calls a table with a curve per index", """$OVER,"compartments":[{"name":"C","initial":"Curve(2)","index_lists":["D"]}],
+    "lookups":[$(curve(10, ",\"index_lists\":[\"D\"],\"entries\":[{\"index\":{\"D\":\"b\"},\"points\":[[0,0],[10,100]]}]"))]""")
+rained(rain) = ",\"functions\":[{\"name\":\"F\",\"system\":\"Bio\",\"parameters\":[\"x\"],\"equation\":\"x * Rain\"}],\"expressions\":[{\"name\":\"Rain\",\"system\":\"Bio\",\"equation\":\"$rain\"},{\"name\":\"A\",\"equation\":\"Bio.F(2)\"}]"
+named("an initial condition through a function", begins("Bio.F(2) + A", rained("6")))
+for (what, initial, more) in (("another block of the name that changes", "Water", "$WATER,\"expressions\":[{\"name\":\"Water\",\"system\":\"NF\",\"equation\":\"time\"}]"),
+                              ("a table at the clock", "Water", "$WATER,\"lookups\":[{\"name\":\"Water\",\"system\":\"NF\",\"points\":[[0,1],[10,2]]}]"),
+                              ("a block through a function", "A", rained("6 + time")), ("a function of what changes", "Bio.F(2)", rained("6 + time")),
+                              ("a name that is nobody's", "Wtaer", WATER),
+                              ("what is nobody's where a function is written", "Bio.F(2)", ",\"functions\":[{\"name\":\"F\",\"system\":\"Bio\",\"parameters\":[\"x\"],\"equation\":\"x * Rain\"}]"))
+    named("refused: an initial condition reads $what", begins(initial, more))
+end
+named("refused: an initial condition reads a compartment of the name", """$VAULT$WATER,"compartments":[{"name":"C","system":"NF","initial":"Water"},{"name":"Water","system":"NF","initial":"1"}]""")
+
+for (what, text) in ("one equation for all" => head("Head[a] * 2 + 1"), "at two lists' indices" => head("1", own("\"D\":\"b\",\"E\":\"v\"", "Head[b][v] + 1"), "\"D\",\"E\""),
+                     "with no index written" => head("Head + 1"),
+                     "round a ring of three" => head("1", join((own("\"D\":\"$i\"", "Head[$j]") for (i, j) in ("a" => "c", "b" => "a", "c" => "b")), ",")),
+                     "round a ring over two lists" => head("1", own("\"D\":\"a\",\"E\":\"u\"", "Head[a][v]") * "," * own("\"D\":\"a\",\"E\":\"v\"", "Head[a][u]"), "\"D\",\"E\""),
+                     "round a ring that is open at every time" => head("1", own("\"D\":\"a\"", "if(time > 5, Head[b], 3)") * "," * own("\"D\":\"b\"", "if(time > 5, 4, Head[a])")))
+    named("refused: a block that reads itself, $what", text)
+end
+# One that reads itself at an index there is not is refused in its turn: after what is wrong with a block before it.
+const LOST, ASTRAY = "{\"name\":\"A\",\"equation\":\"Nobody\"}", "{\"name\":\"Head\",\"equation\":\"Head[z]\",\"index_lists\":[\"D\"]}"
+for (what, both) in ("after another that is wrong" => "$LOST,$ASTRAY", "before another that is wrong" => "$ASTRAY,$LOST")
+    named("refused: a block that reads itself at no index, $what", """$OVER,"expressions":[$both]""")
+end
+const F = """"systems":["Bio"],"functions":[{"name":"F","system":"Bio","parameters":["x","y"],"equation":"x * y"}]"""
+named("refused: a function of another sub-system", """$F,"expressions":[{"name":"A","equation":"F(3, 4)"}]""")
+named("refused: a function read as a value", """$F,"parameters":[{"name":"F","value":3}],"expressions":[{"name":"A","system":"Bio","equation":"F * 2"}]""")
+named("refused: a value called as a function", """"systems":["Bio"],"functions":[{"name":"F","parameters":["x"],"equation":"x"}],"parameters":[{"name":"F","system":"Bio","value":3}],
+    "expressions":[{"name":"A","system":"Bio","equation":"F(2)"}]""")
+named("refused: a function that is switched off", """"functions":[{"name":"F","parameters":["x"],"equation":"x","enabled":false}],"expressions":[{"name":"A","equation":"F(2)"}]""")
+
+# Beside blocks that are switched off, of every kind there is something to be done to.
+const OFF = """"index_lists":[{"name":"Site","indices":["x","y"]},{"name":"Region","indices":["n"],"mapping":{"to":"Site","pairs":[{"from":"n","to":"x"},{"from":"n","to":"y"}]}}],
+    "waste_packages":[{"name":"Tins","packages":10,"inventory":"1","failure":"never","enabled":false}]"""
+const DARK = "{\"name\":\"A\",\"initial\":\"1\"},{\"name\":\"Dark\",\"initial\":\"1\",\"enabled\":false}"
+const Q = "{\"name\":\"q\",\"equation\":\"1\",\"index_lists\":[\"Site\"],\"enabled\":false}"
+off(name, more; compartments=DARK, expressions=Q) = named(name, """$OFF,"compartments":[$compartments],"expressions":[$expressions]$more""")
+off("beside blocks that are switched off", "")
+off("refused: an equation reads one that is switched off", ""; expressions="$Q,{\"name\":\"E\",\"equation\":\"2 * q[Site=x]\"}")
+off("refused: a sum over an index of one that is switched off", ",\"index_reductions\":[{\"name\":\"R\",\"target\":\"q\",\"operation\":\"sum\"}]")
+off("refused: a sum over several with one that is switched off", ",\"block_reductions\":[{\"name\":\"S\",\"targets\":[\"A\",\"q\"],\"operation\":\"sum\",\"index_lists\":[\"Site\"]}]")
+off("refused: an amount to begin with reads one that is switched off", ""; compartments="$DARK,{\"name\":\"B\",\"initial\":\"q\",\"index_lists\":[\"Site\"]}")
+for (what, action) in ("moves into a compartment that is switched off" => "{\"kind\":\"move\",\"from\":\"A\",\"to\":\"Dark\",\"fraction\":\"1\"}",
+                       "moves out of a compartment that is switched off" => "{\"kind\":\"move\",\"from\":\"Dark\",\"to\":\"A\",\"fraction\":\"1\"}",
+                       "moves into what is no compartment" => "{\"kind\":\"move\",\"from\":\"A\",\"to\":\"Nowhere\",\"fraction\":\"1\"}",
+                       "fails packages that are switched off" => "{\"kind\":\"fail\",\"block\":\"Tins\"}")
+    off("refused: an event $what", ",\"events\":[{\"name\":\"V\",\"timing\":\"at\",\"at\":\"2\",\"actions\":[$action]}]")
+end
+off("refused: a list beside a grouping of it", ""; expressions="{\"name\":\"E\",\"equation\":\"1\",\"index_lists\":[\"Site\",\"Region\"]}")
+
+# What a series is in where its block says nothing (tests/fixtures/runs.json holds the unit of each): its material's
+# unit where the block holds an inventory or hands one on as it is -- the name alone, a sum of it, a peak or a mean of
+# either -- and none where it works something out of it.
+const SMALL_RUN = """"simulation":{"start_time":0,"end_time":4,"output_points":5,"spacing":"linear","solver":"dp45","time_unit":"day"}"""
+const BOTH, NUCLIDE = """"index_lists":["Contaminants"]""", """"index_lists":["Radionuclides"]"""
+record("units: what each series is in", K.parse_json("""{"name":"units of series",$SMALL_RUN,
+    "index_lists":[{"name":"Contaminants","for_contaminants":true,"indices":[{"name":"C-14"},{"name":"Carbon","unit":"kgC"}]},
+        {"name":"Radionuclides","for_nuclides":true,"sub_set_of":"Contaminants","indices":[{"name":"C-14"}]},{"name":"Site","indices":["x","y"]}],
+    "compartments":[{"name":"A","initial":"4",$BOTH},{"name":"B","initial":"2",$BOTH},{"name":"Pools","initial":"1","index_lists":["Site","Contaminants"]},
+        {"name":"Told","initial":"1",$BOTH,"unit":"Bq/m^3"},{"name":"C","system":"Inner","initial":"1",$BOTH}],
+    "parameters":[{"name":"share","value":0.5,$NUCLIDE},{"name":"rate","value":0.5,$NUCLIDE,"unit":"1/day"}],
+    "lookups":[{"name":"Table",$NUCLIDE,"points":[[0,1],[4,2]]}],
+    "expressions":[{"name":"Same","equation":" A ",$BOTH},{"name":"Half","equation":"A * 0.5",$BOTH},
+        {"name":"Mixed","equation":"A",$BOTH,"entries":[{"index":{"Contaminants":"C-14"},"equation":"A * 2"}]},
+        {"name":"Lent","equation":"share",$NUCLIDE},{"name":"Here","system":"Inner","equation":"C",$BOTH}],
+    "index_reductions":[{"name":"Over","target":"Pools","operation":"sum",$BOTH},{"name":"Times","target":"Pools","operation":"product",$BOTH}],
+    "block_reductions":[{"name":"Both","targets":["A","B"],"operation":"sum",$BOTH},{"name":"Odd","targets":["A","Half"],"operation":"sum",$BOTH}],
+    "min_maxes":[{"name":"Peak","target":"Same","operation":"max",$BOTH}],"running_means":[{"name":"Mean","target":"Peak",$BOTH}],
+    "transfers":[{"name":"T","from":"A","to":"B","rate":"rate",$NUCLIDE}],"inflows":[]}"""))
+# What leaves a path or a set of packages is in the unit of the block it leaves.
+const LEAVES = ("Rock", "Clay", "Drums", "Tins")
+record("units: what leaves a path and packages", K.parse_json("""{"name":"units of fluxes",$SMALL_RUN,"nuclides":["Cs-137"],"decay_unit":"mol",
+    "compartments":[{"name":"A","initial":"1"}],"farfields":[{"name":"Rock"},{"name":"Clay","unit":"kg/day"}],
+    "waste_packages":[{"name":"Drums","packages":10,"inventory":"1","failure":"never"},{"name":"Tins","packages":10,"inventory":"1","failure":"never","unit":"Bq/s"}],
+    "transfers":[$(join(("{\"name\":\"From$of\",\"from\":\"$of\",\"to\":\"A\",\"rate\":\"$of\",\"multiply_by_donor\":false}" for of in LEAVES), ","))],
+    "parameters":[],"expressions":[],"inflows":[]}"""))
+# What only passes on what leaves a path of its own sub-system reads nothing of its own, and the model stays linear.
+record("a path's release, passed on in its sub-system", K.parse_json("""{"name":"passed on",$SMALL_RUN,"nuclides":["Cs-137"],"systems":["Geo"],
+    "compartments":[{"name":"A","system":"Geo","initial":"1"}],"farfields":[{"name":"Rock","system":"Geo","n_f":3,"n_m":3}],
+    "transfers":[{"name":"Out","system":"Geo","from":"Rock","to":"A","rate":"Rock","multiply_by_donor":false}],
+    "inflows":[{"name":"In","system":"Geo","to":"Rock","rate":"1"}],"parameters":[],"expressions":[]}"""))
+
+# And models by chance, in which the same few names are used in every sub-system by blocks of
+# every kind: the first of those the Julia package holds to a reading of its own
+# (../julia/test/engine/scopes.jl), and of the next the ones with a block whose values are
+# worked out in another order than its lists'.
+include(joinpath(@__DIR__, "..", "..", "julia", "test", "engine", "chance.jl"))
+for seed in [1:40; 54; 69; 100; 151; 276; 310; 374; 385; 507; 521; 551; 702; 725; 734; 862]
+    record("by chance: $seed", world(Chance(UInt32(seed))).model)
+end
+
 # --- what the builder refuses ----------------------------------------------------------------------------
 with(m -> (m["expressions"][1]["equation"] = "Nope + 1"), "refused: unknown name")
 with(m -> (m["expressions"][1]["equation"] = "nope(1)"), "refused: unknown function")

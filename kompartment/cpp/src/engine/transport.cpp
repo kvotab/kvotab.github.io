@@ -45,12 +45,6 @@ bool py_truthy(const Json& v) {
 /// `v`, or `fallback` where Python reads `v` as false (`v or fallback`).
 const Json& py_or(const Json& v, const Json& fallback) { return py_truthy(v) ? v : fallback; }
 
-/// Python's `str(v)` of what stands where an equation does; nothing at all is the empty text.
-std::string norm_text(const Json& v) {
-    if (v.is_null()) return std::string();
-    return v.is_string() ? v.as_string() : py_text(v);
-}
-
 bool is_text(const Json& v, const std::string& s) { return v.is_string() && v.as_string() == s; }
 
 /// The equations of each collection a transport expansion reads and rewrites, in the Python engine's order.
@@ -587,7 +581,7 @@ void Expansion::expand_one(const std::string& path) {
             return hit == copy_name.end() ? std::nullopt : std::optional<std::string>(hit->second);
         };
     };
-    auto rewrite = [&](const Json& text, long long e) { return rewrite_refs(norm_text(text), path, is_known, replace_for(e), &tokens); };
+    auto rewrite = [&](const Json& text, long long e) { return rewrite_refs(js_text_or_empty(text), path, is_known, replace_for(e), &tokens); };
     auto rewrite_entries = [&](const Json& entries, const std::string& key, long long e) {
         Json out = Json::array();
         for (const Json& en : items(entries)) {
@@ -598,7 +592,7 @@ void Expansion::expand_one(const std::string& path) {
         return out;
     };
     auto rewrite_initial = [&](const Json& text, long long e) {
-        return rewrite_refs(norm_text(text), path, is_known, [&](const std::string& q) -> std::optional<std::string> {
+        return rewrite_refs(js_text_or_empty(text), path, is_known, [&](const std::string& q) -> std::optional<std::string> {
             return (counted && q == cq) ? std::optional<std::string>(std::to_string(e)) : std::nullopt;
         }, &tokens);
     };

@@ -354,6 +354,25 @@ class Building(unittest.TestCase):
         with self.assertRaises(kp.EditError):
             m.scenario = 'Dry'
 
+    def test_a_scenario_is_called_by_the_text_of_its_name(self):
+        # The years the scenarios are of, as a script writes them: each is a run of its own.
+        m = kp.Model({
+            'simulation': {'start_time': 0, 'end_time': 10, 'output_points': 3, 'spacing': 'linear'},
+            'index_lists': [{'name': 'Year', 'for_scenarios': True,
+                             'indices': [{'name': 2030}, {'name': 2050}, {'name': 2100, 'enabled': False}]}],
+            'parameters': [{'name': 'rain', 'index_lists': ['Year'], 'value': 1,
+                            'entries': [{'index': {'Year': 2030}, 'value': 3}, {'index': {'Year': 2050}, 'value': 5}]}],
+            'compartments': [{'name': 'A', 'initial': 'rain', 'index_lists': []}]})
+        self.assertEqual({name: r['A'][0] for name, r in m.run_scenarios().items()}, {'2030': 3, '2050': 5})
+        self.assertEqual({name: r['A'][0] for name, r in m.run_scenarios(['2050']).items()}, {'2050': 5})
+        for asked, begins in ((None, 3), ('2030', 3), (2050, 5), ('2050', 5), ('2100', 3), ('1990', 3)):
+            with self.subTest(asked=asked):
+                self.assertEqual(kp.Model({**m.to_dict(), 'scenario': asked}).run()['A'][0], begins)
+        m.scenario = '2050'
+        self.assertEqual((m.scenario, m.run()['A'][0]), (2050, 5))
+        with self.assertRaisesRegex(kp.EditError, r"'2100' is not a scenario in this model \(2030, 2050\)"):
+            m.scenario = '2100'
+
     def test_sub_systems_and_transports(self):
         m = two_boxes()
         m.add_system('Near')

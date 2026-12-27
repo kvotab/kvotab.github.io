@@ -20,6 +20,7 @@ import * as ed from '../src/domain/edit.js';
 import { Project } from '../src/domain/project.js';
 import { nameSuggestions } from '../src/domain/suggest.js';
 import { blockCandidates } from '../src/domain/complete.js';
+import { parse, referenceNodes } from '../src/parser/parser.js';
 import { buildSystem } from '../src/sim/builder.js';
 
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -370,6 +371,18 @@ export const TESTS = [
 	// One in an argument, on its way into a body of another sub-system.
 	same(valuesOf({ systems: ['NF', 'Bio'], functions: [fun('F', ['x'], '2 * x', { system: 'Bio' })], lookups: [curve(1), curve(100, { system: 'Bio' })],
 		expressions: [exp('A', 'Bio.F(Curve(time))')] }, 'A'), [0, 1, 2], 'one in an argument is the caller’s');
+	// ...and so is one with a number in it that has a unit, of which each place it goes to has a copy.
+	same(valuesOf({ systems: ['Bio'], functions: [fun('F', ['x'], '2 * x', { system: 'Bio' })], lookups: [curve(1), curve(100, { system: 'Bio' })],
+		parameters: [par('Depth', 2, { unit: 'm' })], expressions: [exp('A', 'Bio.F(Curve(Depth + 1000[mm]))')] }, 'A'), [0.6, 0.6, 0.6], 'and one that is copied');
+}],
+
+['scopes: every name of an equation is met, in the order they are written, wherever in it they stand', () => {
+	same(referenceNodes(parse('(a > -b ? c + d : max(e, -f)) * g')).map((node) => node.name).join(' '), 'a b c d e f g', 'an equation with all there is');
+	// So what is read there is worked out first, wherever its block stands among the others.
+	for (const [equation, want] of [['-W', [-1, -6, -11]], ['max(2, W)', [2, 6, 11]], ['if(W > 3, 1, 2)', [2, 1, 1]],
+		['W > 3 ? 1 : 2', [2, 1, 1]], ['time < 3 ? W : 0', [1, 0, 0]], ['time < 3 ? 0 : W', [0, 6, 11]]]) {
+		same(valuesOf({ expressions: [exp('A', equation), exp('W', '1 + time')] }, 'A'), want, equation);
+	}
 }],
 
 ['scopes: a number with a unit is converted in a body and as an argument as it is outside a function', () => {
@@ -430,6 +443,10 @@ export const TESTS = [
 	// Which of them comes first is another at another time, so no order will do.
 	ok(/^Circular reference: Head\[a\] -> Head\[b\] -> Head\[a\]/.test(refused(over([[{ D: 'a' }, 'if(time > 5, Head[b], 3)'], [{ D: 'b' }, 'if(time > 5, 4, Head[a])']])) ?? ''), 'on a condition');
 	ok(/^'Head' refers to itself\. .*'Head\[<index>\]'/.test(refused(over([], 'Head + 1')) ?? ''), 'by its bare name');
+	// One that reads itself at an index there is not is refused in its turn: after what is wrong with a block before it.
+	const wrong = [exp('A', 'Nobody'), exp('Head', 'Head[z]', { index_lists: ['D'] })];
+	same([wrong, [...wrong].reverse()].map((expressions) => refused({ ...over([]), expressions })), ['Unknown name \'Nobody\'. It is not a parameter, compartment, '
+		+ 'expression or transfer in this model.', '\'z\' is not an index of any list that \'Head\' is indexed by (D)'], 'two that are wrong');
 	// With an equation of its own for that index it runs.
 	same(valuesOf(over([[{ D: 'a' }, '1']], 'Head[a] * 2 + 1'), 'Head')[0], [1, 3, 3], 'mended as it says');
 	// The page leaves the ring to the build, and marks the bare name alone.
@@ -446,6 +463,9 @@ export const TESTS = [
 	same(valuesOf(own({ compartments: [NOTHING, { name: 'Water', system: 'NF', initial: '4', index_lists: [] }] }), 'Water'), [10, 10, 10], 'a compartment');
 	same(valuesOf(own({ parameters: [par('Water', 4, { system: 'NF' })] }), 'Water'), [10, 10, 10], 'a parameter');
 	same(valuesOf(own({ lookups: [{ name: 'Water', system: 'NF', points: [[0, 4], [10, 9]], index_lists: [] }] }), 'Water'), [10, 15, 20], 'a table');
+	// One with dots in it is a block's whole path, wherever it is written.
+	same(valuesOf({ systems: ['NF', 'Bio', 'Bio.NF'], expressions: [exp('A', 'NF.Water', { system: 'Bio' }), exp('Water', '1', { system: 'NF' }), exp('Water', '2', { system: 'Bio.NF' })] }, 'Bio.A'),
+		[1, 1, 1], 'a path');
 	// Whether the matrix is one for the whole run, which a solver then factorises once.
 	const constant = (model) => buildSystem(new Project(opened(model))).jacobian.constant;
 	const vault = { name: 'V', system: 'NF', initial: '3', index_lists: [] };
@@ -457,9 +477,13 @@ export const TESTS = [
 	const path = JSON.parse(readFileSync(new URL('../examples/farfield.json', import.meta.url), 'utf8')).farfields[0];
 	const rock = { ...path, name: 'Rock', kd_m: '0.01', de_m: '1e-6', index_lists: [] };
 	const into = { name: 'In', from: 'S', to: 'Rock', rate: '0.1', index_lists: [] };
-	const model = (more, system) => ({ systems: ['NF'], farfields: [rock], compartments: [{ name: 'S', initial: '1', index_lists: [] }, vault], ...more,
-		transfers: [into, { name: 'Out', ...(system ? { system, from: 'NF.V' } : { from: 'Rock', to: 'S' }), rate: 'Rock', multiply_by_donor: false, index_lists: [] }] });
-	same([constant(model({})), constant(model({ expressions: [exp('Rock', 'V * V', { system: 'NF' })] }, 'NF'))], [true, false], 'a release, and an expression of the path’s name');
+	const model = (more, out) => ({ systems: ['NF'], farfields: [rock], compartments: [{ name: 'S', initial: '1', index_lists: [] }, vault], ...more,
+		transfers: [into, { name: 'Out', from: 'Rock', to: 'S', rate: 'Rock', multiply_by_donor: false, index_lists: [], ...out }] });
+	const other = { expressions: [exp('Rock', 'V * V', { system: 'NF' })] };
+	same([constant(model({})), constant(model(other, { system: 'NF', from: 'NF.V' }))], [true, false], 'a release, and an expression of the path’s name');
+	// ...where it is written: read by a function, in that one's sub-system.
+	const through = (more, out) => constant(model({ ...other, functions: [fun('Let', [], 'Rock', more)] }, out));
+	same([through({}, { system: 'NF', rate: 'Let()' }), through({ system: 'NF' }, { from: 'NF.V', rate: 'NF.Let()' })], [true, false], 'the same through a function');
 }],
 
 ['scopes: an initial condition reads the block that every other equation there would read, or is refused', () => {
@@ -481,6 +505,11 @@ export const TESTS = [
 	same(startOf({ ...from(bio('6'), 'A'), systems: ['NF', 'Bio'] }), [12], 'a block that calls one');
 	ok(/^Initial condition cannot read 'A': its value changes over the run/.test(refused({ ...from(bio('6 + time'), 'A'), systems: ['NF', 'Bio'] }) ?? ''), 'a block whose function follows the clock');
 	ok(/^Initial condition cannot read 'Rain': its value changes over the run/.test(refused({ ...from(bio('6 + time'), 'Bio.F(2)'), systems: ['NF', 'Bio'] }) ?? ''), 'a function that follows the clock');
+	// A name that is nobody's, where it is written; and that of a block which is switched off.
+	const nobody = { systems: ['NF', 'Bio'], functions: [fun('F', ['x'], 'x * Rain', { system: 'Bio' })] };
+	ok(/ 'Rain' is not one of those in 'Bio' or at the top level\.$/.test(refused({ ...from(nobody, 'Bio.F(2)'), systems: ['NF', 'Bio'] }) ?? ''), 'a name of a function that is nobody’s');
+	same(refused(from({ parameters: [par('Water', 5, { enabled: false })] }, 'Water')), '\'Water\' is disabled, so it has no value for this equation to read. Enable \'Water\', or disable this block as well.',
+		'one that is switched off');
 }],
 
 ['scopes: a function shares its names with the other blocks, and what is wrong with a call is said', () => {

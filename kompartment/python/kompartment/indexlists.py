@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from .decay import element_of
-from .jsonio import js_key, js_text_of
+from .jsonio import js_key, js_text, js_text_of
 
 MATERIAL_LIST = 'Contaminants'
 NUCLIDE_LIST = 'Radionuclides'
@@ -128,6 +128,14 @@ def scenario_lists(lists: Sequence[RawList]) -> Callable[[str], bool]:
     Ports ``scenarioLists``."""
     root = scenario_root(lists)
     return lambda name: root is not None and root_of(lists, name) == root
+
+
+def scenario_called(names: Iterable[Any], name: Any) -> Any:
+    """The one of a model's scenarios that is called ``name``, by the text of it: a
+    file may have a number for an index's name -- the year a scenario is of -- and
+    what is asked of a run by its name is text. ``None`` where none is called so.
+    Ports ``scenarioCalled``."""
+    return None if name is None else next((n for n in names if js_text(n) == js_text(name)), None)
 
 
 def list_applies(lst: Optional[RawList], kind: str) -> bool:

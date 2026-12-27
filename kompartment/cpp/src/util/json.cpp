@@ -591,4 +591,33 @@ bool js_truthy(const Json& v) noexcept {
     }
 }
 
+namespace {
+
+/// The characters of a text, each of them one of UTF-8's whole.
+std::vector<std::string> characters(const std::string& s) {
+    std::vector<std::string> out;
+    for (const char c : s) {
+        if (out.empty() || (static_cast<unsigned char>(c) & 0xc0) != 0x80) out.emplace_back();
+        out.back().push_back(c);
+    }
+    return out;
+}
+
+}  // namespace
+
+Json items_in(const Json& v) {
+    if (v.is_array()) return v;
+    if (v.is_object()) return Json::array(v.obj().keys());
+    return v.is_string() ? Json::array(characters(v.as_string())) : Json::array();
+}
+
+Json members_of(const Json& v) {
+    if (v.is_object()) return v.shallow();
+    Json out = Json::object();
+    if (!v.is_array() && !v.is_string()) return out;
+    const Json items = items_in(v);
+    for (std::size_t i = 0; i < items.size(); i++) out.set(std::to_string(i), items[i]);
+    return out;
+}
+
 }  // namespace kompartment

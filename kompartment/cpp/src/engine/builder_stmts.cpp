@@ -250,7 +250,8 @@ std::vector<std::shared_ptr<Stmt>> Builder::statements_for(const EntryPtr& a) {
 
 std::vector<std::shared_ptr<Stmt>> Builder::by_equation(const EntryPtr& a) {
     const std::vector<std::string>& dims = a->dims;
-    std::vector<std::string> flat = flat_dimensions(*space, *a);
+    // A value at a time where the block reads itself in another order than that of its lists.
+    std::vector<std::string> flat = a->turn.empty() ? flat_dimensions(*space, *a) : std::vector<std::string>();
     if (!flat.empty()) {
         try {
             return groups(a, std::set<std::string>(flat.begin(), flat.end()));
@@ -259,7 +260,7 @@ std::vector<std::shared_ptr<Stmt>> Builder::by_equation(const EntryPtr& a) {
         }
     }
     std::vector<std::shared_ptr<Stmt>> out;
-    for (int off = 0; off < a->width; off++) {
+    for (int off : a->turn.empty() ? iota(0, a->width) : a->turn) {
         Tup tup = tuple_by_list(*space, dims, off);
         TNodePtr tree = resolve_stmt_tree(a, *a->asts[static_cast<std::size_t>(off)], dims, nullptr, &tup);
         out.push_back(make_stmt(a, a->base + off, tree, 1));

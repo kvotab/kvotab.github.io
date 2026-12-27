@@ -2,7 +2,8 @@
 // writes tests/fixtures/runs.json): each model run with its Jacobian
 // differenced through its pattern, and as it stands, and the application's
 // table of the run -- every series at every output time -- compared as text,
-// with the step counts; or the message a run fails with.
+// with the step counts and what each series is in; or the message a run fails
+// with.
 
 #include <algorithm>
 #include <cmath>
@@ -75,6 +76,10 @@ int main() {
                               said + ": " + key + " is " + js_text(got) + ", there " + js_text(want.get(key)));
                 }
                 CHECK_MSG(fnv(text) == want.get("csv").as_string(), said + ": the table differs");
+                std::string units;
+                for (const Json& o : res.outputs())
+                    units += (units.empty() ? "" : "\n") + o.get("label").as_string() + "|" + (o.get("unit").is_null() ? "none" : o.get("unit").as_string());
+                CHECK_MSG(fnv(units) == want.get("units").as_string(), said + ": the units differ, here:\n" + units);
             } catch (const NotSupported&) {
                 skipped.push_back(name);
                 break;

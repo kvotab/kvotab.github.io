@@ -1626,6 +1626,13 @@ The dimension stays a dimension for *editing*: a parameter still holds a value
 per scenario and the entry grid still shows one row each. Only the simulation
 drops it.
 
+A scenario is called by the text of its name (`scenarioCalled`,
+`src/domain/indexlists.js`, and its twins in the ports). A file may have a
+number there, the year 2075, and what is picked in the page's box, named on a
+command line or asked of an engine is text: compared as the two stand, '2075'
+is none of the model's scenarios, and the first one runs in its place without a
+word.
+
 A block reaches the dimension through the scenario list itself, through a
 **sub-set** of it, or through a list **mapped** onto it. `setObject` walks a
 block's lists for one whose root is the all-scenarios list, and takes the index
@@ -8053,6 +8060,12 @@ it arrives (`put_file`): handed over by the page as soon as it knows the file is
 one (`handOver`), so that it travels while the model in it is read and set up,
 and the id it is kept under passed on to the worker (`handed`) -- or let go of,
 where the open goes no further; a worker given none hands the file over itself.
+A page that goes while it sends is not always heard to go -- on macOS the word of
+it can be lost with what was still on its way -- and one that is silent has not
+gone: the browser sends nothing while a cloud folder or a network disk is itself
+fetching the file. So nothing is timed: the system asks the other end of a silent
+connection every ten seconds whether it is there (`ask_after`: TCP's keep-alive),
+and ends the read when three times go unanswered.
 The worker asks the engine to open it in `open` jobs -- `part` "run", then
 "sample" -- whose path serve.py alone gives (a page's is dropped; another
 page's file is 410). Each engine reads the run as
@@ -8722,6 +8735,13 @@ such questions there have been (`askedToReplace`), and one that finds the file m
 after another has asked leaves it at what that one was answered. One pressed while the
 question stands (`askingToReplace`) is no answer to it and does nothing.
 
+**One writer of a file at a time** (`turnAt`). A file that two writers are open on holds
+what the one that is closed last has written, and a browser does not say which of two
+that will be: with ⌘S pressed again while a save is on its way, the older model could
+end up in the file. So a save takes its turn when it is asked for, and waits for those
+to the same file before it. *Save as* waits for nobody, being the way out where a disk
+does not answer.
+
 **One of the browser's dialogs at a time** (`oneFileDialog`). A page that asks for a
 second is refused with the error of a page that may not ask at all, which is what
 sends a file to the downloads folder; so a second is not asked for, and is answered
@@ -8791,6 +8811,11 @@ button **Show it**. `whenHandsAreFree` is for what is there in a moment and is s
 where it has to wait; the window it was asked for in is not in its way (`cameInFront`). A window
 that was closed while its answer was on its way stays closed. The last answer of each
 kind is kept until the next, or until the model goes, and *Analyse* has a line for it.
+
+**Nor does it draw a window again under the hand.** A button drawn again between the press
+and the release gets no click. What the result of an import would be comes a moment after a
+tick, when the hand is on *Import*, and the rows of the command box change as a run is over:
+both wait until nothing is held (`isHeld`).
 
 **A window that lists what is in the model asks again if the model has moved.** *Optimise* and
 the sweep have the worker name the parameters first. Where `state.rev` is another by
@@ -8959,12 +8984,13 @@ looks again before it opens, since a run can begin between the menu and the pres
 ## Everything by name
 
 ⌘K opens a line to type in (`src/ui/commandbox.js`). What it offers is worked out as it
-opens (`commandsNow` in `src/ui/app.js`): the commands with a button or a key, named in
-`COMMANDS` (`src/ui/commands.js`); the diagram's own menus, read as they stand (`fromMenu`),
-so that an entry added there is found here; the settings of a run with what each is set
-to; the blocks, the examples, the files opened lately, what is put aside, and the
-sections of the Help. What has no button of its own is offered only once something is
-typed (`found`).
+opens (`commandsNow` in `src/ui/app.js`), and again as a run begins or is over under it,
+since much of it waits for that (`again`, from `setRunning`): the commands with a button or
+a key, named in `COMMANDS` (`src/ui/commands.js`); the diagram's own menus, read as they
+stand (`fromMenu`), so that an entry added there is found here; the settings of a run with
+what each is set to; the blocks, the examples, the files opened lately, what is put aside,
+and the sections of the Help. What has no button of its own is offered only once something
+is typed (`found`).
 
 Every word typed has to fit a command, wherever each does (`fits`): the name begins with
 it, a word of the name does, it is somewhere in the name, it is the first letters of the
@@ -11454,9 +11480,10 @@ view's or how much of it has gone past, as a share of its height (`placeNow`). I
 how far the text is scrolled, which is somewhere else once the text has another width:
 at *Full* the Guide is little more than half as high as at *Narrow*. The place is what is
 put back (`putPlace`) when the tab is come back to, and when the text's width changes, by
-the Width control, the window's edge or the panel beside it. It is not measured again
-where it was put. Each measurement is rounded to a pixel, and an edge drawn along would
-move the text line by line.
+the Width control, the window's edge or the panel beside it. A fraction of a pixel is
+another width (`widthOf`): some of the lines above break elsewhere, and what is read is
+some lines up or down. It is not measured again where it was put. Each measurement is
+rounded to a pixel, and an edge drawn along would move the text line by line.
 
 **The way back** is a list of such places. Every way of leaving one is a step, and the
 places of one search gone through with Enter are one step together, so that *Back* is

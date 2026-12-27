@@ -90,7 +90,7 @@ import * as autosave from './autosave.js';
 import * as aside from './aside.js';
 import * as shared from './clipboard.js';
 import {
-	writesBack, stampOf, stampNow, movedOn, NOT_KNOWN, mayRead, mayWrite, chooseFile, oneFileDialog, droppedFolders,
+	writesBack, stampOf, stampNow, movedOn, NOT_KNOWN, mayRead, mayWrite, turnAt, chooseFile, oneFileDialog, droppedFolders,
 	droppedHandles,
 } from './filehandles.js';
 import { aboutOf, faultOf, isProgramFault, saidOfRun, sizeOf } from './faults.js';
@@ -1324,12 +1324,15 @@ function usedCommands() {
 	}
 }
 
+/** The command box that was opened last: what can be done from it changes as a run begins or is over (`setRunning`). */
+let commandBox = null;
+
 /** The command box, over whatever is on the page: see ./commandbox.js. */
 function openCommands() {
 	if (notHereYet()) return;
 	closeMenu();
-	openCommandBox({
-		commands: commandsNow(),
+	commandBox = openCommandBox({
+		commands: commandsNow,
 		used: usedCommands(),
 		later: helpSections().then((all) => all.map(({ doc, title, id, text, under }) => ({
 			id: `help:${doc}:${id}`, label: text, group: title, what: under ? `under ${under}` : '', found: true,
@@ -4623,6 +4626,8 @@ let runHadIt = false;
  */
 function setRunning(on, { keepStatus = false } = {}) {
 	state.running = on;
+	// When all that comes of it here is in its place.
+	queueMicrotask(() => commandBox?.again());
 	if (on) state.runUnit = modelTimeUnit();
 	// A probabilistic run over with no sample of its own -- stopped, or failed --
 	// leaves the one before it, which was put away while it went.
@@ -18540,6 +18545,7 @@ async function saveToFile() {
 	const what = takeForSaving();
 	if (!handle) { await saveFile('json', { what }); return; }
 	const read = state.fileStamp;
+	const turn = turnAt(handle);
 	try {
 		await mayWrite(handle);
 		// Not over what another window or program has written there meanwhile,
@@ -18566,12 +18572,16 @@ async function saveToFile() {
 		}
 		const written = modelToWrite(handle.name, what.raw);
 		const file = await modelFileFor(handle.name, written, { dataFile: what.dataFile });
+		// *Save as* waits for nobody: it is the way out where a disk does not answer.
+		await turn.before();
 		const to = await handle.createWritable();
 		await to.write(file.body);
 		await to.close();
 		wasSaved(what, written, { handle, name: handle.name });
 		flash(`Saved ${handle.name}.${savedNote(handle.name, what)}`, 'info');
 	} catch (e) {
+		// Where to put it instead is a question that the next save need not wait for.
+		turn.over();
 		if (e?.name === 'AbortError') return;
 		if (what.still()) {
 			state.fileHandle = null;
@@ -18581,6 +18591,8 @@ async function saveToFile() {
 		flash(`${handle.name} could not be written to (${e.name ?? 'error'}) — `
 			+ 'choose where to put it.', 'warn');
 		await saveFile('json', { what });
+	} finally {
+		turn.over();
 	}
 }
 

@@ -854,16 +854,22 @@ GsaDesign ff_design(int K, double low, double high) {
 
 // --- DGSM: Sobol and Kucherenko's derivative-based measures ------------------------------------------
 
-GsaDesign dgsm_design(int K, const std::vector<std::vector<double>>& base, double step, bool crossed) {
+double over_list(double step, long long n) { return std::ceil(step * static_cast<double>(n)) / static_cast<double>(n); }
+
+GsaDesign dgsm_design(int K, const std::vector<std::vector<double>>& base, double step, bool crossed,
+                      const std::vector<long long>& listed) {
     long long N = base.empty() ? 0 : static_cast<long long>(base[0].size());
     long long per = 1 + K + (crossed ? (static_cast<long long>(K) * (K - 1)) / 2 : 0);
     // h[k][i]: the step input k takes at point i
     std::vector<std::vector<double>> h(static_cast<std::size_t>(K), std::vector<double>(static_cast<std::size_t>(N)));
-    for (int k = 0; k < K; k++)
+    for (int k = 0; k < K; k++) {
+        const long long n = static_cast<std::size_t>(k) < listed.size() ? listed[static_cast<std::size_t>(k)] : 0;
+        const double along = n == 0 ? step : over_list(step, n);
         for (long long i = 0; i < N; i++) {
             double b = base[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)];
-            h[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)] = b + step < 1 ? step : -step;
+            h[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)] = b + along < 1 ? along : -along;
         }
+    }
     GsaDesign d = new_design(K, wrap_mul(N, per));
     auto U = [&](int k, long long col) -> double& { return d.u[static_cast<std::size_t>(col * K + k)]; };
     for (int k = 0; k < K; k++)
@@ -949,7 +955,7 @@ GsaDesign shapley_design(int K, long long perms, long long n_var, long long n_ou
 // --- a design from a run's seed --------------------------------------------------------------------
 
 GsaDesign build_design(const Json& method, const std::vector<std::string>& keys, const Json* options, const Json& seed,
-                       const std::vector<double>* corr) {
+                       const std::vector<double>* corr, const std::vector<long long>& listed) {
     int K = static_cast<int>(keys.size());
     Json o = gsa_options(method, K, options);
     std::optional<std::string> refused = gsa_refusal(method, K, &o);
@@ -1003,7 +1009,7 @@ GsaDesign build_design(const Json& method, const std::vector<std::string>& keys,
         const long long n = count_arg(o, "samples");
         std::vector<std::vector<double>> base;
         for (const auto& k : names) base.push_back(col(k + "#dgsm", n));
-        d = dgsm_design(K, base, o.get("step").as_double(), o.get("crossed").as_bool());
+        d = dgsm_design(K, base, o.get("step").as_double(), o.get("crossed").as_bool(), listed);
     } else {   // shapley: gsa_refusal has turned away any other name
         const long long perms = count_arg(o, "perms");
         Mulberry32 nxt = stream("#gsa#shapley");

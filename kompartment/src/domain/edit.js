@@ -30,6 +30,7 @@ import {
 	summedDimsWhy,
 	lineage,
 	listKin,
+	scenarioCalled,
 	scenarioLists,
 	scenarioRoot,
 	unitedDims,
@@ -2750,8 +2751,8 @@ const lowerFirst = (text) => `${text[0].toLowerCase()}${text.slice(1)}${/\.$/.te
 export function scenarioWarnings(project) {
 	const names = scenarioNames(project);
 	const chosen = project?.scenario;
-	if (!names.length || isBlank(chosen) || names.includes(chosen)) return [];
-	const off = (scenarioList(project).indices ?? []).some((i) => i?.name === chosen);
+	if (!names.length || isBlank(chosen) || scenarioCalled(names, chosen) !== undefined) return [];
+	const off = scenarioCalled((scenarioList(project).indices ?? []).map((i) => i?.name), chosen) !== undefined;
 	return [{
 		name: null, field: 'scenario', goto: 'setting', key: 'scenario',
 		message: `${off ? `'${chosen}' is switched off` : `The model has no scenario called '${chosen}'`}, `
@@ -4070,21 +4071,22 @@ export function scenarioNames(project) {
 export function activeScenario(project) {
 	const names = scenarioNames(project);
 	if (!names.length) return null;
-	return names.includes(project?.scenario) ? project.scenario : names[0];
+	return scenarioCalled(names, project?.scenario) ?? names[0];
 }
 
 /** Chooses the scenario to run. */
 export function setScenario(project, name) {
 	const names = scenarioNames(project);
 	if (name == null) { delete project.scenario; return null; }
-	if (!names.includes(name)) {
+	const found = scenarioCalled(names, name);
+	if (found === undefined) {
 		throw new EditError(
 			`'${name}' is not a scenario in this model`
 			+ (names.length ? ` (${names.join(', ')})` : ''),
 		);
 	}
-	project.scenario = name;
-	return name;
+	project.scenario = found;
+	return found;
 }
 
 /**
@@ -4362,7 +4364,7 @@ export function setScenarioList(project, name, on = true) {
 	else delete list.for_scenarios;
 	// The chosen scenario has to be one of this list's indices, or none.
 	const names = scenarioNames(project);
-	if (!names.includes(project.scenario)) {
+	if (scenarioCalled(names, project.scenario) === undefined) {
 		if (names.length) project.scenario = names[0];
 		else delete project.scenario;
 	}
@@ -4737,7 +4739,7 @@ export function renameIndex(project, listName, oldName, newName) {
 		}
 	}
 	for (const l of kin) for (const p of l.mapping?.pairs ?? []) if (p.from === oldName) p.from = to;
-	if (kin.some((l) => l.for_scenarios) && project.scenario === oldName) project.scenario = to;
+	if (kin.some((l) => l.for_scenarios) && scenarioCalled([oldName], project.scenario) !== undefined) project.scenario = to;
 	if (material) {
 		syncNuclides(project);
 		// A nuclide's half-life and its decay pairs are keyed by its name too,

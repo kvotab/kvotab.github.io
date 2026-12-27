@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,15 +39,12 @@ bool is_auto_dim_kind(std::string_view kind);
 inline constexpr const char* SOURCE_INDEX = "_source_";
 inline constexpr const char* TARGET_INDEX = "_target_";
 
-/// An index's name: the text itself, or a dictionary's `name` (null when it has none).
+/// An index's name, whether it is written as a text or a dictionary; null for what is neither.
 Json index_name(const Json& index);
 
 /// The list of that name among raw lists, or null.
 const Json& find_list(const Json& lists, const Json& name);
 const Json& find_list(const Json& lists, std::string_view name);
-
-/// The list a list is taken from (its `sub_set_of`, or what its mapping maps to), or null.
-Json parent_list_name(const Json& lst);
 
 /// How a list reaches its root; `above` is the chain of lists above it, nearest first,
 /// each with whether the step to it is a mapping.
@@ -57,6 +55,19 @@ struct Lineage {
 };
 Lineage lineage(const Json& lists, const Json& name);
 Json root_of(const Json& lists, const Json& name);
+
+/// The list whose indices are a model's scenarios, by name: the one that says so, or, where that is
+/// itself a sub-set or a grouping of another, the one it comes from (`scenarioRoot`). Null where
+/// none says so.
+Json scenario_root(const Json& lists);
+/// The list a run takes its scenarios from (`scenarioList`), null where the model has none.
+const Json& scenario_list(const Json& lists);
+/// Which of a model's lists are its scenarios, as a function of a list's name: that one and every
+/// list that comes from it, by sub-set or by grouping, which are one dimension to a run
+/// (`scenarioLists`).
+std::function<bool(const Json&)> scenario_lists(const Json& lists);
+/// Those lists by name, in the model's order.
+std::vector<std::string> scenario_dims(const Json& lists);
 
 /// Whether a block of `kind` may be indexed by `lst`, and why not in words.
 bool list_applies(const Json& lst, std::string_view kind);

@@ -2926,7 +2926,7 @@ ones served. The code before this fails 10 of the checks.
 
 Kompartment finding things: a word in the Help, the section it names, the highest row of a table, one line of a chart; and its header on one row.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-finding.py    # expect 105/105
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-finding.py    # expect 108/108
 
 Six parts, each in a tab of its own, with real presses and keys on the
 bundled landscape example; a part's name as an argument (`header`,
@@ -2962,10 +2962,10 @@ with the keyboard on it. ← is back where the link was, to the pixel, and →
 forward again; three places of a search are one step back; the arrow that has
 come to its end hands the keyboard to the other. The place being read is the
 same after another width of the text, a narrower window and a wider one, an
-edge drawn in and out a pixel at a time, and another tab. A link pressed with
-⌘ is left to the browser. And the address of a section opens the tool there,
-in either document, on the tool's own page and in the site's frame; one that
-names no section says so.
+edge drawn in and out a pixel at a time, a fraction of a pixel, and another
+tab. A link pressed with ⌘ is left to the browser. And the address of a
+section opens the tool there, in either document, on the tool's own page and
+in the site's frame; one that names no section says so.
 
 **The Help's contents** where they have no column (`listContents`). In a window
 of 360 and of 390 px the top of the tab is two rows, the box with its (i)
@@ -3042,21 +3042,21 @@ Each says at its top what it holds, step by step, and takes names of its steps:
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-drafts.py    # expect 99/99
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-faults.py    # expect 194/194
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-stopping.py    # expect 98/98
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-commands.py    # expect 136/136
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-commands.py    # expect 145/145
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-start.py    # expect 81/81
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-tabs.py    # expect 39/39
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-tabs.py    # expect 51/51
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-inputs.py    # expect 109/109
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sweep.py    # expect 180/180
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-verify.py    # expect 261/261
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-names.py    # expect 444/444
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-windows.py    # expect 77/77
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-windows.py    # expect 183/183
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-table.py    # expect 125/125
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-keyboard.py    # expect 254/254
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sight.py    # expect 583/583
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-waits.py    # expect 192/192
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-waits.py    # expect 193/193
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-visitor.py    # expect 615/615
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sensitivity.py    # expect 40/40
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-files.py    # expect 118/118
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-files.py    # expect 120/120
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-answers.py    # expect 99/99
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-boxes.py    # expect 87/87
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-astray.py    # expect 58/58
@@ -3081,7 +3081,7 @@ Each says at its top what it holds, step by step, and takes names of its steps:
 | `keyboard.py` | ⌘Enter runs and ⌘S saves what is being typed, from wherever the keyboard is, and does nothing else; the keyboard is where it was afterwards; and text on the JSON tab that is not applied is not lost |
 | `sight.py` | what the keyboard comes to lies wholly in sight: in every window and tab, on a desk, in a low window and on a phone, also behind a block's settings |
 | `waits.py` | what waits for an answer goes by what it was asked of: an example, a file, a run or a sample that comes late does nothing to the model opened since |
-| `visitor.py` | a visitor who presses and types at random, by a seed: no error, no window without a way out, no lost keyboard |
+| `visitor.py` | a visitor who presses and types at random, by a seed: no error, no window without a way out, no lost keyboard (a few checks more or fewer, by what is open when it presses) |
 | `sensitivity.py` | the charts over time of the sensitivity windows, on the Chart's own time axis |
 | `files.py` | which file a model belongs to: saved, saved twice, put aside, brought back, dropped, and an archive under another name |
 | `answers.py` | what a sample, a tornado and a design are said to be of, and that a row run again is the one that is then shown |
@@ -3110,12 +3110,17 @@ They were tried on mistakes put into copies of the tool, one at a time, and in t
 other browsers. `tabs`, `inputs`, `verify`, `stopping` and `faults` run in Safari's
 engine too (`python3 pylab/tests/webkit.py 9351`, then `SITE_CDP_PORT=9351
 SITE_LANES=1`). There one check of `inputs` fails, since that engine cannot be told
-that it has a finger, and three steps of `faults`, since it says nothing but *Script
+that it has a finger, and four steps of `faults`, since it says nothing but *Script
 error* of a mistake that comes from outside the page's own scripts, as the ones those
 steps make do. And all but `names`, which reads Chrome's own accessibility tree, run in
-Firefox (`pylab/tests/firefox.py`, the same way). Its remote control makes no double
-press and gives a second window no keyboard, so what needs either fails there: a check
-or two of `drafts`, `faults`, `start` and `sweep`.
+Firefox (`pylab/tests/firefox.py`, the same way). What fails there is what its remote
+control cannot do: it gives a second window no keyboard, leaves the last window that is
+closed open, and can neither have an address refused nor a page crash, which steps of
+`drafts`, `files`, `sensitivity`, `sight`, `start` and `waits` need. It also listens to
+every worker that is started: a worker that starts others waits until it has heard, on a
+busy computer now and then for ever, and a step in which a run or an analysis stands at
+*Building the model…* is made again by itself. Without remote control that does not
+happen.
 
 ## test-chrome-kompartment-generated-copy.py
 

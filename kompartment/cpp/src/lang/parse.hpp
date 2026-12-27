@@ -54,10 +54,10 @@ ENodePtr parse_equation(std::string_view src, const CallsPredicate& calls = null
 /// The same for what a model file holds where an equation is expected (text, a number, null).
 ENodePtr parse_equation(const Json& src, const CallsPredicate& calls = nullptr);
 
-/// The names of every block a tree refers to.
-void collect_references(std::set<std::string>& out, const ENode& ast);
-/// The references of a tree in the order they are met: depth first, left to right.
-void collect_in_order(std::vector<std::string>& order, const ENode& ast);
+/// Every reference of a tree, in the order they are written: the nodes themselves, with their
+/// indices, and, where the body of a function brought one, with the `scope` its name is looked
+/// up in. They are the tree's own, and last as long as it does.
+std::vector<const ERef*> reference_nodes(const ENode& ast);
 /// Whether a tree calls `time`, anywhere.
 bool reads_clock(const ENode& ast);
 

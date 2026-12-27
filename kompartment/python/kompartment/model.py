@@ -60,8 +60,8 @@ from .errors import EditError, KompartmentError
 from .indexlists import (
     COMPARTMENT_LIST, ELEMENT_LIST, MATERIAL_LIST, NUCLIDE_LIST, TRANSFER_LIST, ListKin, clashing_dimensions,
     clashing_dimensions_why, derive_elements, find_list, index_name, is_decay_dim, lineage,
-    list_applies, list_applies_why, normalise_indices, scenario_dims, scenario_lists, scenario_root, shared_dims,
-    split_material_roles, united_dims,
+    list_applies, list_applies_why, normalise_indices, scenario_called, scenario_dims, scenario_lists, scenario_root,
+    shared_dims, split_material_roles, united_dims,
 )
 from .io.csv import JS_WHITESPACE, js_to_number
 from .jsonio import PathLike, dumps, js_number, js_text, read_model_file, write_model_file
@@ -1768,7 +1768,7 @@ class Model:
         else:
             lst.pop('for_scenarios', None)
         names = self.scenarios
-        if self._raw.get('scenario') not in names:
+        if scenario_called(names, self._raw.get('scenario')) is None:
             if names:
                 self._raw['scenario'] = names[0]
             else:
@@ -1785,18 +1785,20 @@ class Model:
     def scenario(self) -> Optional[str]:
         """Which scenario is live: the one chosen, or the first."""
         names = self.scenarios
-        s = self._raw.get('scenario')
-        return s if s in names else (names[0] if names else None)
+        chosen = scenario_called(names, self._raw.get('scenario'))
+        return chosen if chosen is not None else (names[0] if names else None)
 
     @scenario.setter
     def scenario(self, name: Optional[str]) -> None:
         if name is None:
             self._raw.pop('scenario', None)
             return
-        if name not in self.scenarios:
+        names = self.scenarios
+        found = scenario_called(names, name)
+        if found is None:
             raise EditError(f"'{name}' is not a scenario in this model"
-                            + (f" ({', '.join(self.scenarios)})" if self.scenarios else ''))
-        self._raw['scenario'] = name
+                            + (f" ({', '.join(js_text(n) for n in names)})" if names else ''))
+        self._raw['scenario'] = found
 
     def add_scenarios(self, names: Sequence[str], list_name: str = 'Scenarios') -> IndexList:
         """Gives the model a scenario list with these scenarios, the first live."""
@@ -2038,7 +2040,7 @@ class Model:
                 for p in m.get('pairs') or []:
                     if p.get('from') == old:
                         p['from'] = to
-        if any(l.get('for_scenarios') for l in kin) and self._raw.get('scenario') == old:
+        if any(l.get('for_scenarios') for l in kin) and scenario_called([old], self._raw.get('scenario')) is not None:
             self._raw['scenario'] = to
         if material_roles:
             self._sync_nuclides()

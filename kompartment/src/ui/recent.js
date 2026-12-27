@@ -13,20 +13,12 @@
  */
 
 import { browserDatabase, browsersIdb } from './browserdb.js';
+import { sameFile } from './filehandles.js';
 
 /** How many are kept. */
 export const MOST_RECENT = 8;
 
 const STORE = 'files';
-
-/** Whether two handles are to one file. A handle that cannot be asked is not. */
-async function sameFile(a, b) {
-	try {
-		return a === b || !!await a.isSameEntry?.(b);
-	} catch {
-		return false;
-	}
-}
 
 /**
  * The list: in this window, and in the browser's database where there is one.

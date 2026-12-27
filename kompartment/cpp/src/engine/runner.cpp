@@ -635,9 +635,53 @@ std::unordered_map<std::string, std::string> material_units(const System& sys) {
     return units;
 }
 
+namespace {
+
+/// The blocks a block hands the values of on, as it writes them: none where it makes something else
+/// of them, or not one thing at every index.
+std::vector<Json> handed_on(const std::string& kind, const Json& block) {
+    static const std::unordered_map<std::string, const char*> named = {
+        {"expression", "equation"}, {"index_reduction", "target"}, {"block_reduction", "targets"}, {"min_max", "target"},
+        {"running_mean", "target"}, {"snapshot", "target"},        {"delay", "target"}};
+    const auto at = named.find(kind);
+    if (at == named.end() || block.get("operation") == "product") return {};
+    const char* key = at->second;
+    if (block.get("entries").is_array())
+        for (const Json& e : block.get("entries").arr())
+            if (!e.get(key).is_null()) return {};
+    const Json& value = block.get(key);
+    return value.is_array() ? value.arr() : JArray{value};
+}
+
+}  // namespace
+
+bool holds_inventory(const System& sys, const Entry& entry, const char* source, HeldInventories& held) {
+    if (source[0] != 'X') return source[0] == 'y';
+    const auto& states = sys.builder->state_by_name;
+    const auto& algebraic = sys.builder->alg_by_name;
+    const auto known = [&](const std::string& n) { return algebraic.count(n) != 0 || states.count(n) != 0; };
+    const std::function<bool(const Entry&)> holds = [&](const Entry& e) {
+        if (e.kind == "compartment" || e.kind == "compartment:dydt") return true;
+        if (!e.block.is_object()) return false;
+        const JObject* block = &e.block.obj();
+        if (const auto answer = held.find(block); answer != held.end()) return answer->second;
+        // While its own are looked at, one that comes back to itself is none.
+        held[block] = false;
+        const std::vector<Json> of = handed_on(e.kind.substr(0, e.kind.find(':')), e.block);
+        const bool all = !of.empty() && std::all_of(of.begin(), of.end(), [&](const Json& written) {
+            const auto name = resolve_reference(js_trim(js_text_or_empty(written)), system_of(e.block), known);
+            if (!name) return false;
+            const auto a = algebraic.find(*name);
+            return holds(a != algebraic.end() ? *a->second : *states.at(*name));
+        });
+        return held[block] = all;
+    };
+    return holds(entry);
+}
+
 // The series one layout entry stands for: one per index tuple, or one.
 void describe_entry(std::vector<Json>& out, const System& sys, const Entry& entry, const std::string& kind, const char* source,
-                    const std::unordered_map<std::string, std::string>& units) {
+                    const std::unordered_map<std::string, std::string>& units, HeldInventories* held) {
     const IndexSpace& space = *sys.builder->space;
     const std::vector<std::string>& dims = entry.dims;
     std::string unit;
@@ -658,6 +702,10 @@ void describe_entry(std::vector<Json>& out, const System& sys, const Entry& entr
     for (const auto& d : dims) members.push_back(&space.get_list(d).enabled);
     const std::vector<int>& st = space.strides(dims);
     Json dims_json = Json::array(dims);
+    // A block that states a unit means it at every index; an inventory that states none takes each
+    // index from the material there. What any other block is in only the block can say.
+    HeldInventories own;
+    const bool holds = unit.empty() && md && holds_inventory(sys, entry, source, held ? *held : own);
     for (int off = 0; off < entry.width; off++) {
         std::vector<std::string> names(nd);
         int rest = off;
@@ -668,7 +716,7 @@ void describe_entry(std::vector<Json>& out, const System& sys, const Entry& entr
         }
         Json material = md ? Json(names[mpos]) : Json();
         std::string u = unit;
-        if (u.empty() && md && kind != "trigger") {
+        if (holds) {
             auto it = units.find(names[mpos]);
             if (it != units.end()) u = it->second;
         }
@@ -680,6 +728,7 @@ void describe_entry(std::vector<Json>& out, const System& sys, const Entry& entr
 
 void each_output(System& sys, const Project& project, const std::function<void(Json&)>& take) {
     std::unordered_map<std::string, std::string> units = material_units(sys);
+    HeldInventories held;
     // What the derived values ask after, noted as the series they ask after go by: the unit of
     // each, the last listed under its label -- not every series kept for it.
     const std::unordered_set<std::string> wanted =
@@ -713,7 +762,7 @@ void each_output(System& sys, const Project& project, const std::function<void(J
     }
     for (const auto& a : b.algebraic) {
         if (a->kind == "inflow" || a->hidden) continue;
-        describe_entry(out, sys, *a, a->kind, "X", units);
+        describe_entry(out, sys, *a, a->kind, "X", units, &held);
         flush();
     }
     for (const auto& p : b.param_layout) {
@@ -728,11 +777,7 @@ void each_output(System& sys, const Project& project, const std::function<void(J
         std::optional<std::string> md = material_dim(sys, pt->dims);
         Json material = md ? Json(*pt->index.find(*md)) : Json();
         std::string at = "@" + js_number(pt->at);
-        std::string unit = pt->block.get("unit").is_string() ? pt->block.get("unit").as_string() : "";
-        if (unit.empty() && md) {
-            auto it = units.find(*pt->index.find(*md));
-            if (it != units.end()) unit = it->second;
-        }
+        const std::string unit = pt->block.get("unit").is_string() ? pt->block.get("unit").as_string() : "";
         std::vector<std::string> index = names;
         index.push_back(at);
         std::vector<std::string> dims = pt->dims;

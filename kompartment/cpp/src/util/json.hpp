@@ -191,4 +191,13 @@ std::string json_text(const Json& value, int indent = 2);
 /// Whether a raw value is truthy as JavaScript reads one (`!!v`).
 bool js_truthy(const Json& v) noexcept;
 
+/// What a loop over `v` goes over, for a file may have anything in a list's place: the list
+/// itself (shared, not copied), a dictionary's keys, a text's characters, and nothing of what
+/// has none of these.
+Json items_in(const Json& v);
+
+/// `{...v}`: a dictionary's own members, a list's and a text's numbered from 0, and none of
+/// what has none. A dictionary of its own; what it holds is shared.
+Json members_of(const Json& v);
+
 }  // namespace kompartment

@@ -1191,7 +1191,8 @@ class HandedOver(unittest.TestCase):
         """The server itself on a port of its own, with no engine: its address. Shut down with the test."""
         server = self.server
         engines = server.Engines({}, 'python', folder)
-        was = {n: getattr(server, n) for n in ('ENGINES', 'TOKEN', 'PORT', 'MOST_FILE_BODY', 'MOST_BODY', 'UNHEARD_FOR')}
+        was = {n: getattr(server, n) for n in ('ENGINES', 'TOKEN', 'PORT', 'MOST_FILE_BODY', 'MOST_BODY', 'UNHEARD_FOR',
+                                                'ASKED_EVERY')}
         web = server.Server(('127.0.0.1', 0), server.NoCacheHandler)
         server.ENGINES, server.TOKEN, server.PORT = engines, 'its-token', web.server_address[1]
         threading.Thread(target=web.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True).start()
@@ -1275,32 +1276,58 @@ class HandedOver(unittest.TestCase):
             self.assertTrue(heard.startswith(b'HTTP/1.1 400 '), heard[:200])
             self.assertIn(b'Connection: close', heard)
 
-    def test_a_page_that_goes_while_it_sends_is_nothing_to_tell_of_in_the_terminal(self):
+    def test_a_page_that_goes_while_it_sends_is_left_and_one_that_is_only_silent_is_waited_for(self):
         import contextlib
+        import http.client
         server = self.server
+        part = bytes(1 << 20)
+
+        def gone(sock):
+            # As a browser's tab goes: what was on its way is thrown away on both sides.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+            sock.close()
         with tempfile.TemporaryDirectory() as d:
             folder = tempfile.mkdtemp(dir=d)
             address = self._serving(folder)
+            server.ASKED_EVERY = 1
+
+            def handing_over(size):
+                c = http.client.HTTPConnection(*address, timeout=60)
+                self.addCleanup(c.close)
+                c.putrequest('POST', '/engine/files?client=pg')
+                c.putheader('X-Kompartment-Token', 'its-token')
+                c.putheader('Content-Length', str(size))
+                c.endheaders(part)
+                return c
             told = io.StringIO()
             with contextlib.redirect_stderr(told):
-                s = socket.create_connection(address, timeout=60)
-                s.sendall(f'POST /engine/files?client=pg HTTP/1.1\r\nHost: 127.0.0.1:{address[1]}\r\n'
-                          f'X-Kompartment-Token: its-token\r\nContent-Length: {64 << 20}\r\n\r\n'.encode() + bytes(1 << 20))
+                silent = handing_over(2 * len(part))
+                since = time.time()
+                # Twenty at once: the word that a page has gone is lost with what it sent only now and then.
+                going = [handing_over(64 * len(part)) for _ in range(20)]
                 until = time.time() + 30
-                while not os.listdir(folder) and time.time() < until:
+                while len(os.listdir(folder)) < 21 and time.time() < until:
+                    time.sleep(0.01)
+                self.assertEqual(len(os.listdir(folder)), 21)
+                for c in going:
+                    c.send(3 * part)
+                    gone(c.sock)
+                while len(os.listdir(folder)) > 1 and time.time() < until:
                     time.sleep(0.01)
                 self.assertEqual(len(os.listdir(folder)), 1)
-                # Gone as a browser's tab goes: what was on its way is thrown away on both sides.
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
-                s.close()
-                while os.listdir(folder) and time.time() < until:
-                    time.sleep(0.01)
-                self.assertEqual(os.listdir(folder), [])
+                # And some that go before the server has turned to them.
+                for _ in range(20):
+                    gone(socket.create_connection(address, timeout=60))
+                # One that has been silent for longer than an end that does not answer is asked, and is there.
+                time.sleep(max(0.0, since + 5 - time.time()))
+                silent.send(part)
+                r = silent.getresponse()
+                self.assertEqual((r.status, json.loads(r.read())['size']), (200, 2 * len(part)))
                 # The server answers the next as before.
-                import http.client
                 c = http.client.HTTPConnection(*address, timeout=60)
                 self.addCleanup(c.close)
                 self.assertEqual(self._sent(c, '/engine/files?client=pg', b'a file')[0], 200)
+            # A page that goes is nothing to tell of in the terminal.
             self.assertNotIn('Traceback', told.getvalue())
 
 

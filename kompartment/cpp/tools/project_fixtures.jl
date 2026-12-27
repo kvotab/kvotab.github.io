@@ -39,7 +39,7 @@ function dump(p::K.Project)
         "output_mode" => p.output_mode, "decay_unit" => p.decay_unit,
         "index_lists" => Any[l for l in p.index_lists], "chains" => p.chains,
         "material_list" => p.material_list_name, "nuclide_list" => p.nuclide_list_name,
-        "scenario" => p.scenario, "scenarios" => Any[p.scenarios...],
+        "scenario" => p.scenario, "scenario_read" => p.index_space.scenario, "scenarios" => Any[p.scenarios...],
         "blocks" => blocks, "switched_off" => off, "disabled" => Any[sort!(collect(p.disabled))...],
         "implicitly_disabled" => K.JDict(k => p.implicitly_disabled[k] for k in sort!(collect(keys(p.implicitly_disabled)))),
         "systems" => Any[p.systems...], "transports" => Any[p.transports...],
@@ -100,6 +100,10 @@ with(m -> (m["simulation"]["spacing"] = "series";
 with(m -> (m["simulation"]["spacing"] = "both"), "both")
 with(m -> (m["simulation"]["spacing"] = "solver"), "solver")
 with(m -> (m["simulation"]["start_time"] = "10"; m["simulation"]["end_time"] = "1e3"), "numbers as text")
+with(m -> (m["simulation"]["start_time"] = nothing; m["simulation"]["spacing"] = "linear"), "a start that is nothing")
+with(m -> merge!(m["simulation"], K.JDict("seed" => 1e300, "iterations" => 1e300, "spacing" => "series",
+                                          "output_times" => Any[K.JDict("times" => Any[1, 2])])), "whole numbers past counting")
+with(m -> (m["compartments"][1]["system"] = false), "a sub-system that is false")
 with(m -> (m["simulation"] = K.JDict("startTime" => 1, "endTime" => 50, "outputPoints" => 7, "solver" => "ode15s_bdf")), "old keys")
 with(m -> (m["simulation"]["max_order"] = 3; m["simulation"]["min_order"] = "2"; m["simulation"]["max_step"] = ""), "orders")
 with(m -> (m["simulation"]["time_unit"] = "day"), "days")
@@ -177,6 +181,51 @@ with(m -> (m["triggers"] = Any[K.JDict("name" => "T", "first" => "A", "second" =
                                        "entries" => Any[K.JDict("index" => "Cs-137", "direction" => " right "), K.JDict("index" => "Sr-90", "direction" => "")])]), "a direction of an index")
 with(m -> (m["inflows"] = Any[K.JDict("name" => "In", "to" => "A", "rate" => "1")];
            m["transfers"][1]["multiply_by_donor"] = false; m["compartments"][1]["unit"] = "kg/m3"), "units that follow")
+# A flux whose unit the file leaves out is in an inventory per time of the compartment it leaves, or in the unit of the
+# path or the packages it leaves.
+record("units that follow, out of paths and packages", K.parse_json("""{"simulation": {"time_unit": "day"}, "nuclides": ["Cs-137"], "decay_unit": "mol",
+    "compartments": [{"name": "A", "initial": "1", "unit": "mol/m3"}, {"name": "B", "initial": "1"}],
+    "farfields": [{"name": "Rock"}, {"name": "Clay", "unit": " kg/day "}], "waste_packages": [{"name": "Drums", "packages": 10, "inventory": "1", "failure": "never"}],
+    "transfers": [$(join(("""{"name": "From$of", "from": "$of", "to": "B", "rate": "$of", "multiply_by_donor": false}""" for of in ("Rock", "Clay", "Drums", "A")), ", ")),
+                  {"name": "Loss", "from": "A", "to": null, "rate": "0.1"}],
+    "inflows": [{"name": "In", "to": "A", "rate": "1"}, {"name": "On", "to": "Rock", "rate": "1"}]}"""))
+# A name a file has a number for is called by its text: an index, in its list, a mapping's pairs and the entries, and the
+# scenario that runs. In the file the number is one name and its text another.
+function numbered(n)
+    index(x) = """{"name": $(n(x))}"""
+    return K.parse_json("""{"index_lists": [{"name": "Layer", "indices": [$(index(1)), $(index(2)), $(index(2.5))]},
+            {"name": "Zone", "indices": [$(index(10))], "mapping": {"to": "Layer", "pairs": [{"from": $(n(10)), "to": $(n(1))}, {"from": $(n(10)), "to": $(n(2))}]}},
+            {"name": "Upper", "sub_set_of": "Layer", "indices": [$(index(1))]}, {"name": "Year", "for_scenarios": true, "indices": [$(index(2025)), $(index(2075))]}],
+        "scenario": $(n(2075)), "compartments": [{"name": "A", "initial": "1", "index_lists": ["Layer"], "entries": [{"index": {"Layer": $(n(2))}, "initial": "5"}]}],
+        "parameters": [{"name": "k", "value": 3, "index_lists": ["Zone"], "entries": [{"index": {"Zone": $(n(10))}, "value": 4}]},
+                       {"name": "rain", "value": 1, "index_lists": ["Year"], "entries": [{"index": {"Year": $(n(2075))}, "value": 2}]}],
+        "expressions": [{"name": "E", "equation": "A * k", "index_lists": ["Layer"]}], "simulation": {"start_time": 0, "end_time": 1}}""")
+end
+for (tag, n, other) in (("numbers", string, "10"), ("text", x -> "\"$x\"", 10))
+    make() = numbered(n)
+    record("names that are $tag", make())
+    with(m -> (m["parameters"][1]["entries"][1]["index"]["Zone"] = other), "refused: an entry's name, the list's are $tag", make)
+    with(m -> (m["index_lists"][2]["mapping"]["pairs"][1]["from"] = other), "refused: a pair's name, the list's are $tag", make)
+    with(m -> (m["index_lists"][3]["indices"][1]["name"] = m["index_lists"][3]["indices"][1]["name"] isa AbstractString ? 1 : "1"),
+         "refused: a sub-set's name, the list's are $tag", make)
+    with(m -> (m["scenario"] = m["scenario"] isa AbstractString ? 2075 : "2075"), "the scenario's name, the list's are $tag", make)
+end
+with(m -> (m["index_lists"] = Any[K.JDict("name" => "Bare", "indices" => Any[2])]), "refused: an index that is a number")
+# A flux along the scenarios moves what the one that runs has it move: the list the scenarios are on, or a grouping of
+# them, whichever of the two is marked.
+function along_scenarios(marked)
+    mark(name) = name == marked ? "\"for_scenarios\": true," : ""
+    return K.parse_json("""{"nuclides": ["Cs-137"], "simulation": {"end_time": 10},
+        "index_lists": [{"name": "Years", $(mark("Years")) "indices": [{"name": "a"}, {"name": "b"}, {"name": "c"}]},
+            {"name": "Kind", $(mark("Kind")) "indices": [{"name": "wet"}, {"name": "dry"}],
+             "mapping": {"to": "Years", "pairs": [{"from": "wet", "to": "a"}, {"from": "wet", "to": "b"}, {"from": "dry", "to": "c"}]}}],
+        "compartments": [{"name": "A", "initial": "1"}, {"name": "B", "initial": "0"}],
+        "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "1", "index_lists": ["Radionuclides", "Years"]},
+                      {"name": "BA", "from": "B", "to": "A", "rate": "1", "index_lists": ["Radionuclides", "Kind"]}]}""")
+end
+record("a flux along the scenarios", along_scenarios("Years"))
+record("a flux along the scenarios, their grouping marked", along_scenarios("Kind"))
+record("refused: a flux along what are no scenarios", along_scenarios(""))
 with(m -> (m["nuclides"] = Any[]; delete!(m, "nuclides")), "no nuclides")
 with(m -> (m["events"] = Any[K.JDict("name" => "Ev", "timing" => "poisson", "rate" => "1e-3", "from" => 10, "until" => "50",
                                      "actions" => Any[K.JDict("kind" => "move", "from" => "A", "to" => "", "fraction" => 0.5)])]), "an event")
@@ -184,6 +233,7 @@ with(m -> (m["events"] = Any[K.JDict("name" => "Ev", "timing" => "poisson", "rat
 # --- what is refused ---------------------------------------------------------------------------------
 with(m -> (m["simulation"]["end_time"] = "soon"), "refused: end time")
 with(m -> (m["simulation"]["end_time"] = 0), "refused: ends before it starts")
+with(m -> (m["simulation"]["end_time"] = nothing), "refused: no end")
 with(m -> (m["simulation"]["max_order"] = 7), "refused: order")
 with(m -> (m["simulation"]["min_order"] = 4; m["simulation"]["max_order"] = 2), "refused: orders crossed")
 with(m -> (m["simulation"]["matrix"] = "banded"), "refused: matrix")
@@ -252,6 +302,92 @@ with(m -> (m["farfields"] = Any[K.JDict("name" => "F", "pen_dep" => "1", "pen_de
 with(m -> (m["disabled_systems"] = Any["Nowhere"]), "refused: disabled sub-system")
 with(m -> (m["systems"] = Any["A"]), "refused: block and sub-system")
 
+# --- a file with something of everything in it, and something else in one place -----------------------
+#
+# The model the Python package's tests spoil by chance (python/tests/test_engine_parity.py),
+# gone through place by place: each is given two of the odd things a file may hold there, or
+# nothing at all, and what is said of the model is kept -- as it is read, or, where it is
+# read, as its system is built -- and a hash of what it is read into. The paths, the packages
+# and the events are looked at before what everything else is, so all but their own places
+# are spoilt in the model without them. What is no list where one belongs is left out: that
+# is not the form of a model, which the application says as it opens the file.
+include(joinpath(@__DIR__, "..", "..", "julia", "test", "engine", "chance.jl"))
+const WHOLE = K.parse_json("""{"name":"Whole","nuclides":["Cs-137","Ra-226","Rn-222"],"half_lives":{"Ra-226":1600,"Rn-222":0.01},"chains":[["Ra-226","Rn-222",1]],"decay_unit":"Bq","scenario":"cold",
+  "systems":["Empty","Sub"],"disabled_systems":[],"transports":[],
+  "simulation":{"start_time":0,"end_time":10,"output_points":5,"spacing":"linear","rtol":0.001,"abstol":1e-06,"time_unit":"year","solver":"ndf",
+    "output_times":[{"kind":"linear","points":4,"from":0,"to":5},{"times":[1,2]}]},
+  "index_lists":[{"name":"Site","indices":["x","y",{"name":"z","enabled":true}]},
+    {"name":"Part","sub_set_of":"Site","indices":[{"name":"x","enabled":true}]},
+    {"name":"Region",
+     "mapping":{"to":"Site","pairs":[{"from":"n","to":"x"},{"from":"s","to":"y"},{"from":"n","to":"z"}]},"indices":[{"name":"n","enabled":true},{"name":"s","enabled":true}]},
+    {"name":"Climate","for_scenarios":true,"indices":[{"name":"warm","enabled":true},{"name":"cold","enabled":true}]}],
+  "parameters":[{"name":"k","value":1,"index_lists":["Site"],"entries":[{"index":{"Site":"x"},"value":2}]},
+    {"name":"p","value":2,"index_lists":[]},
+    {"name":"v","value":2,"values_by_nuclide":{"Cs-137":3}}],
+  "compartments":[{"name":"A","initial":"1","entries":[{"index":"Cs-137","initial":"2","abstol":0.0001}]},
+    {"name":"B","initial":{"Cs-137":"1"},"system":"Sub"},
+    {"name":"S","initial":"1","index_lists":["Site"],"dydt":"0","entries":[{"index":["x"],"initial":"3"}]}],
+  "expressions":[{"name":"E","equation":"p * 2","index_lists":[]}],
+  "transfers":[{"name":"T","from":"A","to":"Sub.B","rate":"1"},
+    {"name":"Out","from":"Sub.B","rate":"2"},
+    {"name":"Rel","from":"Path","to":"A","multiply_by_donor":false,"rate":"Path"}],
+  "inflows":[{"name":"In","to":"A","rate":"1"}],
+  "lookups":[{"name":"L","points":[[0,1],[1,2]],"interpolation":"linear","index_lists":[],"argument":"a"}],
+  "index_reductions":[{"name":"R","target":"S","operation":"percentile","percentile":50,"index_lists":[]}],
+  "block_reductions":[{"name":"Sum","targets":["p","E"],"operation":"sum","index_lists":[]}],
+  "functions":[{"name":"f","parameters":["a","b"],"equation":"a + b"}],
+  "min_maxes":[{"name":"M","target":"p","operation":"max","index_lists":[]}],
+  "running_means":[{"name":"Mean","target":"p","index_lists":[]}],
+  "snapshots":[{"name":"Snap","target":"p","trigger":"Tr","index_lists":[]}],
+  "delays":[{"name":"D","target":"p","delay":"1","index_lists":[]}],
+  "triggers":[{"name":"Tr","first":"time","second":"5","direction":"rising","index_lists":[],"entries":[]}],
+  "farfields":[{"name":"Path","n_f":3,"n_m":3,"entries":[{"index":"Cs-137","kd_f":"1"}]}],
+  "waste_packages":[{"name":"W","failure":"uniform","fail_from":"1","fail_to":"2","packages":3,
+     "inventory":"5","entries":[{"index":{"Radionuclides":"Cs-137"},"irf":"0.1"}]}],
+  "events":[{"name":"Ev","timing":"at","at":"3","actions":[{"kind":"move","from":"A","to":"Sub.B","fraction":"0.5"},
+     {"kind":"fail","block":"W"}]}]}""")
+const ODD = K.parse_json("""[null,false,true,0,1,7,-2.5,1e21,1e-7,""," ","x","a b","null","1bad","A.B",".x","x..y","time","\u00e9","q\\n<r>",
+  [],["x"],[null],[1,"a"],{},{"a":1},{"name":null},{"name":5},{"name":"Zed"}]""")
+const APART = ("farfields", "waste_packages", "events")
+
+"""Every place in a value, as the keys and the numbers (from 0) that lead to it."""
+function places(v, path=Any[])
+    inside = v isa AbstractDict ? collect(v) : v isa AbstractVector ? collect(enumerate(v)) : []
+    at(k) = Any[path; v isa AbstractVector ? k - 1 : k]
+    return vcat(isempty(path) ? [] : [path], (places(x, at(k)) for (k, x) in inside)...)
+end
+inner(v, path) = foldl((x, k) -> k isa Integer ? x[k+1] : x[k], path; init=v)
+
+without = K.jcopy(WHOLE)
+foreach(key -> delete!(without, key), APART)
+pop!(without["transfers"])
+rand_ = Chance(0x00000007)
+spoilt = Any[]
+for path in [[p for p in places(without)]; [p for p in places(WHOLE) if p[1] in APART]], _ in 1:2
+    apart = path[1] in APART
+    model = K.jcopy(apart ? WHOLE : without)
+    at, last = inner(model, path[1:end-1]), path[end]
+    row = K.JDict("apart" => apart, "at" => path)
+    listed = inner(model, path) isa AbstractVector
+    if few(rand_, length(ODD) + 1) == 0
+        last isa Integer ? deleteat!(at, last + 1) : delete!(at, last)
+    else
+        row["to"] = pick(rand_, ODD)
+        listed && !(row["to"] isa Union{Nothing,AbstractVector}) && continue
+        at[last isa Integer ? last + 1 : last] = K.jcopy(row["to"])
+    end
+    try
+        p = K.Project(model)
+        row["hash"] = fnv(K.json_text(dump(p); indent=0))
+        K.build(p)
+    catch e
+        (e isa K.ValidationError || e isa K.BuildError) || (println(stderr, path, " ", get(row, "to", "left out")); rethrow())
+        row["error"] = e.message
+    end
+    push!(spoilt, row)
+end
+
 path = joinpath(@__DIR__, "..", "tests", "fixtures", "project.json")
-write(path, K.json_text(K.JDict("cases" => cases); indent=0))
-println(path, ": ", length(cases), " models, ", count(c -> haskey(c, "error"), cases), " refused")
+write(path, K.json_text(K.JDict("cases" => cases, "whole" => WHOLE, "spoilt" => spoilt); indent=0))
+println(path, ": ", length(cases), " models, ", count(c -> haskey(c, "error"), cases), " refused; ",
+        length(spoilt), " spoilt, ", count(c -> haskey(c, "error"), spoilt), " refused")

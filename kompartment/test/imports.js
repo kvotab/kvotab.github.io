@@ -441,11 +441,12 @@ test('a list comes as it is in the file, a sub-set of it with the indices its li
 test('the row of a list offers what a sub-set of it needs, and a second list of scenarios is a list like any other', () => {
 	const file = opened({
 		index_lists: [
-			{ name: 'Object', indices: ['lake', 'mire', 'sea'] }, { name: 'Wet', sub_set_of: 'Object', indices: ['lake', 'sea'] },
-			{ name: 'Climate', for_scenarios: true, indices: ['warm', 'cold'] },
+			{ name: 'Object', indices: ['lake', 'mire', 'sea'] }, { name: 'Wet', comment: 'Under water', sub_set_of: 'Object', indices: ['lake', 'sea'] },
+			{ name: 'Peat', sub_set_of: 'Object', indices: ['mire'] }, { name: 'Climate', for_scenarios: true, indices: ['warm', 'cold'] },
 		],
 		parameters: [
 			{ name: 'depth', value: 1, index_lists: ['Wet'], entries: [{ index: { Wet: 'lake' }, value: 9 }] },
+			{ name: 'growth', value: 2, index_lists: ['Peat'], entries: [{ index: { Peat: 'mire' }, value: 7 }] },
 			{ name: 'rain', value: 0.5, index_lists: ['Climate'], entries: [{ index: { Climate: 'cold' }, value: 0.3 }] },
 		],
 	});
@@ -459,20 +460,82 @@ test('the row of a list offers what a sub-set of it needs, and a second list of 
 		const survey = im.surveyImport(here, file, [name]);
 		const choices = { ...im.defaultChoices(survey), ...given };
 		const said = survey.lists.map((l) => im.costOf(l, choices[l.name], survey, choices)).map((c) => [c.missing, c.lost, c.adding ?? []]);
-		im.applyImport(here, file, survey, choices);
+		const { narrowed, dimensionsDropped: gone } = im.applyImport(here, file, survey, choices);
 		same(wrong(here), null, name);
 		const { index_lists: over, entries = [] } = ed.findBlock(here, name).block;
-		return { said, over, values: entries.map((e) => [Object.values(e.index).join(), e.value]), here };
+		return { said, over, values: entries.map((e) => [Object.values(e.index).join(), e.value]), here, narrowed, gone };
 	};
 	const plain = brought('depth', {});
 	same([plain.said, indices(plain.here, 'Object'), indices(plain.here, 'Wet'), plain.values],
 		[[[['lake'], 0, []], [['lake'], 1, []]], ['field', 'sea'], ['sea'], []], 'the list as it stands');
+	same([plain.narrowed, plain.gone, ed.findIndexList(plain.here, 'Wet').comment], [[{ list: 'Wet', kept: 1, was: 2 }], [], 'Under water'], 'what is said of the sub-set');
+	const none = brought('growth', {});
+	same([none.said, none.narrowed, none.gone, ed.findIndexList(none.here, 'Peat'), none.over, none.values],
+		[[[['mire'], 0, []], [['mire'], 1, []]], [], ['Peat'], null, [], []], 'a sub-set with nothing left is no list');
 	const ticked = brought('depth', { Object: { mode: 'use', into: 'Object', widen: true } });
 	same([ticked.said, indices(ticked.here, 'Object'), indices(ticked.here, 'Wet'), ticked.values],
 		[[[[], 0, ['lake']], [[], 0, []]], ['field', 'sea', 'lake'], ['lake', 'sea'], [['lake', 9]]], 'the list with what is offered');
 	const second = brought('rain', { Climate: { mode: 'add', into: null, widen: false } });
 	same([second.here.index_lists.filter((l) => l.for_scenarios).map((l) => l.name), ed.activeScenario(second.here)], [['Case'], 'now'], 'the scenarios');
 	same([indices(second.here, 'Climate'), second.over, second.values], [['warm', 'cold'], ['Climate'], [['cold', 0.3]]], 'the list beside them');
+});
+
+test('a grouping here is given the groups it lacks, with what they hold, and the list that it groups is given none of them', () => {
+	const rocks = ['granite', 'gneiss', 'marble'];
+	const model = (groups, pairs, more) => opened({
+		index_lists: [{ name: 'Rock', indices: rocks }, { name: 'Layer', indices: groups, mapping: { to: 'Rock', pairs: pairs.map(([from, to]) => ({ from, to })) } }],
+		parameters: [{ index_lists: ['Layer'], ...more }],
+	});
+	const file = model(['top', 'deep'], [['top', 'granite'], ['deep', 'gneiss'], ['deep', 'marble']],
+		{ name: 'age', value: 1, entries: [{ index: { Layer: 'deep' }, value: 5 }] });
+	// What is in a group here stays in it.
+	const here = model(['top'], [['top', 'granite'], ['top', 'marble']], { name: 'q', value: 2 });
+	const survey = im.surveyImport(here, file, ['age']);
+	const { indicesAdded } = im.applyImport(here, file, survey, { ...im.defaultChoices(survey), Layer: { mode: 'use', into: 'Layer', widen: true } });
+	same([indicesAdded, indices(here, 'Rock'), indices(here, 'Layer')], [[{ list: 'Layer', indices: ['deep'] }], rocks, ['top', 'deep']], 'what is given');
+	same(ed.findIndexList(here, 'Layer').mapping.pairs, [['top', 'granite'], ['top', 'marble'], ['deep', 'gneiss']].map(([from, to]) => ({ from, to })), 'what is in each');
+	same([wrong(here), ed.findBlock(here, 'age').block.entries], [null, [{ index: { Layer: 'deep' }, value: 5 }]], 'the value of a group');
+});
+
+test('lists of the blocks of a file name them as they are called here', () => {
+	const file = opened({
+		compartments: [{ name: 'Lake', index_lists: [] }, { name: 'Sea', index_lists: [] }],
+		index_lists: [{ name: 'Parts', sub_set_of: 'Compartments', indices: ['Lake', 'Sea'] },
+			{ name: 'Media', indices: ['fresh', 'salt'], mapping: { to: 'Compartments', pairs: [{ from: 'fresh', to: 'Lake' }, { from: 'salt', to: 'Sea' }] } }],
+		parameters: [
+			{ name: 'area', value: 1, index_lists: ['Parts'], entries: [{ index: { Parts: 'Lake' }, value: 5 }, { index: { Parts: 'Sea' }, value: 6 }] },
+			{ name: 'Kd', value: 1, index_lists: ['Media'], entries: [{ index: { Media: 'fresh' }, value: 7 }] },
+		],
+	});
+	const here = opened({ parameters: [{ name: 'Lake', value: 3, index_lists: [] }] });
+	const survey = im.surveyImport(here, file, ['area', 'Kd', 'Lake', 'Sea']);
+	const { renamed, lostEntries } = im.applyImport(here, file, survey, im.defaultChoices(survey));
+	same([renamed, lostEntries, wrong(here)], [[['Lake', 'Lake1']], 0, null], 'the name that is taken');
+	same([indices(here, 'Parts'), ed.findBlock(here, 'area').block.entries.map((e) => [e.index.Parts, e.value])],
+		[['Lake1', 'Sea'], [['Lake1', 5], ['Sea', 6]]], 'some of the blocks');
+	same([ed.findIndexList(here, 'Media').mapping.pairs, ed.findBlock(here, 'Kd').block.entries.map((e) => [e.index.Media, e.value])],
+		[[{ from: 'fresh', to: 'Lake1' }, { from: 'salt', to: 'Sea' }], [['fresh', 7]]], 'groups of them');
+});
+
+test('radionuclides are offered unticked where a block here is over their elements, and one that this model has a half-life for keeps it', () => {
+	const file = opened({
+		nuclides: ['I-129', 'Zz-1'], half_lives: { 'Zz-1': 1234 },
+		parameters: [{ name: 'Kd', value: 1, index_lists: ['Radionuclides'], entries: [{ index: { Radionuclides: 'Zz-1' }, value: 4 }] }],
+	});
+	const words = 'Add 1 index to Radionuclides';
+	const model = (more) => opened({ nuclides: ['I-129'], half_lives: { 'Zz-1': 5 }, ...more });
+	// Each element is an index of what is over them: another material is another value there.
+	inWindow(model({ parameters: [{ name: 'D', value: 1, index_lists: ['Elements'] }] }), file, (w) => same(w.ticked(words), false, 'over the elements'));
+	inWindow(model({}), file, (w) => {
+		same([w.ticked(words), w.said('imp-warn')], [true, ['1 half-life differs between the two models — Zz-1 1234 vs 5. This model keeps its own.']], 'over nothing');
+		w.take();
+		same([indices(w.here, 'Radionuclides'), ed.halfLifeOf(w.here, 'Zz-1')], [['I-129', 'Zz-1'], 5], 'what came');
+	});
+	// Of two that differ, both are said.
+	const two = { nuclides: ['Cs-137', 'I-129'], half_lives: { 'Cs-137': 30, 'I-129': 2 } };
+	inWindow(opened({ half_lives: { 'Cs-137': 31, 'I-129': 3 } }), opened({ ...two, parameters: [{ name: 'Kd', value: 1, index_lists: ['Radionuclides'] }] }), (w) => {
+		same(w.said('imp-warn'), ['2 half-lives differ between the two models — Cs-137 30 vs 31, I-129 2 vs 3. This model keeps its own.'], 'two of them');
+	});
 });
 
 test('a whole file brought into a new model gives there the numbers it gives: each of the bundled examples', () => {
@@ -665,6 +728,14 @@ test('the window says of each list what it is given, what it lacks, what is swit
 			same(ed.findIndexList(w.here, 'Class').mapping.pairs, [{ from: 'old', to: 'granite' }, { from: 'old', to: 'gneiss' }], 'both rocks of the group');
 		},
 	);
+	// Or in the list that the one which stands for it is some of.
+	inWindow(
+		opened({
+			index_lists: rocks(['granite', { name: 'gneiss', enabled: false }], [{ name: 'Hard', sub_set_of: 'Rock', indices: ['granite', 'gneiss'] }]),
+			parameters: [{ name: 'q', value: 2, index_lists: ['Hard'] }],
+		}), reads,
+		(w) => same([w.of('Rock'), w.of('Hard')], [[off], [off]], 'switched off in the list above'),
+	);
 	// Picked in brackets in one list of a block, and here an index of another of its lists as well.
 	const two = (site, place) => [{ name: 'Site', indices: site }, { name: 'Place', indices: place }];
 	inWindow(
@@ -714,6 +785,32 @@ test('an answer that is given stays given, and one that is only proposed is made
 		w.take();
 		same([w.report.added, ed.findBlock(w.here, 'Kd').block.index_lists], [['Kd', 'Near.Water'], []], 'what came');
 	});
+	// And a list that is gone with one is not what was asked for.
+	const beside = model([]);
+	beside.index_lists.push({ name: 'Stone', indices: [{ name: 'gneiss', enabled: true }] });
+	inWindow(beside, file, (w) => {
+		w.choose(w.choice('Rock'), 'use:Stone');
+		same(w.of('Rock'), ['Add 1 index to Stone', 'granite — added.'], 'in the place of another');
+		w.here = model([]);
+		w.row('Lake');
+		w.row('Lake');
+		same(w.of('Rock'), ['Add 1 index to Rock', 'gneiss — added.'], 'proposed anew');
+	});
+});
+
+test('a sub-system that is ticked is all that is in it, in the sub-systems inside it too', () => {
+	const file = opened({
+		systems: ['Outer', 'Outer.Inner'], compartments: [{ name: 'Lake', system: 'Outer', index_lists: [] }, { name: 'Sea', system: 'Outer.Inner', index_lists: [] }],
+		transfers: [{ name: 'F', system: 'Outer', from: 'Outer.Lake', to: 'Outer.Inner.Sea', rate: '1' }], parameters: [{ name: 'Kd', value: 1, index_lists: [] }],
+	});
+	inWindow(opened({ name: 'New' }), file, (w) => {
+		w.press('None');
+		same(w.said('imp-chosen'), ['nothing chosen']);
+		w.row('Outer');
+		same([w.said('imp-chosen'), w.said('imp-line')], [['3 blocks chosen'], ['3 blocks']], 'what is chosen, and what comes');
+		w.take();
+		same([w.report.added, ed.systems(w.here)], [['Outer.Lake', 'Outer.Inner.Sea', 'Outer.F'], ['Outer', 'Outer.Inner']], 'what came');
+	});
 });
 
 test('whether the model builds is asked of every choice, by itself where that is quick and else by a button', () => {
@@ -748,7 +845,25 @@ test('whether the model builds is asked of every choice, by itself where that is
 	inWindow(opened({ expressions: [{ name: 'X', equation: 'nobody', index_lists: [] }] }), file, (w) => {
 		w.wait();
 		same(w.after(), ['Not checked: this model does not build as it stands.']);
+		// Until a step of undo puts one that does in its place.
+		w.here = opened({ name: 'Undone' });
+		w.row('E');
+		w.tick('Bring what they need', false);
+		w.wait();
+		same(w.after(), ['The model still builds.'], 'another model');
 	});
+	// Asked of the blocks where they are to go: beside what they read there.
+	inWindow(
+		opened({ systems: ['Far'], parameters: [{ name: 'q', system: 'Far', value: 2, index_lists: [] }] }),
+		opened({ expressions: [{ name: 'E', equation: 'q * 2', index_lists: [] }] }),
+		(w) => {
+			w.wait();
+			assert(/^The model will not build: E: Unknown name 'q'/.test(w.after()[0]), json(w.after()));
+			w.choose(w.where(), 'Far');
+			w.wait();
+			same(w.after(), ['The model still builds.'], 'into a sub-system');
+		},
+	);
 });
 
 test('the window says which units differ, and the numbers come as they are written, into the model that is there when Import is pressed', () => onPage((windows) => {

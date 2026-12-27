@@ -22,7 +22,8 @@
  * may show not at all (`keepInSight`).
  *
  * And it is not taken from somebody who is typing, by a window that opens because an
- * answer has come (`handsAreBusy`).
+ * answer has come (`handsAreBusy`); nor is a button drawn again under the hand that holds
+ * it (`isHeld`).
  */
 
 import { isRunKey, ownId } from './parts.js';
@@ -401,6 +402,12 @@ let pointer = { x: null, y: null, moved: false };
  * well, and the row that Enter is about to take is not to change for that.
  */
 export const pointerMoved = () => pointer.moved;
+
+/**
+ * Whether something is pressed, with the mouse, a pen or a finger. A control that is drawn
+ * again before it is let go of gets no click, so what an answer changes waits for that.
+ */
+export const isHeld = () => pressed;
 
 /**
  * Whether somebody is in the middle of typing or dragging something: a box that has the

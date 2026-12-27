@@ -44,35 +44,11 @@ bool finite_constant(const TNode& t) {
     return true;
 }
 
-std::vector<std::string> scenario_dims(const Project& project) {
-    const JArray& lists = project.index_lists.arr();
-    const Json* root = nullptr;
-    for (const Json& l : lists)
-        if (js_truthy(l.get("for_scenarios"))) { root = &l; break; }
-    std::vector<std::string> out;
-    if (!root) return out;
-    for (const Json& l : lists) {
-        Json at = l.get("name");
-        std::size_t i = 0;
-        while (js_truthy(at) && i <= lists.size()) {
-            if (at == root->get("name")) {
-                out.push_back(js_str(l.get("name")));
-                break;
-            }
-            at = parent_list_name(find_list(project.index_lists, at));
-            i++;
-        }
-    }
-    return out;
-}
-
 std::optional<std::string> active_scenario(const Project& project) {
-    const Json* lst = nullptr;
-    for (const Json& l : project.index_lists.arr())
-        if (js_truthy(l.get("for_scenarios"))) { lst = &l; break; }
+    const Json& lst = scenario_list(project.index_lists);
     std::vector<std::string> names;
-    if (lst && lst->get("indices").is_array())
-        for (const Json& i : lst->get("indices").arr()) {
+    if (lst.get("indices").is_array())
+        for (const Json& i : lst.get("indices").arr()) {
             if (i.is_string()) names.push_back(i.as_string());
             else if (js_truthy(i.get("name")) && !(i.get("enabled").is_bool() && !i.get("enabled").as_bool())) names.push_back(js_str(i.get("name")));
         }
@@ -83,7 +59,7 @@ std::optional<std::string> active_scenario(const Project& project) {
 
 Json constant_entry(const Project& project, const Json& block, const char* key, const std::vector<std::string>& dims) {
     if (dims.empty()) return block.get(key);
-    std::vector<std::string> scen = scenario_dims(project);
+    const std::vector<std::string> scen = scenario_dims(project.index_lists);
     for (const auto& d : dims)
         if (std::find(scen.begin(), scen.end(), d) == scen.end()) return Json();
     std::optional<std::string> active = active_scenario(project);

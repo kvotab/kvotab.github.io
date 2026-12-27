@@ -2,6 +2,8 @@
 // (tools/project_fixtures.jl writes tests/fixtures/project.json): every
 // bundled example and models made to reach the checks, each as the project it
 // is read into -- by a hash of its text -- or the message it is refused with.
+// And one model with something of everything in it, spoilt in one place at a
+// time.
 
 #include <cstdint>
 #include <cstdlib>
@@ -9,6 +11,7 @@
 #include <fstream>
 
 #include "check.hpp"
+#include "engine/builder.hpp"
 #include "engine/project.hpp"
 #include "util/json.hpp"
 
@@ -65,7 +68,7 @@ static Json dump(const Project& p) {
         {"output_mode", Json(p.output_mode)}, {"decay_unit", Json(p.decay_unit)},
         {"index_lists", p.index_lists}, {"chains", p.chains},
         {"material_list", opt(p.material_list_name)}, {"nuclide_list", opt(p.nuclide_list_name)},
-        {"scenario", opt(p.scenario)}, {"scenarios", strings(p.scenarios)},
+        {"scenario", opt(p.scenario)}, {"scenario_read", opt(p.index_space.scenario())}, {"scenarios", strings(p.scenarios)},
         {"blocks", blocks}, {"switched_off", off}, {"disabled", strings(disabled)},
         {"implicitly_disabled", implicit},
         {"systems", strings(p.systems)}, {"transports", strings(p.transports)},
@@ -73,6 +76,49 @@ static Json dump(const Project& p) {
         {"decay", Json::object({{"names", strings(dm.names)}, {"lambdas", lambdas}, {"parents", parents}})},
         {"grid", grid},
     });
+}
+
+// A model with something of everything in it, and something else -- or nothing -- in one place:
+// what it is read into, or what is said of it as it is read or as its system is built.
+static void spoilt_places(const Json& fx) {
+    const Json& whole = fx.get("whole");
+    int refused = 0;
+    for (const Json& row : fx.get("spoilt").arr()) {
+        Json model = whole.copy();
+        if (!row.get("apart").as_bool()) {
+            for (const char* key : {"farfields", "waste_packages", "events"}) model.erase(key);
+            model["transfers"].arr().pop_back();
+        }
+        const JArray& path = row.get("at").arr();
+        Json* at = &model;
+        for (std::size_t i = 0; i + 1 < path.size(); i++)
+            at = path[i].is_string() ? &(*at)[path[i].as_string()] : &(*at)[static_cast<std::size_t>(path[i].as_int())];
+        const Json& last = path.back();
+        const bool named = last.is_string();
+        const std::size_t k = named ? 0 : static_cast<std::size_t>(last.as_int());
+        if (row.has("to")) (named ? (*at)[last.as_string()] : (*at)[k]) = row.get("to").copy();
+        else if (named) at->erase(last.as_string());
+        else at->arr().erase(at->arr().begin() + static_cast<std::ptrdiff_t>(k));
+
+        const std::string where = json_text(row.get("at"), 0) + (row.has("to") ? " := " + json_text(row.get("to"), 0) : " left out");
+        std::string hash, said;
+        try {
+            auto p = std::make_shared<const Project>(model);
+            hash = fnv(json_text(dump(*p), 0));
+            Builder b(p);
+        } catch (const ValidationError& e) {
+            said = e.what();
+        } catch (const BuildError& e) {
+            said = e.what();
+        } catch (const std::exception& e) {
+            said = std::string("threw: ") + e.what();
+        }
+        const std::string there = row.has("error") ? row.get("error").as_string() : "";
+        CHECK_MSG(said == there, where + " is refused with: " + said + "\n   there: " + there);
+        CHECK_MSG(hash == (row.has("hash") ? row.get("hash").as_string() : ""), where + ": the project differs");
+        refused += !there.empty();
+    }
+    std::printf("a model spoilt at %zu places, %d of them refused\n", fx.get("spoilt").arr().size(), refused);
 }
 
 int main() {
@@ -98,5 +144,6 @@ int main() {
             CHECK_MSG(false, name + " threw: " + e.what());
         }
     }
+    spoilt_places(fx);
     return check::summary("test_project");
 }

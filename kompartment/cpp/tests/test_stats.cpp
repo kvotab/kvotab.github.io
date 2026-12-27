@@ -77,6 +77,12 @@ std::vector<std::vector<double>> unF_columns(const Json& v) {
 }
 /// `{"$undefined": true}` is JavaScript's `undefined`: none.
 const Json* val(const Json& v) { return v.is_object() && v.has("$undefined") ? nullptr : &v; }
+/// Of each input how many values are in the list it is given as, 0 where the tool has none.
+std::vector<long long> counts(const Json& v) {
+    std::vector<long long> out;
+    for (const Json& n : v.arr()) out.push_back(n.is_null() ? 0 : n.as_int());
+    return out;
+}
 std::vector<std::string> strings(const Json& v) {
     std::vector<std::string> out;
     for (const Json& s : v.arr()) out.push_back(s.as_string());
@@ -246,6 +252,21 @@ std::string run_case(const std::string& fn, const Json& args, const Grids& grids
         return join(lines, "\n");
     }
     if (fn == "vap") return said([&] { return bits(value_at_probability(args[0], unF(args[1]), args[2].as_int())); });
+    if (fn == "written") {
+        const Json s = pdf_spec(args[0]);
+        const Json sized = as_distribution(s);
+        std::vector<std::string> by_place, by_size;
+        for (std::size_t k = 0; k < grids.us.size(); k++) {
+            const double u = grids.us[k];
+            const long long at = static_cast<long long>(k % 11);
+            by_place.push_back(said([&] { return bits(value_at_probability(s, u, at)); }));
+            by_size.push_back(said([&] { return bits(value_at_probability(sized, u, at)); }));
+        }
+        return join({s.is_null() ? std::string("none") : json_text(s, 0),
+                     std::string("complete=") + (pdf_complete(s) ? "true" : "false") + ",in order=" + (read_in_order(s) ? "true" : "false"),
+                     join(by_place, ";"), join(by_size, ";")},
+                    "\n");
+    }
     if (fn == "pairs") {
         std::vector<std::string> names = strings(args[1]);
         CorrelationPairs cp;
@@ -287,7 +308,8 @@ std::string run_case(const std::string& fn, const Json& args, const Grids& grids
             std::vector<double> corr;
             if (!args[4].is_null()) corr = unF_list(args[4]);
             const Json* options = args[2].is_null() ? nullptr : &args[2];
-            return tdump(build_design(args[0], strings(args[1]), options, args[3], args[4].is_null() ? nullptr : &corr));
+            return tdump(build_design(args[0], strings(args[1]), options, args[3], args[4].is_null() ? nullptr : &corr,
+                                      args.size() > 5 ? counts(args[5]) : std::vector<long long>{}));
         });
     }
     if (fn == "morris_design") {
@@ -356,7 +378,9 @@ std::string run_case(const std::string& fn, const Json& args, const Grids& grids
     }
     if (fn == "ff_design") return tdump(ff_design(static_cast<int>(args[0].as_int()), unF(args[1]), unF(args[2])));
     if (fn == "dgsm_design")
-        return tdump(dgsm_design(static_cast<int>(args[0].as_int()), unF_columns(args[1]), unF(args[2]), args[3].as_bool()));
+        return tdump(dgsm_design(static_cast<int>(args[0].as_int()), unF_columns(args[1]), unF(args[2]), args[3].as_bool(),
+                                 args.size() > 4 ? counts(args[4]) : std::vector<long long>{}));
+    if (fn == "over_list") return bits(over_list(unF(args[0]), args[1].as_int()));
     if (fn == "shapley_design") {
         return said([&] {
             std::vector<double> corr;

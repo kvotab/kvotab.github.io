@@ -219,9 +219,7 @@ function is_scenario_dim(space::IndexSpace, name)
 end
 
 function set_scenario!(space::IndexSpace, name)
-    available = space.scenario_root === nothing ? ListIndex[] : get_list(space, space.scenario_root).enabled
-    at = name === nothing ? nothing : findfirst(i -> js_key(i.written) == js_key(name), available)
-    space.scenario = at === nothing ? nothing : available[at].name
+    space.scenario = scenario_called(scenarios(space), name)
     return space.scenario
 end
 

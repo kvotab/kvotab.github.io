@@ -3,6 +3,7 @@
 
 #include "engine/probabilistic.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -206,8 +207,9 @@ void pb_draw(ValueTable& values, std::size_t k, const ValueDrawer& drawer, const
 /// and each point's probabilities read through the inputs' distributions. Shapley honours the
 /// correlations between factors through a Gaussian copula, weakened towards none until they
 /// are consistent; the other methods sample the factors independently, which the statistics
-/// say. A list read in order hands out its values by realisation number, which a design point
-/// is not; here it is read by probability, as an unordered list is.
+/// say. A list of values hands them out by realisation number or by their places in it, and a
+/// design point has neither: here it is read by probability, as the distribution it stands for
+/// (`as_distribution`).
 SampleDesign pb_gsa_design(const Project& project, SampleDesign d, const Json& gsa) {
     // `_pb_gsa_spec`: the method and its settings, from a dictionary, read as the application
     // reads `gsa.method` and `gsa.options ?? {}`. A design that names no method has an undefined
@@ -271,7 +273,20 @@ SampleDesign pb_gsa_design(const Project& project, SampleDesign d, const Json& g
         }
     }
     if (!named) throw ArgumentError("There is no method called undefined.");
-    auto design = std::make_shared<GsaDesign>(build_design(method, keys, opts, d.seed, corr ? &*corr : nullptr));
+    std::vector<Json> drawn;
+    drawn.reserve(plan.size());
+    for (std::size_t k = 0; k < plan.size(); k++) drawn.push_back(factor_of[k] > 0 ? as_distribution(plan[k].spec) : plan[k].spec);
+    // Of lists that go together the shortest, which has the longest way from one value to the next.
+    std::vector<long long> listed(keys.size(), 0);
+    for (std::size_t j = 0; j < keys.size(); j++)
+        for (long long k : members[j]) {
+            const Json& spec = drawn[static_cast<std::size_t>(k)];
+            const Json& values = spec.get("values");
+            if (!(spec.get("kind") == "pg") || !values.is_array() || values.empty()) continue;
+            const long long n = static_cast<long long>(values.size());
+            listed[j] = listed[j] == 0 ? n : std::min(listed[j], n);
+        }
+    auto design = std::make_shared<GsaDesign>(build_design(method, keys, opts, d.seed, corr ? &*corr : nullptr, listed));
     long long n = design->runs;
     ValueTable values(plan.size(), n);
     for (std::size_t k = 0; k < plan.size(); k++) {
@@ -280,12 +295,7 @@ SampleDesign pb_gsa_design(const Project& project, SampleDesign d, const Json& g
             for (long long i = 0; i < n; i++) values(k, i) = d.best[k];
             continue;
         }
-        Json spec = plan[k].spec;
-        if (spec.is_object() && spec.get("kind") == "pg" && !(spec.get("inorder").is_bool() && !spec.get("inorder").as_bool())) {
-            spec = spec.shallow();
-            spec.set("inorder", Json(false));
-        }
-        ValueDrawer drawer(spec);
+        ValueDrawer drawer(drawn[k]);
         for (long long i = 0; i < n; i++) values(k, i) = draw_value(drawer, design->at(static_cast<int>(f - 1), i), i);
     }
     Json factors = Json::array();
@@ -426,9 +436,9 @@ SampleDesign design_for(const Project& project, const System& sys, const DesignO
         std::string what = has_tornado ? "tornado swings" : "sensitivity design varies";
         std::string tail = dice ? ", and a " + what +
                                       " parameters; the disruptive events are what varies here, and they need a probabilistic run."
-                                : std::string(", so every realisation would be the same run. Give a parameter one first \xe2\x80\x94"
-                                              " the curve at the end of its row in the left panel \xe2\x80\x94"
-                                              " or add a disruptive event that draws its occurrences.");
+                                : std::string(", so every realisation would be the same run. Give a parameter one first, in its "
+                                              "settings or on the Inputs tab \xe2\x80\x94 or add a disruptive event that draws its "
+                                              "occurrences.");
         throw ArgumentError("No parameter in this model has a distribution" + tail);
     }
     const std::vector<PlanEntry>& plan = d.plan;
@@ -457,7 +467,8 @@ SampleDesign design_for(const Project& project, const System& sys, const DesignO
         for (long long i = 0; i < n; i++)
             for (std::size_t k = 0; k < plan.size(); k++) {
                 if (i == 0 || swung[static_cast<std::size_t>((i - 1) / 2)] != k) values(k, i) = d.best[k];
-                else values(k, i) = value_at_probability(plan[k].spec, (i - 1) % 2 == 0 ? low : high, i);
+                // By size, where it is a list of values: twice an input, so put in order as it is asked for.
+                else values(k, i) = value_at_probability(as_distribution(plan[k].spec), (i - 1) % 2 == 0 ? low : high, i);
             }
         Json swung_json = Json::array();
         for (std::size_t k : swung) swung_json.push(Json(static_cast<long long>(k + 1)));
@@ -479,27 +490,56 @@ SampleDesign design_for(const Project& project, const System& sys, const DesignO
     }
     CorrelationPairs cp = correlation_pairs(project, d.names);
     std::vector<std::string> problems = cp.problems;
-    std::vector<bool> grouped(plan.size(), false);
-    for (std::size_t k = 0; k < plan.size(); k++) grouped[k] = sample_group(plan[k]).has_value();
+    std::vector<bool> grouped(plan.size(), false), in_order(plan.size(), false);
+    for (std::size_t k = 0; k < plan.size(); k++) {
+        grouped[k] = sample_group(plan[k]).has_value();
+        // A list of values read in order takes them by the realisation's number, whatever uniform it
+        // is given, so nothing can be made to move with it.
+        in_order[k] = read_in_order(plan[k].spec);
+    }
+    const std::string fixes = ", which already fixes its sample. The correlation was ignored.";
     for (const auto& pr : cp.pairs) {
         std::size_t a = static_cast<std::size_t>(pr.a), b = static_cast<std::size_t>(pr.b);
-        if (!(grouped[a] || grouped[b])) continue;
-        const std::string& who = grouped[a] ? d.names[a] : d.names[b];
-        problems.push_back(d.names[a] + " and " + d.names[b] + ": " + who +
-                           " is in a correlation group, which already fixes its sample. The correlation was ignored.");
+        for (const auto& [of, how] : {std::pair<const std::vector<bool>&, const char*>(grouped, "in a correlation group"),
+                                      std::pair<const std::vector<bool>&, const char*>(in_order, "a list of values read in order")}) {
+            if (!(of[a] || of[b])) continue;
+            problems.push_back(d.names[a] + " and " + d.names[b] + ": " + d.names[of[a] ? a : b] + " is " + how + fixes);
+            break;
+        }
     }
+    // Such lists in a group of nothing else go together as it is, each at the same place in its own.
+    // In one with others in it they do not.
+    std::vector<std::pair<std::string, std::vector<std::size_t>>> together;
+    for (std::size_t k = 0; k < plan.size(); k++) {
+        if (!grouped[k] || !d.varies[k]) continue;
+        const std::string g = *sample_group(plan[k]);
+        auto it = std::find_if(together.begin(), together.end(), [&](const auto& x) { return x.first == g; });
+        if (it == together.end()) it = together.insert(together.end(), {g, {}});
+        it->second.push_back(k);
+    }
+    for (const auto& [g, ks] : together) {
+        if (std::all_of(ks.begin(), ks.end(), [&](std::size_t k) { return in_order[k]; })) continue;
+        for (std::size_t k : ks)
+            if (in_order[k])
+                problems.push_back(d.names[k] + " and the rest of the group " + g + ": " + d.names[k] +
+                                   " is a list of values read in order" + fixes);
+    }
+    auto alone = [&](std::size_t k) { return !grouped[k] && !in_order[k]; };
     std::vector<CorrelationPair> usable;
     for (const auto& pr : cp.pairs) {
         std::size_t a = static_cast<std::size_t>(pr.a), b = static_cast<std::size_t>(pr.b);
-        if (d.varies[a] && d.varies[b] && !grouped[a] && !grouped[b]) usable.push_back(pr);
+        if (d.varies[a] && d.varies[b] && alone(a) && alone(b)) usable.push_back(pr);
     }
     // (The seed is read only where a stream is drawn: none is with no pairs or under three
     // realisations, and every draw above has read it already.)
     ImanConover corr = usable.empty() || n < 3 ? ImanConover{} : iman_conover(draws, usable, d.names, sm_to_uint32(d.seed));
+    // What moves with another input is read by rank, a list of values too.
+    std::vector<bool> moved = grouped;
+    for (const auto& pr : usable) moved[static_cast<std::size_t>(pr.a)] = moved[static_cast<std::size_t>(pr.b)] = true;
     ValueTable values(plan.size(), n);
     for (std::size_t k = 0; k < plan.size(); k++) {
         if (d.varies[k]) {
-            pb_draw(values, k, ValueDrawer(plan[k].spec), draws[k]);
+            pb_draw(values, k, ValueDrawer(moved[k] && !in_order[k] ? as_distribution(plan[k].spec) : plan[k].spec), draws[k]);
         } else {
             for (long long i = 0; i < n; i++) values(k, i) = d.best[k];
         }

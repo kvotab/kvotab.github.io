@@ -7,8 +7,9 @@
 # the Jacobian differenced through its pattern (`simulation.jacobian =
 # "numeric"`) and as the model stands (the exact Jacobian where it has one).
 # A run is kept as a hash of the application's table of it (every series at
-# every output time, as text) with its step counts, or as the message it
-# fails with. With KOMPARTMENT_FIXTURE_DUMPS set the tables are written there
+# every output time, as text) with its step counts and a hash of what each
+# series is in, or as the message it fails with. With
+# KOMPARTMENT_FIXTURE_DUMPS set the tables are written there
 # (`<name>.<numeric|exact>.julia.csv`).
 
 using Kompartment
@@ -36,6 +37,7 @@ function one(name, model, how)
         text = K.to_csv(res)
         isempty(DUMPS) || write(joinpath(DUMPS, "$name.$how.julia.csv"), text)
         out["csv"] = fnv(text)
+        out["units"] = fnv(join(("$(o["label"])|$(something(o["unit"], "none"))" for o in K.outputs(res)), "\n"))
         out["points"] = length(res.t)
         for key in ("solver", "nsteps", "nfailed", "nfevals", "events", "jumps", "restarts")
             v = get(res.stats, key, nothing)

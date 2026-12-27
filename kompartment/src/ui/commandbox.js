@@ -19,7 +19,7 @@
 
 import { el, svg } from './parts.js';
 import { openModal } from './modal.js';
-import { pointerMoved } from './keyboard.js';
+import { isHeld, pointerMoved } from './keyboard.js';
 import { dialogInfo } from './dialoginfo.js';
 import { blockIcon } from './icons.js';
 import { ready, findCommands, listCommands, actsAtOnce, keysAs, onMac } from './commands.js';
@@ -52,7 +52,8 @@ const PAGE = 8;
 
 /**
  * @param {object} opts
- * @param {import('./commands.js').Command[]} opts.commands
+ * @param {() => import('./commands.js').Command[]} opts.commands  what can be done,
+ *   as things stand when it is asked
  * @param {string[]} [opts.used]  what was used last, the latest first, by its id
  * @param {Promise<import('./commands.js').Command[]>|null} [opts.later]  more of
  *   them, when they have been read: the sections of the Help
@@ -61,11 +62,14 @@ const PAGE = 8;
  *   a part of it, so that Enter does nothing that was not asked for
  * @param {(command: import('./commands.js').Command) => void} [opts.onRun] told
  *   of the one chosen, before it is done
- * @returns {{close: Function, dialog: HTMLDialogElement}}
+ * @returns {{close: Function, dialog: HTMLDialogElement, again: Function}}  `again`
+ *   for when something else can be done than when the box was opened
  */
 export function openCommandBox({ commands, used = [], later = null, last = null, onRun = null }) {
 	const mac = onMac();
-	let entries = ready(commands);
+	let entries = ready(commands());
+	/** What `later` brought. */
+	let read = [];
 	/** The rows on show, in order, and which of them is marked: -1 is none. */
 	let rows = [];
 	let at = -1;
@@ -190,16 +194,37 @@ export function openCommandBox({ commands, used = [], later = null, last = null,
 	box.focus();
 	// More of them, once read: listed at once where something has been typed
 	// that they may answer, with the mark left on the row it is on.
-	later?.then((more) => {
+	later?.then(function come(more) {
 		if (!modal.dialog.isConnected || !more.length) return;
-		entries = ready([...commands, ...more]);
+		if (isHeld()) {
+			setTimeout(come, 100, more);
+			return;
+		}
+		read = more;
+		entries = ready([...commands(), ...read]);
 		if (!box.value.trim()) return;
 		const was = rows[at]?.command.id;
 		const moved = at > 0;
 		draw();
-		const again = moved ? rows.findIndex((r) => r.command.id === was) : -1;
-		if (again > 0) mark(again);
+		const now = moved ? rows.findIndex((r) => r.command.id === was) : -1;
+		if (now > 0) mark(now);
 	}, () => { /* the Help cannot be read: its sections are not offered */ });
 
-	return modal;
+	/** The rows as things stand now, with the mark on the one it was on and the list where it was. */
+	const again = () => {
+		if (!modal.dialog.isConnected) return;
+		if (isHeld()) {
+			setTimeout(again, 100);
+			return;
+		}
+		const was = rows[at]?.command.id;
+		const from = list.scrollTop;
+		entries = ready([...commands(), ...read]);
+		draw();
+		const now = was === undefined ? -1 : rows.findIndex((r) => r.command.id === was);
+		if (now >= 0) mark(now, { scroll: false });
+		list.scrollTop = from;
+	};
+
+	return { ...modal, again };
 }

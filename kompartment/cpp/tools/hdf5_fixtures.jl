@@ -747,6 +747,15 @@ model("scenario sides", """{"name": "scenario sides", "scenario": "Wet",
  "events": [{"name": "Flood", "timing": "at", "at": "Hit", "actions": [{"kind": "move", "from": "Soil", "to": "River", "fraction": "0.2"}]}],
  "inflows": []}""")
 
+# Scenarios whose names are numbers in the file: years. Each is called by its text.
+model("scenario years", """{"name": "scenario years", "scenario": 2075,
+ "simulation": {"start_time": 0, "end_time": 10, "output_points": 3, "spacing": "linear", "solver": "ndf", "time_unit": "year", "output_mode": "both"},
+ "index_lists": [{"name": "Year", "for_scenarios": true, "indices": [2025, {"name": 2075}, 2125]}],
+ "parameters": [{"name": "Rain", "value": 1, "index_lists": ["Year"], "entries": [{"index": {"Year": 2075}, "value": 3}, {"index": 2125, "value": 9}]}],
+ "compartments": [{"name": "Lake", "initial": "100", "unit": "kg"}],
+ "transfers": [{"name": "Out", "from": "Lake", "to": null, "rate": "Rain * 0.01"}],
+ "expressions": [{"name": "Twice", "equation": "2 * Rain"}], "inflows": []}""")
+
 model("no scenarios", """{"name": "no scenarios", "simulation": {"start_time": 0, "end_time": 1, "output_points": 2, "solver": "ndf"},
  "compartments": [{"name": "A", "initial": "1"}], "transfers": [], "expressions": [], "inflows": []}""")
 
@@ -853,6 +862,8 @@ scenarios("example scenarios, one not run", ("example" => "scenarios",); active=
 scenarios("scenario sides", ("model" => "scenario sides",))
 scenarios("scenario sides, stormy", ("model" => "scenario sides",); active="Storm", which=Any["Load [a]", "Soil [b]", "Flood"])
 scenarios("scenario sides, two threads", ("model" => "scenario sides",); threads=2)
+scenarios("years", ("model" => "scenario years",))
+scenarios("years, the last against the first", ("model" => "scenario years",); names=Any["2025", "2125"], active="2125")
 scenarios("no scenarios", ("model" => "no scenarios",))
 scenarios("biosphere, as scenarios", ("example" => "biosphere",); names=Any["x", "y"])
 

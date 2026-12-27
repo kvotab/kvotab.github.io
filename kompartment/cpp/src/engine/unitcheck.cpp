@@ -358,7 +358,7 @@ struct UnitWalker {
                 if (!n.unit) return one_dim();
                 return parse_unit(std::string_view(*n.unit));
             }
-            case ENode::Kind::Ref: return unit_of(as_ref(node).name);
+            case ENode::Kind::Ref: return unit_of(as_ref(node));
             case ENode::Kind::Unary: return as_unary(node).op == "!" ? one_dim() : walk(*as_unary(node).operand);
             case ENode::Kind::Binary: return binary(as_binary(node));
             case ENode::Kind::Cond: {
@@ -586,9 +586,7 @@ DimPtr parse_unit(std::string_view text) {
 DimPtr parse_unit(const Json& text) {
     if (text.is_null()) return parse_unit(std::string_view());
     if (text.is_string()) return parse_unit(std::string_view(text.as_string()));
-    // A list or a dictionary is written out by the other engines as no unit reads.
-    if (text.is_array() || text.is_object()) return nullptr;
-    return parse_unit(std::string_view(py_text(text)));
+    return parse_unit(std::string_view(js_text(text)));
 }
 
 bool same_unit(const Json& a, const Json& b) {
@@ -738,15 +736,16 @@ ScaledLiterals scale_literals(const ENodePtr& ast, const UnitOf& unit_of, const 
 }
 
 void scale_model_literals(const ENodePtr& ast, const std::unordered_map<std::string, Json>& unit_blocks,
-                          const Json& simulation, const std::string& system) {
+                          const Json& simulation, const std::string& system, const std::function<bool(const std::string&)>& known) {
     if (!ast || !has_unit_literal(*ast)) return;
     const Json& tu = simulation.get("time_unit");
     DimPtr time_dim = py_truthy(tu) ? parse_unit(tu) : parse_unit(std::string_view("year"));
-    auto known = [&](const std::string& n) { return unit_blocks.count(n) != 0; };
-    UnitOf unit_of = [&](const std::string& written) -> DimPtr {
-        std::optional<std::string> q = resolve_reference(written, system, known);
-        if (!q || q->empty()) return nullptr;
-        const Json& text = unit_blocks.at(*q).get("unit");
+    const std::function<bool(const std::string&)> block = known ? known : [&](const std::string& n) { return unit_blocks.count(n) != 0; };
+    UnitOf unit_of = [&](const ERef& ref) -> DimPtr {
+        std::optional<std::string> q = resolve_reference(ref.name, ref.scope ? *ref.scope : system, block);
+        auto it = q ? unit_blocks.find(*q) : unit_blocks.end();
+        if (it == unit_blocks.end()) return nullptr;
+        const Json& text = it->second.get("unit");
         return py_truthy(text) ? parse_unit(text) : nullptr;
     };
     scale_literals(ast, unit_of, time_dim);

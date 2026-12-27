@@ -629,8 +629,10 @@ async def a_field_and_a_factor(browser):
     field = "{ id: 'o', type: 'number', x: 0, y: 0, w: 4, h: 2, label: 'Kd of I-129', target: { kind: 'value', block: 'Kd', index: { N: 'I-129' } } }"
     factor = "{ id: 'f', type: 'slider', x: 4, y: 0, w: 4, h: 2, label: 'Every Kd', target: { kind: 'value', block: 'Kd', factor: true }, min: 0.1, max: 10, scale: 'log' }"
     shown = "{ id: 'v', type: 'value', x: 0, y: 2, w: 4, h: 2, title: 'Used for I-129', series: [{ block: 'KdUsed', index: { N: 'I-129' } }], statistic: 'final' }"
+    # In one window: Firefox's remote control gives a second one no keyboard.
+    page = await browser.open(files=True, prelude=GATES + COPIES)
     for order in ((field, factor), (factor, field)):
-        page = await browser.open('?model=exponential-decay.json&theme=light', files=True, prelude=GATES + COPIES)
+        await page.go('?model=exponential-decay.json&theme=light')
         await page.need(IDLE, 'the page is not ready')
         await page.apply("""Object.assign(m, { simulation: { end_time: 10, time_unit: 'year', spacing: 'linear', output_points: 11 }, index_lists: [{ name: 'N', indices: ['I-129', 'Cs-137'] }], transfers: [],
           parameters: [{ name: 'Kd', index_lists: ['N'], value: 1, entries: [{ index: { N: 'I-129' }, value: 3 }, { index: { N: 'Cs-137' }, value: 4 }] }], expressions: [{ name: 'KdUsed', equation: 'Kd', index_lists: ['N'] }],
@@ -655,6 +657,9 @@ async def an_app_stopped(browser):
     slider = "[...document.querySelectorAll('.app-run-body input[type=range]')].filter((b) => b.offsetParent)[1]"
     await page.need(slider, 'the app has no slider')
     values = "[...document.querySelectorAll('.app-run-body [class*=value]')].map((n) => n.innerText.replace(/\\s+/g, ' ').trim()).filter((t) => /\\d/.test(t)).join(' | ')"
+    # The app is there before its numbers, which are asked of the run as it is drawn; that of the spread has none, which is not run.
+    numbers = "[...document.querySelectorAll('.app-run-body .app-value-number, .app-run-body .app-bar-value')].map((n) => /\\d/.test(n.textContent))"
+    await page.need("%s.filter(Boolean).length === 6 && %s.length === 7" % (numbers, numbers), 'the app has not its numbers')
     before = await page.ev(values)
     bar = "document.querySelector('.app-run-bar')"
     again = "[...%s.querySelectorAll('button.app-run-go')].find((b) => b.offsetParent)" % bar

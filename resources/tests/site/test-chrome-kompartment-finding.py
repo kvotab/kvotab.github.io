@@ -423,11 +423,12 @@ async def help_links(p):
     left = await p.ev(at_top)
 
     async def still(what):
-        try:
-            await p.wait('(() => { const a = %s; return a.doc === %s && a.text === %s; })()' % (at_top, json.dumps(left['doc']), json.dumps(left['text'])), what)
-        except AssertionError:
-            pass
-        now = await p.ev(at_top)
+        # The page is told of another width a moment after it.
+        for _ in range(50):
+            now = await p.ev(at_top)
+            if same(now, left):
+                break
+            await asyncio.sleep(0.1)
         p.check(same(now, left), '%s: at %r, and was at %r' % (what, now, left))
 
     for width in ('Full', 'Narrow', 'Normal'):
@@ -438,11 +439,18 @@ async def help_links(p):
         await p.size(wide)
     await still('after the window was made narrow and wide again')
     # As an edge that is drawn along does it, a little at a time: nothing adds up.
-    await p.ev("""(async () => { const body = document.querySelector('#panel-help .help-doc');
-      const widths = []; for (let w = 640; w > 440; w -= 1) widths.push(w); widths.push(...widths.slice().reverse());
-      for (const w of widths) { body.style.maxWidth = w + 'px'; await new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 60); }); }
-      body.style.maxWidth = ''; return true; })()""")
+    along = list(range(640, 440, -1))
+    along += along[::-1]
+    for k in range(0, len(along), 50):       # (all of it at once is longer than an answer is waited for, on a busy computer)
+        await p.ev("""(async () => { const body = document.querySelector('#panel-help .help-doc');
+          for (const w of %s) { body.style.maxWidth = w + 'px'; await new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 60); }); }
+          return true; })()""" % along[k:k + 50])
+    await p.ev("document.querySelector('#panel-help .help-doc').style.maxWidth = ''; true")
     await still('after an edge was drawn in and out')
+    # A fraction of a pixel is other lines too: the width of 78 characters is one.
+    for wide in ('639px', '639.4px', ''):
+        await p.ev("document.querySelector('#panel-help .help-doc').style.maxWidth = '%s'; true" % wide)
+        await still('at %s' % (wide or 'its own width again'))
     await p.tab('build')
     await p.tab('help')
     await still('back from another tab')

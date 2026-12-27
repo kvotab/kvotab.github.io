@@ -26,6 +26,23 @@ const K = Kompartment
     @test startswith(String(write_scenarios_hdf5(one)), "\x89HDF")
 end
 
+@testset "a scenario is called by the text of its name, where a file has a number for one" begin
+    # The years the scenarios are of, as a script writes them: each is a run of its own.
+    raw = K.parse_json("""{"simulation": {"start_time": 0, "end_time": 10, "output_points": 3, "spacing": "linear"},
+        "index_lists": [{"name": "Year", "for_scenarios": true, "indices": [{"name": 2030}, {"name": 2050}, {"name": 2100, "enabled": false}]}],
+        "parameters": [{"name": "rain", "index_lists": ["Year"], "value": 1,
+                        "entries": [{"index": {"Year": 2030}, "value": 3}, {"index": {"Year": 2050}, "value": 5}]}],
+        "compartments": [{"name": "A", "initial": "rain", "index_lists": []}]}""")
+    begins(m) = run(m)["A"][1]
+    @test [(name, r["A"][1]) for (name, r) in run_scenarios(K.Model(raw))] == [("2030", 3), ("2050", 5)]
+    @test [(name, r["A"][1]) for (name, r) in run_scenarios(K.Model(raw), ["2050"])] == [("2050", 5)]
+    @test [begins(K.Model(merge(raw, K.JDict("scenario" => asked)))) for asked in (nothing, "2030", 2050, "2050", "2100", "1990")] == [3, 3, 5, 5, 3, 3]
+    m = K.Model(raw)
+    m.scenario = "2050"
+    @test m.scenario == 2050 && begins(m) == 5
+    @test_throws "'2100' is not a scenario in this model (2030, 2050)" m.scenario = "2100"
+end
+
 @testset "a flux kept to a part of the scenarios runs in that part" begin
     # 100 of a thing, and a loss of 0.2 a year for ten years written for `b` of a sub-set of the scenarios, or for the
     # group `y` of them: exp(-2) of it left in the scenarios that is, and the whole of it in the others.

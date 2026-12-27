@@ -78,8 +78,9 @@ struct UnitClash : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-/// The unit of a block as it is written in an equation, or null.
-using UnitOf = std::function<DimPtr(const std::string& name)>;
+/// The unit of the block a reference names, or null. One that came out of a function's body says
+/// which sub-system its name was written in (`scope`).
+using UnitOf = std::function<DimPtr(const ERef& ref)>;
 
 /// The unit an equation comes out in (null when it cannot be known), or the clash that
 /// stops it having one.
@@ -117,8 +118,10 @@ ScaledLiterals scale_literals(const ENodePtr& ast, const UnitOf& unit_of, const 
 /// Scales, in place, every literal written with a unit to the unit it is written against
 /// (the builder's `_scale_literals!`). `unit_blocks`: every block of the project by
 /// qualified name; `simulation`: the project's simulation settings; `system`: the
-/// sub-system the equation is written in.
+/// sub-system the equation is written in; `known(name)`: whether it is a block's, for what a
+/// bare name means -- those of `unit_blocks` where it is not given.
 void scale_model_literals(const ENodePtr& ast, const std::unordered_map<std::string, Json>& unit_blocks,
-                          const Json& simulation, const std::string& system);
+                          const Json& simulation, const std::string& system,
+                          const std::function<bool(const std::string&)>& known = nullptr);
 
 }  // namespace kompartment

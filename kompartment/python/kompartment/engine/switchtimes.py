@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 import numpy as np
 
-from ..indexlists import scenario_dims, scenario_root
+from ..indexlists import scenario_called, scenario_dims, scenario_root
 from ..io.csv import JS_WHITESPACE, js_to_number
 from ..names import qualified_name, resolve_reference
 from . import codegen
@@ -123,8 +123,8 @@ def _active_scenario(project: Any) -> Optional[str]:
             names.append(item['name'])
     if not names:
         return None
-    sc = _get(project, 'scenario')
-    return sc if sc in names else names[0]
+    chosen = scenario_called(names, _get(project, 'scenario'))
+    return names[0] if chosen is None else chosen
 
 
 def _constant_entry(project: Any, block: Dict[str, Any], key: str, dims: List[str]) -> Any:

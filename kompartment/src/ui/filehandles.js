@@ -43,6 +43,37 @@ export const NOT_KNOWN = { modified: null, size: null };
 export const movedOn = (was, now) => !!was && !!now
 	&& (was.modified !== now.modified || was.size !== now.size);
 
+/** Whether two handles are to one file. A handle that cannot be asked is not. */
+export async function sameFile(a, b) {
+	try {
+		return a === b || !!await a.isSameEntry?.(b);
+	} catch {
+		return false;
+	}
+}
+
+/** What the page is writing or is about to, each with its file. */
+const writings = new Set();
+
+/**
+ * A turn at writing to a file. A file that two writers are open on holds what the one that is closed last has written,
+ * and a browser does not say which of two that will be: so one at a time, in the order they were asked for.
+ *
+ * @param {object} handle
+ * @returns {{before: () => Promise<void>, over: () => void}} `before` waits for what was to be written to the same file
+ *   when this turn was taken; `over` lets the next one go on, and is called however this one ends
+ */
+export function turnAt(handle) {
+	const first = [...writings];
+	const mine = { handle };
+	mine.done = new Promise((resolve) => { mine.over = resolve; });
+	writings.add(mine);
+	return {
+		before: async () => { for (const one of first) if (await sameFile(one.handle, handle)) await one.done; },
+		over: () => { writings.delete(mine); mine.over(); },
+	};
+}
+
 /** Leave of the browser's for one way of using a file, asked for where it has not been given. */
 async function leaveTo(handle, mode) {
 	try {

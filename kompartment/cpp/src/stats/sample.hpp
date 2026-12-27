@@ -71,12 +71,30 @@ inline Mulberry32 stream_for(const Json& seed, std::string_view name) { return s
 /// negative `n` is refused in the Julia package's words.
 std::vector<double> uniforms(long long n, Mulberry32& g, bool latin = true);
 
+/// A list of values (`pg`) as the distribution it stands for: its numbers by size, each as likely
+/// as the next.
+///
+/// What a probability means of a list, and so what is read by everything that asks one for a
+/// probability: a tornado's two ends, a sensitivity design's points -- and a sample in which the
+/// list moves together with another input, since a correlation and a group are said of ranks, and a
+/// value's place in the list is not its rank. Drawn at random on its own a list is read by its
+/// places (`value_at_probability`), which is the same distribution with nothing to put in order.
+///
+/// A gap in it is no value of it. Any other distribution, and a list that is still in the model's
+/// data file, comes back as it is.
+Json as_distribution(const Json& spec);
+
+/// Whether an input's values come from their places in a list and not from a uniform -- a list read
+/// in order. Nothing can be made to move with one.
+bool read_in_order(const Json& spec);
+
 /// One value from `spec` for the uniform `u`; NaN where the distribution is not filled in. A
 /// list (`pg`) is not drawn from: in order (`inorder`, the default) it hands out value
 /// `(pos + at) % n` to realisation `at` (counted from 0); out of order it takes the value at
-/// `u`. Every other kind is its quantile at `u` read between the two probabilities its
-/// truncation leaves, never exactly 0 or 1, and clamped to a value truncation that the round
-/// trip through the CDF misses by a billionth.
+/// `u`. One put in order of size (`as_distribution`) has a percentile: the least of its values
+/// that a share `u` of them does not pass. Every other kind is its quantile at `u` read between
+/// the two probabilities its truncation leaves, never exactly 0 or 1, and clamped to a value
+/// truncation that the round trip through the CDF misses by a billionth.
 double value_at_probability(const Json& spec, double u, long long at = 0);
 
 /// What `value_at_probability` reads from a distribution that is the same for every draw, so

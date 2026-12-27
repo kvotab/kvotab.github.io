@@ -7,6 +7,7 @@ open when it gets there:
   - what is in a file is the model as it was when Save was pressed, whatever has been opened or changed since, and with
     its results it is that model's run; the next Save of another model does not write there; and a file that is refused
     in the end asks where to put the model it was about;
+  - a save that is asked for while another is being written to the same file is written when that one is over;
   - a model that was replaced while it was being written is, when it is brought back, before the end of it or after, the
     one in that file, and is saved there again without a question;
   - of the models asked for, the last one is open, in whatever order they come; a file that was overtaken is said to be;
@@ -140,7 +141,8 @@ async def brought_back(browser):
     await save(page)
     await at(page, 'write:a.json', 'the file is not being written')
     await save(page)
-    await page.need("window.__at('write:a.json', 2)", 'the second save is not on its way')
+    # One at a time: of two writers of a file, the one that is closed last has the say, and that need not be the second.
+    page.check(not await page.wait("window.__at('write:a.json', 2)", 1), 'the second save is written while the first one is')
     await another(page, FOUR)
     await let(page, 'write:a.json')
     await said(page, 'Saved a.json', 'it is not said that the file was written')

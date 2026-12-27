@@ -1,8 +1,8 @@
 #include "model/indexlists.hpp"
 
 #include <algorithm>
-#include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "model/decay.hpp"
 #include "util/jsnum.hpp"
@@ -56,15 +56,6 @@ const Json& find_list(const Json& lists, std::string_view name) {
     return Json::null_value;
 }
 
-Json parent_list_name(const Json& lst) {
-    if (lst.is_null()) return Json();
-    const Json& s = lst.get("sub_set_of");
-    if (js_truthy(s)) return s;
-    const Json& m = lst.get("mapping");
-    if (!js_truthy(m)) return Json();
-    return m.is_string() ? m : m.get("to");
-}
-
 Lineage lineage(const Json& lists, const Json& name) {
     Lineage out;
     Json at = name;
@@ -90,6 +81,37 @@ Lineage lineage(const Json& lists, const Json& name) {
 }
 
 Json root_of(const Json& lists, const Json& name) { return lineage(lists, name).root; }
+
+Json scenario_root(const Json& lists) {
+    Json first;
+    bool any = false;
+    for (const Json& l : items(lists)) {
+        if (!js_truthy(l.get("for_scenarios"))) continue;
+        const Json root = root_of(lists, l.get("name"));
+        if (root == l.get("name")) return root;
+        if (!any) first = root;
+        any = true;
+    }
+    return first;
+}
+
+const Json& scenario_list(const Json& lists) {
+    const Json root = scenario_root(lists);
+    return root.is_null() ? Json::null_value : find_list(lists, root);
+}
+
+std::function<bool(const Json&)> scenario_lists(const Json& lists) {
+    const Json root = scenario_root(lists);
+    return [lists, root](const Json& name) { return !root.is_null() && root_of(lists, name) == root; };
+}
+
+std::vector<std::string> scenario_dims(const Json& lists) {
+    const auto takes_turns = scenario_lists(lists);
+    std::vector<std::string> out;
+    for (const Json& l : items(lists))
+        if (takes_turns(l.get("name"))) out.push_back(js_text(l.get("name")));
+    return out;
+}
 
 bool list_applies(const Json& lst, std::string_view kind) {
     if (lst.is_null()) return false;
@@ -161,27 +183,29 @@ std::string clashing_dimensions_why(const std::optional<DimensionClash>& clash) 
     const std::string& a = clash->a;
     const std::string& b = clash->b;
     if (clash->how == "blocks")
-        return "'" + a + "' has one index per compartment and '" + b + "' one per transfer, and a block cannot be indexed by both. Pick one.";
+        return "'" + a + "' has one index per compartment and '" + b + "' one per transfer, and a block cannot be indexed by both: a value per compartment per transfer is not a quantity the "
+               "model has. Pick one.";
     if (clash->how == "siblings")
         return "'" + a + "' and '" + b + "' are both taken from '" + clash->root.value_or("") +
                "', so a block indexed by both would be indexed by the same dimension twice. Pick one.";
     const std::string below = clash->below.value_or(""), above = clash->above.value_or("");
     if (clash->how == "grouping")
-        return "'" + below + "' is a grouping of '" + above + "', so a block indexed by both would be indexed by the same dimension twice. Pick one.";
-    return "'" + below + "' is a sub-set of '" + above + "', so a block indexed by both would be indexed by the same dimension twice. Pick one.";
+        return "'" + below + "' is a grouping of '" + above +
+               "', so a block indexed by both would be indexed by the same dimension twice, at two different granularities. Pick one.";
+    return "'" + below + "' is a sub-set of '" + above +
+           "', so a block indexed by both would be indexed by the same dimension twice -- once over all of it and once over part of it. "
+           "Pick one: the longer list, or the shorter.";
 }
 
 namespace {
 
-// The dimensions a flux varies along: the scenario list is not one.
+// The dimensions a flux varies along: the scenarios are not one.
 std::vector<std::string> plain(const Json& lists, const std::vector<std::string>* dims) {
     std::vector<std::string> out;
     if (!dims) return out;
-    for (const auto& d : *dims) {
-        const Json& lst = find_list(lists, std::string_view(d));
-        if (!lst.is_null() && js_truthy(lst.get("for_scenarios"))) continue;
-        out.push_back(d);
-    }
+    const auto takes_turns = scenario_lists(lists);
+    for (const auto& d : *dims)
+        if (!takes_turns(Json(d))) out.push_back(d);
     return out;
 }
 
@@ -306,7 +330,8 @@ Json rename_built_in_lists(const Json& raw) {
                 new_lists.push(l);
                 continue;
             }
-            Json n = copy_with(l, {{"name", to(l.get("name"))}});
+            Json n = l.shallow();
+            if (l.has("name")) n.set("name", to(l.get("name")));
             if (js_truthy(l.get("sub_set_of"))) n.set("sub_set_of", to(l.get("sub_set_of")));
             const Json& m = l.get("mapping");
             if (m.is_object() && js_truthy(m.get("to"))) n.set("mapping", copy_with(m, {{"to", to(m.get("to"))}}));
@@ -426,11 +451,11 @@ Json split_material_roles(const Json& raw) {
             root = Json(root_name);
             Json indices = Json::array();
             for (const Json& i : items(flagged->get("indices")))
-                indices.push(i.is_string() ? Json::object({{"name", i}, {"enabled", Json(true)}}) : i.shallow());
+                indices.push(i.is_string() ? Json::object({{"name", i}, {"enabled", Json(true)}}) : i.is_object() ? i.shallow() : Json::object());
             Json catalogue = Json::object({
                 {"name", root},
                 {"for_contaminants", Json(true)},
-                {"comment", Json("Every material the model knows. The radionuclides among them are in " + js_text(flagged->get("name")) + ".")},
+                {"comment", Json("Every material the model knows. The radionuclides among them are in " + js_text_of(*flagged, "name") + ".")},
                 {"indices", indices},
             });
             for (const Json& l : lists) {
@@ -492,33 +517,33 @@ Json derive_elements(const Json& lists) {
     if (!material) return same;
     for (const Json& l : all)
         if (js_truthy(l.get("for_elements")) || l.get("name") == ELEMENT_LIST || l.get("name") == was_called(ELEMENT_LIST)) return same;
-    std::vector<std::string> names, dormant;
+    // An index that is no nuclide's name, which may be a number, is its own element.
+    std::vector<Json> names, dormant;
+    std::unordered_set<std::string> named, set_aside;
     Json pairs = Json::array();
-    for (const Json& raw : items(material->get("indices"))) {
-        Json nuclide = index_name(raw);
-        std::optional<std::string> symbol = element_of(nuclide.is_null() ? std::string() : js_str(nuclide));
-        Json el = symbol ? Json(*symbol) : nuclide;
+    const Json materials = items_in(material->get("indices"));
+    for (const Json& raw : materials.arr()) {
+        const Json nuclide = index_name(raw);
+        const std::optional<std::string> symbol = element_of(js_text_or_empty(nuclide));
+        const Json el = symbol ? Json(*symbol) : nuclide;
         if (!js_truthy(el)) continue;
-        std::string e = js_str(el);
         if (raw.is_object() && raw.get("enabled").is_bool() && !raw.get("enabled").as_bool()) {
-            if (!contains(dormant, e)) dormant.push_back(e);
+            if (set_aside.insert(js_key(el)).second) dormant.push_back(el);
             continue;
         }
-        if (!contains(names, e)) names.push_back(e);
+        if (named.insert(js_key(el)).second) names.push_back(el);
         pairs.push(Json::object({{"from", el}, {"to", nuclide}}));
     }
-    std::vector<std::string> off;
-    for (const auto& e : dormant)
-        if (!contains(names, e)) off.push_back(e);
-    if (names.empty() && off.empty()) return same;
     Json indices = Json::array();
-    for (const auto& n : names) indices.push(Json::object({{"name", Json(n)}, {"enabled", Json(true)}}));
-    for (const auto& n : off) indices.push(Json::object({{"name", Json(n)}, {"enabled", Json(false)}}));
+    for (const Json& n : names) indices.push(Json::object({{"name", n}, {"enabled", Json(true)}}));
+    for (const Json& n : dormant)
+        if (!named.count(js_key(n))) indices.push(Json::object({{"name", n}, {"enabled", Json(false)}}));
+    if (indices.empty()) return same;
     same.push(Json::object({
         {"name", Json(ELEMENT_LIST)},
         {"for_elements", Json(true)},
         {"derived", Json(true)},
-        {"comment", Json("One index per element of " + js_str(material->get("name")) + ", kept in step with it.")},
+        {"comment", Json("One index per element of " + js_text_of(*material, "name") + ", kept in step with it.")},
         {"mapping", Json::object({{"to", material->get("name")}, {"pairs", pairs}})},
         {"indices", indices},
     }));
@@ -543,7 +568,7 @@ Json derive_block_lists(const Json& lists, const Json& model) {
             const Json& sys = b.get("system");
             const Json& name = b.get("name");
             if (js_truthy(sys)) {
-                names.push_back(js_str(sys) + "." + js_text(name));
+                names.push_back(js_text(sys) + "." + js_text_of(b, "name"));
             } else if (name.is_string() && !name.as_string().empty()) {
                 names.push_back(name.as_string());
             }

@@ -587,8 +587,8 @@ async def as_read(browser):
     await page.apply("delete m.transfers[0].entries; m.compartments[0].initial = '5 / none'")
     await page.need("document.querySelector('#error').hidden", 'the model is not mended')
     await page.click("document.querySelector('#run')")
-    await page.need("%s.length > 0" % ROWS, 'nothing is said of a run that cannot start')
-    page.check('works out to Infinity — most often a division by a parameter that is zero' in json.dumps(await page.ev(ROWS), ensure_ascii=False), 'a run that cannot start says: %s' % await page.ev(ROWS))
+    # The check of the values at the start says so too, and may be the first to.
+    page.check(await page.wait("JSON.stringify(%s).includes('works out to Infinity — most often a division by a parameter that is zero')" % ROWS), 'a run that cannot start says: %s' % await page.ev(ROWS))
     await none_as_written('after the run')
 
     # What an Ecolego project would hold of it, held, and brought when it was opened again.

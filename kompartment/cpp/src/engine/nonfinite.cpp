@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "engine/builder.hpp"
 #include "engine/lookup.hpp"
@@ -38,6 +39,7 @@ std::mutex& nf_lock() {
     return m;
 }
 
+/// The algebraic slots the assembly of the derivative reads.
 bool read_by_assembly(const Entry& a) {
     const std::string& k = a.kind;
     return k == "transfer" || k == "inflow" || k == "compartment:dydt" || k == "waste_package" || k == "farfield" || k == "running_mean:target" ||
@@ -894,6 +896,28 @@ std::string where_text(const StateGroup& g, const System& sys) {
 
 }  // namespace
 
+std::vector<EntryPtr> read_by_derivative(const System& sys) {
+    const auto& algebraic = sys.builder->algebraic;
+    std::unordered_map<std::string, EntryPtr> by_name;
+    std::vector<std::string> stack;
+    for (const auto& a : algebraic) {
+        by_name[a->name] = a;
+        if (read_by_assembly(*a)) stack.push_back(a->name);
+    }
+    std::unordered_set<std::string> reached;
+    while (!stack.empty()) {
+        const std::string name = stack.back();
+        stack.pop_back();
+        if (!reached.insert(name).second) continue;
+        auto it = by_name.find(name);
+        if (it != by_name.end()) stack.insert(stack.end(), it->second->reads_alg.begin(), it->second->reads_alg.end());
+    }
+    std::vector<EntryPtr> out;
+    for (const auto& a : algebraic)
+        if (reached.count(a->name)) out.push_back(a);
+    return out;
+}
+
 std::string equation_text(const ENode& node) {
     std::string text = text_of(node);
     std::vector<std::size_t> starts;   // where each character starts
@@ -966,6 +990,7 @@ std::vector<Json> start_warnings(System& sys, double t0, const Vec& y0) {
     // One the run reads stops it at its first step, unless the derivative there is a number
     // in spite of it.
     const bool halts = !std::all_of(at->d.begin(), at->d.end(), [](double v) { return std::isfinite(v); });
+    const std::string anyway = "starts all the same, and may stop on it later: what depends on it is not to be relied on.";
     for (const RootBlock& b : found.blocks) {
         RootInfo r = describe_root(b, *at);
         auto via = found.flows_of.find(b.first->k);
@@ -973,18 +998,22 @@ std::vector<Json> start_warnings(System& sys, double t0, const Vec& y0) {
         std::string through = stops ? "" : ",";
         if (via != found.flows_of.end() && !via->second.empty())
             through = ", through " + std::string(via->second.size() == 1 ? "the transfer" : "the transfers") + " " + list_text(via->second) + ",";
-        const std::string what = stops ? "so it will stop at its first step."
-                                       : "starts all the same, and may stop on it later: what depends on it is not to be relied on.";
+        const std::string what = stops ? "so it will stop at its first step." : anyway;
         out.push_back(Json::object({{"block", Json(r.name)},
                                     {"message", Json(root_sentence(r, true) + " The run reads it" + through + " " + what)},
                                     {"stops", Json(stops)}}));
     }
-    for (const RootBlock& b : from_the_rest(*at, said)) {
+    const std::vector<RootBlock> rest = from_the_rest(*at, said);
+    std::set<std::string> read;
+    if (!rest.empty())
+        for (const EntryPtr& a : read_by_derivative(sys)) read.insert(a->name);
+    for (const RootBlock& b : rest) {
         RootInfo r = describe_root(b, *at);
-        const std::string what = r.count > 1 ? "these values" : "this value";
-        out.push_back(Json::object({{"block", Json(r.name)},
-                                    {"message", Json(root_sentence(r, true) + " Only results read it, so a run goes on, with " + what + " at its first point.")},
-                                    {"stops", Json(false)}}));
+        const EntryPtr& a = sys.builder->algebraic.at(static_cast<std::size_t>(b.first->k - 1));
+        const std::string what = read.count(a->name) ? "The run reads it, " + anyway
+                                                     : "Only results read it, so a run goes on, with " +
+                                                           std::string(r.count > 1 ? "these values" : "this value") + " at its first point.";
+        out.push_back(Json::object({{"block", Json(r.name)}, {"message", Json(root_sentence(r, true) + " " + what)}, {"stops", Json(false)}}));
     }
     return out;
 }

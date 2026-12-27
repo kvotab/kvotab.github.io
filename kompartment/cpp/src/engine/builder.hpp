@@ -116,6 +116,8 @@ struct Entry {
     std::vector<ENodePtr> asts;
     bool uniform = true;
     std::vector<std::string> reads_alg;
+    bool reads_itself = false;       // at another index of its own
+    std::vector<int> turn;           // the order its values are worked out in, where that of its lists will not do
     int level = 0;
     int cls = 0;
     std::vector<std::string> needs;
@@ -365,6 +367,7 @@ public:
     std::vector<Recorder> MEM;
     std::vector<EntryPtr> recorders;
     UserFunctions functions;
+    std::unordered_map<std::string, Json> function_blocks;
     std::unordered_map<std::string, Json> unit_blocks;
     // events
     std::vector<EventSlot> event_slots;
@@ -403,7 +406,17 @@ public:
     std::vector<std::string> dims_of(const Json& block) const;
     bool is_nuclide_dim(const std::string& d) const;
     Tup entry_tuple(const Json& block, const std::vector<std::string>& dims, int off) const;
+    /// Whether a name is that of a block, whichever kind it is. What a bare name means is settled
+    /// among all of them, functions too, as every edit of a model reads it: looked for among one
+    /// kind alone, `Water` in `NF` is the top level's expression where `NF` has a compartment of
+    /// that name.
     bool known(const std::string& n) const;
+    /// What a reference in an equation of `a` names: looked up in the sub-system it was written in,
+    /// which for one that came out of a function's body is the function's.
+    std::optional<std::string> named_by(const ERef& ref, const Entry& a) const;
+    /// Refuses a name that is a block's, but of one that is switched off: another mistake than a
+    /// name that is nobody's, and another cure.
+    void refuse_off(const std::string& name, const std::string& system, const std::optional<std::string>& owner) const;
     EntryPtr call_target(const std::string& name, const std::string& system) const;
     EntryPtr target_entry(const std::string& name, const std::string& system) const;
     ENodePtr parse_model_equation(const std::string& text, const std::string& system, const std::string& owner) const;
@@ -436,6 +449,8 @@ private:
     void parse_all();
     void order_algebraic();
     void levels();
+    void own_turns();
+    std::vector<int> own_turn(const EntryPtr& a);
     void events();
     void generate_algebraic();
     std::vector<std::shared_ptr<Stmt>> statements_for(const EntryPtr& a);

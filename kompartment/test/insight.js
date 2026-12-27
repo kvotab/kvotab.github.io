@@ -13,7 +13,7 @@
  * resources/tests/site/test-chrome-kompartment-sight.py.
  */
 
-import { bringInSight, handsAreBusy, keepInSight, lastAct, watchHands } from '../src/ui/keyboard.js';
+import { bringInSight, handsAreBusy, isHeld, keepInSight, lastAct, watchHands } from '../src/ui/keyboard.js';
 import { lifeOf, stillUnread } from '../src/ui/notices.js';
 
 /** [name, fn] for the suite. None of them may wait: what the page is, is theirs for as long as they run. */
@@ -313,6 +313,7 @@ test('hands are busy while a box is typed in, for as long as what is in it has n
 		busy('the page writes in it', false);
 		doc.tell('input', { target: field });
 		busy('typed in', true);
+		same(isHeld(), false, 'typed in, and nothing is held');
 		now += 60000;
 		busy('typed in a minute ago, and not read', true);
 		doc.tell('change', { target: field });
@@ -341,8 +342,10 @@ test('hands are busy while a box is typed in, for as long as what is in it has n
 			busy('pressed', true);
 			doc.tell('pointermove', { buttons: 1 });
 			busy('dragged', true);
+			same(isHeld(), true, 'held');
 			doc.tell(...end);
 			busy(`after ${end[0]}`, false);
+			same(isHeld(), false, `held after ${end[0]}`);
 		}
 	} finally {
 		for (const [k, d] of Object.entries(was)) {

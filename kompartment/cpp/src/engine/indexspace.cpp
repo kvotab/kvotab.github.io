@@ -37,10 +37,7 @@ const JArray& pairs_of(const IndexList& lst) {
     return p.is_array() ? p.arr() : none;
 }
 
-std::optional<int> position_of(const IndexList& lst, const Json& name) {
-    if (!name.is_string()) return std::nullopt;
-    return lst.position(name.as_string());
-}
+std::optional<int> position_of(const IndexList& lst, const Json& name) { return lst.position(js_text(name)); }
 
 std::vector<int> mapped_up(const IndexList& lst, const IndexList& parent) {
     std::vector<int> table(static_cast<std::size_t>(lst.size), -1);
@@ -75,24 +72,24 @@ void index_enabled(IndexList& lst) {
 IndexSpace::IndexSpace(const Json& raw_lists) {
     for (const Json& raw : raw_lists.arr()) {
         if (!(raw.is_object() && js_truthy(raw.get("name")))) throw IndexSpaceError("An index list needs a name");
-        std::string name = js_str(raw.get("name"));
+        std::string name = js_text(raw.get("name"));
         if (lists_.count(name)) throw IndexSpaceError("Duplicate index list '" + name + "'");
         IndexList lst;
         lst.name = name;
         if (raw.get("indices").is_array())
             for (const Json& i : raw.get("indices").arr()) {
                 if (i.is_string()) {
-                    lst.indices.push_back({i.as_string(), true});
+                    lst.indices.push_back({i.as_string(), true, i});
                 } else {
                     const Json& n = i.get("name");
                     const Json& e = i.get("enabled");
-                    lst.indices.push_back({n.is_null() ? std::string() : js_str(n), !(e.is_bool() && !e.as_bool())});
+                    lst.indices.push_back({n.is_null() ? std::string() : js_str(n), !(e.is_bool() && !e.as_bool()), n});
                 }
             }
         lst.for_contaminants = js_truthy(raw.get("for_contaminants"));
         lst.for_nuclides = js_truthy(raw.get("for_nuclides"));
         lst.for_scenarios = js_truthy(raw.get("for_scenarios"));
-        if (js_truthy(raw.get("sub_set_of"))) lst.sub_set_of = js_str(raw.get("sub_set_of"));
+        if (js_truthy(raw.get("sub_set_of"))) lst.sub_set_of = raw.get("sub_set_of");
         if (js_truthy(raw.get("mapping"))) lst.mapping = raw.get("mapping").shallow();
         lists_.emplace(name, std::move(lst));
         order_.push_back(name);
@@ -107,20 +104,22 @@ void IndexSpace::resolve() {
             if (i.enabled) lst.enabled.push_back(i);
         index_enabled(lst);
         lst.names.clear();
-        for (const auto& i : lst.indices) lst.names.insert(i.name);
+        for (const auto& i : lst.indices) lst.names.insert(js_key(i.written));
     }
+    // What is no text names no list.
+    const auto named = [&](const Json& q) { return q.is_string() ? find_list(q.as_string()) : nullptr; };
     for (const auto& name : order_) {
         IndexList& lst = lists_.at(name);
-        if (lst.sub_set_of) {
-            auto it = lists_.find(*lst.sub_set_of);
-            if (it == lists_.end())
-                throw IndexSpaceError("Index list '" + lst.name + "' is a sub-set of '" + *lst.sub_set_of + "', which does not exist", lst.name);
-            const IndexList& root = it->second;
-            if (root.sub_set_of)
+        if (!lst.sub_set_of.is_null()) {
+            const IndexList* of = named(lst.sub_set_of);
+            if (!of)
+                throw IndexSpaceError("Index list '" + lst.name + "' is a sub-set of '" + js_text(lst.sub_set_of) + "', which does not exist", lst.name);
+            const IndexList& root = *of;
+            if (!root.sub_set_of.is_null())
                 throw IndexSpaceError("'" + lst.name + "' is a sub-set of '" + root.name +
                                       "', which is itself a sub-set. Sub-sets must be taken from a root list.", lst.name);
             for (const auto& idx : lst.enabled)
-                if (!root.names.count(idx.name))
+                if (!root.names.count(js_key(idx.written)))
                     throw IndexSpaceError("'" + idx.name + "' is in the sub-set '" + lst.name + "' but not in its root list '" + root.name + "'", lst.name);
             bool dormant = false;
             for (const auto& i : lst.enabled)
@@ -133,12 +132,8 @@ void IndexSpace::resolve() {
                 index_enabled(lst);
             }
         }
-        if (!lst.mapping.is_null()) {
-            const Json& to = lst.mapping.get("to");
-            if (!(to.is_string() && lists_.count(to.as_string())))
-                throw IndexSpaceError("Index list '" + lst.name + "' maps to '" + (to.is_null() ? std::string("nothing") : js_str(to)) +
-                                      "', which does not exist", lst.name);
-        }
+        if (!lst.mapping.is_null() && !named(lst.mapping.get("to")))
+            throw IndexSpaceError("Index list '" + lst.name + "' maps to '" + js_text_of(lst.mapping, "to") + "', which does not exist", lst.name);
     }
     for (const auto& name : order_) {
         std::unordered_set<std::string> seen;
@@ -151,19 +146,19 @@ IndexList& IndexSpace::place(IndexList& lst, std::unordered_set<std::string>& se
     if (lst.root_name) return lst;
     if (seen.count(lst.name)) throw IndexSpaceError("Index list '" + lst.name + "' is defined in terms of itself", lst.name);
     seen.insert(lst.name);
-    std::optional<std::string> parent_name = lst.sub_set_of;
-    if (!parent_name && !lst.mapping.is_null() && js_truthy(lst.mapping.get("to"))) parent_name = js_str(lst.mapping.get("to"));
-    if (!parent_name || parent_name->empty()) {
+    const bool sub_set = !lst.sub_set_of.is_null();
+    const std::string parent_name = js_text_or_empty(sub_set ? lst.sub_set_of : lst.mapping.get("to"));
+    if (parent_name.empty()) {
         lst.root_name = lst.name;
         lst.up = identity_table(lst.size);
         lst.down = identity_table(lst.size);
         return lst;
     }
-    auto it = lists_.find(*parent_name);
-    if (it == lists_.end()) throw IndexSpaceError("No index list named '" + *parent_name + "'");
+    auto it = lists_.find(parent_name);
+    if (it == lists_.end()) throw IndexSpaceError("No index list named '" + parent_name + "'");
     IndexList& parent = place(it->second, seen);
-    std::vector<int> step_up = lst.sub_set_of ? by_name(lst, parent) : mapped_up(lst, parent);
-    std::vector<int> step_down = lst.sub_set_of ? by_name(parent, lst) : mapped_down(lst, parent);
+    std::vector<int> step_up = sub_set ? by_name(lst, parent) : mapped_up(lst, parent);
+    std::vector<int> step_down = sub_set ? by_name(parent, lst) : mapped_down(lst, parent);
     lst.root_name = parent.root_name;
     lst.up = compose(step_up, parent.up);
     lst.down = compose(parent.down, step_down);
@@ -202,9 +197,10 @@ bool IndexSpace::is_scenario_dim(std::string_view name) const {
     return lst && lst->is_scenario;
 }
 
-std::optional<std::string> IndexSpace::set_scenario(const std::optional<std::string>& name) {
-    std::vector<std::string> available = scenarios();
-    scenario_ = (name && std::find(available.begin(), available.end(), *name) != available.end()) ? name : std::nullopt;
+std::optional<std::string> IndexSpace::set_scenario(const Json& name) {
+    const std::vector<std::string> available = scenarios();
+    const auto at = name.is_null() ? available.end() : std::find(available.begin(), available.end(), js_text(name));
+    scenario_ = at == available.end() ? std::nullopt : std::optional<std::string>(*at);
     return scenario_;
 }
 
@@ -413,16 +409,12 @@ std::vector<ProjTerm> IndexSpace::projection(const std::vector<std::string>& sou
     return terms;
 }
 
-std::vector<std::string> normalise_dims(const Json& dims) {
+JArray normalise_dims(const Json& dims) {
+    if (!dims.is_array()) return {};
     std::unordered_set<std::string> seen;
-    std::vector<std::string> out;
-    if (!dims.is_array()) return out;
-    for (const Json& d : dims.arr()) {
-        std::string ds = js_str(d);
-        if (!seen.insert(ds).second) throw IndexSpaceError("Index list '" + ds + "' is used twice on the same block");
-        out.push_back(ds);
-    }
-    return out;
+    for (const Json& d : dims.arr())
+        if (!seen.insert(js_key(d)).second) throw IndexSpaceError("Index list '" + js_text(d) + "' is used twice on the same block");
+    return dims.arr();
 }
 
 }  // namespace kompartment

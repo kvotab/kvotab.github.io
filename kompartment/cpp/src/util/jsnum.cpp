@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -70,6 +71,22 @@ std::string js_text(const Json& v) {
     return "";
 }
 
+std::string js_text_of(const Json& d, std::string_view key) { return d.has(key) ? js_text(d.get(key)) : "undefined"; }
+
+std::string js_text_or_empty(const Json& v) { return v.is_null() ? std::string() : js_text(v); }
+
+std::string js_key(const Json& v) {
+    const auto itself = [](const void* at) { return "@" + std::to_string(reinterpret_cast<std::uintptr_t>(at)); };
+    switch (v.type()) {
+        case Json::Type::String: return "'" + v.as_string();
+        case Json::Type::Null: return "null";
+        case Json::Type::Bool: return v.as_bool() ? "true" : "false";
+        case Json::Type::Array: return itself(&v.arr());
+        case Json::Type::Object: return itself(&v.obj());
+        default: return js_text(v.as_double());
+    }
+}
+
 std::string js_str(const Json& v) {
     switch (v.type()) {
         case Json::Type::String: return v.as_string();
@@ -81,11 +98,9 @@ std::string js_str(const Json& v) {
     }
 }
 
-namespace {
-
 // The white space `trim()` strips: the ASCII ones, the no-break space, the byte-order mark,
 // the line and paragraph separators and the Unicode space separators.
-std::size_t space_at(std::string_view s, std::size_t i) {
+std::size_t js_space_len(std::string_view s, std::size_t i) {
     unsigned char c = static_cast<unsigned char>(s[i]);
     if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f') return 1;
     if (c == 0xc2 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0xa0) return 2;   // U+00A0
@@ -100,6 +115,8 @@ std::size_t space_at(std::string_view s, std::size_t i) {
     }
     return 0;
 }
+
+namespace {
 
 bool all_of(std::string_view s, bool (*ok)(char)) {
     if (s.empty()) return false;
@@ -122,7 +139,7 @@ double from_radix(std::string_view digits, int base) {
 std::string_view js_trim(std::string_view s) {
     std::size_t a = 0;
     while (a < s.size()) {
-        std::size_t k = space_at(s, a);
+        std::size_t k = js_space_len(s, a);
         if (!k) break;
         a += k;
     }
@@ -131,7 +148,7 @@ std::string_view js_trim(std::string_view s) {
         // Step back over one character: a continuation byte belongs to the one before it.
         std::size_t start = b - 1;
         while (start > a && (static_cast<unsigned char>(s[start]) & 0xc0) == 0x80) start--;
-        std::size_t k = space_at(s, start);
+        std::size_t k = js_space_len(s, start);
         if (!k || start + k != b) break;
         b = start;
     }
@@ -202,6 +219,11 @@ bool js_truthy_switch(const Json& v, bool fallback) {
 }
 
 double round_half_up(double x) { return std::floor(x + 0.5); }
+
+Json js_whole_number(double x) {
+    const double n = round_half_up(x);
+    return std::fabs(n) < 9223372036854775808.0 ? Json(static_cast<long long>(n)) : Json(n);
+}
 
 namespace {
 

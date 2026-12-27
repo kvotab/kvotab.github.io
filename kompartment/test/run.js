@@ -22174,6 +22174,36 @@ test('choosing a scenario is an edit like any other', () => {
 	assert(ed.combinationCount(m, ['Climate']) === 2);
 });
 
+test('a scenario is called by the text of its name, where a file has a number for one', async () => {
+	// The years the scenarios are of, as a script writes them. What is chosen in a box, or asked of a run, is text.
+	const model = (scenario) => ({
+		simulation: { start_time: 0, end_time: 10, output_points: 3, spacing: 'linear' }, scenario,
+		index_lists: [{ name: 'Year', for_scenarios: true, indices: [{ name: 2030 }, { name: 2050 }, { name: 2100, enabled: false }] }],
+		parameters: [{ name: 'rain', index_lists: ['Year'], value: 1, entries: [{ index: { Year: 2030 }, value: 3 }, { index: { Year: 2050 }, value: 5 }] },
+			{ name: 'late', index_lists: ['Year'], value: 4, entries: [{ index: { Year: 2050 }, value: 6 }] }],
+		compartments: [{ name: 'A', initial: 'rain', index_lists: [] }],
+	});
+	const { constantValue } = await import('../src/domain/transport.js');
+	const { otherScenarios, scenarioModel } = await import('../src/ui/scenarios.js');
+	const start = (m) => buildSystem(new Project(m)).initialState()[0];
+	for (const [asked, live, begins, last] of [[undefined, 2030, 3, 4], ['2030', 2030, 3, 4], [2050, 2050, 5, 6], ['2050', 2050, 5, 6], ['2100', 2030, 3, 4], ['1990', 2030, 3, 4]]) {
+		const m = model(asked);
+		const got = [ed.activeScenario(m), start(m), constantValue(m, m.parameters[1], 'parameter')];
+		assert(got.join() === [live, begins, last].join(), `${asked}: ${got}`);
+	}
+	const said = (asked) => ed.scenarioWarnings(model(asked)).map((w) => w.message.split(',')[0]).join();
+	assert(said('2050') === '' && said('2100') === "'2100' is switched off" && said('1990') === "The model has no scenario called '1990'", said('2100') + said('1990'));
+	// Chosen, run beside another, and renamed.
+	const m = model();
+	ed.setScenario(m, '2050');
+	assert(start(m) === 5 && otherScenarios(m, [2030, 2050]).join() === '2030' && start(scenarioModel(m, '2030')) === 3, m.scenario);
+	expectError(() => ed.setScenario(m, '2100'), /'2100' is not a scenario in this model \(2030, 2050\)/, 'one that is switched off');
+	ed.setScenarioList(m, 'Year');
+	assert(ed.activeScenario({ ...m, scenario: '2050' }) === 2050 && m.scenario === 2050, m.scenario);
+	ed.renameIndex(m, 'Year', 2050, 'Late');
+	assert(m.scenario === 'Late' && start(m) === 5, m.scenario);
+});
+
 test('the bundled scenario example answers differently under each one', async () => {
 	const { readFileSync } = await import('node:fs');
 	const raw = JSON.parse(

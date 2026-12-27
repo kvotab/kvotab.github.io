@@ -2,8 +2,10 @@
 // (src/sim/functions.js). A function block is a name, a list of parameters
 // and one equation; a call of it is replaced by its body with the arguments
 // put in for the parameters, so nothing downstream has to know functions
-// exist. A reference in the body that is not a parameter means what it means
-// where the function is written, and carries that scope with it.
+// exist. A name in the body that is not a parameter's, of a block or of what
+// is called, means what it means where the function is written, and carries that
+// scope with it: whoever looks a name up -- to order the blocks, to find the slot,
+// to tell what follows the clock, to convert a number with a unit -- does it there.
 
 #pragma once
 
@@ -40,9 +42,12 @@ public:
 
     UserFunctions() = default;
     /// `callable(name, system)`: whether a name the function table does not know is a call
-    /// the model defines some other way (a table read at an argument).
+    /// the model defines some other way (a table read at an argument). `named(name)`: whether a
+    /// block of the model has this name in full -- a function shares its names with all the
+    /// others, and one of them can hide it.
     explicit UserFunctions(const JArray& functions,
-                           const std::function<bool(const std::string&, const std::string&)>& callable = nullptr);
+                           const std::function<bool(const std::string&, const std::string&)>& callable = nullptr,
+                           std::function<bool(const std::string&)> named = nullptr);
 
     std::size_t size() const { return defs_.size(); }
     /// The function a name written in `system` calls, or none.
@@ -57,6 +62,7 @@ private:
 
     std::unordered_map<std::string, Def> defs_;
     std::unordered_set<std::string> declared_;
+    std::function<bool(const std::string&)> named_;
 };
 
 }  // namespace kompartment

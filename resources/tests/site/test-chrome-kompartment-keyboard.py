@@ -656,10 +656,9 @@ async def from_a_button_of_a_row(browser):
     star, item = (ROW % 'Leaching') + ".querySelector('.tstar')", "[...document.querySelectorAll('.menu-panel .menu-item')].find((b) => b.textContent.startsWith('%s'))"
     for way in ('nothing done meanwhile', 'the model run meanwhile'):
         await page.need("!!%s && %s" % (star, IDLE), 'the row has no star')
-        x, y = await page.ev("(() => { const r = %s.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()" % star)
-        await page.mouse('mouseMoved', x, y)
-        await page.mouse('mousePressed', x, y, 'right', 1)
-        await page.mouse('mouseReleased', x, y, 'right', 1)
+        # Along the row to its star, over which the list's own bar can lie for a moment.
+        await page.mouse('mouseMoved', *await page.ev("(() => { const r = %s.getBoundingClientRect(); return [r.x + r.width / 3, r.y + r.height / 2]; })()" % (ROW % 'Leaching')))
+        await page.click(star, button='right')
         await page.need('!!%s' % (item % 'Put in group'), 'the row has no menu')
         await page.click(item % 'Put in group')
         await page.need('!!%s' % (item % 'a new group'), 'there is no list of groups')

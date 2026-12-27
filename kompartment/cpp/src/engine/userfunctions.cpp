@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "engine/unitcheck.hpp"
 #include "lang/parse.hpp"
 #include "model/names.hpp"
 #include "util/jsnum.hpp"
@@ -10,6 +11,7 @@ namespace kompartment {
 
 namespace {
 
+/// The body, with every reference that is not a parameter stamped with the scope it was written in.
 ENodePtr scoped(const ENodePtr& ast, const std::unordered_set<std::string>& params, const std::string& system) {
     switch (ast->kind) {
         case ENode::Kind::Ref: {
@@ -39,6 +41,34 @@ ENodePtr scoped(const ENodePtr& ast, const std::unordered_set<std::string>& para
     }
 }
 
+ENodePtr with_own_numbers(const ENodePtr& ast) {
+    switch (ast->kind) {
+        case ENode::Kind::Num: return std::make_shared<ENum>(as_num(*ast));
+        case ENode::Kind::Unary: return std::make_shared<EUnary>(as_unary(*ast).op, with_own_numbers(as_unary(*ast).operand));
+        case ENode::Kind::Binary: {
+            const EBinary& b = as_binary(*ast);
+            return std::make_shared<EBinary>(b.op, with_own_numbers(b.left), with_own_numbers(b.right));
+        }
+        case ENode::Kind::Cond: {
+            const ECond& c = as_cond(*ast);
+            return std::make_shared<ECond>(with_own_numbers(c.test), with_own_numbers(c.then), with_own_numbers(c.otherwise));
+        }
+        case ENode::Kind::Call: {
+            const ECall& c = as_call(*ast);
+            std::vector<ENodePtr> args;
+            for (const auto& a : c.args) args.push_back(with_own_numbers(a));
+            return std::make_shared<ECall>(c.name, std::move(args), c.scope);
+        }
+        default: return ast;
+    }
+}
+
+/// The tree with numbers of its own, where any of them has a unit; one without any as it is.
+ENodePtr own_numbers(const ENodePtr& ast) { return has_unit_literal(*ast) ? with_own_numbers(ast) : ast; }
+
+/// The body, with each parameter replaced by the expression passed for it. Each place that goes to
+/// has its own, and so has each call its own body: a number with a unit is converted, in place, to
+/// that of what it stands against there.
 ENodePtr substitute(const ENodePtr& ast, const std::unordered_map<std::string, ENodePtr>& bound, const std::string& fn_name) {
     switch (ast->kind) {
         case ENode::Kind::Ref: {
@@ -49,8 +79,9 @@ ENodePtr substitute(const ENodePtr& ast, const std::unordered_map<std::string, E
                 throw FunctionError("'" + r.name + "[\xe2\x80\xa6]' asks for an index of a parameter of '" + fn_name +
                                     "'. An argument is a single value, already worked out where the function is called: put the index there instead.",
                                     fn_name);
-            return arg->second;
+            return own_numbers(arg->second);
         }
+        case ENode::Kind::Num: return own_numbers(ast);
         case ENode::Kind::Unary: return std::make_shared<EUnary>(as_unary(*ast).op, substitute(as_unary(*ast).operand, bound, fn_name));
         case ENode::Kind::Binary: {
             const EBinary& b = as_binary(*ast);
@@ -72,7 +103,9 @@ ENodePtr substitute(const ENodePtr& ast, const std::unordered_map<std::string, E
 
 }  // namespace
 
-UserFunctions::UserFunctions(const JArray& functions, const std::function<bool(const std::string&, const std::string&)>& callable) {
+UserFunctions::UserFunctions(const JArray& functions, const std::function<bool(const std::string&, const std::string&)>& callable,
+                             std::function<bool(const std::string&)> named)
+    : named_(std::move(named)) {
     for (const Json& f : functions)
         if (js_truthy(f.get("name"))) declared_.insert(qualified_name(f));
     for (const Json& f : functions) {
@@ -103,7 +136,7 @@ UserFunctions::UserFunctions(const JArray& functions, const std::function<bool(c
 }
 
 std::optional<std::string> UserFunctions::resolve(const std::string& written, const std::string& system) const {
-    auto q = resolve_reference(written, system, [&](const std::string& n) { return declared_.count(n) != 0; });
+    auto q = resolve_reference(written, system, [&](const std::string& n) { return declared_.count(n) != 0 || (named_ && named_(n)); });
     return (q && declared_.count(*q)) ? q : std::nullopt;
 }
 
@@ -140,7 +173,9 @@ ENodePtr UserFunctions::expand(const ENodePtr& ast, const std::optional<std::str
             const std::string& scope = c.scope ? *c.scope : system;
             std::optional<std::string> q = resolve(c.name, scope);
             auto fn = q ? defs_.find(*q) : defs_.end();
-            if (fn == defs_.end()) return std::make_shared<ECall>(c.name, std::move(args), c.scope);
+            // A built-in, or a lookup table read at an argument. With where it was written, since it may be
+            // an argument on its way into a body of another sub-system.
+            if (fn == defs_.end()) return std::make_shared<ECall>(c.name, std::move(args), scope);
             const Def& def = fn->second;
             if (std::find(stack.begin(), stack.end(), def.name) != stack.end()) {
                 std::vector<std::string> chain = stack;

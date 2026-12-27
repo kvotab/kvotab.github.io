@@ -40,16 +40,6 @@ std::optional<std::string> slot_words(const std::string& key) {
 
 namespace {
 
-// How many bytes JavaScript's `\s` takes at byte `i` of UTF-8 text: its WhiteSpace and
-// LineTerminator characters, 0 for anything else (a byte inside a character among it).
-std::size_t js_space_len(std::string_view s, std::size_t i) {
-    std::size_t len;
-    const char32_t c = utf8_at(s, i, len);
-    const bool space = c == ' ' || (c >= '\t' && c <= '\r') || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
-                       c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
-    return space ? len : 0;
-}
-
 struct SettingNamed {
     std::size_t end;   // past the closing quote
     std::string block, key;
@@ -167,6 +157,21 @@ std::string describe_tuple(const Tup& tup) {
 
 namespace detail {
 
+namespace {
+
+/// The list in which an index that a list names is switched off: the list itself, or the one it is
+/// some of. None where it is on, or not an index of the list.
+std::optional<std::string> disabled_from(const IndexList& list, const std::string& name, const IndexSpace& space) {
+    for (const auto& i : list.indices) {
+        if (i.name != name) continue;
+        if (!i.enabled) return list.name;
+        return list.sub_set_of.is_null() ? std::nullopt : disabled_from(space.get_list(list.sub_set_of.as_string()), name, space);
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
 DerivedIndex derived_index(const IndexSpace& space, const std::string& dim, const std::string& index_name) {
     const IndexList& lst = space.get_list(dim);
     if (lst.root_name == dim) return {DerivedIndex::Kind::None, ""};
@@ -239,10 +244,9 @@ Tup pin_indices(const IndexSpace& space, const Entry& target, const std::vector<
         if (claimed.count(k)) continue;
         const std::string& g = given[k];
         for (const auto& d : dims)
-            for (const auto& i : space.get_list(d).indices)
-                if (i.name == g && !i.enabled)
-                    throw BuildError("'" + g + "' is disabled in '" + d + "', so '" + as_written() + "' has no value. Re-enable it, or change this equation.",
-                                     owner_name);
+            if (auto off = disabled_from(space.get_list(d), g, space))
+                throw BuildError("'" + g + "' is disabled in '" + *off + "', so '" + as_written() + "' has no value. Re-enable it, or change this equation.",
+                                 owner_name);
         std::vector<std::string> owns;
         for (const auto& d : dims)
             if (accepted(d, g)) owns.push_back(d);
@@ -487,6 +491,7 @@ Builder::Builder(std::shared_ptr<const Project> project_) : project(std::move(pr
     parse_all();
     order_algebraic();
     levels();
+    own_turns();
     events();
     generate_algebraic();
     classes();

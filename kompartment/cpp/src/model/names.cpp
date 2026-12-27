@@ -91,15 +91,17 @@ bool is_valid_path(std::string_view path) {
     return true;
 }
 
+// What a file has in the place of a name is the text JavaScript makes of it where it is none: a
+// number, a list.
 std::string system_of(const Json& block) {
     const Json& s = block.get("system");
-    if (s.is_null() || (s.is_bool() && !s.as_bool())) return "";
-    return js_str(s);
+    return s.is_bool() && !s.as_bool() ? std::string() : js_text_or_empty(s);
 }
 
 std::string qualified_name(const Json& block) {
-    const Json& n = block.get("name");
-    return qualify(system_of(block), n.is_null() ? "" : js_str(n));
+    const Json& system = block.get("system");
+    std::string name = js_text_or_empty(block.get("name"));
+    return js_truthy(system) ? js_text_or_empty(system) + SEPARATOR + name : name;
 }
 
 std::optional<std::string> resolve_reference(std::string_view reference, std::string_view system,

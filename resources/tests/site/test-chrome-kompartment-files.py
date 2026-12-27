@@ -21,8 +21,8 @@ room. With real files of the browser's own, real presses and pages loaded again:
   - a draft goes with the file it was in, and never with that of the model before it;
   - a file written to since is not said to hold the model that is offered from it;
   - an archive is not written over by the bare model, whatever its name ends in;
-  - blocks chosen in *Import blocks* go into the model that is open, whatever keys are pressed meanwhile, and another file is
-    asked for from its window when the first was the wrong one;
+  - blocks chosen in *Import blocks* go into the model that is open, whatever keys are pressed meanwhile and however long its
+    button is held, and another file is asked for from its window when the first was the wrong one;
   - a browser that will keep nothing for the page, and says so by a fault, runs and saves a model all the same;
   - and a distribution whose numbers are written as text is drawn as the same with numbers is.
 
@@ -582,25 +582,44 @@ async def numbers_as_text(browser):
 
 # --- blocks of another file, and a browser that keeps nothing ---------------------------------------------------------------
 
-async def undo_behind_an_import(browser):
-    page = await opened(browser)
-    await call(page, 'Edited name')
+#: The button of the window for importing blocks that imports the two of `two_blocks`, and those blocks in the model.
+IMPORT_THEM = "[...document.querySelectorAll('dialog[open] button')].find((b) => /^Import 2 blocks/.test(b.textContent.trim()))"
+IMPORTED = "['Zeta', 'Eta'].map((n) => !!document.querySelector('#blocklist .trow[data-key=\"b:' + n + '\"]'))"
+
+
+async def two_blocks(page):
+    """The window for importing blocks, on a file of two, which have just been ticked once more."""
     with tempfile.TemporaryDirectory(prefix='kompartment-files-') as folder:
         path = os.path.join(folder, 'other.json')
         with open(path, 'w') as f:
             f.write(json.dumps({'name': 'Other', 'compartments': [{'name': 'Zeta', 'initial': '3'}, {'name': 'Eta', 'initial': '1'}], 'simulation': {'end_time': 10}}))
         await importing(page, path)
-        await page.click("[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'All')")
-        # The keyboard is on a button now, where nothing is typed.
-        await page.key('z', META)
-        await page.wait('false', 0.3)
-        page.check(await page.ev(TITLE) == 'Edited name', '⌘Z behind the window goes back to %r' % await page.ev(TITLE))
-        await page.click("[...document.querySelectorAll('dialog[open] button')].find((b) => /^Import 2 blocks/.test(b.textContent.trim()))")
-        await page.need(SHUT, 'the window stays')
-        rows = "['Zeta', 'Eta'].map((n) => !!document.querySelector('#blocklist .trow[data-key=\"b:' + n + '\"]'))"
-        page.check(await page.wait(rows + '.every(Boolean)', 5), 'the blocks imported are in the model: %s' % await page.ev(rows))
-        await page.key('z', META)
-        page.check(await page.wait('!%s.some(Boolean)' % rows, 5) and await page.ev(TITLE) == 'Edited name', 'taken back, the blocks are there: %s' % await page.ev(rows))
+    await page.click("[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'All')")
+
+
+async def an_import_held(browser):
+    """What the result would be is worked out a moment after a tick, and the window drawn again with it: not under a button that is held."""
+    page = await opened(browser)
+    await two_blocks(page)
+    await page.click(IMPORT_THEM, held=.8)
+    await page.need(SHUT, 'the button did nothing: it was held while the window was drawn again')
+    page.check(await page.wait(IMPORTED + '.every(Boolean)', 5), 'the blocks imported are in the model: %s' % await page.ev(IMPORTED))
+    await page.quiet()
+
+
+async def undo_behind_an_import(browser):
+    page = await opened(browser)
+    await call(page, 'Edited name')
+    await two_blocks(page)
+    # The keyboard is on a button now, where nothing is typed.
+    await page.key('z', META)
+    await page.wait('false', 0.3)
+    page.check(await page.ev(TITLE) == 'Edited name', '⌘Z behind the window goes back to %r' % await page.ev(TITLE))
+    await page.click(IMPORT_THEM)
+    await page.need(SHUT, 'the window stays')
+    page.check(await page.wait(IMPORTED + '.every(Boolean)', 5), 'the blocks imported are in the model: %s' % await page.ev(IMPORTED))
+    await page.key('z', META)
+    page.check(await page.wait('!%s.some(Boolean)' % IMPORTED, 5) and await page.ev(TITLE) == 'Edited name', 'taken back, the blocks are there: %s' % await page.ev(IMPORTED))
     await page.quiet()
 
 
@@ -652,4 +671,4 @@ async def a_browser_that_keeps_nothing(browser):
 
 main(before_the_first_model, a_slow_drive, one_that_is_not_opened, a_folder_dropped, one_that_is_not_drawn, two_of_one_name, a_links_address,
      on_the_sites_page, asked_once, refused, deleted, typed, no_room, large_and_back, whose_file, written_to_since, an_archive, numbers_as_text,
-     another_file, undo_behind_an_import, a_browser_that_keeps_nothing)
+     another_file, an_import_held, undo_behind_an_import, a_browser_that_keeps_nothing)

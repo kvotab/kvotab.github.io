@@ -63,6 +63,12 @@ one_cracked = cracked(; to=nothing)
 one_cracked["parameters"][1] = J("name" => "N_cracked", "value" => 1, "index_lists" => ["Radionuclides"],
                                  "entries" => [J("index" => "Cs-137", "value" => 0)])
 add!("cracked packages, one index", one_cracked)
+# Read by the run through a block between, whose condition keeps it out of the flow at the start; what no flow reads is
+# only a result's.
+late = cracked()
+push!(late["expressions"], E("Late", "if(time > 5, C_waste, 0)"; index_lists=["Radionuclides"]))
+late["transfers"][1]["rate"] = "N_cracked*Late"
+add!("cracked packages, read later", late)
 
 # A compartment a hair below zero under a square root: the state held gives numbers, the step past it does not.
 below_zero = M("below zero"; sim=J("output_points" => 20, "non_negative" => false),
@@ -234,10 +240,13 @@ add!("packages that all fail at no time", endless(; packages=("failure" => "at",
 add!("an event at no time", endless(; event=("timing" => "at", "at" => "1/0")); solvers=("ndf",))
 
 # Where a run goes on after a trigger: the first instant of the solve after it.
-add!("after a trigger", M("after a trigger"; compartments=[C("A", "1"), C("B")],
+after_a_trigger(rate) = M("after a trigger"; compartments=[C("A", "1"), C("B")],
     triggers=[J("name" => "T", "first" => "time()", "second" => "3", "direction" => "rising")],
     snapshots=[J("name" => "Then", "target" => "1/(A - A)", "initial" => "1", "event" => "T")],
-    transfers=[J("name" => "Out", "from" => "A", "to" => "B", "rate" => "0.01*Then")]))
+    transfers=[J("name" => "Out", "from" => "A", "to" => "B", "rate" => rate)])
+add!("after a trigger", after_a_trigger("0.01*Then"))
+# A rate that is infinite at the start: the first step is worked out from the size of the derivative, and divided by.
+add!("a rate infinite at the start", after_a_trigger("1/(B - B)"))
 
 function outcome(m, solver)
     m = K.jcopy(m)

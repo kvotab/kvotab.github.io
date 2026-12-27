@@ -185,10 +185,24 @@ void each_output(System& sys, const Project& project, const std::function<void(J
 /// Every material's unit, by its name (`material_units`).
 std::unordered_map<std::string, std::string> material_units(const System& sys);
 
+/// Whether what a block comes to is an inventory, block by block: the answers `holds_inventory`
+/// keeps for one who asks of many.
+using HeldInventories = std::unordered_map<const JObject*, bool>;
+
+/// Whether what an entry comes to is an inventory, which is in the unit of the material it is of
+/// where its block states none (`holds_inventory`).
+///
+/// A compartment's is, and so is what hands the values of one on: an operation over an index or
+/// over several of them, all but a product; a recorder that watches one; an expression that is its
+/// name and no more. A parameter, a table, a rate and every other equation may be anything, and are
+/// what they say they are.
+bool holds_inventory(const System& sys, const Entry& entry, const char* source, HeldInventories& held);
+
 /// The series one layout entry stands for (`describe_entry`), added to `out`: one per index
-/// tuple, or one -- its kind, block, nuclide, index, label, unit, source and offset.
+/// tuple, or one -- its kind, block, nuclide, index, label, unit, source and offset. `held` is
+/// what `holds_inventory` keeps, for one who describes many.
 void describe_entry(std::vector<Json>& out, const System& sys, const Entry& entry, const std::string& kind, const char* source,
-                    const std::unordered_map<std::string, std::string>& units);
+                    const std::unordered_map<std::string, std::string>& units, HeldInventories* held = nullptr);
 
 /// The absolute tolerance per state (empty when nothing asked for more than the model's
 /// own), and the states that cannot go negative.

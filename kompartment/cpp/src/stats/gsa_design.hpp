@@ -80,10 +80,11 @@ std::optional<std::string> gsa_refusal(const Json& method, long long K, const Js
 /// comes from a stream named after the input it belongs to, Latin hypercube, as a probabilistic
 /// run draws, so the same seed gives an input the same numbers whichever other inputs are in
 /// the model. The walks, the orders and the conditional draws have one stream each
-/// (`#gsa#morris`, `#gsa#shapley`). `corr` (K x K, row-major) reaches Shapley only. Raises the
-/// refusal (`ArgumentError`) when the design cannot be made as asked.
+/// (`#gsa#morris`, `#gsa#shapley`). `corr` (K x K, row-major) reaches Shapley only, and `listed`
+/// -- of each input given as a list of values, how many; 0 for a curve -- DGSM (`dgsm_design`).
+/// Raises the refusal (`ArgumentError`) when the design cannot be made as asked.
 GsaDesign build_design(const Json& method, const std::vector<std::string>& keys, const Json* options, const Json& seed,
-                       const std::vector<double>* corr = nullptr);
+                       const std::vector<double>* corr = nullptr, const std::vector<long long>& listed = {});
 
 // --- the pieces, as the Julia package has them ------------------------------------------------------
 
@@ -135,8 +136,15 @@ GsaDesign efast_design(int K, long long N, long long harmonics, const std::vecto
 GsaDesign rbd_fast_design(int K, long long N, const std::vector<std::vector<long long>>& perms);
 /// The two-level fractional factorial of resolution IV.
 GsaDesign ff_design(int K, double low = 0.05, double high = 0.95);
+/// The step along an input that is a list of `n` values, in probability: a whole number of them, the
+/// fewest that `step` does not pass. A list goes from one value to the next at once, and a step that
+/// is a tenth of the way between two finds the whole of that a tenth of the times, ten times too steep.
+double over_list(double step, long long n);
 /// The DGSM design: each base point, then one step along each input (and each pair, `crossed`).
-GsaDesign dgsm_design(int K, const std::vector<std::vector<double>>& base, double step = 1e-3, bool crossed = false);
+/// `listed` says of each input how many values are in the list it is given as, 0 (or nothing) for a
+/// curve (`over_list`).
+GsaDesign dgsm_design(int K, const std::vector<std::vector<double>>& base, double step = 1e-3, bool crossed = false,
+                      const std::vector<long long>& listed = {});
 /// Song, Nelson and Staum's design for Shapley effects; `perms` -1 for all K! orders; `corr`
 /// a K x K correlation matrix of the normal scores, row-major, or none.
 GsaDesign shapley_design(int K, long long perms, long long n_var, long long n_outer, long long n_inner,

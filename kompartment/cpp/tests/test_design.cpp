@@ -232,5 +232,31 @@ int main() {
     if (dumps && *dumps) std::ofstream(std::string(dumps) + "/design.cpp.txt", std::ios::binary) << all;
     set_parity(false);
     std::printf("%d cases\n", n);
+
+    // A step of a DGSM design along a list of values is a whole number of them. With `k` the whole numbers from 1 to n, in
+    // whatever order they are written, it goes by as many of them as the step is n-ths, so its slope in probability is n at
+    // every point. (A step that is a tenth of the way between two would find no slope nine times in ten, and ten times the
+    // slope the tenth.)
+    for (long long many : {2LL, 7LL, 40LL, 100LL, 999LL, 2500LL}) {
+        Json values = Json::array();
+        for (long long v = 0; v < many; v++) values.push(Json((v * 7919) % many + 1));   // a prime: each number once
+        Json model = parse_json(R"({"name": "slope", "simulation": {"start_time": 0, "end_time": 1}, "compartments": [{"name": "A", "initial": "1"}],
+            "parameters": [{"name": "j", "value": 0.5, "pdf": {"kind": "unif", "params": {"min": 0, "max": 1}}},
+                           {"name": "k", "value": 1, "pdf": {"kind": "pg"}}]})");
+        model["parameters"][1]["pdf"].set("values", values);
+        auto project = std::make_shared<const Project>(model);
+        DesignOptions o;
+        o.gsa = parse_json(R"({"method": "dgsm", "options": {"samples": 25}})");
+        const SampleDesign d = design_for(*project, *std::make_shared<System>(project), o);
+        const std::size_t k = d.names[0] == "k" ? 0 : 1;
+        CHECK_EQ(d.iterations, 25LL * 3);
+        for (long long point = 0; point < 25; point++) {
+            const long long base = 3 * point, moved = base + 1 + static_cast<long long>(k);
+            const double step = d.gsa_design->at(static_cast<int>(k), moved) - d.gsa_design->at(static_cast<int>(k), base);
+            const double slope = (d.values(k, moved) - d.values(k, base)) / step;
+            CHECK_MSG(std::fabs(slope - static_cast<double>(many)) < 1e-6 * static_cast<double>(many),
+                      "a list of " + std::to_string(many) + ": the slope at point " + std::to_string(point) + " is " + std::to_string(slope));
+        }
+    }
     return check::summary("test_design");
 }

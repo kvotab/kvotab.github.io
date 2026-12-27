@@ -130,7 +130,7 @@ double call_value(Fn fn, const double* args, std::size_t n, const std::vector<bo
 /// Gives the leaf a reference reads.
 using RefResolver = std::function<TNodePtr(const ERef& node)>;
 /// Gives the tree of a call the model defines (a table read at an argument), or null.
-using CallResolver = std::function<TNodePtr(const std::string& name, const std::vector<TNodePtr>& args)>;
+using CallResolver = std::function<TNodePtr(const ECall& node, const std::vector<TNodePtr>& args)>;
 
 /// The expression tree of a parsed equation, every reference resolved.
 TNodePtr resolve_tree(const ENode& ast, const RefResolver& ref, const CallResolver& call = nullptr);

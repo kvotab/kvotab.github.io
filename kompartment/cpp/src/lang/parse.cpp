@@ -376,53 +376,33 @@ ENodePtr parse_equation(const Json& src, const CallsPredicate& calls) {
     return parse_equation(std::string_view(js_str(src)), calls);
 }
 
-void collect_references(std::set<std::string>& out, const ENode& ast) {
-    switch (ast.kind) {
-        case ENode::Kind::Ref: out.insert(as_ref(ast).name); break;
-        case ENode::Kind::Call:
-            for (const auto& a : as_call(ast).args) collect_references(out, *a);
-            break;
-        case ENode::Kind::Unary: collect_references(out, *as_unary(ast).operand); break;
-        case ENode::Kind::Binary:
-            collect_references(out, *as_binary(ast).left);
-            collect_references(out, *as_binary(ast).right);
-            break;
-        case ENode::Kind::Cond:
-            collect_references(out, *as_cond(ast).test);
-            collect_references(out, *as_cond(ast).then);
-            collect_references(out, *as_cond(ast).otherwise);
-            break;
-        default: break;
+std::vector<const ERef*> reference_nodes(const ENode& ast) {
+    std::vector<const ERef*> out;
+    std::vector<const ENode*> stack = {&ast};   // what comes last goes in first
+    while (!stack.empty()) {
+        const ENode& node = *stack.back();
+        stack.pop_back();
+        switch (node.kind) {
+            case ENode::Kind::Ref: out.push_back(&as_ref(node)); break;
+            case ENode::Kind::Call: {
+                const auto& args = as_call(node).args;
+                for (auto a = args.rbegin(); a != args.rend(); ++a) stack.push_back(a->get());
+                break;
+            }
+            case ENode::Kind::Unary: stack.push_back(as_unary(node).operand.get()); break;
+            case ENode::Kind::Binary:
+                stack.push_back(as_binary(node).right.get());
+                stack.push_back(as_binary(node).left.get());
+                break;
+            case ENode::Kind::Cond:
+                stack.push_back(as_cond(node).otherwise.get());
+                stack.push_back(as_cond(node).then.get());
+                stack.push_back(as_cond(node).test.get());
+                break;
+            default: break;
+        }
     }
-}
-
-namespace {
-void collect_ordered(std::vector<std::string>& order, std::unordered_set<std::string>& seen, const ENode& ast) {
-    switch (ast.kind) {
-        case ENode::Kind::Ref:
-            if (seen.insert(as_ref(ast).name).second) order.push_back(as_ref(ast).name);
-            break;
-        case ENode::Kind::Call:
-            for (const auto& a : as_call(ast).args) collect_ordered(order, seen, *a);
-            break;
-        case ENode::Kind::Unary: collect_ordered(order, seen, *as_unary(ast).operand); break;
-        case ENode::Kind::Binary:
-            collect_ordered(order, seen, *as_binary(ast).left);
-            collect_ordered(order, seen, *as_binary(ast).right);
-            break;
-        case ENode::Kind::Cond:
-            collect_ordered(order, seen, *as_cond(ast).test);
-            collect_ordered(order, seen, *as_cond(ast).then);
-            collect_ordered(order, seen, *as_cond(ast).otherwise);
-            break;
-        default: break;
-    }
-}
-}  // namespace
-
-void collect_in_order(std::vector<std::string>& order, const ENode& ast) {
-    std::unordered_set<std::string> seen(order.begin(), order.end());
-    collect_ordered(order, seen, ast);
+    return out;
 }
 
 bool reads_clock(const ENode& ast) {

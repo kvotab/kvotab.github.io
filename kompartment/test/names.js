@@ -397,6 +397,28 @@ test('what is written follows a rename, a move and a sub-system taken away, in e
 		[['Kd * 2', 'Kd + q'], 'p * Kd', 'Box', 'Box', ['B']], 'A taken away');
 });
 
+test('what comes out of a sub-system is numbered past what is read by its name there, and past a sub-system that comes out with it', () => {
+	// A reads `Kd` of the top level: the one that comes out into it is another.
+	const p = site();
+	p.systems.push('A.B');
+	p.parameters.push({ name: 'Kd', system: 'A.B', value: 4 });
+	p.expressions.push({ name: 'Y', system: 'A.B', equation: 'Kd * A.q' });
+	ed.deleteSystem(p, 'A.B');
+	same([p.parameters.map(path), p.expressions.map((b) => b.equation), p.systems],
+		[['Kd', 'A.q', 'B.Kd', 'start', 'A.Kd1'], ['Kd * 2', 'Kd + A.q', 'Kd1 * q'], ['A', 'B']], 'one inside another');
+
+	// There is a C at the top level, so the one in A comes out as C1, which is what a block of A is called.
+	const q = site();
+	q.systems.push('A.C', 'C');
+	q.parameters.push({ name: 'C1', system: 'A', value: 5 }, { name: 'k', system: 'A.C', value: 6 });
+	q.expressions[0].equation = 'C1 * A.C.k';
+	ed.deleteSystem(q, 'A');
+	same([q.parameters.map(path), q.expressions.map((b) => b.equation), q.systems],
+		[['Kd', 'q', 'B.Kd', 'start', 'C11', 'C1.k'], ['C11 * C1.k', 'Kd + q'], ['B', 'C', 'C1']], 'the two that would be C1');
+
+	refused(site(), (m) => ed.moveBlocks(m, ['X'], 'Nowhere'), "No sub-system named 'Nowhere'");
+});
+
 test('a block picked from a list is written so that it is the one read, or refused', () => {
 	const p = site();
 	same([ed.meantBy(p, 'Kd', 'B'), ed.meantBy(p, 'Kd', 'A'), ed.meantBy(p, ' q ', 'A'), ed.meantBy(p, 'q'), ed.meantBy(p, 'nowhere', 'A')],

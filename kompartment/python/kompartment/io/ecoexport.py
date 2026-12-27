@@ -69,8 +69,8 @@ from ..importers._eco_maps import (
     js_round, js_trim, operation_from_eco, to_number,
 )
 from ..indexlists import (
-    COMPARTMENT_LIST, SOURCE_INDEX, TARGET_INDEX, TRANSFER_LIST, derive_elements, lineage, shared_dims,
-    summed_dims,
+    COMPARTMENT_LIST, SOURCE_INDEX, TARGET_INDEX, TRANSFER_LIST, derive_elements, lineage, scenario_called,
+    shared_dims, summed_dims,
 )
 from ..jsmath import exp as _js_exp, log as _js_log
 from ..jsonio import js_number
@@ -3363,7 +3363,7 @@ def _write_simulation(w: _XmlWriter, raw: Dict[str, Any], ctx: _Context) -> None
     if not _nullish(scenario):
         scenarios = [_index_name(i) for l in ctx.export_lists if _truthy(l.get('for_scenarios'))
                      for i in _list(l.get('indices')) if _index_on(i)]
-        if scenarios and scenarios[0] != scenario and scenario in scenarios:
+        if scenario_called(scenarios, scenario) not in (None, *scenarios[:1]):
             report.warn(f"The scenario the model has chosen, '{_str(scenario)}', is not written: Ecolego runs every "
                         f"scenario, and this tool opens an imported model on the first, '{_str(scenarios[0])}'.")
     derived = raw.get('derived')

@@ -60,7 +60,7 @@ struct ENum : ENode {
 
 /// A reference to a block: one entry per bracket (none for `[]`), or lists named outright
 /// with the index taken on each (the reducing blocks build those). `scope` is the
-/// sub-system a reference moved in by the function inliner was written in.
+/// sub-system a reference moved in by the function inliner was written in, as it is of a call.
 struct ERef : ENode {
     std::string name;
     std::vector<std::optional<std::string>> indices;

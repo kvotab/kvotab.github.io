@@ -69,9 +69,6 @@ struct DecayModel {
     std::vector<std::vector<Parent>> parents;
 };
 
-/// How Python's f-string shows a value in a message (`None`, `1e-05`).
-std::string py_text(const Json& v);
-
 /// A Json list of text as strings (what is not text as JavaScript writes it).
 std::vector<std::string> strings_of(const Json& list);
 
@@ -159,6 +156,7 @@ private:
     void resolve_endpoints();
     void follow_disabled_ends();
     void validate();
+    void name_indices_in_text();
 
     std::unordered_map<std::string, double> half_lives_;   // the model's own
     std::optional<std::unordered_map<std::string, Json>> ends_by_name_;

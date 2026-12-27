@@ -1,5 +1,6 @@
 #include "stats/pdf.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -208,10 +209,21 @@ std::pair<double, double> logn_log_space(double mean, double sd) {
     return {js_log((mean * mean) / std::sqrt((sd * sd) + (mean * mean))), pd_sqrt(js_log(1 + ((sd * sd) / (mean * mean))))};
 }
 
-/// What the shares of a `logn5` are parts of: 1, or 100 where either is 1 or more. Such a one can be
-/// no probability, and 5 and 95 are what is written for "5% below this, 95% below that"
-/// (`shareUnit`).
-double share_unit(const Json* p) { return (pd_param(p, "p1") >= 1 || pd_param(p, "p2") >= 1) ? 100.0 : 1.0; }
+/// What the shares of a `logn5` are parts of: 1, or 100 where either is more than 1. Such a one can be
+/// no probability, and 5 and 95 are what is written for "5% below this, 95% below that". A share of 1
+/// is the whole of the curve, which no point has below it, and is said to be no share rather than read
+/// as one per cent: beside 0.05 it is a slip, or the 100 % of a project file (`shareUnit`).
+double share_unit(const Json* p) { return (pd_param(p, "p1") > 1 || pd_param(p, "p2") > 1) ? 100.0 : 1.0; }
+
+/// Where a curve is cut, at values and at percentiles.
+constexpr const char* CUTS[] = {"trmin", "trmax", "pmin", "pmax"};
+
+/// What a text stands for where a number does: null where it is empty, NaN where it is no number.
+Json as_number(const Json& v) {
+    if (!v.is_string()) return v;
+    if (pd_js_trim(v.as_string()).empty()) return Json();
+    return Json(pd_string_to_number(v.as_string()));
+}
 
 /// `probit(u)` where JavaScript multiplies by it: its `null` outside (0, 1) counts as 0.
 double probit_or_zero(double u) {
@@ -344,10 +356,38 @@ const std::vector<std::string>* pd_meta(const Json* kind) {
 }
 
 Json pdf_spec(const Json& raw) {
-    if (raw.is_object()) return raw;
-    if (!raw.is_string()) return Json();
-    std::optional<Json> read = eco::parse_pdf(raw.as_string(), "");
-    return read ? *read : Json();
+    if (raw.is_string()) {
+        std::optional<Json> read = eco::parse_pdf(raw.as_string(), "");
+        return read ? *read : Json();
+    }
+    if (!raw.is_object()) return Json();
+    auto text = [](const Json& v) { return v.is_string(); };
+    const Json& given = raw.get("params");
+    const Json& list = raw.get("values");
+    const bool in_list = list.is_array() && std::any_of(list.arr().begin(), list.arr().end(), text);
+    bool any = in_list;
+    if (given.is_array()) any = any || std::any_of(given.arr().begin(), given.arr().end(), text);
+    if (given.is_object()) any = any || std::any_of(given.obj().begin(), given.obj().end(), [&](const auto& p) { return text(p.second); });
+    for (const char* key : CUTS) any = any || text(raw.get(key));
+    if (!any) return raw;
+    Json spec = raw.shallow();
+    if (js_truthy(given)) {
+        Json params = Json::object();
+        if (given.is_array())
+            for (std::size_t i = 0; i < given.size(); i++) params.set(std::to_string(i), as_number(given[i]));
+        if (given.is_object())
+            for (const auto& [k, v] : given.obj()) params.set(k, as_number(v));
+        spec.set("params", params);
+    }
+    for (const char* key : CUTS)
+        if (text(raw.get(key))) spec.set(key, as_number(raw.get(key)));
+    if (in_list) {
+        Json values = Json::array();
+        values.arr().reserve(list.size());
+        for (const Json& v : list.arr()) values.push(as_number(v));
+        spec.set("values", values);
+    }
+    return spec;
 }
 
 bool pdf_complete(const Json& spec) {

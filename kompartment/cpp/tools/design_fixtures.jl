@@ -10,7 +10,9 @@
 # The bundled examples (most have no distribution, and are refused in the
 # Julia package's words), and models made up to reach each branch: every kind of
 # distribution on parameters and their entries, lookup points that carry one,
-# correlation groups and correlations with every problem, the plan narrowed by
+# correlation groups and correlations with every problem, lists of values that are
+# not written by size -- read in order and not, alone, in a group with others and
+# with none, and named by a correlation -- the plan narrowed by
 # `simulation.varied`, a sub-system, a scenario list, disruptive events whose
 # occurrences are drawn with fixed settings or not drawn (settings that follow
 # the clock or the state, `sampled` false), events alone. Each under seeds,
@@ -143,6 +145,26 @@ model("groups and correlations", """{"name": "groups", "simulation": {"start_tim
  "transfers": [{"name": "Out", "from": "A", "to": null, "rate": "p3 * p4 * Rf * q * w * v * 0.01"}],
  "expressions": [{"name": "S", "equation": "Kd * 2", "index_lists": ["Zone"]}],
  "inflows": []}""")
+
+# A tornado and a design ask a list for a probability, and what moves with another input goes by its rank: both by the
+# size of its values. One read in order takes them by the realisation's number, and nothing can move with it.
+model("lists", """{"name": "lists", "simulation": {"start_time": 0, "end_time": 10, "output_points": 5, "spacing": "linear",
+  "solver": "ndf", "time_unit": "year", "correlations": [{"a": "up", "b": "down", "r": 1}, {"a": "free", "b": "down", "r": -0.6},
+    {"a": "free", "b": "ordered", "r": 0.9}, {"a": "placed", "b": "ordered", "r": 0.2}, {"a": "free", "b": "grouped", "r": 0.5}]},
+ "parameters": [
+   {"name": "up", "value": 2, "pdf": {"kind": "pg", "values": [1, 2, 3, 4], "inorder": false}},
+   {"name": "down", "value": 5, "pdf": {"kind": "pg", "values": [40, 10, null, 30, 20], "inorder": false}},
+   {"name": "ordered", "value": 5, "pdf": {"kind": "pg", "values": [3, 1, 2]}},
+   {"name": "placed", "value": 5, "pdf": {"kind": "pg", "values": [40, 10, null, 30, 20], "inorder": true, "pos": 2}},
+   {"name": "free", "value": 1, "pdf": {"kind": "unif", "params": {"min": 0, "max": 1}}},
+   {"name": "grouped", "value": 1, "pdf": {"kind": "pg", "values": [9, 7, 8], "inorder": false, "group": "G"}},
+   {"name": "mate", "value": 1, "pdf": {"kind": "logu", "params": {"min": 1, "max": 100}, "group": "G"}},
+   {"name": "fixed", "value": 1, "pdf": {"kind": "pg", "values": [6, 4, 5, 7], "group": "G"}},
+   {"name": "one", "value": 1, "pdf": {"kind": "pg", "values": [3, 1, 2], "group": "H"}},
+   {"name": "other", "value": 1, "pdf": {"kind": "pg", "values": [6, 4, 5, 7], "group": "H"}}],
+ "compartments": [{"name": "A", "initial": "up + down"}],
+ "transfers": [{"name": "Out", "from": "A", "to": null, "rate": "free * 0.01"}],
+ "expressions": [{"name": "S", "equation": "ordered + placed + grouped * mate + fixed + one * other"}], "inflows": []}""")
 
 model("tables", """{"name": "tables", "simulation": $SIM,
  "index_lists": [{"name": "Zone", "indices": [{"name": "a"}, {"name": "b"}]}],

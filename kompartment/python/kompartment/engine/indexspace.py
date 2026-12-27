@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 
+from ..indexlists import scenario_called
 from ..jsonio import js_key, js_text, js_text_of
 
 
@@ -117,8 +118,7 @@ class IndexSpace:
         return bool(lst and lst.is_scenario)
 
     def set_scenario(self, name: Optional[str]) -> Optional[str]:
-        available = self.scenarios()
-        self.scenario = name if name is not None and name in available else None
+        self.scenario = scenario_called(self.scenarios(), name)
         return self.scenario
 
     def scenario_index_in(self, dim: str) -> Optional[str]:

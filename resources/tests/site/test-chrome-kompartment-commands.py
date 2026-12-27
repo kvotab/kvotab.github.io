@@ -12,8 +12,8 @@ page makes of them (kompartment/src/ui/analyses.js, commands.js, commandbox.js a
     a whole sentence finds what is meant, and where nothing has every word the nearest are listed and said to be that;
   - a setting puts the keyboard in its box, in the advanced ones too; a block is selected and brought to the middle, in
     whichever sub-system it is; a sub-system is opened; an analysis, a tab, an example, a switch, a block to add;
-  - what cannot be done is there, grey, with its reason, and Enter on it does nothing; what was done last is listed
-    first, in the next window too;
+  - what cannot be done is there, grey, with its reason, and Enter on it does nothing; what waits for a run to be over can
+    be done as soon as it is, in the box that is open; what was done last is listed first, in the next window too;
   - what is selected is copied, cut, pasted and deleted by name; a cut is waited with until it is pasted, and one made in a
     model that is left is called off with it;
   - a question about the model is asked from there as well, and its answer is on show though the panel it is shown in was
@@ -27,6 +27,7 @@ SITE_HTTP_PORT and SITE_CDP_PORT choose others. Exit status is 0 when every chec
 """
 import json
 from kompartment_driver import CTRL, IDLE, META, RAN, SITE, main
+from kompartment_files import GATES, at, let, shut
 
 MENU = "document.querySelector('.menu-panel:popover-open, .menu-panel')"
 OPEN = "document.querySelector('dialog[open].commandbox')"
@@ -400,6 +401,57 @@ async def the_help(browser):
     await page.quiet()
 
 
+async def while_a_run_goes(browser):
+    """A run that is over with the box open: what waited for it waits no more, in the row that is marked and in every other."""
+    page = await browser.open('?model=biosphere.json&theme=light', files=True, prelude=GATES)
+    await page.need(IDLE, 'the page is not ready')
+    await shut(page, 'said:done')
+    await page.click("document.querySelector('#run')")
+    await at(page, 'said:done', 'the run does not come to its end')
+    await box(page, 'sensitivity')
+    # One further down than the first, which a list drawn anew would mark.
+    first = await page.ev(MARKED)
+    for _ in range(5):
+        await page.key('ArrowDown')
+        if await page.ev(WHY) == 'A run is under way: stop it first, or wait for it.':
+            break
+    row = await page.ev(MARKED)
+    page.check(row != first and await page.ev(WHY) == 'A run is under way: stop it first, or wait for it.', 'during a run %s says: %s' % (row, await page.ev(WHY)))
+    await page.key('Enter')
+    page.check(await page.ev('!!' + OPEN), 'Enter on what waits did something')
+    await let(page, 'said:done')
+    page.check(await page.wait("!/under way/.test(%s) && !document.querySelector('.cmd-row.is-off .cmd-what')?.textContent.includes('under way')" % WHY, 5),
+               'with the run over, the box says: %s' % await page.ev(WHY))
+    page.check(await page.ev(MARKED) == row and await page.ev(LINE + '.value') == 'sensitivity', 'the mark went from %s to %s' % (row, await page.ev(MARKED)))
+    await page.key('Enter')
+    page.check(await page.wait("!%s && !!%s" % (OPEN, WINDOW), 5), 'Enter on it does nothing once the run is over')
+    await page.key('Escape')
+    # And the other way about: there is nothing to stop any more.
+    await page.need('!' + WINDOW, 'the window does not close')
+    await shut(page, 'said:done')
+    await page.click("document.querySelector('#run')")
+    await at(page, 'said:done', 'the run does not come to its end')
+    await box(page, 'stop')
+    page.check(await page.ev(MARKED) == 'Stop' and await page.ev(WHY) != 'No run is under way.', 'during a run %s says: %s' % (await page.ev(MARKED), await page.ev(WHY)))
+    await let(page, 'said:done')
+    page.check(await page.wait(WHY + " === 'No run is under way.'", 5), 'with the run over, Stop says: %s' % await page.ev(WHY))
+    await page.key('Escape')
+    # A row that is held as the run is over is not drawn again under the hand.
+    await page.need('!' + WINDOW, 'the window does not close')
+    await shut(page, 'said:done')
+    await page.click("document.querySelector('#run')")
+    await at(page, 'said:done', 'the run does not come to its end')
+    await box(page, 'left panel')
+    x, y = await page.at("document.querySelector('.cmd-row[aria-selected=\"true\"]')")
+    await page.mouse('mouseMoved', x, y)
+    await page.mouse('mousePressed', x, y, 'left', 1)
+    await let(page, 'said:done')
+    await page.need(IDLE, 'the run is not over')
+    await page.mouse('mouseReleased', x, y, 'left', 1)
+    page.check(await page.wait("!%s && !document.querySelector('#sidebar').checkVisibility()" % OPEN, 5), 'Left panel, held as the run was over, did nothing')
+    await page.quiet()
+
+
 async def a_question_and_the_app(browser):
     page = await browser.open('?model=biosphere.json&theme=light')
     await do(page, 'left panel', 'Left panel')
@@ -417,8 +469,8 @@ async def a_question_and_the_app(browser):
     await page.need("document.querySelector('#app-run').hidden", 'Escape does not leave the app')
     page.check(await page.ev(TAB) == 'app', 'it is left for the %s tab' % await page.ev(TAB))
     await page.quiet()
-    await page.close()
-    page = await browser.open('?model=exponential-decay.json&theme=light')
+    # In the same window: Firefox's remote control gives a second one no keyboard.
+    await page.go('?model=exponential-decay.json&theme=light')
     await box(page, 'run app')
     page.check(await page.ev(MARKED) == 'Run app' and await page.ev(WHY) == 'The model has no app yet.', 'without an app: %s, %s' % (await page.ev(MARKED), await page.ev(WHY)))
     await page.key('Enter')
@@ -495,4 +547,4 @@ async def on_a_phone(browser):
     await page.quiet()
 
 
-main(analyse, finding, places, systems, moved_by_name, lately, the_help, a_question_and_the_app, in_an_app, in_the_site, on_a_phone)
+main(analyse, finding, places, systems, moved_by_name, lately, the_help, while_a_run_goes, a_question_and_the_app, in_an_app, in_the_site, on_a_phone)

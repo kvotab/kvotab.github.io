@@ -52,7 +52,7 @@ import { migrateKeys, materialiseShorthand, syncDerivedUnits } from '../domain/e
 import { HALF_LIVES, defaultChains, ecoSecondsPerYear } from '../domain/nuclides.js';
 import * as fdlibm from '../domain/fdlibm.js';
 import {
-	deriveElements, sharedDims, summedDims, lineage,
+	deriveElements, scenarioCalled, sharedDims, summedDims, lineage,
 	COMPARTMENT_LIST, TRANSFER_LIST, SOURCE_INDEX, TARGET_INDEX,
 } from '../domain/indexlists.js';
 import { resolveReference, parentOf, baseName, qualify } from '../domain/systems.js';
@@ -3362,7 +3362,7 @@ function writeSimulation(w, raw, ctx) {
 	if (raw.scenario != null) {
 		const scenarios = ctx.exportLists.filter((l) => l.for_scenarios)
 			.flatMap((l) => (l.indices ?? []).filter(indexOn).map(indexName));
-		if (scenarios.length && scenarios[0] !== raw.scenario && scenarios.includes(raw.scenario)) {
+		if ((scenarioCalled(scenarios, raw.scenario) ?? scenarios[0]) !== scenarios[0]) {
 			report.warn(`The scenario the model has chosen, '${raw.scenario}', is not written: Ecolego runs every `
 				+ `scenario, and this tool opens an imported model on the first, '${scenarios[0]}'.`);
 		}

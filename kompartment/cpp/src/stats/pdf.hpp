@@ -86,7 +86,15 @@ const std::vector<std::string>* pd_meta(const Json* kind);
 
 /// A distribution as a model has it: the dictionary, or the text of one, `unif(min=1,max=3)`, as a
 /// file written by hand may hold it; null for what is neither.
+///
+/// A number written as text, `"0.5"`, is that number, in a list of values as well, and an empty text
+/// is one that has not been filled in, as it is everywhere else in a model: arithmetic on it would
+/// make it nought.
 Json pdf_spec(const Json& raw);
+
+/// The nearest a run comes to a probability of nought or one when it reads a curve: the quantile of
+/// either is infinite for a curve with unbounded tails, and one infinite parameter ruins a whole run.
+inline constexpr double PD_NEAREST = 1e-12;
 
 /// Whether every number the kind needs is filled in (for a list, whether it has values).
 bool pdf_complete(const Json& spec);

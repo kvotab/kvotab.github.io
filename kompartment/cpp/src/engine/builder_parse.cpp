@@ -28,27 +28,44 @@ std::string operation_function(const Json& op) {
     throw std::out_of_range("no such operation");
 }
 
-bool self_refs(const ENode& node, const Entry& a, const std::function<bool(const std::string&)>& is_alg) {
-    switch (node.kind) {
-        case ENode::Kind::Ref: {
-            const ERef& r = as_ref(node);
-            if (r.indices.empty() && !r.by_list) {
-                auto q = resolve_reference(r.name, a.system, is_alg);
-                if (q && *q == a.name) return true;
+/// Values put in an order that has each after what it reads, and otherwise as they stand; or the
+/// ones that go round, the first of them last again.
+struct InTurn {
+    std::vector<int> order;
+    std::vector<int> round;   // empty where an order was found
+};
+
+InTurn in_turn(const std::vector<std::vector<int>>& reads) {
+    enum : char { Untouched, Under, Done };
+    std::vector<char> state(reads.size(), Untouched);
+    InTurn out;
+    for (std::size_t first = 0; first < reads.size(); first++) {
+        if (state[first] != Untouched) continue;
+        // Kept in a list of its own and not on the stack: a chain is as long as its list.
+        std::vector<std::pair<int, std::size_t>> under = {{static_cast<int>(first), 0}};   // a value, and which of its reads comes next
+        state[first] = Under;
+        while (!under.empty()) {
+            auto& [off, k] = under.back();
+            const std::vector<int>& of = reads[static_cast<std::size_t>(off)];
+            if (k == of.size()) {
+                state[static_cast<std::size_t>(off)] = Done;
+                out.order.push_back(off);
+                under.pop_back();
+                continue;
             }
-            return false;
+            const int next = of[k++];
+            if (state[static_cast<std::size_t>(next)] == Under) {
+                auto from = std::find_if(under.begin(), under.end(), [&](const auto& u) { return u.first == next; });
+                for (; from != under.end(); ++from) out.round.push_back(from->first);
+                out.round.push_back(next);
+                return out;
+            }
+            if (state[static_cast<std::size_t>(next)] != Untouched) continue;
+            state[static_cast<std::size_t>(next)] = Under;
+            under.emplace_back(next, 0);
         }
-        case ENode::Kind::Unary: return self_refs(*as_unary(node).operand, a, is_alg);
-        case ENode::Kind::Binary: return self_refs(*as_binary(node).left, a, is_alg) || self_refs(*as_binary(node).right, a, is_alg);
-        case ENode::Kind::Cond:
-            return self_refs(*as_cond(node).test, a, is_alg) || self_refs(*as_cond(node).then, a, is_alg) ||
-                   self_refs(*as_cond(node).otherwise, a, is_alg);
-        case ENode::Kind::Call:
-            for (const auto& x : as_call(node).args)
-                if (self_refs(*x, a, is_alg)) return true;
-            return false;
-        default: return false;
     }
+    return out;
 }
 
 }  // namespace
@@ -56,7 +73,17 @@ bool self_refs(const ENode& node, const Entry& a, const std::function<bool(const
 // --- parsing -------------------------------------------------------------------------------------------
 
 bool Builder::known(const std::string& n) const {
-    return state_by_name.count(n) || param_by_name.count(n) || alg_by_name.count(n) || table_by_name.count(n);
+    return state_by_name.count(n) || param_by_name.count(n) || alg_by_name.count(n) || table_by_name.count(n) || function_blocks.count(n);
+}
+
+std::optional<std::string> Builder::named_by(const ERef& ref, const Entry& a) const {
+    return resolve_reference(ref.name, ref.scope ? *ref.scope : a.system, [&](const std::string& n) { return known(n); });
+}
+
+void Builder::refuse_off(const std::string& name, const std::string& system, const std::optional<std::string>& owner) const {
+    if (auto off = resolve_reference(name, system, [&](const std::string& n) { return project->disabled.count(n) != 0; }))
+        throw BuildError("'" + name + "' is disabled, so it has no value for this equation to read. Enable '" + *off +
+                         "', or disable this block as well.", owner);
 }
 
 EntryPtr Builder::call_target(const std::string& name, const std::string& system) const {
@@ -68,8 +95,12 @@ EntryPtr Builder::call_target(const std::string& name, const std::string& system
 }
 
 void Builder::prepare_parsing() {
+    for (const Json& f : project->blocks_of("functions")) function_blocks[f.get("qname").as_string()] = f;
     try {
-        functions = UserFunctions(project->blocks_of("functions"), [&](const std::string& n, const std::string& s) { return call_target(n, s) != nullptr; });
+        // A body may call what any equation of its own sub-system may call: another function, or a
+        // table read at an argument.
+        functions = UserFunctions(project->blocks_of("functions"), [&](const std::string& n, const std::string& s) { return call_target(n, s) != nullptr; },
+                                  [this](const std::string& n) { return known(n); });
     } catch (const FunctionError& e) {
         throw BuildError(e.what(), e.block_name);
     }
@@ -82,23 +113,30 @@ ENodePtr Builder::parse_model_equation(const std::string& text, const std::strin
         ast = parse_equation(std::string_view(text), [&](const std::string& n) {
             return call_target(n, system) != nullptr || (functions.size() > 0 && functions.resolve(n, system).has_value());
         });
-        scale_model_literals(ast, unit_blocks, project->simulation, system);
     } catch (const EquationParseError& e) {
         static const std::regex unknown("^Unknown function '([^']+)'");
         std::smatch m;
         std::string message = e.what();
-        if (std::regex_search(message, m, unknown))
-            throw BuildError(message + " in \"" + text + "\". If '" + m[1].str() + "' is meant to be one of this model\xe2\x80\x99s own, add a function of "
-                             "that name under Functions and write what it works out to; Ecolego keeps some functions in a library beside the "
-                             "project, and those do not travel with the file.", owner);
-        throw;
+        if (!std::regex_search(message, m, unknown)) throw;
+        const std::string name = m[1].str();
+        if (resolve_reference(name, system, [&](const std::string& n) { return known(n); }))
+            throw BuildError("'" + name + "' has a value and is not a function, so it is not called as in \"" + text + "\". To multiply it by what is "
+                             "in the brackets, write " + name + " * (\xe2\x80\xa6).", owner);
+        refuse_off(name, system, owner);
+        throw BuildError(message + " in \"" + text + "\". If '" + name + "' is meant to be one of this model\xe2\x80\x99s own, add a function of "
+                         "that name and write what it works out to; Ecolego keeps some functions in a library beside the project, and "
+                         "those do not travel with the file.", owner);
     }
-    if (functions.size() == 0) return ast;
-    try {
-        return functions.inline_functions(ast, owner, system);
-    } catch (const FunctionError& e) {
-        throw BuildError(e.what(), e.block_name ? e.block_name : std::optional<std::string>(owner));
+    if (functions.size() > 0) {
+        try {
+            ast = functions.inline_functions(ast, owner, system);
+        } catch (const FunctionError& e) {
+            throw BuildError(e.what(), e.block_name ? e.block_name : std::optional<std::string>(owner));
+        }
     }
+    // Also where the number comes out of a function, and where what it is written against goes into one.
+    scale_model_literals(ast, unit_blocks, project->simulation, system, [&](const std::string& n) { return known(n); });
+    return ast;
 }
 
 EntryPtr Builder::target_entry(const std::string& name, const std::string& system) const {
@@ -114,6 +152,7 @@ EntryPtr Builder::target_entry(const std::string& name, const std::string& syste
 Builder::IndexOperation Builder::index_operation_ast(const EntryPtr& a, const std::string& target) const {
     EntryPtr entry = target_entry(target, a->system);
     if (!entry) {
+        refuse_off(target, a->system, a->name);
         std::string where = !a->system.empty() ? " or in '" + a->system + "'" : "";
         throw BuildError("'" + target + "' is not a block in this model" + where + ".", a->name);
     }
@@ -167,6 +206,7 @@ Builder::IndexOperation Builder::aggregate_ast(const EntryPtr& a, const std::vec
     for (const auto& t : targets) {
         EntryPtr entry = target_entry(t, a->system);
         if (!entry) {
+            refuse_off(t, a->system, a->name);
             std::string where = !a->system.empty() ? " or in '" + a->system + "'" : "";
             throw BuildError("'" + t + "' is not a block in this model" + where + ".", a->name);
         }
@@ -251,25 +291,26 @@ void Builder::parse_all() {
 }
 
 void Builder::order_algebraic() {
-    auto is_alg = [&](const std::string& n) { return alg_by_name.count(n) != 0; };
     std::unordered_map<std::string, std::vector<std::string>> deps;
     for (const auto& a : algebraic) {
-        // The references in the order a JavaScript Set of them iterates: first seen first.
-        std::vector<std::string> order;
-        std::vector<ENodePtr> distinct = distinct_asts(*a);
-        for (const auto& ast : distinct) collect_in_order(order, *ast);
         std::vector<std::string> resolved;
         std::unordered_set<std::string> have;
-        for (const auto& r : order) {
-            auto q = resolve_reference(r, a->system, is_alg);
-            if (q && *q != a->name && have.insert(*q).second) resolved.push_back(*q);
-        }
-        for (const auto& ast : distinct) {
-            if (self_refs(*ast, *a, is_alg)) {
-                std::string local = a->local_name.value_or(a->name);
-                std::string hint = a->dims.empty() ? "" : " To read this block at another index, name that index -- '" + local + "[<index>]'.";
-                throw BuildError("'" + local + "' refers to itself. An equation cannot read its own value: there is nothing to read until it has "
-                                 "been worked out." + hint, a->name);
+        for (const auto& ast : distinct_asts(*a)) {
+            for (const ERef* node : reference_nodes(*ast)) {
+                auto q = named_by(*node, *a);
+                if (!q) continue;
+                if (*q == a->name) {
+                    // A block may read itself *at another index*: its values are then worked out in an order
+                    // that has them after what they read (`own_turn`). By its bare name it reads its own
+                    // slot, which is not written yet.
+                    a->reads_itself = true;
+                    if (!(node->by_list ? node->named.empty() : node->indices.empty())) continue;
+                    std::string local = a->local_name.value_or(a->name);
+                    std::string hint = a->dims.empty() ? "" : " To read this block at another index, name that index -- '" + local + "[<index>]'.";
+                    throw BuildError("'" + local + "' refers to itself. An equation cannot read its own value: there is nothing to read until it has "
+                                     "been worked out." + hint, a->name);
+                }
+                if (alg_by_name.count(*q) && have.insert(*q).second) resolved.push_back(*q);
             }
         }
         for (const auto& n : a->needs)
@@ -343,6 +384,66 @@ void Builder::levels() {
     }
 }
 
+void Builder::own_turns() {
+    for (const auto& a : algebraic)
+        if (a->reads_itself) a->turn = own_turn(a);
+}
+
+/// The order the values of a block are worked out in, where it reads itself at another index and the
+/// order of its lists would have one of them read another that is yet to be worked out:
+/// `Flow[Lake_1]` in the equation of a lake that stands before Lake_1. What it would read there is
+/// what the evaluation before left. Empty where the order of the lists will do, as it nearly always
+/// does -- and with it that of `groups`, which has the lists it loops along innermost: the equation
+/// is one along those.
+///
+/// No order will do for one that reads itself by its own index, or for two that read each other, and
+/// that is refused, as it is of two blocks -- also where one of the reads is on a side of a
+/// condition: which of them comes first would then be another at another time. So one equation for
+/// every index has no other order: it is the equation of the index it reads, too.
+std::vector<int> Builder::own_turn(const EntryPtr& a) {
+    if (a->dims.empty() || a->asts.empty()) return {};
+    std::vector<std::vector<int>> reads;                                  // what each value reads of the others
+    std::unordered_map<std::string, std::vector<const ERef*>> own;        // by the text of the equation
+    bool as_they_stand = true;
+    try {
+        for (int off = 0; off < a->width; off++) {
+            const std::size_t at = static_cast<std::size_t>(off);
+            auto nodes = own.find(a->equations[at]);
+            if (nodes == own.end()) {
+                nodes = own.emplace(a->equations[at], std::vector<const ERef*>()).first;
+                for (const ERef* n : reference_nodes(*a->asts[at]))
+                    if (named_by(*n, *a) == a->name) nodes->second.push_back(n);
+            }
+            Tup tup = tuple_by_list(*space, a->dims, off);
+            std::vector<int> some;
+            for (const ERef* n : nodes->second) {
+                int read = locate(a, "", a->dims, nullptr, &tup, *n).index - a->base;
+                if (std::find(some.begin(), some.end(), read) == some.end()) some.push_back(read);
+                as_they_stand = as_they_stand && read < off;
+            }
+            reads.push_back(std::move(some));
+        }
+    } catch (const BuildError&) {
+        return {};   // a reference that cannot be found is refused where it is written out
+    }
+    if (as_they_stand) return {};
+    InTurn found = in_turn(reads);
+    if (found.round.empty()) return found.order;
+    const std::string block = a->local_name.value_or(a->name);
+    auto indices = [&](int off, const char* between) {
+        std::vector<std::string> names;
+        for (const auto& at : tuple_by_list(*space, a->dims, off)) names.push_back(at.second);
+        return join(names, between);
+    };
+    if (found.round.size() == 2)
+        throw BuildError("'" + block + "' refers to itself at " + indices(found.round[0], ", ") + ". An equation cannot read its own value: there is "
+                         "nothing to read until it has been worked out. Give that index an equation of its own.", a->name);
+    std::vector<std::string> cycle;
+    for (int off : found.round) cycle.push_back(block + "[" + indices(off, "][") + "]");
+    throw BuildError("Circular reference: " + join(cycle, " -> ") + ". Expressions and transfer rates may not depend on themselves, directly or "
+                     "indirectly.", a->name);
+}
+
 // --- resolution ----------------------------------------------------------------------------------------
 
 Located Builder::locate(const EntryPtr& owner, const std::string& owner_name_in, const std::vector<std::string>& source_dims,
@@ -371,10 +472,10 @@ Located Builder::locate(const EntryPtr& owner, const std::string& owner_name_in,
         }
     }
     if (!target) {
-        auto off = resolve_reference(name, owner_system, [&](const std::string& n) { return project->disabled.count(n) != 0; });
-        if (off)
-            throw BuildError("'" + name + "' is disabled, so it has no value for this equation to read. Enable '" + *off +
-                             "', or disable this block as well.", owner_name);
+        if (auto fn = qname ? function_blocks.find(*qname) : function_blocks.end(); fn != function_blocks.end())
+            throw BuildError("'" + name + "' is a function, so it has no value of its own: call it, as " + name + "(" +
+                             join(strings_of(fn->second.get("parameters")), ", ") + ").", owner_name);
+        refuse_off(name, owner_system, owner_name);
         std::string tail = !owner_system.empty()
                                ? "in sub-system '" + owner_system + "' or at the top level of this model. To reach a block in another sub-system, give "
                                  "its full path, as in '" + owner_system + "." + name + "'."
@@ -506,12 +607,14 @@ RefResolver Builder::make_resolver(const EntryPtr& owner, const std::vector<std:
 
 CallResolver Builder::make_call_resolver(const EntryPtr& owner, const std::vector<std::string>& source_dims, const Positions* pos,
                                          const Tup* fixed_tuple) {
-    return [this, owner, &source_dims, pos, fixed_tuple](const std::string& name, const std::vector<TNodePtr>& args) -> TNodePtr {
-        if (!call_target(name, owner ? owner->system : std::string())) return nullptr;
+    return [this, owner, &source_dims, pos, fixed_tuple](const ECall& node, const std::vector<TNodePtr>& args) -> TNodePtr {
+        const std::string& name = node.name;
+        const std::string scope = node.scope ? *node.scope : (owner ? owner->system : std::string());
+        if (!call_target(name, scope)) return nullptr;
         if (args.size() != 1)
             throw BuildError("'" + name + "' is a lookup table and takes exactly one argument; " + std::to_string(args.size()) + " were given.",
                              owner ? std::optional<std::string>(owner->name) : std::nullopt);
-        Located at = locate(owner, "", source_dims, pos, fixed_tuple, ERef(name));
+        Located at = locate(owner, "", source_dims, pos, fixed_tuple, ERef(name, {}, scope));
         TLeafPtr leaf = at.indices ? std::make_shared<TLeaf>(LeafKind::TAB, 0, at.indices, 0.0, nullptr) : make_leaf(LeafKind::TAB, at.index);
         return std::make_shared<TTab>(leaf, args[0]);
     };

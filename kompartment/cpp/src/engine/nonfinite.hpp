@@ -51,9 +51,20 @@ using StretchStart = std::pair<double, std::vector<double>>;
 /// something was. `end`: where the run was to end.
 bool explain_non_finite(SolverError& e, System& sys, const std::optional<StretchStart>& start, const HeldStep* held, double end);
 
+/// The algebraic blocks the derivative reads (`readByDerivative`): every transfer and source
+/// rate, a compartment's dy/dt term, a running mean's target (its integral's rate) and the
+/// settings and releases of waste packages, disruptive events and far-field paths; and what
+/// they are worked out from, by `reads_alg` -- the dependency list the builder orders and
+/// classifies the slots by, so it is complete, or the model would not run.
+std::vector<EntryPtr> read_by_derivative(const System& sys);
+
 /// What a run would trip over, said before one is run (`startWarnings`): every block whose
 /// value at the start is not a number of its own making, `{block, message, stops}` each,
-/// in the order the equations are worked out.
+/// in the order the equations are worked out. The ones the run reads stop it at its first
+/// step, unless the derivative there is a number in spite of them, as where a condition or a
+/// `min()` keeps one out of the flow it is read by: the run starts then, and what comes out of
+/// it is nothing to go by. The ones only a result reads let it go on; a compartment whose
+/// initial value is not a number stops it before that.
 std::vector<Json> start_warnings(System& sys, double t0, const std::vector<double>& y0);
 
 /// A tree written back out as an equation (`equationText`), cut in the middle past 240

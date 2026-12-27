@@ -1235,7 +1235,7 @@ bool is_constant(const Builder& b, bool clock) {
             if (!ast || ast->kind != ENode::Kind::Ref) return false;
             const ERef& ref = as_ref(*ast);
             if (!(ref.by_list ? ref.named.empty() : ref.indices.empty())) return false;
-            auto q = resolve_reference(ref.name, a->system, [&](const std::string& n) { return paths.count(n) != 0; });
+            auto q = b.named_by(ref, *a);
             if (!q || paths.count(*q) == 0) return false;
         }
         return true;

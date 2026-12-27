@@ -516,30 +516,26 @@ void Builder::initial_state() {
     // The algebraic blocks that hold the same value for the whole run, which an initial
     // condition may read.
     std::unordered_set<std::string> invariant;
-    auto known_block = [&](const std::string& n) { return alg_by_name.count(n) != 0 || state_by_name.count(n) != 0; };
+    auto known_name = [&](const std::string& n) { return known(n); };
+    // What a block reads does not change: a parameter is a number, and a compartment is never in the set.
+    auto holds = [&](const Entry& a, const std::optional<std::string>& q) {
+        return !q || *q == a.name || invariant.count(*q) != 0 || (alg_by_name.count(*q) == 0 && state_by_name.count(*q) == 0);
+    };
     for (const auto& a : algebraic) {
         if (a->kind != "expression" && a->kind != "index_reduction" && a->kind != "block_reduction") continue;
         std::vector<ENodePtr> distinct = distinct_asts(*a);
         bool clock = false;
         for (const auto& ast : distinct) clock = clock || reads_time(*ast);
         if (clock) continue;
-        std::set<std::string> refs;
-        for (const auto& ast : distinct) collect_references(refs, *ast);
-        for (const auto& n : a->needs) refs.insert(n);
         bool ok = true;
-        for (const auto& r : refs) {
-            auto q = resolve_reference(r, a->system, known_block);
-            if (!q) continue;
-            if (*q != a->name && !invariant.count(*q)) {
-                ok = false;
-                break;
-            }
-        }
+        for (const auto& ast : distinct)
+            for (const ERef* node : reference_nodes(*ast)) ok = ok && holds(*a, named_by(*node, *a));
+        for (const auto& n : a->needs) ok = ok && holds(*a, resolve_reference(n, a->system, known_name));
         if (ok) invariant.insert(a->name);
     }
-    auto why_not_initial = [&](const std::string& name, const Entry& s) -> std::string {
-        std::string where = !s.system.empty() ? " in '" + s.system + "' or at the top level" : "";
-        auto q = resolve_reference(name, s.system, known_block);
+    // Why a name cannot be read by an initial condition: `q` is the block it is, if any, seen from `system`.
+    auto why_not_initial = [&](const std::string& name, const std::optional<std::string>& q, const std::string& system) -> std::string {
+        std::string where = !system.empty() ? " in '" + system + "' or at the top level" : "";
         if (q && state_by_name.count(*q))
             return "Initial condition cannot read '" + name + "': it is a compartment, and no compartment has a value until every initial "
                    "condition has been worked out. Use a parameter or an expression that does not read the state.";
@@ -568,18 +564,25 @@ void Builder::initial_state() {
             std::string eq = v.is_null() ? std::string("0") : js_str(v);
             RefResolver resolve = [&](const ERef& ref) -> TNodePtr {
                 const std::string& name = ref.name;
-                auto q = resolve_reference(name, s->system, [&](const std::string& n) { return param_by_name.count(n) != 0 || invariant.count(n) != 0; });
+                // Looked up like any other reference, and then it has to be a parameter, or a block whose value
+                // cannot change over the run. Looked for among those alone, it would be another block of the
+                // name, at the top level, that is read here and nowhere else.
+                const std::string& from = ref.scope ? *ref.scope : s->system;
+                auto q = resolve_reference(name, from, known_name);
                 EntryPtr pr;
                 bool is_param = false;
                 if (q) {
                     if (auto it = param_by_name.find(*q); it != param_by_name.end()) {
                         pr = it->second;
                         is_param = true;
-                    } else if (auto it2 = alg_by_name.find(*q); it2 != alg_by_name.end()) {
-                        pr = it2->second;
+                    } else if (invariant.count(*q)) {
+                        pr = alg_by_name.at(*q);
                     }
                 }
-                if (!pr) throw BuildError(why_not_initial(name, *s), s->name);
+                if (!pr) {
+                    if (!q) refuse_off(name, from, s->name);
+                    throw BuildError(why_not_initial(name, q, from), s->name);
+                }
                 LeafKind store = is_param ? LeafKind::P : LeafKind::X;
                 if (!is_param) used.insert(*q);
                 if (pr->dims.empty()) return make_leaf(store, pr->base);
@@ -607,7 +610,7 @@ void Builder::initial_state() {
             try {
                 auto hit = parsed.find(eq);
                 if (hit == parsed.end()) hit = parsed.emplace(eq, parse_model_equation(eq, block_system, s->name)).first;
-                tree = resolve_tree(*hit->second, resolve);
+                tree = resolve_tree(*hit->second, resolve, make_call_resolver(s, s->dims, nullptr, &tup));
             } catch (const EquationParseError& e) {
                 throw BuildError(std::string(e.what()) + " in initial condition \"" + eq + "\"", s->name);
             } catch (const BuildError&) {

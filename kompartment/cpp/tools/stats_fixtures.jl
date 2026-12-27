@@ -268,6 +268,31 @@ case("vap", J("kind" => "pg", "values" => Any[1, 2], "inorder" => false), F(-1e1
 case("vap", J("kind" => "pg", "values" => Any[1, 2], "inorder" => false), F(-5e18), 0)
 case("vap", J("kind" => "pg", "values" => Any[1, 2, 3], "inorder" => false), F(-4e18), 0)
 case("vap", J("kind" => "pg", "values" => Any[1, 2], "inorder" => false), F(-0.0), 0)
+# The percentile of a list in order of size, where the product with its length comes out a hair past a whole number.
+for (u, n) in ((0.07, 100), (0.55, 100), (0.0204, 2500), (0.07, 99))
+    case("vap", J("kind" => "pg", "values" => Any[1:n...], "inorder" => false, "bySize" => true), F(u), 0)
+end
+
+# A distribution as a file may have it -- the text of one, a dictionary with its numbers written as text -- as a run
+# reads it, and what a probability gives of it: by its places where it is a list, and by the size of its values.
+LIST = Any[40, 10, nothing, 30, 20]
+for s in (J("kind" => "pg", "values" => LIST), J("kind" => "pg", "values" => LIST, "inorder" => false, "pos" => 2),
+          J("kind" => "pg", "values" => Any[3, -0.0, 0.0, "x", true, 1e300, 3, -2.5, Any[1]], "group" => "G"),
+          J("kind" => "pg", "values" => Any["x", nothing]), J("kind" => "pg", "values" => Any[]), J("kind" => "pg", "values" => Any[7]),
+          J("kind" => "pg", "values" => "1,2"), J("kind" => "pg"), J("kind" => "pg", "values" => Any[2, 1], "inorder" => "no"),
+          J("kind" => "pg", "values" => Any["3", " 1e1 ", "", nothing, 2]), J("kind" => "pg", "values" => Any[1, "2", "2,5", "", "none"]),
+          spec("norm", J("mean" => "5", "sd" => " 2 "); trmin="\t3", trmax=" ", pmin="", pmax=nothing),
+          spec("logn5", J("p1" => "5", "x1" => " 1", "p2" => "95 ", "x2" => "1e2")),
+          spec("triang", J("min" => "1", "max" => "30000", "mode" => ""); trmin="1e1", trmax="2"),
+          spec("unif", J("min" => "0.5", "max" => "1,5"); trmin="x", pmax="Infinity"),
+          spec("unif", J("min" => true, "max" => Any[3]); trmin=K.JDict()), spec("unif", Any["1", "x"]),
+          J("kind" => "unif", "params" => nothing, "trmin" => "3", "group" => "G"),
+          "unif(min=1,max=3)", "unif(min=1,max=much)", "unif(min=1,max=3,trmin=2.5,trmax=1.5)", " logn(p1=5, x1=0.1, p2=95, x2=10) ",
+          "logn(p1=0.05,x1=0.1,p2=0.95,x2=10)", "logu(min=1,trmin=o)", "logn(gm=390,gsd=7,trmin=100,trmax=1)",
+          "pg(values=3;1;2)", "pg(values=3;1;2,inorder=0)", "pg(values=3;1;2,inorder=false,pos=1)", "pg(values=1;x;3)", "pg(values=1;2;)",
+          "pg(values=1;;3)", "pg(values= ; )", "pg(values=)", "about 3", "none", "", nothing, 7, true, Any[], K.JDict())
+    case("written", s)
+end
 
 # Correlations: pairs and groups, every problem, the settings in every form a file holds.
 NAMES5 = Any["Kd[I-129]", "Kd[Cs-135]", "Kd[Tc-99]", "k", "Q@500", "Kd", "Kd[I-129]x"]
@@ -377,6 +402,10 @@ for (m, o) in DESIGNS, Kn in (1, 2, 3, 5), seed in (1, "7")
     case("design", m, KEYS[1:Kn], o === nothing ? nothing : o, seed, nothing)
 end
 case("design", "morris", Any[], nothing, 1, nothing)
+for (m, o) in (("dgsm", J("samples" => 6)), ("dgsm", J("samples" => 4, "step" => 0.25, "crossed" => true)), ("sobol", J("samples" => 4))),
+    listed in (Any[nothing, 4, 0], Any[1, 7, 2500])
+    case("design", m, KEYS[1:3], o, 7, nothing, listed)
+end
 case("design", "ff", KEYS[1:3], nothing, "1e400", nothing)
 case("design", "radial", KEYS[1:2], J("samples" => 3), "1e400", nothing)
 case("design", "shapley", KEYS[1:2], J("nVar" => 4, "nOuter" => 1, "nInner" => 2, "perms" => 1e16), "1e400", nothing)
@@ -430,6 +459,14 @@ end
 case("dgsm_design", 2, Any[Any[F(0.1), F(0.9995)], Any[F(0.5), F(0.25)]], F(1e-3), false)
 case("dgsm_design", 3, Any[Any[F(0.1), F(0.6)], Any[F(0.5), F(0.25)], Any[F(0.99), F(0.01)]], F(0.01), true)
 case("dgsm_design", 1, Any[Any[F(0.7)]], F(0.4), true)
+# Along a list of values a step is a whole number of them, the fewest that a step along a curve does not pass.
+for (step, n) in ((0.001, 1), (0.001, 2), (0.001, 4), (0.001, 1000), (0.0015, 2000), (0.0011, 2000), (0.25, 3), (0.5, 7), (0.1, 30),
+                  (0.001, 999), (0.001, 2500), (1e-12, 7), (0.4999, 1 << 40))
+    case("over_list", F(step), n)
+end
+for listed in (Any[4], Any[nothing, 40, 1000], Any[2, 0, 333, 2500], Any[1, 1, 1], Any[]), crossed in (false, true)
+    case("dgsm_design", 3, Any[Any[F(0.1), F(0.6)], Any[F(0.5), F(0.25)], Any[F(0.99), F(0.01)]], F(0.001), crossed, listed)
+end
 for (Kn, perms, nv, no, ni, c) in ((2, -1, 3, 2, 2, nothing), (3, -1, 2, 1, 2, nothing), (3, 2, 2, 1, 3, nothing), (2, 0, 3, 1, 1, nothing),
                                    (2, -1, 3, 2, 2, [1.0, 0.5, 0.5, 1.0]), (3, 4, 2, 2, 2, [1.0, 0.3, 0.1, 0.3, 1.0, 0.2, 0.1, 0.2, 1.0]),
                                    (2, -1, 3, 1, 1, [1.0, 2.0, 2.0, 1.0]), (2, -2, 3, 1, 1, nothing), (1, -1, 2, 1, 1, nothing))
@@ -523,6 +560,12 @@ function run_case(fn, args)
         return join(lines, "\n")
     elseif fn == "vap"
         return said(() -> bits(K.value_at_probability(args[1], unF(args[2]), args[3])))
+    elseif fn == "written"
+        s = K.pdf_spec(args[1])
+        sized = K.as_distribution(s)
+        return join([s === nothing ? "none" : K.json_text(s; indent=0), "complete=$(K.pdf_complete(s)),in order=$(K.read_in_order(s))",
+                     join((said(() -> bits(K.value_at_probability(s, u, (k - 1) % 11))) for (k, u) in enumerate(US)), ";"),
+                     join((said(() -> bits(K.value_at_probability(sized, u, (k - 1) % 11))) for (k, u) in enumerate(US)), ";")], "\n")
     elseif fn == "pairs"
         p = args[1]
         p = p isa AbstractDict && haskey(p, "\$project") ? K.Project(p["\$project"]) : p
@@ -544,7 +587,8 @@ function run_case(fn, args)
         return "$o\n$r\n$f"
     elseif fn == "design"
         corr = args[5] === nothing ? nothing : unF(args[5])
-        return said(() -> tdump(K.build_design(args[1], args[2], args[3]; seed=args[4], corr)))
+        listed = length(args) > 5 ? args[6] : Int[]
+        return said(() -> tdump(K.build_design(args[1], args[2], args[3]; seed=args[4], corr, listed)))
     elseif fn == "morris_design"
         return said(() -> tdump(K.morris_design(args[1]; trajectories=args[2], points=args[3], levels=args[4],
                                                 next=K.stream_for(args[5], args[6]))))
@@ -580,7 +624,10 @@ function run_case(fn, args)
     elseif fn == "ff_design"
         return tdump(K.ff_design(args[1]; low=unF(args[2]), high=unF(args[3])))
     elseif fn == "dgsm_design"
-        return tdump(K.dgsm_design(args[1], [unF(c) for c in args[2]]; step=unF(args[3]), crossed=args[4]))
+        return tdump(K.dgsm_design(args[1], [unF(c) for c in args[2]]; step=unF(args[3]), crossed=args[4],
+                                   listed=length(args) > 4 ? args[5] : Int[]))
+    elseif fn == "over_list"
+        return bits(K.over_list(unF(args[1]), args[2]))
     elseif fn == "shapley_design"
         Kn, perms, nv, no, ni, c, seed, name = args
         return said(() -> tdump(K.shapley_design(Kn; perms, n_var=nv, n_outer=no, n_inner=ni, corr=c === nothing ? nothing : unF(c),

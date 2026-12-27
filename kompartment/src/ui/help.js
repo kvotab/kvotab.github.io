@@ -266,7 +266,7 @@ function build(host) {
 		picker, list, back, ahead, box, blurb, toc, results, body,
 		heads: [],          // the contents' links and the headings they go to
 		loading: false,     // while a document is being read
-		wide: 0,            // the text's width when its place was last seen to
+		wide: 0,            // the text's width (`widthOf`) when its place was last seen to
 		put: null,          // how far down it was scrolled by `putPlace`
 		shown: Promise.resolve(),
 		marks: [],          // the words marked in the text, to take the marks off
@@ -288,7 +288,7 @@ function build(host) {
 		// Not while the text has a width that it has not been put right for, nor
 		// where it was put: that is the place it had, and measured again it would
 		// creep, a rounding at a time, as the edge of a window is drawn along.
-		if ((frame.wide && body.clientWidth !== frame.wide) || body.scrollTop === frame.put) return;
+		if ((frame.wide && widthOf(body) !== frame.wide) || body.scrollTop === frame.put) return;
 		frame.put = null;
 		const at = placeNow(host, frame);
 		if (at) state.at.set(at.doc, at);
@@ -298,7 +298,7 @@ function build(host) {
 	// read: by the Width control, the window's edge, the panel beside the tab.
 	if (typeof ResizeObserver !== 'undefined') {
 		new ResizeObserver(() => {
-			const wide = body.clientWidth;
+			const wide = widthOf(body);
 			if (!wide || wide === frame.wide) return;
 			frame.wide = wide;
 			if (!frame.loading && state.at.has(host.dataset.doc)) putPlace(frame, state.at.get(host.dataset.doc));
@@ -435,6 +435,15 @@ function linkTo(host, to, attrs = {}) {
 		visit(host, to.doc, to.id);
 	});
 	return a;
+}
+
+/**
+ * How wide the text is, to the fraction of a pixel, which `clientWidth` rounds away:
+ * a tenth of one is another line here and there, and some lines more or fewer above
+ * the place being read. Without the scrollbar; 0 where the text is not shown.
+ */
+function widthOf(body) {
+	return body.clientWidth && body.getBoundingClientRect().width - (body.offsetWidth - body.clientWidth);
 }
 
 /**

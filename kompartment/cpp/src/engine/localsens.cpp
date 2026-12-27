@@ -6,13 +6,13 @@
 #include <functional>
 #include <limits>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include "engine/builder.hpp"
 #include "engine/farfield.hpp"
 #include "engine/farfield_domain.hpp"
 #include "engine/jacobian.hpp"
+#include "engine/nonfinite.hpp"
 #include "engine/recorders.hpp"
 #include "engine/switchtimes.hpp"
 #include "stats/pdf.hpp"
@@ -103,35 +103,6 @@ const Json* effective_value(const Json& block, std::string_view key, const Json&
 
 /// Something given: not null, and not text that is all white space.
 bool said(const Json& v) { return !v.is_null() && !(v.is_string() && js_trim(v.as_string()).empty()); }
-
-/// The algebraic blocks the derivative reads, directly or through others (`readByDerivative`).
-std::vector<EntryPtr> read_by_derivative(const System& sys) {
-    const auto& algebraic = sys.builder->algebraic;
-    std::unordered_map<std::string, EntryPtr> by_name;
-    for (const auto& a : algebraic) by_name[a->name] = a;
-    auto starts = [](const std::string& s, const char* p) { return s.rfind(p, 0) == 0; };
-    auto direct = [&](const Entry& a) {
-        const std::string& k = a.kind;
-        return k == "transfer" || k == "inflow" || k == "compartment:dydt" || k == "waste_package" || k == "farfield" || k == "running_mean:target" ||
-               starts(k, "waste_package:") || starts(k, "event:") || starts(k, "farfield:");
-    };
-    std::unordered_set<std::string> reached;
-    std::vector<std::string> stack;
-    for (const auto& a : algebraic)
-        if (direct(*a)) stack.push_back(a->name);
-    while (!stack.empty()) {
-        std::string name = stack.back();
-        stack.pop_back();
-        if (reached.count(name)) continue;
-        reached.insert(name);
-        auto it = by_name.find(name);
-        if (it != by_name.end()) stack.insert(stack.end(), it->second->reads_alg.begin(), it->second->reads_alg.end());
-    }
-    std::vector<EntryPtr> out;
-    for (const auto& a : algebraic)
-        if (reached.count(a->name)) out.push_back(a);
-    return out;
-}
 
 bool switched_by_event(const System& sys, const Entry& rec) {
     const IndexSpace& space = *sys.builder->space;

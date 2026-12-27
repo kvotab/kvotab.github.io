@@ -25,6 +25,7 @@ import { openModal, closeModal } from './modal.js';
 import { blockIcon } from './icons.js';
 import { parentOf, isWithin } from '../domain/systems.js';
 import { dialogInfo } from './dialoginfo.js';
+import { isHeld } from './keyboard.js';
 import { asRead, el, openInAnswer, isRunKey } from './parts.js';
 
 /** How many rows a search draws before it says how many more there are. */
@@ -193,6 +194,11 @@ function scheduleCheck({ now = false } = {}) {
 
 function runCheck() {
 	if (!ui?.survey?.count) return;
+	// The window is drawn again with the answer.
+	if (isHeld()) {
+		checkTimer = setTimeout(runCheck, 100);
+		return;
+	}
 	const started = Date.now();
 	// A model that does not build as it stands cannot be broken by an import,
 	// and saying it can would be worse than saying nothing. Asked once.
@@ -642,7 +648,7 @@ function planPane() {
 					notes.adding)
 				: null,
 			notes.conflicts.length ? el('p', { className: 'imp-warn' },
-				`${plural(notes.conflicts.length, 'half-life')} differ between the two `
+				`${plural(notes.conflicts.length, 'half-life differs', 'half-lives differ')} between the two `
 				+ `models — ${notes.conflicts.slice(0, 3)
 					.map((c) => `${c.nuclide} ${c.source} vs ${c.target}`).join(', ')}. `
 				+ 'This model keeps its own.') : null,

@@ -1,5 +1,6 @@
 #include "stats/sample.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -162,14 +163,40 @@ std::vector<double> uniforms(long long n, Mulberry32& g, bool latin) {
     return out;
 }
 
+Json as_distribution(const Json& spec) {
+    if (!(spec.get("kind") == "pg")) return spec;
+    const Json& values = spec.get("values");
+    if (!values.is_array()) return spec;
+    std::vector<double> by_size;
+    by_size.reserve(values.size());
+    for (const Json& v : values.arr())
+        if (v.is_number() && std::isfinite(v.as_double())) by_size.push_back(v.as_double());
+    std::stable_sort(by_size.begin(), by_size.end());
+    Json out = spec.shallow();
+    out.set("values", Json::array(by_size));
+    out.set("inorder", Json(false));
+    out.set("bySize", Json(true));
+    return out;
+}
+
+bool read_in_order(const Json& spec) {
+    if (!(spec.get("kind") == "pg")) return false;
+    const Json& inorder = spec.get("inorder");
+    return !(inorder.is_bool() && !inorder.as_bool());
+}
+
 double value_at_probability(const Json& spec, double u, long long at) {
     if (!pd_truthy(&spec) || pd_meta(pd_prop(spec, "kind")) == nullptr || !pdf_complete(spec)) return NaN;
     if (spec.get("kind") == "pg") {
         const Json* v = pd_prop(spec, "values");
         if (pd_nullish(v) || !v->is_array() || v->empty()) return NaN;
         std::size_t len = v->size();
-        const Json* inorder = pd_prop(spec, "inorder");
-        if (inorder != nullptr && inorder->is_bool() && !inorder->as_bool()) {
+        if (pd_truthy(pd_prop(spec, "bySize"))) {
+            // A hair off the product, which rounding can carry past the whole number it is.
+            double x = u * static_cast<double>(len) - 1e-9;
+            return sm_element(*v, pd_jmin(static_cast<double>(len - 1), pd_jmax(0.0, (std::isfinite(x) ? std::ceil(x) : x) - 1)));
+        }
+        if (!read_in_order(spec)) {
             double x = u * static_cast<double>(len);
             return sm_element(*v, pd_jmin(static_cast<double>(len - 1), std::isfinite(x) ? std::floor(x) : x));
         }
@@ -178,7 +205,7 @@ double value_at_probability(const Json& spec, double u, long long at) {
     // Truncation is the same curve read between two probabilities rather than between 0 and
     // 1 -- never by rejection.
     ProbabilityCuts cuts = probability_cuts(spec);
-    double q = pd_jmin(1 - 1e-12, pd_jmax(1e-12, cuts.lo + u * (cuts.hi - cuts.lo)));
+    double q = pd_jmin(1 - PD_NEAREST, pd_jmax(PD_NEAREST, cuts.lo + u * (cuts.hi - cuts.lo)));
     double v = pdf_quantile(spec, q);
     if (cuts.empty) return v;
     const auto [low, high] = cut_ends(pd_prop(spec, "trmin"), pd_prop(spec, "trmax"));
@@ -252,7 +279,7 @@ double draw_value(const ValueDrawer& dr, double u, long long at) {
     K k = dr.kind;
     if (k == K::None) return NaN;
     if (k == K::List) return value_at_probability(dr.spec, u, at);
-    double q = pd_jmin(1 - 1e-12, pd_jmax(1e-12, dr.lo + u * dr.span));
+    double q = pd_jmin(1 - PD_NEAREST, pd_jmax(PD_NEAREST, dr.lo + u * dr.span));
     // `pdf_quantile` at q, each shape's arithmetic as it is there
     double a = dr.a, b = dr.b, c = dr.c, d = dr.d, e = dr.e, f = dr.f;
     (void)c;

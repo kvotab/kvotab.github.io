@@ -167,8 +167,9 @@ MedianSpread an_median_spread(const SeriesMatrix& M, double z, const Json* mask)
         }
         double half = (z * std::sqrt(static_cast<double>(n))) / 2;
         double middle = static_cast<double>(n - 1) / 2;
-        out.err_lo[j] = order_stat(s, jl_to_int(std::ceil(middle - half)));
-        out.err_hi[j] = order_stat(s, jl_to_int(std::floor(middle + half)));
+        // Outwards, to the values the two ranks lie between: the interval holds what it says at least.
+        out.err_lo[j] = order_stat(s, jl_to_int(std::floor(middle - half)));
+        out.err_hi[j] = order_stat(s, jl_to_int(std::ceil(middle + half)));
         out.body_lo[j] = order_stat(s, jl_to_int(std::floor(0.158655 * static_cast<double>(n - 1) + 0.5)));
         out.body_hi[j] = order_stat(s, jl_to_int(std::floor(0.841345 * static_cast<double>(n - 1) + 0.5)));
     }

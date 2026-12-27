@@ -483,7 +483,7 @@ function set_scenario_list!(m::Model, name, on=true)
     end
     py_truthy(on) ? (lst["for_scenarios"] = true) : delete!(lst, "for_scenarios")
     names = scenarios(m)
-    if !(get(m.raw, "scenario", nothing) in names)
+    if scenario_called(names, get(m.raw, "scenario", nothing)) === nothing
         isempty(names) ? delete!(m.raw, "scenario") : (m.raw["scenario"] = names[1])
     end
     return nothing
@@ -498,8 +498,8 @@ end
 """Which scenario is live: the one chosen, or the first."""
 function scenario(m::Model)
     names = scenarios(m)
-    s = get(m.raw, "scenario", nothing)
-    return s in names ? s : (isempty(names) ? nothing : names[1])
+    chosen = scenario_called(names, get(m.raw, "scenario", nothing))
+    return chosen !== nothing ? chosen : (isempty(names) ? nothing : names[1])
 end
 
 """Picks the live scenario (`nothing` forgets the choice)."""
@@ -509,11 +509,12 @@ function set_scenario!(m::Model, name)
         return nothing
     end
     names = scenarios(m)
-    if !(name in names)
+    found = scenario_called(names, name)
+    if found === nothing
         throw(EditError("'$(_py_str(name))' is not a scenario in this model" *
-                        (isempty(names) ? "" : " ($(join(names, ", ")))")))
+                        (isempty(names) ? "" : " ($(join((js_text(n) for n in names), ", ")))")))
     end
-    m.raw["scenario"] = name
+    m.raw["scenario"] = found
     return nothing
 end
 
@@ -801,7 +802,8 @@ function rename_index!(m::Model, list_name, old, new)
             get(p, "from", nothing) == old && (p["from"] = to)
         end
     end
-    (any(l -> py_truthy(get(l, "for_scenarios", nothing)), kin) && get(m.raw, "scenario", nothing) == old) &&
+    (any(l -> py_truthy(get(l, "for_scenarios", nothing)), kin) &&
+     scenario_called([old], get(m.raw, "scenario", nothing)) !== nothing) &&
         (m.raw["scenario"] = to)
     if material_roles
         _sync_nuclides!(_N(m))

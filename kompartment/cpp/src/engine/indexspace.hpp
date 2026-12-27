@@ -65,10 +65,12 @@ private:
     std::vector<Item> items_;
 };
 
-/// One index of a list: its name and whether it is switched on.
+/// One index of a list: its name, whether it is switched on, and the name as the file has it,
+/// which may be a number.
 struct ListIndex {
     std::string name;
     bool enabled;
+    Json written;
 };
 
 struct IndexList {
@@ -76,13 +78,13 @@ struct IndexList {
     bool for_contaminants = false;
     bool for_nuclides = false;
     bool for_scenarios = false;
-    std::optional<std::string> sub_set_of;
-    Json mapping;                                        // null: none
+    Json sub_set_of;                                     // the root's name, or what the file has for one, until it is refused; null: none
+    Json mapping;                                        // the same of the dictionary with its target and its pairs
     std::vector<ListIndex> indices;
     std::vector<ListIndex> enabled;
     int size = 0;
     std::unordered_map<std::string, int> position_of;   // enabled name => position
-    std::unordered_set<std::string> names;
+    std::unordered_set<std::string> names;               // of every index, as the file has them (`js_key`)
     std::optional<std::string> root_name;
     std::vector<int> up;                                 // position here => position in the root (-1: none)
     std::vector<int> down;                               // position in the root => position here (-1: none)
@@ -156,8 +158,8 @@ public:
     const std::optional<std::string>& scenario() const { return scenario_; }
     std::vector<std::string> scenarios() const;
     bool is_scenario_dim(std::string_view name) const;
-    /// Chooses a scenario; none when it is not one of them.
-    std::optional<std::string> set_scenario(const std::optional<std::string>& name);
+    /// Chooses a scenario by the text of its name, which a file may have a number for; none when it is not one of them.
+    std::optional<std::string> set_scenario(const Json& name);
     std::optional<std::string> scenario_index_in(std::string_view dim) const;
     std::vector<std::string> without_scenarios(const std::vector<std::string>& dims) const;
     /// `tuple` with the scenario's index set on each scenario dimension of `dims`.
@@ -181,7 +183,8 @@ private:
     CacheLock cache_lock_;
 };
 
-/// A block's dimensions as written, each used once.
-std::vector<std::string> normalise_dims(const Json& dims);
+/// A block's dimensions as the file has them, each of them once; what is no text among them names
+/// no list.
+JArray normalise_dims(const Json& dims);
 
 }  // namespace kompartment

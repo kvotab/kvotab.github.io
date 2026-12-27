@@ -73,6 +73,7 @@ WHERE = """(() => { const words = e => (e?.textContent || '').replace(/\\s+/g, '
   const line = id => { const b = document.querySelector(id); return b && !b.hidden ? words(b) : null; };
   return { page: location.pathname.split('/').pop() + location.search, title: document.title,
            tab: document.querySelector('.tab[aria-selected="true"]')?.dataset.tab ?? null,
+           run: words(document.querySelector('#run-progress.is-on')) ? 'going, ' + words(document.querySelector('#run-progress')) : words(document.querySelector('#status')) || 'none',
            windows: [...document.querySelectorAll('dialog[open]')].map(words),
            problems: [...document.querySelectorAll('#error .problem')].map(words), notice: line('#flash'),
            aside: line('#aside-offer'), draft: line('#draft-offer'), errors: window.__errors }; })()"""

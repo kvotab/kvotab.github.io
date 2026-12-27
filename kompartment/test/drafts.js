@@ -19,7 +19,7 @@ import {
 	autosaver, draft, draftStore, keep, MOST, MOST_LEFT,
 } from '../src/ui/autosave.js';
 import {
-	chooseFile, droppedHandles, mayWrite, movedOn, stampNow, stampOf, writesBack,
+	chooseFile, droppedHandles, mayWrite, movedOn, stampNow, stampOf, turnAt, writesBack,
 } from '../src/ui/filehandles.js';
 
 /** [name, fn] for the suite. */
@@ -648,6 +648,45 @@ test('Save writes back to a model’s own file, and knows when somebody else has
 	const asks = handle('prompt', 'granted');
 	assert(await mayWrite(asks) && asks.asked === 1, 'it does not ask');
 	assert(!await mayWrite(handle('prompt', 'denied')) && await mayWrite({}), 'a refusal, or a handle that says nothing');
+});
+
+test('saves to one file are written one at a time, in the order they were asked for', async () => {
+	const file = (path) => ({ path, isSameEntry: async (other) => other.path === path });
+	const wrote = [];
+	const write = async (name, turn, until) => {
+		await turn.before();
+		wrote.push(`${name} begins`);
+		await until;
+		wrote.push(`${name} ends`);
+		turn.over();
+	};
+	let go;
+	const slow = new Promise((resolve) => { go = resolve; });
+	// Neither another file nor one that cannot be asked whether it is the same waits for a slow one.
+	write('odd', turnAt({ isSameEntry() { throw new Error('gone'); } }));
+	write('first', turnAt(file('a.json')), slow);
+	// The same file by another handle to it, as the one that is kept with a draft.
+	write('second', turnAt(file('a.json')));
+	write('third', turnAt(file('a.json')));
+	write('other', turnAt(file('b.json')));
+	await later(5);
+	assert([...wrote].sort().join() === 'first begins,odd begins,odd ends,other begins,other ends', `while the first is being written: ${wrote}`);
+	go();
+	await later(5);
+	assert(wrote.slice(5).join() === 'first ends,second begins,second ends,third begins,third ends', `one after another: ${wrote}`);
+	// One that is not to be after all, or that failed, keeps nobody waiting, and saying so twice is once.
+	const [given, next, last] = [turnAt(file('a.json')), turnAt(file('a.json')), turnAt(file('a.json'))];
+	const went = [];
+	next.before().then(() => went.push('next'));
+	last.before().then(() => went.push('last'));
+	given.over();
+	given.over();
+	await later(5);
+	assert(went.join() === 'next', `with one given up, and the next under way: ${went}`);
+	next.over();
+	await later(5);
+	assert(went.join() === 'next,last', `with the next over: ${went}`);
+	last.over();
 });
 
 test('Open asks with the browser’s own dialog where there is one', async () => {

@@ -119,8 +119,8 @@ int main() {
         const Json& table = fx.get("tables").get(row.get("table").as_string());
         const Json& units = table.get("units");
         DimPtr time_dim = parse_unit(table.get("time"));
-        UnitOf unit_of = [&](const std::string& name) -> DimPtr {
-            const Json& u = units.get(name);
+        UnitOf unit_of = [&](const ERef& ref) -> DimPtr {
+            const Json& u = units.get(ref.name);
             return u.is_null() ? nullptr : parse_unit(u);
         };
         try {

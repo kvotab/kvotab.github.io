@@ -24,6 +24,7 @@ from test_engine_lang import engine
 from test_engine_parity import close, numbers
 
 from kompartment.engine.builder import BuildError, build_system
+from kompartment.engine.lang import parse, reference_nodes
 from kompartment.engine.project import Project
 
 SIMULATION = {'start_time': 0, 'end_time': 10, 'output_points': 3, 'spacing': 'linear', 'time_unit': 'year'}
@@ -107,6 +108,18 @@ class Names(unittest.TestCase):
         m = model(functions=[function('F', 'x', '2 * x', system='Bio')], lookups=[curve(1), curve(100, system='Bio')],
                   expressions=[block('A', 'Bio.F(Curve(time))')])
         self.assertEqual(values(m, 'A'), [0, 1, 2])
+        # ...and so is one with a number in it that has a unit, of which each place it goes to has a copy.
+        m['parameters'] = [{'name': 'Depth', 'value': 2, 'unit': 'm', 'index_lists': []}]
+        m['expressions'][0]['equation'] = 'Bio.F(Curve(Depth + 1000[mm]))'
+        self.assertEqual(values(m, 'A'), [0.6, 0.6, 0.6])
+
+    def test_every_name_of_an_equation_is_met_in_the_order_they_are_written_wherever_in_it_they_stand(self) -> None:
+        self.assertEqual([node.name for node in reference_nodes(parse('(a > -b ? c + d : max(e, -f)) * g'))], list('abcdefg'))
+        # So what is read there is worked out first, wherever its block stands among the others.
+        for equation, want in (('-W', [-1, -6, -11]), ('max(2, W)', [2, 6, 11]), ('if(W > 3, 1, 2)', [2, 1, 1]), ('W > 3 ? 1 : 2', [2, 1, 1]),
+                               ('time < 3 ? W : 0', [1, 0, 0]), ('time < 3 ? 0 : W', [0, 6, 11])):
+            with self.subTest(equation=equation):
+                self.assertEqual(values(model(expressions=[block('A', equation), block('W', '1 + time')]), 'A'), want)
 
     def test_a_number_with_a_unit_is_converted_in_a_body_and_as_an_argument(self) -> None:
         depth = {'name': 'Depth', 'value': 2, 'unit': 'm'}
@@ -131,6 +144,9 @@ class Names(unittest.TestCase):
         self.assertEqual(values(model(expressions=top, compartments=[{**own, 'initial': '4'}]), 'Water'), [10, 10, 10])
         self.assertEqual(values(model(expressions=top, parameters=[{**own, 'value': 4}]), 'Water'), [10, 10, 10])
         self.assertEqual(values(model(expressions=top, lookups=[{**own, 'points': [[0, 4], [10, 9]]}]), 'Water'), [10, 15, 20])
+        # One with dots in it is a block's whole path, wherever it is written.
+        self.assertEqual(values(model(expressions=[block('A', 'NF.Water', system='Bio'), block('Water', '1', system='NF'),
+                                                   block('Water', '2', system='Bio.NF')]), 'Bio.A'), [1, 1, 1])
 
     def test_a_function_shares_its_names_with_the_other_blocks(self) -> None:
         f = function('F', 'x', 'x * 2', system='Bio')
@@ -179,6 +195,12 @@ class Names(unittest.TestCase):
                         self.refused(m, why)
                     else:
                         self.assertEqual(start(m), [12])
+        # A name that is nobody's, where it is written; and that of a block which is switched off.
+        self.refused(beginning('Bio.F(2)', functions=[bio]), "'Rain' is not one of those in 'Bio' or at the top level.")
+        off = "'Water' is disabled, so it has no value for this equation to read. Enable 'Water', or disable this block as well."
+        dark = {'parameters': [{'name': 'Water', 'value': 5, 'enabled': False}]}
+        self.refused(beginning('Water', **dark), off)
+        self.refused(model(expressions=[block('A', 'Water + 1', system='NF')], **dark), off)
 
     def test_a_release_is_a_constant_weighing_only_where_the_name_is_the_paths(self) -> None:
         # Whether the matrix is one for the whole run, which a solver then factorises once.
@@ -191,7 +213,12 @@ class Names(unittest.TestCase):
                 {'name': 'S', 'initial': '1'}, {'name': 'V', 'system': 'NF', 'initial': '3'}])
             return bool(build_system(Project(m)).jacobian['constant'])
         self.assertTrue(constant({'from': 'Rock', 'to': 'S'}))
-        self.assertFalse(constant({'from': 'NF.V', 'system': 'NF'}, expressions=[block('Rock', 'V * V', system='NF')]))
+        other = [block('Rock', 'V * V', system='NF')]
+        self.assertFalse(constant({'from': 'NF.V', 'system': 'NF'}, expressions=other))
+        # ...where it is written: read by a function, in that one's sub-system.
+        let = function('Let', '', 'Rock')
+        self.assertTrue(constant({'from': 'Rock', 'to': 'S', 'system': 'NF', 'rate': 'Let()'}, functions=[let], expressions=other))
+        self.assertFalse(constant({'from': 'NF.V', 'rate': 'NF.Let()'}, functions=[{**let, 'system': 'NF'}], expressions=other))
 
 
 class ReadsItself(unittest.TestCase):
@@ -212,6 +239,12 @@ class ReadsItself(unittest.TestCase):
                     {'index': {'D': 'mid'}, 'equation': 'Head[top] * 2'}, {'index': {'D': 'low'}, 'equation': 'Head[mid] * 2'}])]), 'Head')
                 at = [dict(zip(order.split(), row)) for row in head]
                 self.assertEqual([(v['top'], v['mid'], v['low']) for v in at], [(1, 2, 4), (6, 12, 24), (11, 22, 44)])
+        # Each after all that it reads, whichever of them stands first.
+        for order in ('a b c', 'b c a', 'c b a', 'b a c'):
+            with self.subTest(order=order):
+                head = values(model(index_lists=lists(D=order), expressions=[block('H', '1 + time', index_lists=['D'], entries=[
+                    {'index': {'D': 'a'}, 'equation': 'H[b] + 10 * H[c]'}, {'index': {'D': 'c'}, 'equation': '3 * time'}])]), 'H')
+                self.assertEqual([row[order.split().index('a')] for row in head], [1, 156, 311])
         # Over two lists, where only one of them is read across.
         p = {'name': 'p', 'value': 1, 'index_lists': ['E'], 'entries': [{'index': {'E': 'v'}, 'value': 10}]}
         two = model(index_lists=lists(D='a b', E='u v'), parameters=[p], expressions=[block(
@@ -247,6 +280,10 @@ class ReadsItself(unittest.TestCase):
         self.assertIn('Circular reference: Head[a] -> Head[b] -> Head[a]. ',
                       self.refusal(self.over({'a': 'if(time > 5, Head[b], 3)', 'b': 'if(time > 5, 4, Head[a])'})))
         self.assertIn("name that index -- 'Head[<index>]'", self.refusal(self.over({}, 'Head + 1')))
+        # One that reads itself at an index there is not is refused in its turn: after what is wrong with a block before it.
+        wrong = [block('A', 'Nobody'), block('Head', 'Head[z]', index_lists=['D'])]
+        for expressions, words in ((wrong, "A: Unknown name 'Nobody'. "), (wrong[::-1], "Head: 'z' is not an index of any list that 'Head' is indexed by (D)")):
+            self.assertIn(words, self.refusal(model(index_lists=lists(D='a b'), expressions=expressions)))
         # With an equation of its own for that index it runs.
         self.assertEqual(values(self.over({'a': '1'}, 'Head[a] * 2 + 1'), 'Head')[0], [1, 3, 3])
 

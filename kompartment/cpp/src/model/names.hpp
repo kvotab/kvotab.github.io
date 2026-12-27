@@ -52,7 +52,7 @@ bool is_valid_path(std::string_view path);
 /// The sub-system a raw block lives in.
 std::string system_of(const Json& block);
 
-/// A raw block's qualified name.
+/// A raw block's qualified name: a text, whatever the file has for its name and its sub-system.
 std::string qualified_name(const Json& block);
 
 /// The qualified name a reference written in `system` means, or nothing. `known(qname)`

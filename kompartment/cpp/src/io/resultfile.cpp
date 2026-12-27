@@ -464,18 +464,14 @@ struct OntoAxis {
     }
 };
 
-/// The scenario list's name, as the page finds it: the model's list marked as the scenario
-/// list, `Scenarios` where there is none.
+/// The scenario list's name, as the page finds it: the list the model's scenarios are the
+/// indices of, `Scenarios` where there is none.
 Json scenario_list_name(const Json& model, const Results& r) {
-    auto marked = [](const Json* lists) -> std::optional<Json> {
-        if (!pytruthy(lists)) return std::nullopt;
-        for (const Json& lst : iter(*lists))
-            if (lst.is_object() && truthy(get(lst, "for_scenarios"))) return nz(get(lst, "name"), Json());
-        return std::nullopt;
-    };
-    if (auto found = marked(get(model, "index_lists"))) return *found;
-    if (r.project)
-        if (auto found = marked(&r.project->index_lists)) return *found;
+    for (const Json* lists : {get(model, "index_lists"), r.project ? &r.project->index_lists : nullptr}) {
+        if (!pytruthy(lists)) continue;
+        const Json root = scenario_root(Json(iter(*lists)));
+        if (pytruthy(&root)) return root;
+    }
     return Json("Scenarios");
 }
 

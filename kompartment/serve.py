@@ -113,6 +113,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import socketserver
 import struct
 import subprocess
@@ -154,6 +155,10 @@ MOST_UNHEARD = 1024 * 1024
 
 #: How long somebody who is being turned away may send nothing before the rest is not waited for.
 UNHEARD_FOR = 10.0
+
+#: How often, in seconds, the system asks of a connection that is silent whether its other end is still
+#: there (`ask_after`).
+ASKED_EVERY = 10
 
 #: What a request is turned away with that carries another token than this server's, or none.
 NO_TOKEN = "the request does not carry this server's token"
@@ -884,6 +889,28 @@ TOKEN = None
 PORT = None
 
 
+def ask_after(connection):
+    """Has the system ask, each time `connection` has been silent for `ASKED_EVERY` seconds, whether its
+    other end is still there, and end the read that waits for one that is not.
+
+    A page that goes while it sends is not always heard to go: on macOS the word of it is lost where much of
+    what it sent is still on its way, and the read would wait for the rest until the server is stopped, with
+    what had come held or on the disk all that time. Nor is a silent page one that has gone: it sends nothing
+    for as long as the file it hands over is itself being fetched, from another machine or a folder kept in
+    the cloud.
+    """
+    # Python has a name for the first of the three on macOS only from 3.10 on.
+    first = 0x10 if sys.platform == "darwin" else getattr(socket, "TCP_KEEPIDLE", None)
+    try:
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for option, value in ((first, ASKED_EVERY), (getattr(socket, "TCP_KEEPINTVL", None), ASKED_EVERY),
+                              (getattr(socket, "TCP_KEEPCNT", None), 3)):
+            if option is not None:
+                connection.setsockopt(socket.IPPROTO_TCP, option, value)
+    except OSError:
+        pass  # it has gone already, and the first read of it says so
+
+
 class Sent:
     """What a request sends, read as it comes: `left` is how much of it has not been."""
 
@@ -909,6 +936,10 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     # failed. Every response here carries a Content-Length, which is what
     # HTTP/1.1 needs to reuse a connection.
     protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        ask_after(self.connection)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, must-revalidate")

@@ -207,6 +207,17 @@ model("pinned", P("""{"name": "pinned", "nuclides": ["Cs-137", "Sr-90"],
                    "entries": [{"index": {"Radionuclides": "Cs-137"}, "value": 0.05}]}],
    "compartments": [{"name": "A", "initial": "1"}, {"name": "B", "initial": "0"}],
    "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "Coef[Cs-137]"}]}"""))
+# The same where the constant is on a list of some of the materials: a part of another switches the nuclide it names on
+# in every list that has it.
+model("pinned in some", P("""{"name": "pinned in some",
+   "simulation": {"start_time": 0, "end_time": 100, "output_points": 11, "spacing": "linear", "solver": "ndf", "rtol": 1e-9,
+                  "abstol": 1e-14, "time_unit": "year"},
+   "index_lists": [{"name": "Contaminants", "for_contaminants": true, "indices": ["Cs-137", "Sr-90"]},
+                   {"name": "Radionuclides", "for_nuclides": true, "sub_set_of": "Contaminants", "indices": ["Cs-137", "Sr-90"]},
+                   {"name": "Sorbing", "sub_set_of": "Contaminants", "indices": ["Cs-137"]}],
+   "parameters": [{"name": "Coef", "index_lists": ["Sorbing"], "value": 0.01, "entries": [{"index": {"Sorbing": "Cs-137"}, "value": 0.05}]}],
+   "compartments": [{"name": "A", "initial": "1"}, {"name": "B", "initial": "0"}],
+   "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "Coef[Cs-137]"}]}"""))
 model("farfield and I-129", farfield_two_parts())
 model("farfield on two paths and I-129", farfield_on_paths())
 # A solubility shared by an element's isotopes over the derived list of elements: the pattern has each
@@ -453,7 +464,7 @@ end
 runs = Any[]
 run_case(name, threads) = push!(runs, J("name" => name, "threads" => threads))
 binned_case(name, bins, threads) = push!(runs, J("name" => name, "threads" => threads, "bins" => bins))
-for name in ("biosphere", "landscape", "waste-packages", "chains(6,5,4)", "recording", "pinned", "farfield and I-129",
+for name in ("biosphere", "landscape", "waste-packages", "chains(6,5,4)", "recording", "pinned", "pinned in some", "farfield and I-129",
              "farfield on two paths and I-129", "a solubility shared by caesium's isotopes", "the audit's budgets", "a state of no material",
              "a material no state carries", "a part that fails"), threads in (2, 4)
     run_case(name, threads)

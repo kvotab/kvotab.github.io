@@ -41,7 +41,7 @@ import { parse, ParseError, tokenize } from '../parser/parser.js';
 import { emit, buildFunction } from '../parser/compile.js';
 import { FUNCTIONS } from '../parser/functions.js';
 import { qualifiedName, systemOf, resolveReference } from './systems.js';
-import { scenarioLists, scenarioRoot } from './indexlists.js';
+import { scenarioCalled, scenarioLists, scenarioRoot } from './indexlists.js';
 
 /** What a transport operation works out over the chain. */
 export const OPERATIONS = ['sum', 'mean'];
@@ -343,7 +343,7 @@ function activeScenarioName(project) {
 		.filter((i) => i?.name && i.enabled !== false)
 		.map((i) => i.name);
 	if (!names.length) return null;
-	return names.includes(project?.scenario) ? project.scenario : names[0];
+	return scenarioCalled(names, project?.scenario) ?? names[0];
 }
 
 /**

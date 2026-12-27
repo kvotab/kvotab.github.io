@@ -287,7 +287,7 @@ struct Walker {
                 std::vector<TNodePtr> args;
                 for (const auto& a : c.args) args.push_back(walk(*a, depth + 1));
                 if (call) {
-                    TNodePtr own = call(c.name, args);
+                    TNodePtr own = call(c, args);
                     if (own) return own;
                 }
                 Fn fn = fn_of(name);

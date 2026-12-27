@@ -26,8 +26,8 @@ const JArray NO_ITEMS;
 
 const JArray& items(const Json& v) { return v.is_array() ? v.arr() : NO_ITEMS; }
 std::string trimmed(const Json& v) { return std::string(js_trim(js_str(v))); }
-/// `strip(js_str(something(v, "")))`.
-std::string text_of(const Json& v) { return v.is_null() ? std::string() : trimmed(v); }
+/// `String(v ?? '').trim()`.
+std::string text_of(const Json& v) { return std::string(js_trim(js_text_or_empty(v))); }
 bool is_false(const Json& v) { return v.is_bool() && !v.as_bool(); }
 bool is_true(const Json& v) { return v.is_bool() && v.as_bool(); }
 /// On unless it says false, "false" or 0.
@@ -74,11 +74,37 @@ std::string shown_index(std::string_view s) {
     }
     return out;
 }
-std::string values_joined(const Json& index, const char* sep, bool as_text = false) {
+std::string values_joined(const Json& index, const char* sep) {
     std::vector<std::string> parts;
     if (index.is_object())
-        for (const auto& [k, x] : index.obj()) parts.push_back(as_text ? js_text(x) : js_str(x));
+        for (const auto& [k, x] : index.obj()) parts.push_back(js_text_or_empty(x));
     return join(parts, sep);
+}
+
+/// The complaint about what a file has under this name, which may be anything: said with the
+/// name first, where there is one.
+ValidationError about(const Json& named, const std::string& message) {
+    ValidationError e(js_truthy(named) ? js_text(named) + ": " + message : message);
+    if (!named.is_null()) e.block = js_text(named);
+    return e;
+}
+
+/// A list of one name, which a file may have where a name belongs, is that name.
+Json one_name(const Json& name) {
+    if (!name.is_array() && !is_true(name)) return name;
+    const std::string text = js_text(name);
+    return is_name(std::string_view(text)) ? Json(text) : name;
+}
+
+/// The sub-systems a list of the file names, each of them once.
+std::vector<std::string> listed(const Json& paths) {
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    for (const Json& x : items(paths)) {
+        const std::string path = text_of(x);
+        if (!path.empty() && seen.insert(path).second) out.push_back(path);
+    }
+    return out;
 }
 
 const std::vector<std::string> DECAY_UNITS = {"Bq", "mol"};
@@ -201,11 +227,14 @@ Json normalise_entries(const Json& raw, const std::string& kind, const std::opti
                        const std::vector<std::string>& dims) {
     Json out = Json::array();
     const std::vector<std::string>& keys = value_keys(kind);
-    const Json& block_name = raw.has("name") ? raw.get("name") : Json::null_value;
-    Json name_or_empty = raw.has("name") ? block_name : Json("");
+    const Json name_or_empty = raw.has("name") ? raw.get("name") : Json("");
     bool material = material_list_name && !material_list_name->empty();
     for (const Json& e : items(raw.get("entries"))) {
-        if (!e.is_object()) continue;
+        if (!e.is_object()) {
+            // Of no index and with no value: it stands for nothing, in its place.
+            out.push(Json::object({{"index", Json::object()}}));
+            continue;
+        }
         Json index = normalise_entry_index(e.get("index"), material_list_name, dims);
         Json values = Json::object();
         for (const auto& k : keys)
@@ -237,9 +266,9 @@ Json normalise_entries(const Json& raw, const std::string& kind, const std::opti
     if (kind == "compartment" && init.is_object() && material)
         for (const auto& [nuc, v] : init.obj())
             out.push(Json::object({{"index", Json::object({{*material_list_name, Json(nuc)}})}, {"initial", Json(js_str(v))}}));
-    const Json& vbn = raw.get("values_by_nuclide");
-    if (kind == "parameter" && js_truthy(vbn) && material && vbn.is_object())
-        for (const auto& [nuc, v] : vbn.obj())
+    const Json by_nuclide = members_of(raw.get("values_by_nuclide"));
+    if (kind == "parameter" && material)
+        for (const auto& [nuc, v] : by_nuclide.obj())
             out.push(Json::object({{"index", Json::object({{*material_list_name, Json(nuc)}})}, {"value", Json(js_number_of(v))}}));
     return out;
 }
@@ -491,16 +520,6 @@ bool has_dydt(const Json& block) {
     return false;
 }
 
-std::string py_text(const Json& v) {
-    switch (v.type()) {
-        case Json::Type::Null: return "None";
-        case Json::Type::Bool: return v.as_bool() ? "True" : "False";
-        case Json::Type::Int: return std::to_string(v.as_int());
-        case Json::Type::Float: return py_repr(v.as_double());
-        default: return js_text(v);
-    }
-}
-
 std::vector<std::string> strings_of(const Json& list) {
     std::vector<std::string> out;
     for (const Json& x : items(list)) out.push_back(js_str(x));
@@ -509,60 +528,54 @@ std::vector<std::string> strings_of(const Json& list) {
 
 Json normalise_index_lists(const Json& raw_lists) {
     for (const Json& l : items(raw_lists)) {
-        if (!(l.is_object() && !js_truthy(l.get("derived")))) continue;
+        if (js_truthy(l.get("derived"))) continue;
         const Json& lname = l.get("name");
-        std::string name_text = lname.is_null() ? std::string() : js_str(lname);
-        if (!is_name(std::string_view(name_text)))
-            throw ValidationError("'" + shown_index(lname.is_null() ? "nothing" : name_text) +
-                                  "' is not a valid index list name (letters, digits and underscore; must not start with a digit)",
-                                  shown_index(lname.is_null() ? "nothing" : name_text));
-        if (is_reserved_name(name_text)) throw ValidationError("'" + name_text + "' is a reserved name", name_text);
+        if (!is_name(std::string_view(js_text_or_empty(lname)))) {
+            const std::string said = shown_index(js_text_of(l, "name"));
+            throw ValidationError("'" + said + "' is not a valid index list name (letters, digits and underscore; must not start with a digit)", said);
+        }
+        if (lname.is_string() && is_reserved_name(lname.as_string())) throw about(lname, "'" + lname.as_string() + "' is a reserved name");
         std::unordered_set<std::string> seen;
-        for (const Json& i : items(l.get("indices"))) {
-            const Json& n = i.is_string() ? i : i.get("name");
-            std::string text = n.is_null() ? std::string() : js_str(n);
-            if (blank(text)) throw ValidationError("An index of '" + name_text + "' has no name", name_text);
-            if (has_bad_index_char(text))
-                throw ValidationError("'" + shown_index(text) + "' is not a usable index name: an index may not contain a line break or angle brackets", name_text);
-            if (!seen.insert(text).second)
-                throw ValidationError("'" + text + "' appears twice in index list '" + name_text +
-                                      "'. Two indices of the same name are one address for two positions: everything indexed by the list would carry a slot nothing can reach.",
-                                      name_text);
+        const Json indices = items_in(l.get("indices"));
+        for (const Json& i : indices.arr()) {
+            const std::string name = js_text_or_empty(index_name(i));
+            if (blank(name)) throw about(lname, "An index of '" + js_text(lname) + "' has no name");
+            if (has_bad_index_char(name))
+                throw about(lname, "'" + shown_index(name) + "' is not a usable index name: an index may not contain a line break or angle brackets");
+            if (!seen.insert(name).second)
+                throw about(lname, "'" + name + "' appears twice in index list '" + js_text(lname) +
+                                       "'. Two indices of the same name are one address for two positions: everything indexed by the list would "
+                                       "carry a slot nothing can reach.");
         }
     }
-    auto names_of = [](const Json& l) {
-        std::vector<Json> out;
-        for (const Json& i : items(l.get("indices"))) out.push_back(i.is_string() ? i : i.get("name"));
+    // The indices and what maps them are held against each other as the file has them: a number is
+    // not the text of it.
+    const auto names_of = [](const Json& l) {
+        std::unordered_set<std::string> out;
+        const Json indices = items_in(l.get("indices"));
+        for (const Json& i : indices.arr()) out.insert(js_key(index_name(i)));
         return out;
     };
-    auto holds = [](const std::vector<Json>& names, const Json& x) {
-        for (const Json& n : names)
-            if (n == x) return true;
-        return false;
-    };
     for (const Json& l : items(raw_lists)) {
-        if (!(l.is_object() && !js_truthy(l.get("derived")) && l.get("mapping").is_object())) continue;
         const Json& mapping = l.get("mapping");
-        const Json* target = nullptr;
-        for (const Json& x : items(raw_lists))
-            if (x.is_object() && x.get("name") == mapping.get("to")) { target = &x; break; }
-        if (!target) continue;
-        std::vector<Json> own = names_of(l), theirs = names_of(*target);
-        std::string lname = js_str(l.get("name"));
-        for (const Json& pair : items(mapping.get("pairs"))) {
-            const Json& from = pair.get("from");
-            const Json& to = pair.get("to");
-            if (!holds(own, from))
-                throw ValidationError("Index list '" + lname + "' maps '" + shown_index(from.is_null() ? "nothing" : js_str(from)) +
-                                      "', which is not one of its indices", lname);
-            if (!holds(theirs, to))
-                throw ValidationError("Index list '" + lname + "' maps '" + js_str(from) + "' onto '" + shown_index(to.is_null() ? "nothing" : js_str(to)) +
-                                      "', which is not an index of '" + js_str(target->get("name")) + "'", lname);
+        if (js_truthy(l.get("derived")) || !mapping.is_object()) continue;
+        const Json& target = find_list(raw_lists, mapping.get("to"));
+        if (target.is_null()) continue;
+        const std::unordered_set<std::string> own = names_of(l), theirs = names_of(target);
+        const Json& lname = l.get("name");
+        const Json pairs = items_in(mapping.get("pairs"));
+        for (const Json& pair : pairs.arr()) {
+            if (!own.count(js_key(pair.get("from"))))
+                throw about(lname, "Index list '" + js_text(lname) + "' maps '" + shown_index(js_text_of(pair, "from")) +
+                                       "', which is not one of its indices");
+            if (!theirs.count(js_key(pair.get("to"))))
+                throw about(lname, "Index list '" + js_text(lname) + "' maps '" + js_text(pair.get("from")) + "' onto '" +
+                                       shown_index(js_text_of(pair, "to")) + "', which is not an index of '" + js_text(target.get("name")) + "'");
         }
     }
     Json out = Json::array();
     for (const Json& l : items(raw_lists)) {
-        Json d = Json::object({{"name", l.get("name")}, {"for_contaminants", Json(js_truthy(l.get("for_contaminants")))}});
+        Json d = Json::object({{"name", one_name(l.get("name"))}, {"for_contaminants", Json(js_truthy(l.get("for_contaminants")))}});
         for (const char* key : {"for_nuclides", "for_scenarios", "for_elements"})
             if (js_truthy(l.get(key))) d.set(key, Json(true));
         if (js_truthy(l.get("sub_set_of"))) d.set("sub_set_of", l.get("sub_set_of"));
@@ -572,7 +585,8 @@ Json normalise_index_lists(const Json& raw_lists) {
         if (js_truthy(l.get("auto"))) d.set("auto", l.get("auto"));
         if (js_truthy(l.get("note"))) d.set("note", l.get("note"));
         Json idx = Json::array();
-        for (const Json& i : items(l.get("indices"))) {
+        const Json indices = items_in(l.get("indices"));
+        for (const Json& i : indices.arr()) {
             if (i.is_string()) {
                 idx.push(Json::object({{"name", i}, {"enabled", Json(true)}}));
             } else {
@@ -597,8 +611,7 @@ Json normalise_series(const Json& raw) {
         if (spec.get("times").is_array()) {
             kind = "times";
         } else {
-            const Json& k = spec.get("kind");
-            std::string named = js_str(!k.is_null() ? k : (js_truthy(spec.get("spacing")) ? spec.get("spacing") : Json("log")));
+            const std::string named = js_text_or_empty(!spec.get("kind").is_null() ? spec.get("kind") : spec.get("spacing"));
             kind = named == "linear" ? "linear" : (named == "times" ? "times" : "log");
         }
         if (kind == "times") {
@@ -611,15 +624,15 @@ Json normalise_series(const Json& raw) {
             if (!times.empty()) out.push(Json::object({{"kind", Json("times")}, {"times", Json::array(times)}}));
             continue;
         }
-        double pts = spec.has("points") ? js_number_of(spec.get("points")) : 0.0;
-        long points = std::isfinite(pts) ? static_cast<long>(std::floor(pts + 0.5)) : 0;
-        if (points < 2) continue;
+        const double pts = js_number_of(spec.get("points"));
+        const Json points = js_whole_number(std::isfinite(pts) ? pts : 0.0);
+        if (points.as_double() < 2) continue;
         auto num = [](const Json& v) -> Json {
             if (v.is_null() || v == "") return Json();
             double n = js_number_of(v);
             return std::isfinite(n) ? Json(n) : Json();
         };
-        out.push(Json::object({{"kind", Json(kind)}, {"points", Json(static_cast<long long>(points))}, {"from", num(spec.get("from"))},
+        out.push(Json::object({{"kind", Json(kind)}, {"points", points}, {"from", num(spec.get("from"))},
                                {"to", num(spec.get("to"))}}));
     }
     return out;
@@ -628,8 +641,7 @@ Json normalise_series(const Json& raw) {
 Json normalise_points(const Json& points, const Json& block_name) {
     Json out = Json::array();
     if (points.is_null()) return out;
-    std::optional<std::string> owner = block_name.is_null() ? std::nullopt : std::optional<std::string>(js_str(block_name));
-    if (!points.is_array()) throw ValidationError("Lookup points must be a list of [x, y] pairs", owner);
+    if (!points.is_array()) throw about(block_name, "Lookup points must be a list of [x, y] pairs");
     Json pairs = points;
     if (points.size() == 2 && points[0].is_array() && points[1].is_array() && points[0].size() == points[1].size() &&
         points[0].size() != 2) {
@@ -660,7 +672,7 @@ Json normalise_points(const Json& points, const Json& block_name) {
         double nx = gone(x) ? NaN : js_number_of(x);
         double ny = gone(y) ? NaN : js_number_of(y);
         if (!std::isfinite(nx) || !std::isfinite(ny))
-            throw ValidationError("Lookup point " + std::to_string(i) + " is (" + said(x) + ", " + said(y) + "); both parts must be numbers", owner);
+            throw about(block_name, "Lookup point " + std::to_string(i) + " is (" + said(x) + ", " + said(y) + "); both parts must be numbers");
         out.push(js_truthy(pdf) ? Json::array({Json(nx), Json(ny), pdf}) : Json::array({Json(nx), Json(ny)}));
     }
     return out;
@@ -675,8 +687,7 @@ Json normalise_targets(const Json& targets, const Json& block_name) {
     } else if (targets.is_array()) {
         for (const Json& t : targets.arr()) lst.push_back(js_str(t));
     } else {
-        throw ValidationError("Aggregate targets must be a list of block names",
-                              block_name.is_null() ? std::nullopt : std::optional<std::string>(js_str(block_name)));
+        throw about(block_name, "Aggregate targets must be a list of block names");
     }
     for (const auto& t : lst) {
         std::string s(js_trim(t));
@@ -689,7 +700,8 @@ Json normalise_actions(const Json& raw) {
     Json out = Json::array();
     if (!raw.is_array()) return out;
     for (const Json& a : raw.arr()) {
-        if (!a.is_object()) continue;
+        // A list is an object as well, and says nothing under any of these names.
+        if (!a.is_object() && !a.is_array()) continue;
         const Json& k = a.get("kind");
         const Json& f = a.get("fraction");
         Json d = Json::object({{"kind", Json(js_str(!k.is_null() ? k : Json("move")))}, {"fraction", Json(js_str(!f.is_null() ? f : Json("1")))}});
@@ -716,11 +728,14 @@ Project::Project(const Json& raw0) {
     // would sit at its deterministic value in every realisation without a word (io/datalinks.hpp).
     if (const std::optional<std::string> unread = datalinks::unresolved(raw)) throw ValidationError(*unread);
     name = !raw.get("name").is_null() ? raw.get("name") : Json("Untitled project");
-    description = js_truthy(raw.get("description")) ? raw.get("description") : Json("");
+    description = !raw.get("description").is_null() ? raw.get("description") : Json("");
     Json sim = simulation_defaults();
-    if (raw.get("simulation").is_object())
-        for (const auto& [k, v] : raw.get("simulation").obj()) sim.set(k, v);
+    const Json settings = members_of(raw.get("simulation"));
+    for (const auto& [k, v] : settings.obj()) sim.set(k, v);
     simulation = sim;
+    // What null counts as, compared and calculated with.
+    for (const char* key : {"start_time", "end_time"})
+        if (sim.get(key).is_null()) sim.set(key, Json(0));
     for (const char* key : {"start_time", "end_time", "output_points", "rtol", "abstol"}) {
         const Json& v = sim.get(key);
         if (v.is_null() || v.is_number()) continue;
@@ -771,11 +786,11 @@ Project::Project(const Json& raw0) {
     sim.set("mass_balance", Json(js_truthy_switch(sim.get("mass_balance"), false)));
     sim.set("auto_abstol", Json(js_truthy_switch(sim.get("auto_abstol"), false)));
     {
-        double n = js_number_of(sim.get("iterations"));
-        n = std::isfinite(n) ? std::floor(n + 0.5) : n;
-        sim.set("iterations", Json(std::isfinite(n) && n > 0 ? static_cast<long long>(n) : 1000LL));
-        double s = js_number_of(sim.get("seed"));
-        sim.set("seed", Json(std::isfinite(s) ? static_cast<long long>(std::floor(s + 0.5)) : 1LL));
+        const double n = js_number_of(sim.get("iterations"));
+        const Json iterations = js_whole_number(std::isfinite(n) ? n : 0.0);
+        sim.set("iterations", iterations.as_double() > 0 ? iterations : Json(1000));
+        const double s = js_number_of(sim.get("seed"));
+        sim.set("seed", std::isfinite(s) ? js_whole_number(s) : Json(1));
     }
     if (!(sim.get("sampling") == "random")) sim.set("sampling", Json("latin"));
     if (!(sim.get("time_unit").is_string() && time_unit_years(sim.get("time_unit").as_string()) > 0))
@@ -787,7 +802,7 @@ Project::Project(const Json& raw0) {
     output_mode = sim.get("spacing") == "solver" ? "solver" : (sim.get("spacing") == "both" ? "both" : "grid");
     solver_points = output_mode != "grid";
 
-    nuclides = raw.get("nuclides").is_array() ? raw.get("nuclides").shallow() : Json::array();
+    nuclides = raw.get("nuclides").is_object() ? Json::array() : items_in(raw.get("nuclides")).shallow();
     {
         const Json& du = raw.get("decay_unit");
         decay_unit = trimmed(!du.is_null() ? du : Json("Bq"));
@@ -795,7 +810,7 @@ Project::Project(const Json& raw0) {
         decay_ceiling = std::isfinite(ceiling) && ceiling > 0 ? ceiling : INF;
         if (!among(DECAY_UNITS, decay_unit)) throw ValidationError("Unknown decay unit '" + decay_unit + "' (" + join(DECAY_UNITS, " or ") + ")");
     }
-    half_lives_override = raw.get("half_lives").is_object() ? raw.get("half_lives").shallow() : Json::object();
+    half_lives_override = members_of(raw.get("half_lives"));
     for (const auto& [nuc, v] : half_lives_override.obj()) {
         if (v.is_null()) continue;
         std::string word = lowercase(trimmed(v));
@@ -813,7 +828,7 @@ Project::Project(const Json& raw0) {
     chains_stated = kompartment::chains_stated(raw.get("chains"));
     if (chains_stated) {
         chains_override = Json::array();
-        for (const Json& c : items(raw.get("chains"))) chains_override.push(c.is_array() ? c.shallow() : Json::array());
+        for (const Json& c : items(raw.get("chains"))) chains_override.push(items_in(c).shallow());
         for (Json& pair : chains_override.arr()) {
             Json parent = pair.size() > 0 ? pair[0] : Json();
             Json daughter = pair.size() > 1 ? pair[1] : Json();
@@ -852,12 +867,9 @@ Project::Project(const Json& raw0) {
         for (const auto& [parent, daughter, branching] : default_chains(material_names()))
             chains.push(Json::array({Json(parent), Json(daughter), Json(branching)}));
     }
-    if (!raw.get("scenario").is_null()) {
-        const Json& wanted = raw.get("scenario");
-        if (!index_space.set_scenario(wanted.is_string() ? std::optional<std::string>(wanted.as_string()) : std::nullopt)) {
-            std::vector<std::string> sc = index_space.scenarios();
-            index_space.set_scenario(sc.empty() ? std::nullopt : std::optional<std::string>(sc[0]));
-        }
+    if (!raw.get("scenario").is_null() && !index_space.set_scenario(raw.get("scenario"))) {
+        const std::vector<std::string> all = index_space.scenarios();
+        index_space.set_scenario(all.empty() ? Json() : Json(all[0]));
     }
     scenario = index_space.scenario();
     scenarios = index_space.scenarios();
@@ -866,18 +878,14 @@ Project::Project(const Json& raw0) {
     for (const auto& collection : block_collections()) {
         std::string kind = kind_of_collection(collection);
         JArray out;
-        for (const Json& b : items(raw.get(collection)))
-            if (b.is_object()) out.push_back(normalise_block(b, kind));
+        // What is no object is a block that says nothing, not even its name: refused with it.
+        for (const Json& b : items(raw.get(collection))) out.push_back(normalise_block(b.is_object() ? b : Json::object(), kind));
         blocks[collection] = std::move(out);
     }
 
-    {
-        const Json& ds = raw.get("disabled_systems");
-        for (const Json& x : items(ds))
-            if (!x.is_null() && !trimmed(x).empty()) disabled_systems.push_back(trimmed(x));
-    }
+    disabled_systems = listed(raw.get("disabled_systems"));
     auto off_by_system = [&](const Json& block) -> std::optional<std::string> {
-        std::string home = js_truthy(block.get("system")) ? js_str(block.get("system")) : "";
+        const std::string home = system_of(block);
         if (home.empty()) return std::nullopt;
         std::vector<std::string> hits;
         for (const auto& q : disabled_systems)
@@ -906,21 +914,55 @@ Project::Project(const Json& raw0) {
     std::vector<std::string> block_systems;
     for (const auto& c : collections())
         for (const Json& b : items(raw.get(c)))
-            if (b.is_object()) block_systems.push_back(js_truthy(b.get("system")) ? js_str(b.get("system")) : "");
-    systems = system_paths(raw.get("systems"), raw.get("transports"), block_systems);
-    for (const Json& x : items(raw.get("transports"))) {
-        std::string t = text_of(x);
-        if (!t.empty() && !among(transports, t)) transports.push_back(t);
-    }
+            if (b.is_object()) block_systems.push_back(system_of(b));
+    systems = system_paths(items_in(raw.get("systems")), items_in(raw.get("transports")), block_systems);
+    transports = listed(raw.get("transports"));
     for (const auto& q : disabled_systems)
         if (!among(systems, q))
             throw ValidationError("'" + q + "' is listed as a disabled sub-system, but there is no sub-system of that name", q);
     resolve_endpoints();
-    layout = raw.get("layout").is_object() ? raw.get("layout").shallow() : Json::object();
+    layout = members_of(raw.get("layout"));
     shapes = raw.get("shapes").is_array() ? raw.get("shapes").copy() : Json::array();
     derived = raw.get("derived").is_array() ? raw.get("derived").copy() : Json::array();
-    view = js_truthy(raw.get("view")) && raw.get("view").is_object() ? raw.get("view").shallow() : Json();
+    view = js_truthy(raw.get("view")) ? members_of(raw.get("view")) : Json();
     validate();
+    name_indices_in_text();
+}
+
+/// Gives every index the text of its name, where a file has something else for one: a number,
+/// mostly. The lists, their mappings and the entries' indices are held against each other as they
+/// are written (`validate`); a run writes, joins and looks up names.
+void Project::name_indices_in_text() {
+    bool in_text = true;
+    for (const Json& l : index_lists.arr())
+        for (const Json& i : l.get("indices").arr()) in_text = in_text && i.get("name").is_string();
+    if (in_text) return;
+    for (Json& l : index_lists.arr()) {
+        for (Json& i : l["indices"].arr()) i.set("name", Json(js_text(i.get("name"))));
+        const Json& stated = l.get("mapping").get("pairs");
+        if (!js_truthy(stated)) continue;
+        Json pairs = Json::array();
+        for (const Json& q : items(stated)) {
+            Json pair = q.shallow();
+            for (const char* end : {"from", "to"}) pair.set(end, Json(js_text(q.get(end))));
+            pairs.push(pair);
+        }
+        Json mapping = l.get("mapping").shallow();
+        mapping.set("pairs", pairs);
+        l.set("mapping", mapping);
+    }
+    for (Json& n : nuclides.arr())
+        if (!n.is_null()) n = Json(js_text(n));
+    for (auto* held : {&blocks, &switched_off})
+        for (auto& [collection, those] : *held)
+            for (Json& b : those)
+                for (Json& e : b["entries"].arr()) {
+                    Json index = Json::object();
+                    for (const auto& [list_name, i] : e.get("index").obj()) index.set(list_name, i.is_null() ? i : Json(js_text(i)));
+                    e.set("index", index);
+                }
+    index_space = IndexSpace(index_lists);
+    index_space.set_scenario(scenario ? Json(*scenario) : Json());
 }
 
 const JArray& Project::blocks_of(std::string_view collection) const {
@@ -981,8 +1023,9 @@ Json Project::normalise_block(const Json& raw_block, const std::string& kind) {
     Json base = block_defaults(kind);
     for (const auto& [k, v] : raw_block.obj()) base.set(k, v);
     base.set("kind", Json(kind));
-    std::optional<std::string> owner = raw_block.has("name") ? std::optional<std::string>(js_text(raw_block.get("name"))) : std::nullopt;
-    Json name_or_empty = raw_block.has("name") ? raw_block.get("name") : Json("");
+    if (raw_block.has("name")) base.set("name", one_name(raw_block.get("name")));
+    const Json name_or_empty = raw_block.has("name") ? raw_block.get("name") : Json("");
+    const Json home = raw_block.get("system").is_null() ? Json("") : raw_block.get("system");
     std::string role;
     {
         const Json& t = raw_block.get("transport");
@@ -1037,8 +1080,8 @@ Json Project::normalise_block(const Json& raw_block, const std::string& kind) {
         for (const Json& x : items(raw_block.get("parameters")))
             if (!x.is_null() && !trimmed(x).empty()) params.push(Json(trimmed(x)));
         base.set("parameters", params);
-        base.set("equation", raw_block.get("equation").is_null() ? Json("") : Json(js_str(raw_block.get("equation"))));
-        base.set("system", js_truthy(raw_block.get("system")) ? raw_block.get("system") : Json(""));
+        base.set("equation", Json(js_text_or_empty(raw_block.get("equation"))));
+        base.set("system", home);
         base.set("index_lists", Json::array());
         base.set("entries", Json::array());
         base.set("qname", Json(qualified_name(base)));
@@ -1062,7 +1105,7 @@ Json Project::normalise_block(const Json& raw_block, const std::string& kind) {
                 continue;
             }
             double v = js_number_of(given);
-            base.set(key, std::isfinite(v) ? Json(static_cast<long long>(std::floor(v + 0.5))) : raw_block.get(key));
+            base.set(key, std::isfinite(v) ? js_whole_number(v) : raw_block.get(key));
         }
         const Json& s = raw_block.get("surface");
         base.set("surface", (s.is_null() || s == "") ? Json(surface_of(raw_block)) : s);
@@ -1075,7 +1118,7 @@ Json Project::normalise_block(const Json& raw_block, const std::string& kind) {
         base.set("failure", (f.is_null() || f == "") ? Json("never") : f);
         const Json& np = raw_block.get("packages");
         double n = js_number_of(!np.is_null() ? np : Json(1));
-        base.set("packages", std::isfinite(n) ? Json(static_cast<long long>(std::floor(n + 0.5))) : np);
+        base.set("packages", std::isfinite(n) ? js_whole_number(n) : np);
         base.set("handle_decay", Json(unless_off(raw_block.get("handle_decay"))));
         base.erase("to");
     }
@@ -1107,13 +1150,9 @@ Json Project::normalise_block(const Json& raw_block, const std::string& kind) {
     }
     base.set("unit", unit);
     if (base.get("transport") == "number" || base.get("transport") == "counter") base.set("unit", Json(""));
-    base.set("system", js_truthy(raw_block.get("system")) ? raw_block.get("system") : Json(""));
+    base.set("system", home);
     base.set("qname", Json(qualified_name(base)));
-    try {
-        base.set("entries", normalise_entries(raw_block, kind, nuclide_list_name, dims));
-    } catch (const ValidationError& e) {
-        throw;
-    }
+    base.set("entries", normalise_entries(raw_block, kind, nuclide_list_name, dims));
     if (kind == "transfer") {
         const JArray& raws = items(raw_block.get("entries"));
         bool by_donor = base.get("multiply_by_donor").as_bool();
@@ -1124,27 +1163,26 @@ Json Project::normalise_block(const Json& raw_block, const std::string& kind) {
             std::string where = at < entries.size() ? values_joined(entries[at].get("index"), ", ") : "";
             if (where.empty()) where = "one of its entries";
             std::string said = by_donor ? "It multiplies its rate by the donor" : "Its rate is an absolute flux";
-            throw ValidationError(said + ", and " + where + " says otherwise. That is one setting for the whole transfer -- it makes the rate a "
-                                  "coefficient or a flux, and gives it its unit -- so a model that needs both has two transfers between the same "
-                                  "compartments: one by the donor and one an absolute flux, each with a zero rate where the other applies.",
-                                  base.get("name").is_null() ? std::nullopt : std::optional<std::string>(js_text(base.get("name"))));
+            throw about(base.get("name"), said + ", and " + where + " says otherwise. That is one setting for the whole transfer -- it makes the "
+                                          "rate a coefficient or a flux, and gives it its unit -- so a model that needs both has two transfers "
+                                          "between the same compartments: one by the donor and one an absolute flux, each with a zero rate where "
+                                          "the other applies.");
         }
     }
-    if (base.get("initial").is_object()) base.set("initial", Json("0"));
+    if (base.get("initial").is_object() || base.get("initial").is_array()) base.set("initial", Json("0"));
     if (kind == "compartment") {
         std::vector<Json> holders = {base};
         for (const Json& e : base.get("entries").arr()) holders.push_back(e);
         for (Json& holder : holders) {
             if (!holder.has("dydt")) continue;
             const Json& d = holder.get("dydt");
-            if (d.is_null() || trimmed(d).empty()) holder.erase("dydt");
+            if (text_of(d).empty()) holder.erase("dydt");
             else holder.set("dydt", Json(js_str(d)));
         }
     }
     const std::vector<std::string>& vk = value_keys(kind);
     if (!vk.empty() && raw_block.has("default") && !raw_block.has(vk[0])) base.set(vk[0], raw_block.get("default"));
     for (const char* key : {"values_by_nuclide", "default", "per_nuclide"}) base.erase(key);
-    (void)owner;
     return base;
 }
 
@@ -1163,8 +1201,7 @@ std::string Project::derived_unit(const Json& block, const std::string& kind) co
     };
     auto per = [&](const std::string& q) {
         bool compound = q.find('/') != std::string::npos;
-        for (unsigned char ch : q)
-            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v') compound = true;
+        for (std::size_t i = 0; i < q.size(); i++) compound = compound || js_space_len(q, i) > 0;
         return compound ? "(" + q + ")/" + t : q + "/" + t;
     };
     if (kind == "inflow") {
@@ -1173,6 +1210,19 @@ std::string Project::derived_unit(const Json& block, const std::string& kind) co
     }
     if (!is_false(block.get("multiply_by_donor"))) return "1/" + t;
     const Json& fr = block.get("from");
+    // What leaves a far-field path or a set of waste packages is that block's own value, an inventory
+    // per unit time already: in its unit as it stands, or in the one a run gives it where it states none.
+    std::vector<const Json*> releases;
+    for (const char* key : {"farfields", "waste_packages"})
+        for (const Json& f : items(raw.get(key)))
+            if (f.is_object()) releases.push_back(&f);
+    const auto of = [&](const auto& is_it) {
+        const auto at = std::find_if(releases.begin(), releases.end(), is_it);
+        return at == releases.end() ? nullptr : *at;
+    };
+    const Json* release = of([&](const Json* f) { return fr == qualified_name(*f); });
+    if (!release) release = of([&](const Json* f) { return f->has("name") && f->get("name") == fr; });
+    if (release) return release->get("unit").is_null() ? decay_unit + "/" + t : text_of(release->get("unit"));
     std::string u = unit_of(!fr.is_null() ? fr : block.get("to"));
     return u.empty() ? "" : per(u);
 }
@@ -1237,7 +1287,7 @@ std::string Project::dimension_unit(const std::string& list_name) const {
 }
 
 std::optional<std::vector<std::string>> Project::endpoint_dims(const Json& end_name) {
-    if (end_name.is_null()) return std::nullopt;
+    if (!end_name.is_string()) return std::nullopt;
     if (!ends_by_name_) {
         ends_by_name_.emplace();
         for (const char* key : {"compartments", "farfields", "waste_packages"})
@@ -1245,16 +1295,16 @@ std::optional<std::vector<std::string>> Project::endpoint_dims(const Json& end_n
                 if (b.is_object() && js_truthy(b.get("name"))) (*ends_by_name_)[qualified_name(b)] = b;
     }
     const auto& ends = *ends_by_name_;
-    std::string written = js_str(end_name);
-    std::string q = resolve_reference(written, "", [&](const std::string& n) { return ends.count(n) != 0; }).value_or(written);
-    auto it = ends.find(q);
-    if (it == ends.end()) return std::nullopt;
-    const Json& end = it->second;
+    const std::optional<std::string> q = resolve_reference(end_name.as_string(), "", [&](const std::string& n) { return ends.count(n) != 0; });
+    if (!q) return std::nullopt;
+    const Json& end = ends.at(*q);
     if (end.get("index_lists").is_array()) {
         try {
-            return normalise_dims(end.get("index_lists"));
+            std::vector<std::string> out;
+            for (const Json& d : normalise_dims(end.get("index_lists"))) out.push_back(js_text(d));
+            return out;
         } catch (const IndexSpaceError& e) {
-            throw ValidationError(e.what(), end.get("name").is_null() ? std::nullopt : std::optional<std::string>(js_text(end.get("name"))));
+            throw about(end.get("name"), e.what());
         }
     }
     std::optional<std::string> implied = (nuclide_list_name && index_space.list_size(*nuclide_list_name) > 0) ? nuclide_list_name : material_list_name;
@@ -1264,21 +1314,23 @@ std::optional<std::vector<std::string>> Project::endpoint_dims(const Json& end_n
 
 std::vector<std::string> Project::dimensions_for(const Json& raw_block, const std::string& kind) {
     if (kind == "function") return {};
-    std::optional<std::string> owner = raw_block.get("name").is_null() ? std::nullopt : std::optional<std::string>(js_text(raw_block.get("name")));
+    const Json& named = raw_block.get("name");
     if (raw_block.get("index_lists").is_array()) {
-        std::vector<std::string> dims;
+        JArray stated;
         try {
-            dims = normalise_dims(raw_block.get("index_lists"));
+            stated = normalise_dims(raw_block.get("index_lists"));
         } catch (const IndexSpaceError& e) {
-            throw ValidationError(e.what(), owner);
+            throw about(named, e.what());
         }
-        for (const auto& d : dims) {
-            if (!index_space.has_list(d)) throw ValidationError("Unknown index list '" + d + "'", owner);
-            const Json& lst = find_list(index_lists, std::string_view(d));
-            if (!list_applies(lst, kind)) throw ValidationError(list_applies_why(lst, kind), owner);
+        std::vector<std::string> dims;
+        for (const Json& d : stated) {
+            if (!d.is_string() || !index_space.has_list(d.as_string())) throw about(named, "Unknown index list '" + js_text(d) + "'");
+            const Json& lst = find_list(index_lists, d);
+            if (!list_applies(lst, kind)) throw about(named, list_applies_why(lst, kind));
+            dims.push_back(d.as_string());
         }
         auto clash = clashing_dimensions(index_lists, dims);
-        if (clash) throw ValidationError(clashing_dimensions_why(clash), owner);
+        if (clash) throw about(named, clashing_dimensions_why(clash));
         return dims;
     }
     if (kind == "transfer" || kind == "inflow") {
@@ -1319,31 +1371,27 @@ void Project::resolve_endpoints() {
     for (const char* c : {"transfers", "inflows"})
         for (Json& conn : blocks[c])
             for (const char* end : {"from", "to"}) {
-                const Json& ref = conn.get(end);
-                if (ref.is_null()) continue;
-                std::string r = js_str(ref);
-                if (known(r)) {
-                    conn.set(end, Json(r));
-                } else {
-                    auto q = resolve_reference(r, js_truthy(conn.get("system")) ? js_str(conn.get("system")) : "", known);
-                    conn.set(end, Json(q.value_or(r)));
-                }
+                // What is no text names nothing: it is left for `validate`, which quotes it.
+                const Json ref = conn.get(end);
+                if (!ref.is_string() || known(ref.as_string())) continue;
+                if (const auto q = resolve_reference(ref.as_string(), system_of(conn), known)) conn.set(end, Json(*q));
             }
     follow_disabled_ends();
 }
 
 void Project::follow_disabled_ends() {
     implicitly_disabled = off_reasons;
+    const auto off = [&](const Json& end) { return end.is_string() && disabled.count(end.as_string()) != 0; };
     JArray kept;
     for (Json& t : blocks["transfers"]) {
         const std::string& q = t.get("qname").as_string();
-        if (!t.get("from").is_null() && disabled.count(js_str(t.get("from")))) {
-            implicitly_disabled[q] = "its donor '" + js_str(t.get("from")) + "' is disabled, so there is no inventory for it to move";
+        if (off(t.get("from"))) {
+            implicitly_disabled[q] = "its donor '" + t.get("from").as_string() + "' is disabled, so there is no inventory for it to move";
             disabled.insert(q);
             continue;
         }
-        if (!t.get("to").is_null() && disabled.count(js_str(t.get("to")))) {
-            implicitly_disabled[q + "#to"] = "it flows into '" + js_str(t.get("to")) + "', which is disabled, so what it moves leaves the model";
+        if (off(t.get("to"))) {
+            implicitly_disabled[q + "#to"] = "it flows into '" + t.get("to").as_string() + "', which is disabled, so what it moves leaves the model";
             t.set("to", Json());
         }
         kept.push_back(t);
@@ -1352,8 +1400,8 @@ void Project::follow_disabled_ends() {
     kept.clear();
     for (Json& s : blocks["inflows"]) {
         const std::string& q = s.get("qname").as_string();
-        if (!s.get("to").is_null() && disabled.count(js_str(s.get("to")))) {
-            implicitly_disabled[q] = "it flows into '" + js_str(s.get("to")) + "', which is disabled, so there is nothing for it to feed";
+        if (off(s.get("to"))) {
+            implicitly_disabled[q] = "it flows into '" + s.get("to").as_string() + "', which is disabled, so there is nothing for it to feed";
             disabled.insert(q);
             continue;
         }
@@ -1370,20 +1418,20 @@ void Project::validate() {
     std::vector<Json> everything;
     for (const char* c : order)
         for (const Json& b : blocks_of(c)) everything.push_back(b);
-    for (const Json& b : everything) {
-        const Json& bname = b.get("name");
+    for (Json& b : everything) {
+        const Json bname = b.get("name");
         const std::string& q = b.get("qname").as_string();
-        if (!(js_truthy(bname) && is_name(std::string_view(js_str(bname)))))
-            throw ValidationError("'" + js_text(bname) + "' is not a valid name (letters, digits and underscore; must not start with a digit)",
-                                  bname.is_null() ? std::nullopt : std::optional<std::string>(js_str(bname)));
-        if (is_reserved_name(js_str(bname))) throw ValidationError("'" + js_str(bname) + "' is a reserved name", js_str(bname));
-        if (!is_valid_path(b.get("system").is_null() ? std::string() : js_str(b.get("system"))))
-            throw ValidationError("'" + js_text(b.get("system")) + "' is not a valid sub-system path", q);
+        if (!is_name(bname))
+            throw about(bname, "'" + js_text_of(b, "name") + "' is not a valid name (letters, digits and underscore; must not start with a digit)");
+        if (is_reserved_name(bname.as_string())) throw about(bname, "'" + bname.as_string() + "' is a reserved name");
+        const std::string home = system_of(b);
+        if (js_truthy(b.get("system")))
+            for (const std::string& part : split(home, SEPARATOR))
+                if (!is_name(std::string_view(part))) throw ValidationError("'" + home + "' is not a valid sub-system path", q);
+        b.set("system", Json(home));
         if (among(systems, q)) throw ValidationError("'" + q + "' is both a block and a sub-system, and the two cannot share a name", q);
-        if (!names.insert(q).second) {
-            const Json& sys = b.get("system");
-            throw ValidationError("Duplicate block name '" + q + "'" + (js_truthy(sys) ? " in sub-system '" + js_str(sys) + "'" : ""), q);
-        }
+        if (!names.insert(q).second)
+            throw ValidationError("Duplicate block name '" + q + "'" + (home.empty() ? "" : " in sub-system '" + home + "'"), q);
     }
     for (const Json& c : blocks_of("compartments")) {
         std::vector<Json> holders = {c};
@@ -1419,8 +1467,8 @@ void Project::validate() {
         const Json& fr = t.get("from");
         const Json& to = t.get("to");
         std::string tname = js_str(t.get("name"));
-        if (!fr.is_null() && !in(compartments, fr) && !in(paths, fr)) throw ValidationError("Unknown source compartment '" + js_str(fr) + "'", tname);
-        if (!to.is_null() && !in(compartments, to) && !in(paths, to)) throw ValidationError("Unknown target compartment '" + js_str(to) + "'", tname);
+        if (!fr.is_null() && !in(compartments, fr) && !in(paths, fr)) throw ValidationError("Unknown source compartment '" + js_text(fr) + "'", tname);
+        if (!to.is_null() && !in(compartments, to) && !in(paths, to)) throw ValidationError("Unknown target compartment '" + js_text(to) + "'", tname);
         if (in(paths, fr)) {
             if (!is_false(t.get("multiply_by_donor")))
                 throw ValidationError("'" + js_str(fr) + "' is a far-field path, so there is no single donor inventory to multiply by: a release "
@@ -1550,10 +1598,8 @@ void Project::validate() {
                 if (!index_space.has_list(list_name)) throw ValidationError("Entry refers to unknown index list '" + list_name + "'", bname);
                 if (!among(dims, list_name))
                     throw ValidationError("Entry is keyed by '" + list_name + "', which '" + bname + "' is not indexed by", bname);
-                bool found = false;
-                for (const auto& i : index_space.get_list(list_name).indices)
-                    if (index_name.is_string() && i.name == index_name.as_string()) found = true;
-                if (!found) throw ValidationError("'" + js_text(index_name) + "' is not an index of '" + list_name + "'", bname);
+                if (!index_space.get_list(list_name).names.count(js_key(index_name)))
+                    throw ValidationError("'" + js_text(index_name) + "' is not an index of '" + list_name + "'", bname);
             }
         }
     }
@@ -1567,7 +1613,9 @@ void Project::validate() {
     bool counted = sim.get("spacing") == "log" || sim.get("spacing") == "linear";
     if (counted && !(points.is_number() && points.as_double() >= 2)) throw ValidationError("At least 2 output points are required");
     if (counted && points.is_number() && points.as_double() > MAX_OUTPUT_POINTS)
-        throw ValidationError(js_text(points) + " output points is more than this can report (" + std::to_string(MAX_OUTPUT_POINTS) + ").");
+        throw ValidationError(js_text(points) + " output points is more than this can report (" + std::to_string(MAX_OUTPUT_POINTS) +
+                              "). Every point is a row of every state, so the results would be larger than the memory available. Use the "
+                              "solver's own points, or a list of series, if you need detail somewhere particular.");
     for (const auto& [key, label] : {std::pair<const char*, const char*>{"rtol", "Relative"}, {"abstol", "Absolute"}}) {
         double v = js_number_of(sim.get(key));
         if (!(v > 0)) throw ValidationError(std::string(label) + " tolerance must be greater than zero (got " + js_text(sim.get(key)) + ")");
@@ -1578,7 +1626,7 @@ std::vector<Problem> Project::waste_problems() const {
     std::vector<Problem> out;
     for (const Json& b : blocks_of("waste_packages")) {
         const std::string& name = b.get("qname").as_string();
-        Json f = js_truthy(b.get("failure")) ? b.get("failure") : Json("never");
+        const Json f = b.get("failure").is_null() ? Json("never") : b.get("failure");
         if (!among(FAILURES, f)) {
             out.push_back({name, "failure", "'" + js_text(f) + "' is not a way for packages to fail (" + join(FAILURES, ", ") + ")."});
             continue;
@@ -1627,9 +1675,15 @@ std::vector<Problem> Project::disruption_problems() const {
     std::unordered_set<std::string> wastes, compartments;
     for (const Json& w : blocks_of("waste_packages")) wastes.insert(w.get("qname").as_string());
     for (const Json& c : blocks_of("compartments")) compartments.insert(c.get("qname").as_string());
+    // What is wrong with a name an action gives, or nothing. One that is switched off is another mistake
+    // than a name that is nobody's.
+    const auto absent = [&](const std::unordered_set<std::string>& of, const std::string& called, const char* what, const char* so) {
+        if (disabled.count(called)) return "'" + called + "' is disabled, so " + so + ". Enable '" + called + "', or disable this block as well.";
+        return of.count(called) ? std::string() : "'" + called + "' is not " + what + ", so " + so + ".";
+    };
     for (const Json& b : blocks_of("events")) {
         const std::string& name = b.get("qname").as_string();
-        Json timing = js_truthy(b.get("timing")) ? b.get("timing") : Json("at");
+        const Json timing = b.get("timing").is_null() ? Json("at") : b.get("timing");
         if (!among(TIMINGS, timing)) {
             out.push_back({name, "timing", "'" + js_text(timing) + "' is not a way for an event to happen (" + join(TIMINGS, ", ") + ")."});
             continue;
@@ -1650,7 +1704,7 @@ std::vector<Problem> Project::disruption_problems() const {
         if (timing == "poisson" && num(b.get("rate")) && *num(b.get("rate")) < 0) out.push_back({name, "rate", "A rate cannot be negative."});
         auto fr = num(b.get("from")), un = num(b.get("until"));
         if (timing == "poisson" && fr && un && !(*un > *fr))
-            out.push_back({name, "until", "The window ends (" + py_repr(*un) + ") before it opens (" + py_repr(*fr) + ")."});
+            out.push_back({name, "until", "The window ends (" + js_text(*un) + ") before it opens (" + js_text(*fr) + ")."});
         Json actions = normalise_actions(b.get("actions"));
         for (std::size_t k = 0; k < actions.size(); k++) {
             const Json& a = actions[k];
@@ -1660,21 +1714,21 @@ std::vector<Problem> Project::disruption_problems() const {
                 out.push_back({name, field, "'" + kind + "' is not something an event can do (" + join(ACTIONS, ", ") + ")."});
                 continue;
             }
+            const auto say = [&](const std::string& why) {
+                if (!why.empty()) out.push_back({name, field, why});
+            };
             if (kind == "fail") {
-                if (!js_truthy(a.get("block"))) out.push_back({name, field, "Which packages fail? Name a waste-package block."});
-                else if (!wastes.count(a.get("block").as_string()))
-                    out.push_back({name, field, "'" + a.get("block").as_string() + "' is not a set of waste packages, so it has no packages to fail."});
+                say(js_truthy(a.get("block")) ? absent(wastes, a.get("block").as_string(), "a set of waste packages", "it has no packages to fail")
+                                              : "Which packages fail? Name a waste-package block.");
             } else {
-                if (!js_truthy(a.get("from"))) out.push_back({name, field, "Move what? Name a compartment."});
-                else if (!compartments.count(a.get("from").as_string()))
-                    out.push_back({name, field, "'" + a.get("from").as_string() + "' is not a compartment, so there is nothing to move out of it."});
-                if (!a.get("to").is_null() && !compartments.count(a.get("to").as_string()))
-                    out.push_back({name, field, "'" + a.get("to").as_string() + "' is not a compartment, so nothing can be moved into it."});
+                say(js_truthy(a.get("from")) ? absent(compartments, a.get("from").as_string(), "a compartment", "there is nothing to move out of it")
+                                             : "Move what? Name a compartment.");
+                if (!a.get("to").is_null()) say(absent(compartments, a.get("to").as_string(), "a compartment", "nothing can be moved into it"));
                 if (!a.get("to").is_null() && a.get("to") == a.get("from"))
                     out.push_back({name, field, "Moving " + js_str(a.get("from")) + " into itself changes nothing."});
             }
             auto f = num(a.get("fraction"));
-            if (f && (*f < 0 || *f > 1)) out.push_back({name, field, "A share is between 0 and 1; " + py_repr(*f) + " is not."});
+            if (f && (*f < 0 || *f > 1)) out.push_back({name, field, "A share is between 0 and 1; " + js_text(*f) + " is not."});
         }
     }
     return out;

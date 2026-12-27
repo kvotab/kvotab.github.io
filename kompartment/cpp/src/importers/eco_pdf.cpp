@@ -185,7 +185,10 @@ std::optional<Json> parse_pdf(std::string_view expr, std::string_view function_n
             while (true) {
                 const std::size_t q = raw->find(';', a);
                 const std::size_t end = q == std::string_view::npos ? b : q;
-                const double v = pdf_number(raw->substr(a, end - a));
+                // What is no number is left out, and so is what a `;` at the end leaves, or two
+                // together: read as a number it would be nought.
+                const std::string_view piece = trim_view(*raw, a, end);
+                const double v = piece.empty() ? NAN : pdf_number(piece);
                 if (std::isfinite(v)) values.push_back(v);
                 if (q == std::string_view::npos) break;
                 a = q + 1;

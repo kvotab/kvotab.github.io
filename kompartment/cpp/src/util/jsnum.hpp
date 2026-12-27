@@ -33,6 +33,18 @@ std::string js_number(long long x);
 std::string js_text(const Json& v);
 std::string js_text(double x);
 
+/// `String(d?.[key])`: what stands under `key` as `js_text` writes it, and `undefined` where
+/// nothing does -- a key that is not there, or a `d` that is no dictionary at all.
+std::string js_text_of(const Json& d, std::string_view key);
+
+/// `String(v ?? '')`: `js_text`, and no text at all for null.
+std::string js_text_or_empty(const Json& v);
+
+/// `v` as the key of a set, for a value a file has where a name goes: one text to every text,
+/// number, truth value and null, and to a list or a dictionary, which JavaScript's `Map` finds
+/// by nothing but itself, one that no other has.
+std::string js_key(const Json& v);
+
 /// `String(v)` for what a model file holds where an equation is expected: strings as they
 /// are, numbers as JavaScript prints them.
 std::string js_str(const Json& v);
@@ -50,6 +62,9 @@ bool js_truthy_switch(const Json& v, bool fallback);
 /// `Math.floor(x + 0.5)`.
 double round_half_up(double x);
 
+/// `round_half_up` as an integer, or as it is where it is past the largest of those.
+Json js_whole_number(double x);
+
 /// `x.toPrecision(p)`: the exact binary value rounded to p digits, a tie going up.
 std::string js_to_precision(double x, int p);
 
@@ -62,6 +77,10 @@ std::string js_to_exponential(double x, int f);
 /// A float as Python's `repr` writes it: fixed between 1e-4 and 1e16 (`0.0001`, `1.0`),
 /// `1e-05` / `1.5e+16` outside, `nan`, `inf`.
 std::string py_repr(double x);
+
+/// How many bytes the character at byte `i` takes where it is one that JavaScript's `trim()` and
+/// `\s` count as white space; 0 where it is not, and inside a character.
+std::size_t js_space_len(std::string_view s, std::size_t i);
 
 /// Text without the white space JavaScript's `trim()` takes from its ends.
 std::string_view js_trim(std::string_view s);

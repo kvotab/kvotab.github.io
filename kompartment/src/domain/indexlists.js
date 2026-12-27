@@ -155,8 +155,7 @@ export class IndexSpace {
 	 * model without a scenario list has.
 	 */
 	setScenario(name) {
-		const available = this.scenarios();
-		this.scenario = name != null && available.includes(name) ? name : null;
+		this.scenario = scenarioCalled(this.scenarios(), name) ?? null;
 		return this.scenario;
 	}
 
@@ -1178,6 +1177,16 @@ export function scenarioRoot(lists) {
 export function scenarioLists(lists) {
 	const root = scenarioRoot(lists);
 	return (name) => root != null && lineage(lists, name).root === root;
+}
+
+/**
+ * The one of a model's scenarios that is called `name`, by the text of it: a
+ * file may have a number for an index's name -- the year a scenario is of --
+ * and what is chosen in a box, or asked of a run by its name, is text.
+ * Undefined where none is called so.
+ */
+export function scenarioCalled(names, name) {
+	return name == null ? undefined : names.find((n) => String(n) === String(name));
 }
 
 /**
