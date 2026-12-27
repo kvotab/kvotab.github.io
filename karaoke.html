@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261222">
+  <link rel="stylesheet" href="./karaoke/css/karaoke.css?v=20261227">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Karaoke">
@@ -73,6 +73,13 @@
     </div>
   </div>
 
+  <!-- What the page has to say wherever one is in it: no connection, no room to keep the songs. A row of its own, never over the player. -->
+  <div class="ka-notice" id="ka-notice" hidden>
+    <p id="ka-notice-text" role="status"></p>
+    <button type="button" class="ka-linkbtn" id="ka-notice-do" data-t="saveAll" hidden>Save all your songs in a file</button>
+    <button type="button" class="ka-iconbtn" id="ka-notice-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+
   <!-- ═══ THE FOYER: a song is picked ══════════════════════════════════ -->
   <section class="ka-start" id="ka-start" aria-labelledby="ka-lead">
     <div class="ka-start-in">
@@ -103,8 +110,30 @@
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.2V3.4l7-1.6v8.6"/><ellipse cx="4.2" cy="12.3" rx="1.9" ry="1.5" fill="currentColor"/><ellipse cx="11.2" cy="10.5" rx="1.9" ry="1.5" fill="currentColor"/></svg>
           <span data-t="openMusic">Open a music file…</span>
         </button>
-        <p class="ka-note" data-t="openMusicHint">A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. It stays in this browser.</p>
+        <p class="ka-note" data-t="openMusicHint">A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. Several can be opened at once. They stay in this browser.</p>
       </div>
+      <!-- The guests put their songs up from phones of their own: a way in, and the room's code once there is one. -->
+      <div class="ka-phonerow" id="ka-phonerow" hidden>
+        <button type="button" class="ka-btn" id="ka-phonesbtn">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.6" width="8" height="12.8" rx="1.8"/><path d="M7.2 12.2h1.6"/></svg>
+          <span data-t="phones">The guests’ phones…</span>
+        </button>
+        <p class="ka-note"><span data-t="phonesHint">Everybody puts songs on tonight’s list from a phone of their own.</span> <button type="button" class="ka-linkbtn" id="ka-joinbtn" data-t="joinHere">Join with a code</button></p>
+      </div>
+      <section class="ka-list ka-room" id="ka-room" aria-labelledby="ka-room-h" hidden>
+        <div class="ka-list-head">
+          <h3 id="ka-room-h" data-t="roomTitle">Put your songs up from your phone</h3>
+          <button type="button" class="ka-linkbtn" id="ka-room-close" data-t="roomClose">Close it</button>
+        </div>
+        <div class="ka-room-in">
+          <div class="ka-qr" id="ka-qr"></div>
+          <div class="ka-room-text">
+            <p id="ka-room-how"></p>
+            <p class="ka-room-code" id="ka-room-code"></p>
+            <p class="ka-note" id="ka-room-note" role="status"></p>
+          </div>
+        </div>
+      </section>
       <section class="ka-list" id="ka-results" aria-labelledby="ka-results-h" hidden>
         <h3 id="ka-results-h"></h3>
         <ul class="ka-songs" id="ka-reslist"></ul>
@@ -121,13 +150,17 @@
         <datalist id="ka-names"></datalist>
       </section>
       <section class="ka-list" id="ka-mine" aria-labelledby="ka-mine-h" hidden>
-        <h3 id="ka-mine-h" data-t="mine">Your songs</h3>
+        <div class="ka-list-head">
+          <h3 id="ka-mine-h" data-t="mine">Your songs</h3>
+          <label class="ka-sort" id="ka-sortbox" hidden><span data-t="sort">Order</span>
+            <select id="ka-sort"><option value="at" data-t="sortAt">Sung last first</option><option value="name" data-t="sortName">By name</option><option value="by" data-t="sortBy">By performer</option></select></label>
+        </div>
         <p class="ka-note" id="ka-mine-hint" data-t="tonightHint">Several who want to sing? The button with a plus at a song puts it on tonight’s list: who sings what, one after the other.</p>
         <ul class="ka-songs" id="ka-minelist"></ul>
       </section>
       </div>
       </div>
-      <p class="ka-filerow"><button type="button" class="ka-linkbtn" id="ka-openfile" data-t="openFile">Open a song file…</button> <button type="button" class="ka-linkbtn" id="ka-saveall" data-t="saveAll" hidden>Save all your songs in a file</button></p>
+      <p class="ka-filerow"><button type="button" class="ka-linkbtn" id="ka-openfile" data-t="openFile">Open a song file…</button> <button type="button" class="ka-linkbtn" id="ka-saveall" data-t="saveAll" hidden>Save all your songs in a file</button> <button type="button" class="ka-linkbtn" id="ka-keptbtn" data-t="kept">What is kept here…</button></p>
       <p class="ka-credit" id="ka-credit">
         <span data-t="creditYt">The videos are played in YouTube’s own player:</span>
         <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener" data-t="ytTerms">YouTube’s Terms of Service</a>
@@ -138,6 +171,36 @@
         <a href="https://lrclib.net/" target="_blank" rel="noopener">LRCLIB</a><span data-t="creditSearch">, and the search asks Wikidata.</span>
         <span data-t="creditFiles">A music file you open is sent nowhere.</span>
       </p>
+    </div>
+  </section>
+
+  <!-- ═══ A GUEST'S PHONE: songs put on the list of a party somewhere in the room ═══ -->
+  <section class="ka-start ka-guest" id="ka-guest" aria-labelledby="ka-guest-h" hidden>
+    <div class="ka-start-in">
+      <div class="ka-guest-head">
+        <h2 class="ka-lead" id="ka-guest-h" data-t="guestTitle">Put a song on the list</h2>
+        <button type="button" class="ka-linkbtn" id="ka-guest-leave" data-t="guestLeave">Leave</button>
+      </div>
+      <p class="ka-guest-state" id="ka-guest-state" role="status"></p>
+      <form class="ka-pickform" id="ka-codeform" autocomplete="off" hidden>
+        <label class="ka-label" for="ka-code" data-t="codeLabel">The four letters beside the code on the screen</label>
+        <div class="ka-pickrow">
+          <input type="text" id="ka-code" class="ka-field ka-codefield" maxlength="8" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
+          <button type="submit" class="ka-btn ka-go" data-t="codeGo">Join</button>
+        </div>
+        <p class="ka-note" id="ka-code-note" role="status"></p>
+      </form>
+      <div class="ka-guest-in" id="ka-guest-in" hidden>
+        <div class="ka-guest-now" id="ka-guest-now" role="status" hidden></div>
+        <label class="ka-label"><span data-t="guestWho">Your name</span><input type="text" class="ka-field" id="ka-guest-who" maxlength="60" autocomplete="off" spellcheck="false" enterkeyhint="done"></label>
+        <div id="ka-guestpick"></div>
+        <!-- laid between the field and the songs, once the picker is here: there may be two hundred of those -->
+        <section class="ka-list ka-tonight" id="ka-guest-sec" aria-labelledby="ka-guest-list-h">
+          <h3 id="ka-guest-list-h" data-t="tonight">Tonight’s list</h3>
+          <p class="ka-note" id="ka-guest-none" data-t="guestNone">Nobody is on it yet. Be the first.</p>
+          <ol class="ka-turns" id="ka-guest-list"></ol>
+        </section>
+      </div>
     </div>
   </section>
 
@@ -181,6 +244,7 @@
             <button type="button" class="ka-btn" id="ka-msg-own" data-t="ownWords" hidden>Write your own</button>
             <button type="button" class="ka-btn" id="ka-rollbtn" data-t="roll" hidden>Roll with the song</button>
             <a class="ka-btn" id="ka-msg-yt" href="https://www.youtube.com/" target="_blank" rel="noopener" data-t="openOnYt" hidden>Open it on YouTube</a>
+            <a class="ka-btn" id="ka-msg-other" href="https://www.youtube.com/" target="_blank" rel="noopener" data-t="otherUpload" hidden>Look for another upload</a>
           </div>
         </div>
         <div class="ka-encore" id="ka-encore" hidden>
@@ -191,6 +255,7 @@
             <button type="button" class="ka-btn ka-go" id="ka-encore-again" data-t="encoreAgain">Once more</button>
             <button type="button" class="ka-btn" id="ka-encore-other" data-t="another">Another song</button>
           </div>
+          <p class="ka-encore-room" id="ka-encore-room" hidden></p>
         </div>
       </div>
 
@@ -262,6 +327,12 @@
     <aside class="ka-edit" id="ka-edit" aria-labelledby="ka-edit-h" hidden>
       <div class="ka-edit-head">
         <h2 id="ka-edit-h" data-t="editTitle">The words</h2>
+        <button type="button" class="ka-iconbtn ka-histbtn" id="ka-histundo" data-t-label="undoEdit" aria-label="Undo the last change" title="Undo the last change" disabled>
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2.6L2.4 5.6l3 3"/><path d="M2.6 5.6h6.6a4 4 0 0 1 0 8H6"/></svg>
+        </button>
+        <button type="button" class="ka-iconbtn" id="ka-histredo" data-t-label="redoEdit" aria-label="Do it again" title="Do it again" disabled>
+          <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 2.6l3 3-3 3"/><path d="M13.4 5.6H6.8a4 4 0 0 0 0 8H10"/></svg>
+        </button>
         <button type="button" class="ka-iconbtn" id="ka-edit-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
       </div>
       <div class="ka-edit-name">
@@ -286,6 +357,7 @@
       <div class="ka-tap" id="ka-tap" hidden>
         <p class="ka-tap-note" id="ka-tap-note"></p>
         <button type="button" class="ka-btn ka-go ka-tap-now" id="ka-tapnow"></button>
+        <button type="button" class="ka-btn" id="ka-tapback" data-t="tapBack">Back a line</button>
       </div>
       <p class="ka-note" id="ka-editnote" role="status"></p>
       <ol class="ka-rows" id="ka-rows"></ol>
@@ -303,7 +375,7 @@
   </section>
   <p class="ka-sr" id="ka-say" aria-live="polite"></p>
   <input type="file" id="ka-file" accept=".json,.lrc,.txt,application/json,text/plain" hidden>
-  <input type="file" id="ka-audiofile" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.mp4" hidden>
+  <input type="file" id="ka-audiofile" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.mp4" multiple hidden>
   <input type="file" id="ka-pairfile" accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.mp4" hidden>
 </main>
 </div>
@@ -314,6 +386,24 @@
     <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
   </div>
   <div class="ka-dialog-body" id="ka-help-body"></div>
+</dialog>
+
+<!-- What this browser keeps for the page, how much of it there is, and a way to have it gone. -->
+<dialog class="ka-dialog" id="ka-keptdlg" aria-labelledby="ka-kept-title">
+  <div class="ka-dialog-head">
+    <h2 id="ka-kept-title" data-t="keptTitle">What is kept here</h2>
+    <button type="button" class="ka-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="ka-dialog-body">
+    <p data-t="keptLead">All of this is in this browser, on this device, and nowhere else.</p>
+    <ul class="ka-kept" id="ka-kept-list"></ul>
+    <p class="ka-note" id="ka-kept-safe"></p>
+    <p class="ka-note" id="ka-kept-note" role="status"></p>
+    <div class="ka-dialog-foot">
+      <button type="button" class="ka-btn" id="ka-kept-all" data-t="keptAll">Remove everything</button>
+      <button type="button" class="ka-btn" data-close data-t="close">Close</button>
+    </div>
+  </div>
 </dialog>
 
 <!-- A question of the page's own. (The browser's own box for one stops the page until it is answered, and in a
@@ -453,9 +543,10 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
-<script src="./karaoke/js/karaoke-model.js?v=20261223"></script>
+<script src="./karaoke/js/karaoke-model.js?v=20261227"></script>
 <script src="./karaoke/js/karaoke-link.js?v=20261222"></script>
-<script src="./karaoke/js/karaoke.js?v=20261223"></script>
+<script src="./karaoke/js/karaoke-room.js?v=20261227"></script>
+<script src="./karaoke/js/karaoke.js?v=20261227"></script>
 <script>
   KVOT.renderHeader('Karaoke');
   KVOT.renderNav('karaoke.html');

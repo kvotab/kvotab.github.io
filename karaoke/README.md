@@ -7,7 +7,8 @@ time with the music, the line to sing filling word by word, and lets the
 singer change the words, line by line or all at once, to sing something else.
 A song can be slowed down and some of its lines repeated. In a music file the
 singer's voice can be turned down, or off, and the song moved to another key.
-When several want to sing, a list says who sings what, one after the other.
+When several want to sing, a list says who sings what, one after the other,
+and the guests can put songs on it from their own phones.
 The page is in English and Swedish.
 
 **Page:** [`karaoke.html`](../karaoke.html) · **On the web:** <https://kvotab.se/karaoke.html>
@@ -20,7 +21,11 @@ have a music video, the best known first, and always offers YouTube's own
 search beside what it found (in a new tab: the link of the video wanted is
 then pasted here). A page cannot search YouTube itself without a key from
 Google that each visitor would have to bring. The songs sung before are listed
-under the search, and while something is being typed, those that it is in.
+under the search, and while something is being typed, those that it is in;
+from six songs on they can be ordered by name or by performer. A link pasted
+with the keyboard in no field, or dropped on the page from another window, is
+picked as if it had been pasted in the field; while somebody sings the page
+asks first.
 
 **The words** are looked up by the video's title: YouTube is asked what the
 video is called, the title is taken apart into a performer and a song, and
@@ -132,14 +137,37 @@ the same field and songs: there a press on a song puts it on the list, and the
 one that is on goes on. When a song is over the page says whose turn it is,
 and one press starts it; a turn leaves the list when it is taken. Another's
 turn pressed while a song plays is asked about first. The names are offered
-again as they are written, until the list is cleared. The list is this
-browser's own: nobody puts a song on it from another device.
+again as they are written, until the list is cleared.
+
+**The guests' phones.** "The guests' phones…" shows a square code and four
+letters. A phone that reads the square, or goes to kvotab.se/karaoke and
+writes the letters under "Join with a code", gets a page of its own: the
+guest's name, the same field, tonight's list, and the songs of the page that
+plays. What is pressed there is put on the list, at the end; a guest can take
+their own songs back, and sees when their turn is next. Nothing is played on
+the phone. On the page that plays, a song that comes in is said in the bar at
+the top and nothing else moves: a name being written there is written on. At a
+song's end the address and the code are shown again. A phone may have ten
+songs waiting. The page loaded anew has the same room, and the phones come
+back to it by themselves; "Close it" ends it. The two talk through the party
+games' relay (`cyklar/relay/`), which keeps no message, and which takes pages
+at `https://kvotab.se` only: at any other address the button is not shown. A
+page can name another relay before its scripts, as the tests do
+(`window.__kvotRelay = 'ws://127.0.0.1:8787'`, with
+`node cyklar/tests/relay-local.mjs`). Of a music file a phone sees the name;
+the music stays where it is.
 
 **Other words** are written under "Change the words": each line has its time
 and its text; a line can be written over, moved in time, added or removed;
 "New words…" takes a whole text at once (with as many lines as the song has,
 each keeps its time); "Time the lines" plays the song while Space is pressed
-at the start of each line; and the original words are a press away.
+at the start of each line, and "Back a line", or Backspace, takes a press at
+the wrong moment back; and the original words are a press away. Enter and the
+arrows go from line to line. Whatever is done to the words can be undone and
+done again (the two arrows at the top, or Ctrl-Z and Ctrl-Shift-Z), a hundred
+steps back, for as long as the song is on the stage: what is typed in one line
+is one step, and so is one timing of the lines. Words written while the page
+is still looking for some are not written over by what it finds.
 
 **A song given to somebody else.** "Save or send…", under "Change the words",
 has a link to the song as it stands
@@ -197,6 +225,11 @@ as a second file, as karaoke shops sell them, can open that instead: the
 page finds by how many samples the two are apart, and the slider moves from
 the one to the other.
 
+**Several music files at once**, chosen or dropped together, are read one
+after the other and put in "Your songs", with their music kept; none of them
+is played before it is pressed. What could not be read, and what there was no
+room to keep, is said.
+
 **Two models.** The dialog has two to choose between, and the page remembers
 which. Spleeter's is the one above, small and quick, and the one chosen
 until somebody chooses otherwise. Demucs's (the model htdemucs; 203 MB with
@@ -235,8 +268,10 @@ sound is not the page's. The file is as much memory again as the song
 Apple M1 Max, one of twenty minutes nine tenths): where a device has not got
 it, the page says so where the file was asked for.
 
-**What is kept**, in the browser and nowhere else: the songs sung (80 at the
-most, and those on tonight's list besides) with their words as found and as
+**What is kept**, in the browser and nowhere else: the songs sung (200 at the
+most; of too many the one sung longest ago goes first, those whose words
+somebody has changed or written after all others, and none that is on
+tonight's list) with their words as found and as
 changed and the tempo and key chosen for each, tonight's list and the names
 written on it until it is cleared, the volume, the size of the words, the
 language and the model chosen for the singer, in the browser's storage; a
@@ -247,7 +282,25 @@ and the models fetched, in the browser's cache. A song saved as a file holds
 its words and the video's address or the music file's name, never the music
 (the music without its singer is saved as a file of its own, as above). A
 song kept by this page's first version (one song, in Swedish) is taken over
-the first time, and a file saved by it opens as a song.
+the first time, and a file saved by it opens as a song. "What is kept
+here…", under the songs, says how much there is of each kind, saves the songs
+in a file, removes one kind or everything, and can ask the browser not to
+clear it by itself when the device runs short of room.
+
+**Two tabs** of the page have one list between them: what is done in one is
+seen in the other, and where both have changed something neither writes over
+the other (`KA_MODEL.merged`). The song on the stage is left as it is.
+
+**When something goes wrong** the page says so where it matters. A browser
+that takes no more to keep, and a connection that is gone, are said in a row
+under the bar until they are over or somebody shuts it; when the connection is
+back, words and a video that could not be fetched are asked for again.
+YouTube's player is given up when it has not answered in twenty seconds (a
+blocked script says nothing), and "Try again" makes a new one. A video that
+its owner lets nobody show elsewhere has YouTube's search for another upload
+of the song beside it. Sound that the device takes away, as for a phone call,
+pauses the song where it was. What is in the storage and cannot be read is put
+aside under another name before anything is written.
 
 ## Where it all comes from
 
@@ -335,15 +388,18 @@ What YouTube asks of a page that shows its player, and how the page meets it:
 | `js/karaoke-model.js` | What can be worked out without a page: a video's id from a link, a title taken apart into performer and song, the database's answers ranked, LRC read and written, the database's file with a time for each word read, a line's words spread over its time, which line is on at a moment and where in the song there is singing, a song tidied from anything a file, a link or the storage may hold, all the songs in one file, tonight's list, Wikidata's answers read; of a music file its id, the title in its name, and its tags; and sound written as a WAV file, with what to call it. Runs in Node too. |
 | `js/karaoke.js` | The page: the two languages' texts, the storage, the requests, YouTube's player, a music file's own player with its tracks and what is kept of it, the foyer, the stage and its clock, the editor, the dialogs. `KA.inspect()` tells the tests what is on. |
 | `js/karaoke-link.js` | A song in a link: packed, and read back with its check. Runs in Node too. |
+| `js/karaoke-room.js` | What the page that plays and the guests' phones say to each other: both ends of it, over the party games' relay (`cyklar/js/cyklar-net.js`), with nothing of the page in it. Runs in Node too. |
 | `js/karaoke-shift.js` | An audio worklet that moves a music file's key, or keeps it where the tempo is another: a phase vocoder. Runs in Node too. |
 | `js/karaoke-split-worker.js` | A worker that tells the singer's voice from the music of a song: it fetches the model asked for and its engine, checks each file against the SHA-256 the page names, and does Spleeter's steps around its two networks, or Demucs's around its one. |
 | `css/karaoke.css` | The look: a karaoke bar at night, with a neon sign on a brick wall, a mirror ball, a neon frame around the video (or around a music file's strip) and a dark screen for the words. The site's light theme is the bar with the lights up. No image is fetched; less movement where the device asks for it. |
+| `index.html` | The short address, kvotab.se/karaoke: sends whoever opens it on to the page. |
 | `karaoke-editor-state-femman.json` | A song saved by the page's first version. The page opens such a file, and a test reads this one. |
 | `tests/test-model.js` | Node: the model, on made-up songs and on music files made byte by byte. |
 | `tests/test-link.js` | Node: a song into a link and out of it again, held against Node's own zlib, and links that are not whole. |
+| `tests/test-room.mjs` | Node: both ends of the guests' phones, through the relay's own rules run on this machine. |
 | `tests/test-shift.js` | Node: what comes out of the worklet for tones, noise and drums made there: the pitch, the loudness, the time, both channels. |
 | `tests/test-ui.py` | The page in Chrome, with stand-ins for YouTube's player, for the network and for the work of telling a voice from its music; the music files are tones and noise that the test makes. |
-| `tests/test-webkit.py` | The page in Safari's engine (macOS), on a phone's screen: a video's song, with the stand-ins of `test-ui.py`, a music file and, by name only, the two real models run there. |
+| `tests/test-webkit.py` | The page in Safari's engine (macOS), on a phone's screen: a video's song, with the stand-ins of `test-ui.py`, a music file, a guest's phone and, by name only, the two real models run there. |
 
 ## Running it
 
@@ -369,12 +425,13 @@ with the browser's own SHA-256.
 ```sh
 node karaoke/tests/test-model.js
 node karaoke/tests/test-link.js
+node karaoke/tests/test-room.mjs
 node karaoke/tests/test-shift.js
 python3 karaoke/tests/test-ui.py
 python3 karaoke/tests/test-webkit.py
 ```
 
-The first three need Node only. `test-ui.py` needs the `websockets` package, a
+The first four need Node only. `test-ui.py` needs the `websockets` package, a
 server on the repository's top folder and a headless Chrome started with
 `--mute-audio`; its own text says how to start both, and on which ports.
 Nothing outside is asked for by any of them: the browser test hands the page a
@@ -396,7 +453,12 @@ frame, when the player answers as late as YouTube's does (`late`), words with
 no times (`roll`), the tempo of a video, asked of the player, and a browser
 that has no audio worklet for a music file's (`tune`), tonight's list
 (`tonight`), and links and the file of all the songs, with the menu they are
-in as an older browser has it (`send`); `about-sizes` and `tonight-sizes` are
+in as an older browser has it (`send`), the editor's undoing (`undo`), what
+may go wrong (`safe`: two tabs, no room, a store that cannot be read, no
+connection, a player that never answers, answers that come late, the sound
+taken away), several files, links, the order, the help and what is kept
+(`ways`), and the guests' phones, with a relay on this machine (`guests`);
+`about-sizes` and `tonight-sizes` are
 the same at the nine window sizes. It takes ten minutes or more in one
 browser, and a section at a time can be run by name, in several browsers at
 once.

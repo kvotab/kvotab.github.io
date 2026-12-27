@@ -31,7 +31,12 @@
                                          a list, or a file of words
      KA_MODEL.toFile(song)
      KA_MODEL.toBook(songs)              all of them in one file
+     KA_MODEL.lean(song)                 a song as the browser's storage has it
+     KA_MODEL.edited(song)               whether its words were changed here
+     KA_MODEL.keep(songs, most, also)    as many of the songs as are kept
      KA_MODEL.sift(songs, typed)         the songs that a few words are in
+     KA_MODEL.sorted(songs, how)         the songs in another order
+     KA_MODEL.merged(base, mine, theirs, keyOf)   one list, changed in two tabs
      KA_MODEL.turns(list)                the evening's list, from anything: who
                                          sings what, each turn with a number
      KA_MODEL.wav(channels, rate)        sound in hand as a WAV file
@@ -917,14 +922,15 @@ const KA_MODEL = (() => {
         dur: num(o.src.dur, 0, 86400, 0), chosen: o.src.chosen === true,     // the recording's length; chosen: by somebody, not by the page
         by: o.src.by === 'word' || o.src.by === 'line' ? o.src.by : '' }        // what the database times in it: each word, or each line ('' where nobody has asked)
       : null;
-    const orig = Array.isArray(o.orig) ? linesOf(o.orig) : null;
+    const lines = linesOf(o.lines);
+    const orig = o.orig === 'lines' ? linesOf(lines) : Array.isArray(o.orig) ? linesOf(o.orig) : null;      // 'lines': words as they came are not written twice (lean)
     // a name that is the words' own is said once, as songName has it; one that somebody has typed is theirs
     const name = text(o.name, 200), once = songName(name);
     const out = {
       v: String(o.v), title: text(o.title, 200), by: text(o.by, 200),
       name: src && fold(once) === fold(src.track) ? once : name, artist: text(o.artist, 200),
       dur: num(o.dur, 0, 86400, 0), shift: num(o.shift, -600, 600, 0), tempo: tempoOf(o.tempo),
-      lines: linesOf(o.lines), orig: orig && orig.length ? orig : null, src,
+      lines, orig: orig && orig.length ? orig : null, src,
       alt, useAlt: !!(alt && o.useAlt), at: num(o.at, 0, 1e15, 0),
     };
     if (file) {
@@ -961,7 +967,7 @@ const KA_MODEL = (() => {
       if (o && Array.isArray(o.lyricRows)) { const sg = fromOld(o); return sg ? { kind: 'song', song: sg } : null; }
       if (o && o.kvotKaraoke && Array.isArray(o.songs)) {
         const songs = [];
-        for (const x of o.songs) { const sg = song(x && x.orig === 'lines' ? Object.assign({}, x, { orig: x.lines }) : x); if (sg && !songs.some((s) => s.v === sg.v)) songs.push(sg); }
+        for (const x of o.songs) { const sg = song(x); if (sg && !songs.some((s) => s.v === sg.v)) songs.push(sg); }
         return songs.length ? { kind: 'songs', songs } : null;
       }
       if (o && o.kvotKaraoke && o.song) { const sg = song(o.song); return sg ? { kind: 'song', song: sg } : null; }
@@ -971,20 +977,56 @@ const KA_MODEL = (() => {
     return p.lines.length ? { kind: 'words', lines: linesOf(p.lines), timed: p.timed, meta: p.meta } : null;
   }
 
+  const sameTimes = (a, b) => (a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i])));
+  const sameLines = (a, b) => a.length === b.length && a.every((l, i) => l.t === b[i].t && l.text === b[i].text && l.e === b[i].e && sameTimes(l.w, b[i].w));
+  // Whether somebody has changed the words here, or their times.
+  const edited = (sg) => !!sg.orig && !sameLines(sg.orig, sg.lines);
+  // A song as it is written down: words that are as they came are not written twice.
+  const lean = (sg) => (sg.orig && !edited(sg) ? Object.assign({}, sg, { orig: 'lines' }) : sg);
   // All the songs of a list in one file, each with everything the page keeps of it. The music of a music file is not in it.
   function toBook(songs) {
-    const same = (s) => !!s.orig && JSON.stringify(s.orig) === JSON.stringify(s.lines);      // words as they came are not written twice
-    return JSON.stringify({ kvotKaraoke: 2, songs: songs.map(song).filter(Boolean).map((s) => (same(s) ? Object.assign({}, s, { orig: 'lines' }) : s)) }) + '\n';
+    return JSON.stringify({ kvotKaraoke: 2, songs: songs.map(song).filter(Boolean).map(lean) }) + '\n';
+  }
+
+  // The songs that are kept, most of them at the most and in the order they have. Where there are more, those at the
+  // end go first; but one whose words somebody has changed or written, or that has a second video, cost work that
+  // nobody can fetch again, and goes only when there is nothing else left to let go. also(song): one that stays whatever.
+  function keep(songs, most, also) {
+    let over = songs.length - most;
+    if (over <= 0) return songs;
+    const own = (sg) => edited(sg) || !!sg.alt || (sg.lines.length > 0 && !(sg.src && sg.src.from === 'lrclib'));
+    const gone = new Set();
+    for (const spare of [(sg) => !own(sg), () => true]) {
+      for (let i = songs.length - 1; i > 0 && over > 0; i--) {
+        if (gone.has(songs[i]) || (also && also(songs[i])) || !spare(songs[i])) continue;
+        gone.add(songs[i]);
+        over--;
+      }
+    }
+    return songs.filter((sg) => !gone.has(sg));
+  }
+  // The songs by name, or by who sings them and then by name; by anything else as they are, the one sung last first.
+  function sorted(songs, how) {
+    if (how !== 'name' && how !== 'by') return songs;
+    const name = (sg) => sg.name || sg.title || (sg.file ? sg.file.name : '') || sg.v, by = (sg) => sg.artist || channelName(sg.by) || '';
+    const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+    // one that nobody is known to sing comes last
+    return songs.slice().sort((a, b) => (how === 'by' ? Number(!by(a)) - Number(!by(b)) || cmp(by(a), by(b)) : 0) || cmp(name(a), name(b)));
   }
 
   // ── The evening's list ───────────────────────────────────────────────────
   // A turn: who sings, and what. The song is told by its video or its music file, and by what it was called
   // where the turn was taken: a song that was found, and not sung yet, is in no other list. Checked as a song is.
+  // from: the phone it was put up by, where it was (karaoke-room.js), so that the phone knows its own.
   const TURNS_MOST = 100;
+  const ME = /^[A-Za-z0-9_-]{8,24}$/;
   function turn(o) {
+    try { return asTurn(o); } catch (e) { return null; }      // what no text can be made of, as for song()
+  }
+  function asTurn(o) {
     const v = String((o && typeof o === 'object' && o.v) || '');
     if (!FILE_ID.test(v) && !ID.test(v)) return null;
-    return { id: Math.round(num(o.id, 0, 1e9, 0)), v, who: text(o.who, 60), name: text(o.name, 200), artist: text(o.artist, 200), title: text(o.title, 200), by: text(o.by, 200) };
+    return { id: Math.round(num(o.id, 0, 1e9, 0)), v, who: text(o.who, 60), name: text(o.name, 200), artist: text(o.artist, 200), title: text(o.title, 200), by: text(o.by, 200), ...(ME.test(String(o.from || '')) ? { from: String(o.from) } : {}) };
   }
   // All of them, a hundred at the most, each with a number that no other has.
   function turns(list) {
@@ -999,6 +1041,29 @@ const KA_MODEL = (() => {
   }
   // The songs that a few typed words are in: each of the words, in what a song is called, who sings it, what its
   // video is called or its file. A word half typed is found; no word at all is in every song.
+  // One list, changed in two tabs since both had `base`: what either has taken away is gone, what either has put in is
+  // there, and what both have is as this tab has it, where this tab has changed it. keyOf names a thing in the list,
+  // and asText is what it is compared by.
+  function merged(base, mine, theirs, keyOf, asText) {
+    const say = asText || ((x) => JSON.stringify(x));
+    const texts = (list) => list.map(say).join('\n');
+    if (texts(mine) === texts(base)) return theirs.slice();
+    const by = (list) => new Map(list.map((x) => [keyOf(x), x]));
+    const was = by(base), here = by(mine), there = by(theirs);
+    const out = mine.filter((x) => there.has(keyOf(x)) || !was.has(keyOf(x))).map((x) => {
+      const k = keyOf(x), other = there.get(k), old = was.get(k);
+      return other && old && say(old) === say(x) ? other : x;
+    });
+    // what is new there comes before what it stands before there
+    theirs.forEach((x, i) => {
+      if (here.has(keyOf(x)) || was.has(keyOf(x))) return;
+      const next = theirs.slice(i + 1).map(keyOf).find((k) => out.some((y) => keyOf(y) === k));
+      const at = next === undefined ? out.length : out.findIndex((y) => keyOf(y) === next);
+      out.splice(at, 0, x);
+    });
+    return out;
+  }
+
   function sift(songs, q) {
     const words = fold(q).split(' ').filter(Boolean);
     if (!words.length) return songs;
@@ -1114,7 +1179,7 @@ const KA_MODEL = (() => {
     ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, songName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
     clock, stamp, shortStamp, parseTime, parseLrc, toLrc, yaml, wordFile, answerLines, byWord,
     syllables, syllablesOf, wordsOf, compile, at, stretches, repeatEnd, COUNT_SECS, LEAD, KEY_MOST, TEMPO_LEAST, TEMPO_MOST,
-    song, linesOf, fromOld, fromFile, toFile, toBook, turn, turns, TURNS_MOST, sift, wav, voicelessName, wikidataHits, wikidataNames,
+    song, linesOf, fromOld, fromFile, toFile, toBook, lean, edited, keep, sorted, merged, turn, turns, TURNS_MOST, sift, wav, voicelessName, wikidataHits, wikidataNames,
   };
 })();
 

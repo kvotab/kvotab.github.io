@@ -7,7 +7,8 @@
    the controls under those, and, when the words are to be changed, the
    editor beside the show (under it in a narrow window). In the same place,
    while somebody sings, the evening's list, with the foyer's field and
-   songs moved there.
+   songs moved there. And, on a guest's phone, a page of its own with the
+   same field and the songs of the page that plays.
 
    The look is a karaoke bar's. The sign over the door (the bar at the top),
    the board with the sign, the frame and the screen with the words are the
@@ -104,7 +105,7 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);      /* the bar, what there is to say of the whole page, and one of the rooms */
   height: 100%;
   background: var(--ka-room);
   color: var(--text-primary);
@@ -117,6 +118,23 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka button, .ka-dialog button, .ka a.ka-btn { font-family: inherit; }
 .ka-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ka-noscript { margin: 80px 20px; text-align: center; font-family: var(--font-sans); }
+
+/* the rooms have the last row, whether or not anything is said over them */
+.ka > .ka-start, .ka > .ka-stage { grid-row: 3; }
+.ka-notice {
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px 14px;
+  min-width: 0;
+  padding: 3px max(8px, env(safe-area-inset-right)) 3px max(16px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--ka-gold);
+  background: var(--ka-tap-bg);
+  color: var(--text-primary);
+  font-size: 0.92rem;
+}
+.ka-notice p { flex: 1 1 auto; min-width: 0; }
+.ka-notice .ka-linkbtn { flex: none; }
 
 /* ── The sign over the door ─────────────────────────────────────────────── */
 .ka-bar {
@@ -168,6 +186,7 @@ html { background: #0d0519; touch-action: manipulation; }
   color: var(--ka-s-text-2);
   font-size: 0.95rem;
 }
+.ka-now.is-flash { color: var(--ka-gold); font-weight: 600; }        /* somebody has put a song on the list */
 .ka-bar-end { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .ka-barbtn {
   display: inline-flex;
@@ -862,12 +881,18 @@ html { background: #0d0519; touch-action: manipulation; }
   box-shadow: var(--ka-card-shadow);
 }
 .ka-edit-head { display: flex; align-items: center; justify-content: space-between; }
+.ka-edit-head .ka-histbtn { margin-left: auto; }
+.ka-edit-head .ka-iconbtn:disabled { background: none; opacity: 0.4; cursor: default; }
 .ka-edit-head h2 { font-size: 1.15rem; font-weight: 600; color: var(--ka-ink); }
 .ka-edit-name { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ka-edit-name .ka-field { margin-top: 2px; }
 .ka-edit-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .ka-edit-tools .ka-btn, #ka-addrow { min-height: 34px; padding: 4px 12px; font-size: 0.88rem; }
 #ka-addrow { justify-self: start; }
+@media (min-width: 901px) {        /* the lines have the row that gives and takes, however many of those above them are there */
+  .ka-edit > .ka-rows { grid-row: 6; }
+  .ka-edit > #ka-addrow { grid-row: 7; }
+}
 .ka-menu {
   position: fixed;
   inset: auto;
@@ -907,6 +932,7 @@ html { background: #0d0519; touch-action: manipulation; }
 }
 .ka-tap-note { font-size: 0.9rem; color: var(--text-primary); }
 .ka-tap-now { display: grid; gap: 2px; min-height: 64px; border-radius: 14px; font-size: 1.05rem; }
+#ka-tapback { justify-self: start; min-height: 34px; padding: 4px 12px; font-size: 0.88rem; }
 .ka-tap-now b { font-size: 0.8rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.9; }
 .ka-tap-now span { overflow-wrap: anywhere; }
 .ka-rows { display: grid; align-content: start; gap: 4px; min-height: 4.5em; overflow-y: auto; overscroll-behavior: contain; padding: 2px 4px 2px 2px; }
@@ -982,6 +1008,23 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-dialog .ka-songs { max-height: 44vh; overflow-y: auto; padding: 2px; }
 .ka-dialog .ka-song { box-shadow: none; }
 
+/* The help: its topics in a row, to go to, and the keys as keys. */
+.ka-toc { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color); }
+.ka-tocbtn { min-height: 32px; padding: 3px 12px; border: 1px solid var(--input-border); border-radius: 999px; background: var(--ka-card); color: var(--text-primary); font-size: 0.88rem; cursor: pointer; }
+.ka-tocbtn:hover { border-color: var(--accent-line); }
+.ka-tocbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+#ka-help-body h3:focus { outline: none; }
+#ka-help-body h3:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; border-radius: 4px; }
+.ka-keys { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 14px; align-items: baseline; margin: 0; }
+.ka-keys dt { display: flex; gap: 4px; justify-self: end; }
+.ka-keys dd { margin: 0; }
+.ka-keys kbd { padding: 1px 7px; border: 1px solid var(--input-border); border-bottom-width: 2px; border-radius: 6px; background: var(--ka-card); color: var(--text-primary); font-family: var(--font-mono); font-size: 0.84rem; white-space: nowrap; }
+/* What the browser keeps, a row for each kind. */
+.ka-kept li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(7.5rem, auto); align-items: center; gap: 4px 14px; padding: 8px 0; border-bottom: 1px solid var(--border-color); }
+.ka-kept-what { font-weight: 600; }
+.ka-kept-much { color: var(--text-secondary); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.ka-kept .ka-btn { min-height: 34px; padding: 4px 14px; font-size: 0.9rem; }
+
 /* ── Narrow windows: the editor under the show, the page scrolls ────────── */
 @media (max-width: 900px) {
   .ka-stage.is-editing { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; align-content: start; }
@@ -994,7 +1037,11 @@ html { background: #0d0519; touch-action: manipulation; }
 }
 @media (max-width: 640px) {
   .ka-bar { gap: 6px; }
-  .ka-now { display: none; }
+  .ka-now:not(.is-flash), .ka[data-view="stage"] .ka-now { display: none; }      /* beside the stage's buttons there is no room: the number on the list's own says it */
+  .ka:not([data-view="stage"]):has(.ka-now.is-flash) .ka-title span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ka-notice { flex-wrap: wrap; }
+  .ka-notice p { flex-basis: 60%; }
+  .ka-notice #ka-notice-do { order: 1; }
   .ka-barbtn:not(.ka-barbtn-icon) { padding: 0 9px; }
   #ka-songsbtn span, #ka-listbtn span { display: none; }
   #ka-songsbtn { width: 32px; padding: 0; justify-content: center; }
@@ -1060,6 +1107,7 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-count { min-width: 1.45em; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--ka-go); color: var(--ka-go-text); font-size: 0.8rem; font-weight: 600; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums; }
 .ka-barbtn[aria-pressed="true"] { border-color: var(--ka-pink); background: var(--ka-s-btn-hi); }
 .ka-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ka-list-head .ka-linkbtn { flex: none; }
 .ka-tonight { container-type: inline-size; padding: 11px 13px 13px; border: 1px solid var(--ka-card-line); border-radius: 16px; background: var(--ka-card); box-shadow: var(--ka-card-shadow); }
 .ka-turns { display: grid; gap: 6px; }
 .ka-turn {
@@ -1115,6 +1163,52 @@ html { background: #0d0519; touch-action: manipulation; }
 .ka-listplace .ka-picker { gap: 14px; }
 .ka-listplace .ka-pickrow .ka-field { min-height: 42px; }
 .ka-listplace .ka-pickrow .ka-btn { min-height: 42px; padding: 6px 18px; font-size: 1rem; }
+
+/* The order the songs stand in. */
+.ka-sort { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--text-secondary); font-size: 0.88rem; }
+.ka-sort select { min-height: 34px; padding: 3px 8px; border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: var(--input-text); font: inherit; font-size: 0.9rem; }
+.ka-sort select:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+@media (pointer: coarse) { .ka-sort select { font-size: 1rem; } }
+.ka-listplace #ka-mine .ka-list-head { justify-content: space-between; }
+
+/* ── The guests' phones ─────────────────────────────────────────────────── */
+.ka-phonerow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ka-phonerow .ka-btn { flex: none; }
+.ka-phonerow .ka-note { flex: 1 1 16rem; min-width: 0; }
+.ka-room { container-type: inline-size; padding: 11px 13px 13px; border: 1px solid var(--ka-card-line); border-radius: 16px; background: var(--ka-card); box-shadow: var(--ka-card-shadow); }
+.ka-listplace .ka-room .ka-list-head { justify-content: space-between; }
+.ka-room-in { display: flex; align-items: center; gap: 18px; }
+/* a telephone reads dark squares on white, whatever the room's light */
+.ka-qr { flex: none; width: 168px; height: 168px; border-radius: 10px; background: #fff; overflow: hidden; }
+.ka-room:not(.is-open) .ka-qr { display: none; }
+.ka-qr svg { display: block; width: 100%; height: 100%; }
+.ka-room-text { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.ka-room-code { color: var(--ka-ink); font-family: var(--font-mono); font-size: 2.5rem; font-weight: 600; letter-spacing: 0.16em; line-height: 1.1; }
+.ka-room-code:empty, .ka-room-text p:empty { display: none; }
+@container (max-width: 400px) {
+  .ka-room-in { align-items: flex-start; gap: 12px; }
+  .ka-qr { width: 128px; height: 128px; }
+  .ka-room-code { font-size: 1.9rem; }
+}
+.ka .ka-encore-room { color: var(--ka-cyan); font-size: 0.95rem; }
+
+/* ── A guest's phone ────────────────────────────────────────────────────── */
+.ka-guest .ka-start-in { max-width: 620px; }
+.ka-guest-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ka-guest-head .ka-linkbtn { flex: none; }
+.ka .ka-guest-state { margin-top: -10px; color: var(--text-secondary); }
+.ka-guest-state:empty { display: none; }
+.ka-guest-state.is-bad { color: var(--ka-bad); font-weight: 600; }
+.ka-codefield { font-family: var(--font-mono); letter-spacing: 0.2em; text-transform: uppercase; }
+.ka-guest-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.ka-guest-in .ka-label .ka-field { margin-top: 4px; min-height: 48px; }
+.ka-guest-now { padding: 11px 15px; border: 1px solid var(--ka-card-line); border-radius: 14px; background: var(--ka-card); }
+.ka-guest-now.is-mine { border-color: transparent; background: linear-gradient(180deg, var(--ka-go) 0%, var(--ka-go-hi) 100%); color: var(--ka-go-text); font-size: 1.12rem; font-weight: 600; }
+.ka-guest #ka-tonight, .ka-guest .ka-musicrow, .ka-guest #ka-pickform .ka-lead { display: none; }
+.ka-guest .ka-guest-turn { grid-template-columns: 1.5em minmax(0, 1fr) auto; min-height: 44px; }
+.ka-guest .ka-guest-turn.is-mine .ka-turn-name { color: var(--ka-ink); }
+.ka-guest-what { display: grid; min-width: 0; }
+.ka-guest-what > span { grid-column: 1; }
 
 /* ── A music file ───────────────────────────────────────────────────────── */
 /* In the foyer: the button that opens one, and what it is for. */

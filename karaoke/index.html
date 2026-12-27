@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- kvotab.se/karaoke is the short address of Karaoke: easier to type on a phone than kvotab.se/karaoke.html. This page
+     sends whoever opens it on to the page itself, one folder up, with whatever follows a ? or a # in the address (the
+     code of a room that the guests' phones come in by). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
+  <title>Karaoke</title>
+  <meta name="robots" content="noindex">
+  <link rel="canonical" href="https://kvotab.se/karaoke.html">
+  <link rel="icon" href="data:,">
+  <script>location.replace('../karaoke.html' + location.search + location.hash);</script>
+  <noscript><meta http-equiv="refresh" content="0; url=../karaoke.html"></noscript>
+</head>
+<body>
+  <p><a href="../karaoke.html">Karaoke</a></p>
+</body>
+</html>

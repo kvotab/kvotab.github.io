@@ -50,7 +50,15 @@ file's); key (the key and the tempo of a music file, listened to by the
 page's meter); tonight (the list of who sings what: in the foyer, beside the
 show, at a song's end, what is kept of it) and tonight-sizes; send (a link
 to a song and what becomes of it where it is opened, and all the songs in
-one file).
+one file); undo (the editor's way back, line by line with the keyboard, and
+a press taken back while the lines are timed); safe (what may go wrong: two
+tabs, no room in the browser, a store that cannot be read, no connection, a
+player that never answers, answers that come late, the sound taken away);
+ways (several files at once, a link pasted or dropped on the page, the order
+of the songs, the help and the keys, what is kept and how it is removed);
+guests (songs put on the list from other phones: a page that has the room
+and two that come in, through the party games' relay run on this machine by
+cyklar/tests/relay-local.mjs, which needs node).
 
 A music file's sound is the test's own too: tones and noise made here as
 WAV files in a folder for the run, a tone for the music, one for the
@@ -102,6 +110,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1415,7 +1424,7 @@ async def edit():
         await p.type_keys('12.5')
         await p.enter()
         check('a line given a later time moves to its place among the lines', [await p.js("KA.song().lines.slice(0, 4).map(l => l.t)"), await p.js("KA.song().lines[2].text"), await p.js("[...document.querySelectorAll('#ka-rows .ka-row-t')].slice(0, 4).map(i => i.value)"),
-              await p.js("document.activeElement.closest('.ka-row').dataset.i")], [[5, 11, 12.5, 14], LINES[1], ['0:05.00', '0:11.00', '0:12.50', '0:14.00'], '2'])
+              await p.js("document.activeElement.closest('.ka-row').dataset.i")], [[5, 11, 12.5, 14], LINES[1], ['0:05.00', '0:11.00', '0:12.50', '0:14.00'], '3'])      # and Enter goes on to the next
 
         # "now", a line added, a line removed
         await p.at(12.34)
@@ -1474,7 +1483,7 @@ async def edit():
         await p.click_on('#ka-tapbtn')
         check('“Time the lines” plays the song from its start, with the first line on the button', [await p.until("KA.inspect().tap && KA.inspect().play === 'playing'", 3), (await p.state())['tapAt'], await p.js("__yt.log.filter(l => l[0] === 'seek').at(-1)"),
               await p.text('#ka-tap-note'), await p.text('#ka-tapnow'), await p.text('#ka-tapbtn'), await p.js("document.activeElement.id"), await p.js("[...document.querySelectorAll('#ka-rows .ka-row.is-tap')].map(r => r.dataset.i)"), await p.shown('#ka-wordsmsg')],
-              [True, 0, ['seek', 0], 'The song plays. Press Space, or the button, the moment each line begins. Esc ends.', 'NowOne', 'Done timing', 'ka-tapnow', ['0'], False])
+              [True, 0, ['seek', 0], 'The song plays. Press Space, or the button, the moment each line begins. Backspace goes back a line, Esc ends.', 'NowOne', 'Done timing', 'ka-tapnow', ['0'], False])
         await p.shot('edit-tap')
         await p.js("(__yt.players[0].t = 4.0, 1)")
         await asyncio.sleep(0.3)
@@ -1752,7 +1761,7 @@ async def rules():
         await p.until("document.getElementById('ka-help').open", 2)
         check('Help says that the player is YouTube’s, under whose terms, and that the full-screen button is the page’s doing',
               [await p.js("[...document.querySelectorAll('#ka-help-body h3')].map(h => h.textContent)"), await p.js("['youtube.com/t/terms', 'policies.google.com/privacy', 'This page has turned off the player’s own full-screen button'].map(s => document.getElementById('ka-help-body').textContent.includes(s))")],
-              [['Pick a song', 'Tonight’s list', 'The words', 'About in the song', 'Tempo and key', 'Sing something else', 'Without the singer', 'The video', 'Keys'], [True, True, True]])
+              [['Pick a song', 'Tonight’s list', 'The guests’ phones', 'The words', 'About in the song', 'Tempo and key', 'Sing something else', 'Without the singer', 'The video', 'What is kept here', 'When something goes wrong', 'Keys'], [True, True, True]])
         await p.shot('help')
         await p.js("document.getElementById('ka-help').close()")
         await p.click_on('#ka-songsbtn')
@@ -1765,11 +1774,11 @@ async def rules():
         check('in the foyer the video is stopped', [await p.js("__yt.log.at(-1)[0]"), await p.shown('#ka-stage')], ['stop', False])
 
         # a video that is to be handed over while a dialog is open waits for the dialog to go
-        d = await br.page(name='rules waiting', url=None, pre="\n__yt.slow = 700;")
+        d = await br.page(name='rules waiting', url=None, pre="\n__yt.slow = 3000;")
         await d.go(URL + '#v=' + LARKS)
         await d.click_on('#ka-helpbtn')
         await d.until("document.getElementById('ka-help').open", 2)
-        await asyncio.sleep(1.2)
+        await asyncio.sleep(3.4)
         check('a song named in the address, and Help opened before the player was ready: the video is not handed over under the dialog',
               [await d.js("__yt.made"), await d.js("__yt.log.filter(l => l[0] === 'cue' || l[0] === 'load')"), await d.js(PLAYER_SEEN), await d.js("document.getElementById('ka-help').open")], [1, [], False, True])
         await d.click_on('#ka-help [data-close]')
@@ -1907,8 +1916,8 @@ async def language():
         check('the two languages have the same texts, none empty', keys, [[], [], []])
         check('every text the page’s markup asks for is there', await p.js("[...document.querySelectorAll('[data-t], [data-t-label], [data-t-ph], [data-t-title]')].flatMap(e => [e.dataset.t, e.dataset.tLabel, e.dataset.tPh, e.dataset.tTitle]).filter(k => k && !(k in KA.words.en))"), [])
         same = await p.js("Object.keys(KA.words.en).filter(k => typeof KA.words.en[k] === 'string' && KA.words.en[k] === KA.words.sv[k])")
-        check('and only names and the like are the same in both', sorted(same), ['bravo', 'bravoWho', 'tempoVal', 'title'])
-        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[4, 2, 5, 2, 2, 3, 6, 3, 1]] * 2)
+        check('and only names and the like are the same in both', sorted(same), ['bravo', 'bravoWho', 'keptMb', 'keptN', 'tempoVal', 'title'])
+        check('the help is as long in both', await p.js("[KA.words.en.helpBody.map(s => s[1].length), KA.words.sv.helpBody.map(s => s[1].length)]"), [[4, 2, 2, 5, 2, 2, 4, 6, 3, 2, 5, 7]] * 2)
         q = await br.page(name='language browser', pre="\nObject.defineProperty(navigator, 'language', { get: () => 'sv-SE' });")
         check('a browser that asks for Swedish gets Swedish', [await q.js("document.documentElement.lang"), await q.text('#ka-lead')], ['sv', 'Välj en låt'])
     finally:
@@ -2156,9 +2165,9 @@ async def store():
             s = await r.state()
             ok = s['view'] == 'start' and s['lang'] == 'en' and s['vol'] == 100
             check(f'a store that is {label}: the page starts all the same', [ok, s['songs']], [True, [LARKS, PLAIN] if label.startswith('songs') else []])
-        many = [a_song(v) for v in (f'v{i:010d}' for i in range(120))]
+        many = [a_song(v) for v in (f'v{i:010d}' for i in range(240))]
         r = await br.page(name='store many', store={'songs': many})
-        check('eighty songs are kept, the last sung first', [len((await r.state())['songs']), (await r.state())['songs'][0]], [80, 'v0000000000'])
+        check('two hundred songs are kept, the last sung first', [len((await r.state())['songs']), (await r.state())['songs'][0]], [200, 'v0000000000'])
     finally:
         await br.end()
 
@@ -2600,7 +2609,7 @@ async def files():
         S = sounds()
         p = await br.page(name='files')
         check('the foyer offers to open a music file, and says what for', [await p.text('#ka-openmusic'), await p.text('.ka-musicrow .ka-note'), await p.reachable('#ka-openmusic'), await p.js("document.getElementById('ka-audiofile').accept.includes('audio/*')")],
-              ['Open a music file…', 'A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. It stays in this browser.', True, True])
+              ['Open a music file…', 'A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. Several can be opened at once. They stay in this browser.', True, True])
         await music(p, S['larks'])
         s = await p.state()
         vid = s['v']
@@ -2926,7 +2935,12 @@ async def files():
               [all_kept == sorted(ids[k] for k in ('unknown', 'tagged', 'wrens')), sorted(k['id'] for k in (await q.state())['kept']) == sorted([ids['unknown'], ids['other']])], [True, True])
         await br.close(q)
 
-        # Swedish
+        # Swedish (in a browser of its own: what was removed in one tab above is gone from the other's list too)
+        check('no box of the browser’s own was shown', await p.js("__boxes"), 0)
+        await br.close(p)
+        p = await br.page(name='files swedish')
+        await music(p, S['unknown'])
+        await sing_done(p)
         await p.click_on('#ka-langbtn')
         await p.until("KA.inspect().lang === 'sv'", 2)
         sv = [await p.text('#ka-openmusic'), await p.js("document.querySelector('#ka-minelist .ka-song-by').textContent")]
@@ -2937,7 +2951,7 @@ async def files():
         sv += [await p.text('#ka-singer-title'), await p.js("/94 MB/.test(document.getElementById('ka-singer-none').textContent)"), await p.text('#ka-singer-go'), await p.text('#ka-singer-pair')]
         check('in Swedish', sv, ['Öppna en musikfil…', 'musikfil', 'Sänk sångaren…', 'Sångarens röst', True, 'Ta bort rösten', 'Öppna versionen utan sångare…'])
         await close_dialog(p, '#ka-singerdlg')
-        check('no box of the browser’s own was shown', await p.js("__boxes"), 0)
+        check('nor in Swedish', await p.js("__boxes"), 0)
     finally:
         await br.end()
 
@@ -5302,15 +5316,15 @@ async def tonight():
         await p.click_on(plus(1))
         check('a hundred turns and no more: the page says so. A song nobody has sung here yet is called by its place alone', [len((await p.state())['tonight']), await p.text('#ka-qnote'), a], [100, 'The list is full: 100 songs.', [['Number 99', 'A video', '']]])
         await br.close(p)
-        many = [a_song(f'v{i:010d}', name=f'Song {i}', at=1000 - i) for i in range(80)]
-        p = await br.page(name='tonight many', store={'old': True, 'songs': many, 'tonight': [turn('v0000000079', 'Anna')]})
+        many = [a_song(f'v{i:010d}', name=f'Song {i}', at=1000 - i) for i in range(200)]
+        p = await br.page(name='tonight many', store={'old': True, 'songs': many, 'tonight': [turn('v0000000199', 'Anna')]})
         await sing(p)
         await sing_done(p)
         kept = (await p.state())['songs']
-        check('eighty songs are kept, and those on tonight’s list besides', [len(kept), kept[0], kept[-1], 'v0000000078' in kept, (await p.state())['tonight'][0][1]], [81, LARKS, 'v0000000079', True, 'Song 79'])
+        check('two hundred songs are kept, and one on tonight’s list is not the one that goes', [len(kept), kept[0], kept[-1], 'v0000000198' in kept, (await p.state())['tonight'][0][1]], [200, LARKS, 'v0000000199', False, 'Song 199'])
         await sing(p, PLAIN, words='plain')
         kept = (await p.state())['songs']
-        check('and the one sung longest ago that nobody waits for goes', [len(kept), kept[-1], 'v0000000078' in kept], [81, 'v0000000079', False])
+        check('and the one sung longest ago that nobody waits for goes', [len(kept), kept[-1], kept[-2], PLAIN in kept], [200, 'v0000000199', 'v0000000196', True])
         await br.close(p)
         p = await br.page(name='tonight rubbish', store={'old': True, 'songs': [a_song()], 'tonight': ['x', None, 7, {'v': 1}, {'who': 'Nobody'}, {'v': LARKS, 'who': 5, 'name': ['a']}, {'v': PLAIN, 'who': ' ' + 'Anna' * 40, 'name': '<b>Slow</b>', 'artist': 'The Wrens'}], 'names': [None, 7, {'a': 1}, 'Anna', ' ', 'Anna']})
         s = await p.state()
@@ -5663,9 +5677,9 @@ async def send():
             await p.file('#ka-openwords', path)
             check('and opened on the stage the list takes them in, and the song goes on', [await p.text('#ka-editnote'), (await p.state())['v'], (await p.state())['play']], ['Songs added: 0. Here already, and left as they are: 3.', COVER, 'playing'])
             await br.close(p)
-            p = await br.page(name='send all full', store={'old': True, 'songs': [a_song(f'v{i:010d}', name=f'Song {i}') for i in range(79)]})
+            p = await br.page(name='send all full', store={'old': True, 'songs': [a_song(f'v{i:010d}', name=f'Song {i}') for i in range(199)]})
             await p.file('#ka-openfile', path)
-            check('a list with room for one takes one, and says that it is full', [await p.text('#ka-qnote'), len(await p.js("KA.inspect().songs"))], ['Songs added: 1. Here already, and left as they are: 0. The list holds 80 songs, and is full.', 80])
+            check('a list with room for one takes one, and says that it is full', [await p.text('#ka-qnote'), len(await p.js("KA.inspect().songs"))], ['Songs added: 1. Here already, and left as they are: 0. The list holds 200 songs, and is full.', 200])
             await br.close(p)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -5673,9 +5687,499 @@ async def send():
         await br.end()
 
 
+# ── undo: the editor's way back ─────────────────────────────────────────────
+TEXTS_NOW = "KA.song().lines.map((l) => l.text)"
+WHERE = "((e) => { const r = e.closest('.ka-row'); return r ? [Number(r.dataset.i), e.classList.contains('ka-row-t') ? 'time' : 'text'] : e.id; })(document.activeElement)"
+
+
+async def with_key(p, key, vk, mods):
+    """A key with others held: 1 Alt, 2 Ctrl, 4 Cmd, 8 Shift."""
+    k = {'key': key, 'code': 'Key' + key.upper(), 'windowsVirtualKeyCode': vk, 'nativeVirtualKeyCode': vk, 'modifiers': mods}
+    await p.call('Input.dispatchKeyEvent', dict(k, type='rawKeyDown'))
+    await p.call('Input.dispatchKeyEvent', dict(k, type='keyUp'))
+    await asyncio.sleep(0.05)
+
+
+async def undo():
+    br = await Browser().start()
+    try:
+        p = await br.page(name='undo')
+        await sing(p)
+        await p.click_on('#ka-editbtn')
+        first = await p.js(TEXTS_NOW)
+        hist = "[KA.inspect().past, KA.inspect().next, document.getElementById('ka-histundo').disabled, document.getElementById('ka-histredo').disabled]"
+        check('words as they were found: nothing to undo', await p.js(hist), [0, 0, True, True])
+        await p.click_on('#ka-rows .ka-row:nth-child(1) .ka-row-del')
+        check('a line removed can be had back', [(await p.js(TEXTS_NOW))[0], await p.js(hist)], [LINES[1], [1, 0, False, True]])
+        await p.click_on('#ka-histundo')
+        check('and is, with its time; and what was undone can be done again; the keyboard is on a button that does something', [await p.js(TEXTS_NOW) == first, await p.js("KA.song().lines[0].t"), await p.js(hist), await p.js(WHERE), await p.text('#ka-say')], [True, 5, [0, 1, True, False], 'ka-histredo', 'The change is undone.'])
+        await p.click_on('#ka-histredo')
+        check('as it is', [(await p.js(TEXTS_NOW))[0], await p.js(hist)], [LINES[1], [1, 0, False, True]])
+        await p.click_on('#ka-histundo')
+
+        # typing
+        row = '#ka-rows .ka-row:nth-child(2) .ka-row-text'
+        await p.js(f"(i => (i.focus(), i.select(), 1))(document.querySelector('{row}'))")
+        await p.type_keys('Three letters more')
+        check('what is typed in one line is one step, and what was to be done again is gone', await p.js(hist), [1, 0, False, True])
+        await with_key(p, 'z', 90, 2)
+        check('Ctrl-Z in the line undoes it, and the keyboard stays in the line', [await p.js(TEXTS_NOW) == first, await p.js(WHERE), await p.js(f"document.querySelector('{row}').value")], [True, [1, 'text'], first[1]])
+        await with_key(p, 'z', 90, 2 | 8)
+        check('Ctrl-Shift-Z does it again', (await p.js(TEXTS_NOW))[1], 'Three letters more')
+        await with_key(p, 'z', 90, 4)
+        await with_key(p, 'y', 89, 2)
+        check('and so do Cmd-Z and Ctrl-Y', (await p.js(TEXTS_NOW))[1], 'Three letters more')
+        await p.type_into('#ka-name', 'Another name')
+        await with_key(p, 'z', 90, 2)
+        check('in the song’s name Ctrl-Z is the browser’s own', (await p.js(TEXTS_NOW))[1], 'Three letters more')
+
+        # from line to line
+        await p.js(f"(i => (i.focus(), 1))(document.querySelector('{row}'))")
+        await p.enter()
+        a = await p.js(WHERE)
+        await p.key('ArrowUp', vk=38)
+        b = await p.js(WHERE)
+        await p.js("(i => (i.focus(), i.select(), 1))(document.querySelector('#ka-rows .ka-row:nth-child(2) .ka-row-t'))")
+        await p.type_keys('9.5')
+        await p.enter()
+        check('Enter goes to the next line, the arrow to the one before, and a time is read on the way', [a, b, await p.js(WHERE), await p.js("KA.song().lines[1].t")], [[2, 'text'], [1, 'text'], [2, 'time'], 9.5])
+        await p.js("(i => (i.focus(), i.select(), 1))(document.querySelector('#ka-rows .ka-row:nth-child(3) .ka-row-t'))")
+        await p.type_keys('soon')
+        await with_key(p, 'z', 90, 2)
+        await p.enter()
+        check('a time half written is the browser’s to undo; and one that is no time is not left', [await p.js("KA.song().lines[1].t"), await p.js(WHERE)], [9.5, [2, 'time']])
+
+        # timing by ear is one step, and a wrong press can be taken back
+        await p.js("(i => (i.value = i.defaultValue, i.blur(), 1))(document.querySelector('#ka-rows .ka-row:nth-child(3) .ka-row-t'))")
+        before = await p.js("KA.song().lines.map((l) => l.t)")
+        steps = (await p.state())['past']
+        await p.at(0, 0.1)
+        await p.js("(document.querySelector('#ka-rows .ka-row-text').focus(), 1)")      # the timing begins at the line that has the keyboard
+        await p.click_on('#ka-tapbtn')
+        await p.until("KA.inspect().tap && KA.inspect().play === 'playing'", 4)
+        check('before the first press there is no line to go back to', await p.js("document.getElementById('ka-tapback').disabled"))
+        for t in (6, 9):
+            await p.at(t, 0.1)
+            await p.space()
+        was = (await p.state())['tapAt']
+        await p.key('Backspace', vk=8)
+        t2 = await p.js("KA.song().lines[1].t")
+        check('Backspace goes back to the line pressed last, three seconds before it, and the song plays', [was - (await p.state())['tapAt'], (await p.js("__yt.log.filter((l) => l[0] === 'seek').at(-1)[1]")) == round(t2 - 3, 2) or abs((await p.js("__yt.log.filter((l) => l[0] === 'seek').at(-1)[1]")) - t2 + 3) < 0.02, (await p.state())['play'], (await p.state())['tap']], [1, True, 'playing', True])
+        await p.at(8, 0.1)
+        await p.space()
+        await p.click_on('#ka-tapback')
+        check('the button does the same, and leaves the keyboard where Space times the next', [(await p.state())['tapAt'], await p.js(WHERE)], [1, 'ka-tapnow'])
+        await p.at(8.5, 0.1)
+        await p.space()
+        check('pressed anew the line has the new time', await p.js("KA.song().lines[1].t > 8.4 && KA.song().lines[1].t < 9.2"))
+        await p.key('Escape', vk=27)
+        check('the timing is one step', (await p.state())['past'], steps + 1)
+        await p.click_on('#ka-histundo')
+        check('and undone as one', await p.js("KA.song().lines.map((l) => l.t)"), before)
+        await br.close(p)
+    finally:
+        await br.end()
+
+
+# ── safe: what may go wrong ─────────────────────────────────────────────────
+KEPT_NOW = "JSON.parse(localStorage.getItem('karaoke.v2'))"
+NEVER = "\n{ const YT = __kaTest.YT; __kaTest.YT = { Player: function (id, o) { if (__yt.deaf) { __yt.deaf--; __yt.made++; return; } return new YT.Player(id, o); } }; __yt.deaf = 1; __kaTest.readyMs = 600; }"
+FULL = "\n{ const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (window.__full && k === 'karaoke.v2') throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; }"
+CTX = "\n{ const A = window.AudioContext; window.__ctx = []; window.AudioContext = class extends A { constructor(o) { super(o); __ctx.push(this); } }; }"
+
+
+async def two_tabs(br):
+    # two tabs
+    p = await br.page(name='safe one', store={'old': True, 'songs': [a_song()]})
+    q = await br.page(name='safe two', same_as=p)
+    await q.type_into('#ka-q', 'https://youtu.be/' + COVER)
+    await q.enter()
+    await q.until("KA.inspect().words === 'ok'", 6)
+    await q.js("(window.dispatchEvent(new Event('pagehide')), 1)")
+    check('a song sung in one tab is in the other’s list', await p.until(f"KA.inspect().songs.includes('{COVER}') && !!document.querySelector('#ka-minelist [data-v=\"{COVER}\"]')", 5))
+    await p.js("(window.dispatchEvent(new Event('pagehide')), 1)")
+    check('and is kept, whichever is closed last', sorted(s['v'] for s in (await p.js(KEPT_NOW))['songs']), sorted([LARKS, COVER]))
+    await p.click_on(f'#ka-minelist .ka-song-go[data-v="{LARKS}"]')
+    await p.until("KA.inspect().play === 'playing'", 4)
+    await p.js("(KA.song().lines[0].text = 'Mine', 1)")
+    await q.click_on('#ka-songsbtn')
+    await q.click_on(f'#ka-minelist [data-add="{COVER}"]')
+    await p.until("KA.inspect().tonight.length === 1", 5)
+    check('the song on the stage is left as it is there while the other tab writes', [(await p.state())['tonight'][0][3], await p.js("KA.song().lines[0].text"), (await p.state())['play'], await p.js(f"KA.song().v")], [COVER, 'Mine', 'playing', LARKS])
+    await br.close(q)
+    await br.close(p)
+
+
+async def no_room(br):
+    # no room
+    p = await br.page(name='safe full', store={'old': True, 'songs': [a_song()]}, pre=FULL)
+    check('nothing to say: no row under the bar', await p.shown('#ka-notice'), False)
+    await p.js("(window.__full = true, document.getElementById('ka-sizebtn').click(), 1)")
+    check('a browser that takes no more: the page says so, with a way to save the songs', [await p.until("KA.inspect().unsaved", 4), await p.shown('#ka-notice'), await p.shown('#ka-notice-do'), len(await p.text('#ka-notice-text')) > 40], [True] * 4)
+    await p.click_on('#ka-notice-do')
+    check('and that saves them', await p.js("[__saved.length, JSON.parse(__saved[0][1]).songs.length]"), [1, 1])
+    await p.click_on('#ka-notice-close')
+    await p.js("(document.getElementById('ka-sizebtn').click(), 1)")
+    await asyncio.sleep(0.7)
+    check('shut, it stays shut', await p.shown('#ka-notice'), False)
+    await p.js("(window.__full = false, document.getElementById('ka-sizebtn').click(), 1)")
+    check('room again, and it is over', [await p.until("!KA.inspect().unsaved", 4), await p.shown('#ka-notice')], [True, False])
+    await br.close(p)
+    p = await br.page(name='safe broken', raw='{"songs": [{"v": "half')
+    check('a store that cannot be read is put aside, not written over', await p.js("[localStorage.getItem('karaoke.v2.broken'), KA.inspect().songs.length]"), ['{"songs": [{"v": "half', 0])
+    await br.close(p)
+
+
+async def too_many(br):
+    # what goes first when there are too many
+    mine = a_song('vMINE000001', name='The one I wrote', at=0)
+    mine['orig'] = [{'t': 1, 'text': 'as it was'}]
+    many = [a_song(f'v{i:010d}', at=1000 - i) for i in range(200)] + [mine]
+    p = await br.page(name='safe many', store={'old': True, 'songs': many})
+    got = (await p.state())['songs']
+    check('of too many songs those with words of one’s own are the last to go', [len(got), 'vMINE000001' in got, 'v0000000199' in got], [200, True, False])
+    await br.close(p)
+
+
+async def no_connection(br):
+    # no connection
+    p = await br.page(name='safe offline', store={'old': True, 'songs': [a_song()]})
+    await p.js("(__net.down.lrclib = true, 1)")
+    await p.type_into('#ka-q', 'https://youtu.be/' + COVER)
+    await p.enter()
+    await p.until("KA.inspect().words === 'failed'", 8)
+    await p.js("(window.dispatchEvent(new Event('offline')), 1)")
+    check('the connection gone: said, and nothing of it over the player', [await p.shown('#ka-notice'), await p.shown('#ka-notice-do'), await p.js(ON_PLAYER)], [True, False, []])
+    await p.js("(__net.down = {}, window.dispatchEvent(new Event('online')), 1)")
+    check('back: the row goes, and the words are looked for again by themselves', [await p.shown('#ka-notice'), await p.until("KA.inspect().words === 'ok'", 6)], [False, True])
+    await br.close(p)
+
+
+async def no_player(br):
+    # a player that never answers
+    p = await br.page(name='safe deaf', pre=NEVER)
+    await p.type_into('#ka-q', 'https://youtu.be/' + LARKS)
+    await p.enter()
+    check('a player that never answers is given up, and the page says so', [await p.until("KA.inspect().play === 'failed'", 6), (await p.state())['fail'], await p.shown('#ka-msg-retry')], [True, -1, True])
+    await p.click_on('#ka-msg-retry')
+    check('tried again, there is another, in the same place, and it plays', [await p.until("KA.inspect().play === 'playing'", 6), await p.js("[__yt.made, document.querySelectorAll('#ka-ytbox > *').length, document.querySelector('#ka-ytbox > *').tagName]")], [True, [2, 1, 'IFRAME']])
+    await br.close(p)
+    p = await br.page(name='safe script', pre="\ndelete __kaTest.YT; __kaTest.readyMs = 700; window.YT = { loading: 1 };\n{ const add = Element.prototype.append; Element.prototype.append = function (...a) { if (a[0] && a[0].src && /youtube/.test(a[0].src)) { __yt.log.push(['script']); a[0].removeAttribute('src'); } return add.apply(this, a); }; }")
+    await p.type_into('#ka-q', 'https://youtu.be/' + LARKS)
+    await p.enter()
+    await p.until("KA.inspect().play === 'failed'", 6)
+    one = await p.js("[window.YT.loading, __yt.log.length, document.querySelectorAll('head script[src*=youtube]').length]")
+    await p.click_on('#ka-msg-retry')
+    await p.until("__yt.log.length === 2", 4)
+    check('YouTube’s script come half way: it is asked for again, from the beginning', [one, await p.js("__yt.log.length")], [[0, 1, 0], 2])
+    await br.close(p)
+    p = await br.page(name='safe refused', how={LARKS: 'error150'})
+    await p.type_into('#ka-q', 'https://youtu.be/' + LARKS)
+    await p.enter()
+    await p.until("KA.inspect().play === 'failed' && KA.inspect().words === 'ok' && document.getElementById('ka-msg-other').href.endsWith('=The%20Larks%20Morning%20Train')", 6)
+    check('a video that may not be shown here: YouTube’s search for another is a press away', [await p.shown('#ka-msg-other'), await p.js("document.getElementById('ka-msg-other').href")], [True, 'https://www.youtube.com/results?search_query=The%20Larks%20Morning%20Train'])
+    await br.close(p)
+
+
+async def late_answers(br):
+    # answers that come late
+    p = await br.page(name='safe late', pre=LATE, store={'old': True, 'songs': [a_song()]})
+    await p.js("(__late.on = 'wikidata', 1)")
+    await p.type_into('#ka-q', 'slow song')
+    await p.enter()
+    await p.until("__late.length === 1", 4)
+    await p.js("(__late.on = '', 1)")
+    await p.js(f"(location.hash = '#v={LARKS}', 1)")      # somebody goes to a song meanwhile, and comes back
+    await p.until("KA.inspect().view === 'stage'", 4)
+    await sing_done(p)
+    await p.type_into('#ka-q', 'morning train')
+    await p.enter()
+    await p.until("(KA.inspect().results || []).length > 0", 6)
+    two = (await p.state())['results']
+    await p.js("(__late.splice(0).forEach((f) => f()), 1)")
+    await asyncio.sleep(0.6)
+    check('an answer to an earlier search does not take the later one’s place', [(await p.state())['results'], await p.text('#ka-results-h')], [two, 'Music videos for “morning train”'])
+    await br.close(p)
+    p = await br.page(name='safe own words')
+    await p.js("(__net.wait = new Promise((r) => { window.__let = r; }), 1)")
+    await p.type_into('#ka-q', 'https://youtu.be/' + LARKS)
+    await p.enter()
+    await p.until("KA.inspect().words === 'looking' && KA.inspect().play === 'playing'", 6)
+    await p.click_on('#ka-editbtn')
+    await p.click_on('#ka-addrow')
+    await p.type_keys('My own line')
+    await p.js("(__let(), 1)")
+    await asyncio.sleep(0.8)
+    check('words written while the page looks for some are not written over by its answer', await p.js(TEXTS_NOW), ['My own line'])
+    await br.close(p)
+
+
+async def sound_gone(br):
+    # the sound taken away
+    p = await br.page(name='safe call', pre=CTX)
+    await music(p, sounds()['larks'])
+    await asyncio.sleep(0.8)
+    await p.js("__ctx[0].suspend().then(() => 1)")
+    ok = await p.until("KA.inspect().play === 'paused'", 4)
+    at = (await p.state())['time']
+    await p.click_on('#ka-playbtn')
+    check('the sound taken away by the device: the song is paused where it was, and goes on when asked', [ok, 0.2 < at < 20, await p.until(f"KA.inspect().play === 'playing' && KA.inspect().time > {at} + 0.2", 5), await p.js("__ctx[0].state")], [True, True, True, 'running'])
+    await br.close(p)
+
+
+async def song_removed(br):
+    # the keyboard after a song is removed
+    p = await br.page(name='safe focus', store={'old': True, 'songs': [a_song(), a_song(COVER, name='Other'), a_song(PLAIN, name='Third')]})
+    await p.click_on(f'#ka-minelist [data-rm="{COVER}"]')
+    await p.click_on('#ka-ask-yes')
+    await p.until("KA.inspect().songs.length === 2", 3)
+    a = await p.js("document.activeElement.dataset.rm || document.activeElement.id")
+    for v in (PLAIN, LARKS):
+        await p.click_on(f'#ka-minelist [data-rm="{v}"]')
+        await p.click_on('#ka-ask-yes')
+        await asyncio.sleep(0.2)
+    check('a song removed: the keyboard is at the next, and with none left at the field', [a, await p.js("document.activeElement.id")], [PLAIN, 'ka-q'])
+    await br.close(p)
+
+
+async def safe():
+    # each by itself: one that cannot go on does not take the rest with it
+    for part in (two_tabs, no_room, too_many, no_connection, no_player, late_answers, sound_gone, song_removed):
+        br = await Browser().start()
+        try:
+            await part(br)
+        except Exception:
+            traceback.print_exc()
+            check(f'safe, {part.__name__}: ran to its end', False)
+        finally:
+            await br.end()
+
+
+# ── ways: several files, links that come by no field, the order, the keys, the help, what is kept ──
+async def ways():
+    br = await Browser().start()
+    try:
+        S = sounds()
+        p = await br.page(name='ways files')
+        await p.call('Page.setInterceptFileChooserDialog', {'enabled': True})
+        await p.click_on('#ka-openmusic')
+        doc = await p.call('DOM.getDocument')
+        node = await p.call('DOM.querySelector', {'nodeId': doc['root']['nodeId'], 'selector': '#ka-audiofile'})
+        await p.call('DOM.setFileInputFiles', {'files': [S['wrens'], S['rubbish'], S['tagged'], S['unknown']], 'nodeId': node['nodeId']})
+        check('several files at once: those that are music are in the list, and none is played', [await p.until("KA.inspect().songs.length === 3 && !KA.inspect().busy", 12), (await p.state())['view'], len((await p.state())['kept']), await p.text('#ka-qnote'), await p.js("[...document.querySelectorAll('#ka-minelist .ka-song-name')].map((e) => e.textContent)")],
+              [True, 'start', 3, 'Music files put in “Your songs”: 3. No music that this browser can play: 1.', ['Unknown Thing', 'Slow Song', 'The Wrens - Morning Train']])
+        await p.click_on('#ka-minelist .ka-song-go')
+        check('and one is sung by a press', await p.until("KA.inspect().play === 'playing' && KA.inspect().name === 'Unknown Thing'", 6))
+        await br.close(p)
+
+        paste = "((text, on) => { const d = new DataTransfer(); d.setData('text/plain', text); return on.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })"
+        p = await br.page(name='ways paste')
+        await p.js(paste + "('just some words', document.body)")
+        a = (await p.state())['view']
+        await p.js(paste + f"('https://www.youtube.com/watch?v={LARKS}', document.body)")
+        check('a link pasted on the page, with the keyboard in no field, is the song picked; other words are nothing', [a, await p.until(f"KA.inspect().v === '{LARKS}' && KA.inspect().play === 'playing'", 6)], ['start', True])
+        await p.js(paste + f"('https://youtu.be/{COVER}', document.body)")
+        check('while one is sung the page asks first', [await p.js("document.getElementById('ka-ask').open"), (await p.state())['v']], [True, LARKS])
+        await p.click_on('#ka-ask-yes')
+        check('and then opens it', await p.until(f"KA.inspect().v === '{COVER}' && KA.inspect().play === 'playing'", 6))
+        await p.click_on('#ka-songsbtn')
+        await p.js(f"""((on) => {{ const d = new DataTransfer(); d.setData('text/uri-list', 'https://youtu.be/{PLAIN}'); return on.dispatchEvent(new DragEvent('drop', {{ dataTransfer: d, bubbles: true, cancelable: true }})); }})(document.querySelector('.ka-sign'))""")
+        check('a link dropped is the same', await p.until(f"KA.inspect().v === '{PLAIN}'", 6))
+        await br.close(p)
+
+        # the order
+        some = [a_song(LARKS, name='Banana', artist='Zed', at=9), a_song(COVER, name='Äpple', artist='Yan', at=8), a_song(PLAIN, name='Cherry', artist='Abe', at=7)]
+        p = await br.page(name='ways few', store={'old': True, 'songs': some})
+        check('three songs need no order', await p.shown('#ka-sortbox'), False)
+        await br.close(p)
+        some += [a_song(v, name=n, artist=b, at=1) for v, n, b in ((NONE, 'Date', 'Bo'), (INTRO, 'elder', 'Cy'), (BARE, 'Fig', 'Di'))]
+        p = await br.page(name='ways sort', store={'old': True, 'songs': some})
+        names = "[...document.querySelectorAll('#ka-minelist .ka-song-name')].map((e) => e.textContent)"
+        a = await p.js(names)
+        await p.js("((s) => { s.value = 'name'; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })(document.getElementById('ka-sort'))")
+        b = await p.js(names)
+        await p.js("((s) => { s.value = 'by'; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })(document.getElementById('ka-sort'))")
+        check('six can be ordered: sung last, by name, by performer', [a, sorted(b) == sorted(a), b[-1] in ('Fig', 'Äpple'), [x for x in b if x != 'Äpple'], await p.js(names)],
+              [['Banana', 'Äpple', 'Cherry', 'Date', 'elder', 'Fig'], True, True, ['Banana', 'Cherry', 'Date', 'elder', 'Fig'], ['Cherry', 'Date', 'elder', 'Fig', 'Äpple', 'Banana']])
+        await asyncio.sleep(0.7)
+        q = await br.page(name='ways sort again', same_as=p)
+        check('and the order is kept', [(await q.state())['sort'], (await q.js(names))[0]], ['by', 'Cherry'])
+        await br.close(q)
+
+        # the help
+        await p.blur()
+        await p.key('?', code='Slash', vk=191, text='?')
+        check('“?” opens the help', await p.js("document.getElementById('ka-help').open"))
+        heads = await p.js("[...document.querySelectorAll('#ka-help-body h3')].map((h) => h.textContent)")
+        check('it begins with its topics', await p.js("[...document.querySelectorAll('.ka-tocbtn')].map((h) => h.textContent)"), heads)
+        await p.click_on('.ka-tocbtn:last-child')
+        await p.until("document.activeElement.tagName === 'H3'", 2)
+        check('one pressed is gone to, the keyboard with it, and it is in sight', await p.js("((h, b) => [h.textContent, h.getBoundingClientRect().top >= b.top - 1 && h.getBoundingClientRect().bottom <= b.bottom + 1])(document.activeElement, document.getElementById('ka-help-body').getBoundingClientRect())"), [heads[-1], True])
+        check('the keys are listed as keys', await p.js("[document.querySelectorAll('.ka-keys dt').length, document.querySelectorAll('.ka-keys dd').length, document.querySelectorAll('.ka-keys kbd').length]"), [7, 7, 9])
+        await p.key('Escape', vk=27)
+        await p.click_on('#ka-minelist .ka-song-go')
+        await p.until("KA.inspect().play === 'playing'", 4)
+        await p.js("(document.documentElement.requestFullscreen = function () { window.__fs = (window.__fs || 0) + 1; return Promise.resolve(); }, 1)")
+        await p.key('f', code='KeyF', vk=70, text='f')
+        check('F asks for the full screen', await p.js("window.__fs"), 1)
+        await br.close(p)
+
+        # what is kept
+        p = await br.page(name='ways kept')
+        await music(p, S['wrens'])
+        await p.click_on('#ka-songsbtn')
+        await p.js("(async () => { const c = await caches.open('karaoke-split-1'); await c.put(Object.values(KA.test.pinned).sort((a, b) => b.size - a.size)[0].url, new Response('x')); return 1; })()")
+        rows = "[...document.querySelectorAll('#ka-kept-list li')].map((li) => [li.children[1].textContent, li.children[2].disabled])"
+        await p.click_on('#ka-keptbtn')
+        await p.until(rows + "[2][0] !== 'nothing'", 4)
+        got = await p.js(rows)
+        size = await p.js("Math.round(Math.max(...Object.values(KA.test.pinned).map((f) => f.size)) / 1e6)")
+        check('what is kept, each kind with how much', got, [['1', False], [got[1][0], False], [f'{size} MB', False], ['nothing', True]])
+        check('the music by its size, of what there is room for', re.fullmatch(r'(<1|\d+) of 600 MB at the most', got[1][0]) is not None or got[1][0])
+        await p.click_on('[data-kept="models"]')
+        await p.click_on('#ka-ask-yes')
+        await p.until(rows + "[2][0] === 'nothing'", 4)
+        check('the models removed are out of the browser', [await p.js("caches.has('karaoke-split-1')"), await p.text('#ka-kept-note'), await p.js("document.activeElement.closest('#ka-keptdlg') !== null")], [False, 'Removed.', True])
+        await p.click_on('[data-kept="music"]')
+        await p.click_on('#ka-ask-no')
+        a = len((await p.state())['kept'])
+        await p.click_on('[data-kept="music"]')
+        await p.click_on('#ka-ask-yes')
+        await p.until("KA.inspect().kept.length === 0", 4)
+        check('the music too, after a question; its song stays in the list', [a, len((await p.state())['kept']), len((await p.state())['songs'])], [1, 0, 1])
+        await p.click_on('#ka-kept-all')
+        await p.click_on('#ka-ask-yes')
+        await p.until("KA.inspect().songs.length === 0", 4)
+        check('and everything', [(await p.js(KEPT_NOW))['songs'], (await p.js(KEPT_NOW))['names'], await p.js(rows)], [[], [], [['nothing', True]] * 4])
+        await br.close(p)
+    finally:
+        await br.end()
+
+
+# ── guests: songs put on the list from other phones ─────────────────────────
+def a_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+async def guests():
+    port = a_port()
+    relay = subprocess.Popen(['node', os.path.join(ROOT, 'cyklar', 'tests', 'relay-local.mjs'), str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    relay.stdout.readline()      # it says that it listens
+    at = f"\nwindow.__kvotRelay = 'ws://127.0.0.1:{port}';"
+    inside = "!!KA.inspect().guest && KA.inspect().guest.state === 'open' && !document.getElementById('ka-guest-in').hidden"
+    br = await Browser().start()
+    try:
+        p = await br.page(name='guests none')
+        check('where no relay takes this page there is no such button', await p.shown('#ka-phonerow'), False)
+        await br.close(p)
+
+        songs = [a_song(), a_song(COVER, name='Other Song', artist='The Wrens'), a_file_song('file-0123456789abcdef')]
+        songs[2]['name'] = 'My Own File'
+        p = await br.page(name='guests host', store={'old': True, 'songs': songs}, pre=at)
+        check('nothing of it is fetched before somebody asks', await p.js("[typeof CY_NET, typeof CY_QR]"), ['undefined', 'undefined'])
+        await p.click_on('#ka-phonesbtn')
+        check('the room is open, with its code', [await p.until("KA.inspect().room && KA.inspect().room.state === 'open'", 10), await p.js("/^[A-Z]{4}$/.test(document.getElementById('ka-room-code').textContent)"), await p.shown('#ka-qr svg'), await p.text('#ka-room-note'), await p.shown('#ka-phonesbtn')], [True, True, True, 'No phone has come in yet.', False])
+        code = (await p.state())['room']['code']
+
+        g = await br.page(w=390, h=844, touch=True, name='guests anna', pre=at, url=None)
+        await g.go(URL + '#r=' + code)
+        check('a phone comes in by the address in the square', [await g.until(inside, 10), await p.until("KA.inspect().room.phones === 1", 5), await p.text('#ka-room-note'), (await g.state())['view']], [True, True, '1 phone is here.', 'guest'])
+        check('it has the songs of the page that plays, and nothing to remove or to play', [await g.js("[...document.querySelectorAll('#ka-minelist .ka-song-name')].map((e) => e.textContent)"), await g.js("document.querySelectorAll('#ka-minelist [data-rm]').length"), await g.shown('#ka-openmusic'), await g.shown('#ka-stage')], [['Morning Train', 'Other Song', 'My Own File'], 0, False, False])
+        await g.click_on('#ka-minelist .ka-song-go')
+        check('a song pressed without a name: the name is asked for first', [await g.js("document.activeElement.id"), len((await p.state())['tonight'])], ['ka-guest-who', 0])
+        await g.type_into('#ka-guest-who', 'Anna')
+        await g.click_on('#ka-minelist .ka-song-go')
+        check('and then it is on the list, on both', [await p.until("KA.inspect().tonight.length === 1", 5), (await p.state())['tonight'][0][:3], await g.until("KA.inspect().guest.list.length === 1", 5), await g.text('#ka-qnote'), await p.text('#ka-now')], [True, ['Anna', 'Morning Train', 'The Larks'], True, 'Morning Train is on the list, as number 1.', 'Anna puts up Morning Train'])
+        check('her own turn is hers to take back, and she is next', [await g.js("document.querySelectorAll('#ka-guest-list [data-off]').length"), await g.text('#ka-guest-now')], [1, 'You are next: Morning Train'])
+        await g.type_into('#ka-q', 'slow song')
+        await g.enter()
+        await g.until("(KA.inspect().results || []).length > 0", 6)
+        await g.click_on('#ka-reslist .ka-song-go')
+        check('one searched for goes there too, with nothing played on the phone', [await p.until("KA.inspect().tonight.length === 2", 5), (await p.state())['tonight'][1][:2], (await g.state())['view'], await g.js("__yt.made")], [True, ['Anna', 'Slow Song'], 'guest', 0])
+        await g.type_into('#ka-q', 'https://youtu.be/' + INTRO)
+        await g.enter()
+        check('and a link, by the name of its song', [await p.until("KA.inspect().tonight.length === 3", 5), (await p.state())['tonight'][2][:3]], [True, ['Anna', 'Night Bus', 'The Larks']])
+
+        # another, who has no way with hers
+        h = await br.page(w=390, h=844, touch=True, name='guests bo', pre=at)
+        await h.click_on('#ka-joinbtn')
+        await h.type_into('#ka-code', 'x')
+        await h.enter()
+        a = await h.text('#ka-code-note')
+        await h.type_into('#ka-code', code.lower())
+        await h.enter()
+        check('another comes in by the four letters, small ones too; one letter is not enough', [a, await h.until(inside, 10), len((await h.state())['guest']['list']), await h.js("document.querySelectorAll('#ka-guest-list [data-off]').length")], ['The code is four letters, as they stand on the screen.', True, 3, 0])
+
+        # what the host writes is not disturbed
+        await p.js("(i => (i.focus(), i.select(), 1))(document.querySelector('#ka-turns .ka-turn-who'))")
+        await p.type_keys('Ann')
+        await h.type_into('#ka-guest-who', 'Bo')
+        await h.click_on('#ka-minelist li:nth-child(3) .ka-song-go')
+        await p.until("KA.inspect().tonight.length === 4", 5)
+        await p.type_keys('ika')
+        check('a name being written on the page is written on while a phone puts up a song', [await p.js("document.activeElement.value"), [t[0] for t in (await p.state())['tonight']], (await p.state())['tonight'][3][1]], ['Annika', ['Annika', 'Anna', 'Anna', 'Bo'], 'My Own File'])
+        await g.click_on('#ka-guest-list li:nth-child(3) [data-off]')
+        check('her own song taken back is off the list', [await p.until("KA.inspect().tonight.length === 3", 5), [t[1] for t in (await p.state())['tonight']]], [True, ['Morning Train', 'Slow Song', 'My Own File']])
+
+        # sung
+        await p.click_on('#ka-turns .ka-turn-go')
+        await p.until("KA.inspect().play === 'playing'", 6)
+        check('the phone says whose turn it is', [await g.until("document.getElementById('ka-guest-now').textContent.startsWith('It is your turn')", 5), await h.until("document.getElementById('ka-guest-now').textContent.includes('Annika')", 5)], [True, True])
+        await g.click_on('#ka-minelist li:nth-child(2) .ka-song-go')
+        await p.until("document.getElementById('ka-now').textContent.includes('puts up')", 5)
+        check('a song put up while one is sung: said in the bar, nothing over the player, and the song goes on', [await p.js(ON_PLAYER), (await p.state())['play'], await p.text('#ka-listcount')], [[], 'playing', '3'])
+        await p.click_on('#ka-listbtn')
+        check('the code is beside the show with the list', [await p.shown('#ka-qr svg'), await p.js(ON_PLAYER)], [True, []])
+        await p.click_on('#ka-listpane-close')
+        await p.at(59.8)
+        await p.until("KA.inspect().play === 'ended'", 5)
+        check('and at the song’s end', [await p.shown('#ka-encore-room'), code in (await p.text('#ka-encore-room'))], [True, True])
+
+        # the page loaded anew, and closed
+        await p.go(URL + '?again')
+        check('the page loaded anew has the room again, and the phones come back by themselves', [await p.until("KA.inspect().room && KA.inspect().room.code === '" + code + "' && KA.inspect().room.phones === 2", 20), await g.until(inside, 15), len((await p.state())['tonight'])], [True, True, 3])
+        await p.click_on('#ka-room-close')
+        check('closed, the phones are told', [await g.until("KA.inspect().guest.state === 'gone'", 8), await g.text('#ka-guest-state'), await g.shown('#ka-codeform'), await p.shown('#ka-phonesbtn')], [True, await g.js("KA.words.en.goneOut"), True, True])
+        await g.type_into('#ka-code', 'QQQQ')
+        await g.enter()
+        await g.until("KA.inspect().guest && KA.inspect().guest.gone === 'no room'", 8)
+        check('a code that is no room’s is said to be none', 'QQQQ' in (await g.text('#ka-guest-state')))
+        await g.click_on('#ka-guest-leave')
+        check('Leave leads to a page of one’s own, with the picker back in it and nothing left of the party', [(await g.state())['view'], (await g.state())['guest'], await g.js("document.getElementById('ka-pickplace').contains(document.getElementById('ka-picker'))"), await g.js("location.hash"), await g.text('#ka-qnote'), (await g.state())['songs'], await g.shown('#ka-guest-sec')], ['start', None, True, '', '', [], False])
+        await br.close(h)
+        await br.close(g)
+        await br.close(p)
+
+        # sizes, both ways
+        for name, w, hh in (('phone', 320, 568), ('tablet', 820, 1180), ('desk', 1440, 900)):
+            p = await br.page(name=f'guests {name}', w=w, h=hh, store={'old': True, 'lang': 'sv', 'songs': [a_song(v, name=f'Sång {i}') for i, v in enumerate(VIDEOS)], 'tonight': [turn(LARKS, 'Anna')]}, pre=at, theme='light' if name == 'tablet' else 'dark')
+            await p.click_on('#ka-phonesbtn')
+            await p.until("KA.inspect().room && KA.inspect().room.state === 'open'", 10)
+            wide = "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#ka-picker *')].every((e) => { const r = e.getBoundingClientRect(); return !r.width || r.right <= innerWidth + 1; })"
+            a = await p.js(wide)
+            q = await br.page(name=f'guests {name} in', w=w, h=hh, pre=at, url=None, theme='light' if name == 'tablet' else 'dark')
+            await q.go(URL + '#r=' + (await p.state())['room']['code'])
+            await q.until(inside, 10)
+            await p.click_on('#ka-minelist .ka-song-go')
+            await p.until("KA.inspect().play === 'playing'", 5)
+            await p.click_on('#ka-listbtn')
+            check(f'{w} by {hh}: nothing is wider than the window, on either, and nothing lies over the player', [a, await q.js(wide), await p.js("(document.getElementById('ka-stage').scrollTop = 0, 1)"), await p.js(ON_PLAYER)], [True, True, 1, []])
+            ground = 'rgb(255, 246, 252)' if name == 'tablet' else 'rgb(13, 5, 25)'
+            c = await q.js(CONTRAST + f"('#ka-guest .ka-lead, #ka-guest-state, #ka-guest .ka-label, #ka-guest .ka-note, #ka-guest .ka-linkbtn', '{ground}')")
+            check(f'{w} by {hh}: every text of the guest’s page can be read', c[0] >= 4.5 or c)
+            await br.close(q)
+            await br.close(p)
+    finally:
+        relay.terminate()
+        await br.end()
+
+
 SECTIONS = {'start': start, 'sing': sing_section, 'words': words, 'sync': sync, 'edit': edit, 'alt': alt, 'rules': rules, 'layouts': layouts, 'language': language, 'look': look, 'letters': letters, 'store': store, 'screen': screen,
             'files': files, 'singer': singer, 'deck': deck, 'byword': byword, 'about': about,
-            'about-sizes': about_sizes, 'repeat': repeat, 'late': late, 'roll': roll, 'tune': tune, 'key': key, 'tonight': tonight, 'tonight-sizes': tonight_sizes, 'send': send}
+            'about-sizes': about_sizes, 'repeat': repeat, 'late': late, 'roll': roll, 'tune': tune, 'key': key, 'tonight': tonight, 'tonight-sizes': tonight_sizes, 'send': send,
+            'undo': undo, 'safe': safe, 'ways': ways, 'guests': guests}
 EXTRA = {'real': real}      # run by name only: it asks the network
 
 

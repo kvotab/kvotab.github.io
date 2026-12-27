@@ -3,7 +3,7 @@
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
-every screen that does what it is told over its pipes. Three sections:
+every screen that does what it is told over its pipes. Four sections:
 
 song     A video's song on a phone's screen, with test-ui.py's stand-ins for
          YouTube's player and the lyrics database: its words found and
@@ -25,6 +25,12 @@ file     A music file, made in the page (tones, as test-ui.py's are), is
          stand-in for the work, the song has its slider, and its music
          without the singer is written as a WAV file; and no page
          reported an error. Run by default.
+
+guests   A guest's phone in Safari's engine at a page in Safari's engine: the
+         room opened, the phone in by its code, a song put on the list and
+         taken back, the page of the phone within its screen; and the
+         words' undoing. The relay is run on this machine (node). Run by
+         default.
 
 real     The voice told from the music by the real thing, in Safari's
          engine: the worker, the trained models and their engines from
@@ -439,6 +445,60 @@ async def song():
             await w.quit()
 
 
+# ── The guests' phones, and the editor's undoing ────────────────────────────
+
+async def guests():
+    port = T.a_port()
+    relay = subprocess.Popen(['node', os.path.join(T.ROOT, 'cyklar', 'tests', 'relay-local.mjs'), str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    relay.stdout.readline()
+    at = f"window.__kvotRelay = 'ws://127.0.0.1:{port}'; return '1';"
+    w = g = None
+    write = "((s, v) => { const i = document.querySelector(s); i.focus(); i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })"
+    try:
+        w = await Webkit.open(build(), T.URL, '834x1112', 'safari party')
+        await stand_ins(w)
+        await w.run(T.TUBE + '\nKA.test.YT = window.__YT; return "1";')
+        await w.run(at)
+        await w.js(f"(location.hash = '#v={T.LARKS}', 1)")
+        await w.until("KA.inspect().words === 'ok'", 10)
+        await w.click('#ka-editbtn')
+        first = await w.js(T.TEXTS_NOW)
+        await w.js(write + "('#ka-rows .ka-row-text', 'Something else')")
+        a = (await w.js(T.TEXTS_NOW))[0]
+        await w.js("(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })), 1)")
+        check('a line changed is had back by Cmd-Z, with the keyboard in it', [a, await w.js(T.TEXTS_NOW) == first, await w.js(T.WHERE)], ['Something else', True, [0, 'text']])
+        await w.click('#ka-histredo')
+        check('and done again by its button', (await w.js(T.TEXTS_NOW))[0], 'Something else')
+        await w.click('#ka-songsbtn')
+        await w.run('KA.inspect(); document.getElementById("ka-langbtn").click(); document.getElementById("ka-langbtn").click(); return "1";')      # the button for the phones is drawn now that there is a relay
+        await w.click('#ka-phonesbtn')
+        check('the room is open, with its square', [await w.until("KA.inspect().room && KA.inspect().room.state === 'open'", 15), await w.shown('#ka-qr svg')], [True, True])
+        code = (await w.state())['room']['code']
+        await w.shot()
+
+        g = await Webkit.open(build(), T.URL, '390x664', 'safari guest')
+        await stand_ins(g)
+        await g.run(at)
+        await g.js(f"(location.hash = '#r={code}', 1)")
+        check('a phone comes in', [await g.until("!!KA.inspect().guest && KA.inspect().guest.state === 'open' && !document.getElementById('ka-guest-in').hidden", 15), await w.until("KA.inspect().room.phones === 1", 5)], [True, True])
+        await g.js(write + "('#ka-guest-who', 'Anna')")
+        await g.click('#ka-minelist .ka-song-go')
+        check('its song is on the list', [await w.until("KA.inspect().tonight.length === 1", 8), (await w.state())['tonight'][0][:2], await g.until("document.querySelectorAll('#ka-guest-list li').length === 1", 5), await g.text('#ka-guest-now')], [True, ['Anna', 'Morning Train'], True, 'You are next: Morning Train'])
+        check('the phone’s page is within its screen', [await g.off_screen(['#ka-guest-who', '#ka-q', '#ka-qgo', '#ka-guest-leave', '#ka-guest-list li', '#ka-minelist .ka-song-go']), await g.js("document.documentElement.scrollWidth <= innerWidth + 1")], [[], True])
+        await g.shot()
+        await g.click('#ka-guest-list [data-off]')
+        check('and is taken back', await w.until("KA.inspect().tonight.length === 0", 8))
+        await w.click('#ka-room-close')
+        check('the room closed, the phone is told', await g.until("KA.inspect().guest.state === 'gone'", 10))
+        await w.ended('the page that plays')
+        await g.ended('the guest’s page')
+    finally:
+        relay.terminate()
+        for x in (w, g):
+            if x:
+                await x.quit()
+
+
 # ── The voice told from the music by the real thing, in Safari's engine ─────
 
 async def real():
@@ -497,10 +557,10 @@ async def real():
 
 
 async def main():
-    which = sys.argv[1:] or ['song', 'file']
+    which = sys.argv[1:] or ['song', 'file', 'guests']
     for name in which:
-        if name not in ('song', 'file', 'real'):
-            sys.exit(f'no section {name}: song, file, real')
+        if name not in ('song', 'file', 'guests', 'real'):
+            sys.exit(f'no section {name}: song, file, guests, real')
     for name in which:
         print(f'\n== {name}')
         try:

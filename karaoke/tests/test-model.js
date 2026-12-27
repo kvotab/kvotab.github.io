@@ -602,6 +602,31 @@ check('opened here again, a file called so is that song by that performer: the w
   [M.guessSong(M.fileTitle(M.voicelessName('The Larks', 'Morning Train')), '')[0], M.guessSong(M.fileTitle(M.voicelessName('', 'Morning Train')), ''), M.fileTitle(M.voicelessName('The Larks', 'Morning Train'))],
   [{ artist: 'The Larks', track: 'Morning Train' }, [{ artist: '', track: 'Morning Train' }], 'The Larks - Morning Train (instrumental)']);
 
+// ── The list of songs: what is kept, in what order, and two tabs at once ──
+{
+  const line = [{ t: 1, text: 'one' }], other = [{ t: 1, text: 'two' }];
+  const sg = (v, more) => M.song(Object.assign({ v: ('v' + v.replace(/\W/g, '_')).padEnd(11, '0'), name: v, lines: line, orig: line, src: { from: 'lrclib', id: 1 } }, more));
+  const name = (list) => list.map((x) => x.name);
+  const plain = sg('plain'), mine = sg('mine', { lines: other }), own = sg('own', { src: { from: 'own', id: 0 }, orig: null });
+  check('a song’s words are its own when they are not as they were found', [M.edited(plain), M.edited(mine), M.edited(own)], [false, true, false]);
+  const lean = M.lean(plain);
+  check('words as they were found are written once, and read as twice', [lean.orig, M.lean(mine).orig, M.song(JSON.parse(JSON.stringify(lean))).orig, plain.orig], ['lines', line, line, line]);
+  const list = [plain, sg('a'), mine, sg('b'), own, sg('c')];
+  check('of too many songs the last goes first, those with work in them after all others, and never the first', [name(M.keep(list, 6)), name(M.keep(list, 4)), name(M.keep(list, 2)), name(M.keep(list, 1))],
+    [['plain', 'a', 'mine', 'b', 'own', 'c'], ['plain', 'a', 'mine', 'own'], ['plain', 'mine'], ['plain']]);
+  check('nor one that is asked to stay', name(M.keep(list, 3, (x) => x.name === 'c')), ['plain', 'mine', 'c']);
+  const some = [sg('b', { artist: 'Zed' }), sg('Äpple', { artist: 'abe' }), sg('a', { artist: 'Bo' })];
+  check('the songs by name and by performer; the list itself is left', [name(M.sorted(some, 'name')).filter((x) => x !== 'Äpple'), name(M.sorted(some, 'by')), name(M.sorted(some, 'at')), name(some)],
+    [['a', 'b'], ['Äpple', 'a', 'b'], ['b', 'Äpple', 'a'], ['b', 'Äpple', 'a']]);
+  const m = (base, a, b) => M.merged([...base], [...a], [...b], (x) => x[0] === '+' ? x[1] : x, (x) => x).join('');
+  check('one list changed in two tabs: as the other has it where this one has done nothing', [m('abc', 'abc', 'cxa'), m('abc', 'abc', '')], ['cxa', '']);
+  check('what either took away is gone, what either put in is there', [m('abc', 'ab', 'bcx'), m('abc', 'yabc', 'xabc'), m('', 'a', 'b'), m('abc', 'cba', 'abcz'), m('abc', 'cb', 'abc')], ['bx', 'yxabc', 'ab', 'cbaz', 'cb']);
+  const t = (id, who) => ({ id, who });
+  check('what both have is as the one that changed it has it, and as this tab has it where both did', M.merged([t(1, 'A'), t(2, 'B'), t(3, 'C')], [t(1, 'A'), t(2, 'mine'), t(3, 'mine')], [t(1, 'theirs'), t(2, 'B'), t(3, 'theirs')], (x) => x.id).map((x) => x.who), ['theirs', 'mine', 'mine']);
+  check('a turn keeps whose phone it is from, where that is one', [M.turn({ v: 'v0123456789', from: 'abcdefgh_1' }).from, M.turn({ v: 'v0123456789', from: '<b>' }).from, M.turn({ v: 'v0123456789', from: 7 }).from], ['abcdefgh_1', undefined, undefined]);
+  check('and what is no turn, or cannot be read, is none', [M.turn(null), M.turn({ v: { toString: 1 } }), M.turn({ v: 'v0123456789', who: { toString: 1 } })].map((x) => x && x.v), [null, null, null]);
+}
+
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);
 if (failures.length) {
   console.log('failed:\n  ' + failures.join('\n  '));
