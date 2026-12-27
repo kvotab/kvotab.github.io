@@ -399,7 +399,7 @@
 
   /* The days that the amounts and the values are of: a day by itself is noon of it. */
   function datesHtml() {
-    const day = (id, what, text) => { const [date, time] = text ? text.split('T') : ['', '']; return `<span class="nz-inv-day"><input type="date" id="${id}" value="${esc(date)}" max="9999-12-31" data-on-change="nz:invDay" aria-label="${what}: day"> <input type="time" id="${id}At" value="${esc(time || '12:00')}" data-on-change="nz:invDay" aria-label="${what}: time of day"></span>`; };
+    const day = (id, what, text) => { const [date, time] = text ? text.split('T') : ['', '']; return `<span class="nz-inv-day"><input type="date" id="${id}" value="${esc(date)}" max="9999-12-31" data-on-input="nz:invDay" data-on-change="nz:invDay" aria-label="${what}: day"> <input type="time" id="${id}At" value="${esc(time || '12:00')}" data-on-input="nz:invDay" data-on-change="nz:invDay" aria-label="${what}: time of day"></span>`; };
     return `<details class="nz-inv-more" id="nzInvDates"${opened.dates || inv.d ? ' open' : ''}><summary>By dates</summary>
         <div class="nz-inv-dates"><span>The amounts are of</span>${day('nzInvDay', 'The amounts are of', inv.d)}
         <span>Values on</span>${day('nzInvOn', 'Values on', state.inv.on)}
@@ -1120,10 +1120,12 @@
       if (r.why) badField(el, `${r.why}. The values are as they were.`, $('nzInvTimeBad'));
     },
     /* A day is taken once it is whole; its time of day is noon until another is chosen. The fields are left alone: typed at
-       the keyboard, a date is a whole one, of the year 2, long before it is the one that is meant. */
+       the keyboard, a date is a whole one, of the year 2, long before it is the one that is meant. (Safari tells of a change
+       first when the field is left, and of what is typed at once; the others tell of both, so the second finds nothing new.) */
     'nz:invDay': () => {
       const read = (id) => { const day = $(id).value, time = $(`${id}At`).value; return day && Number.isFinite(U.date(day)) ? `${day}T${/^\d\d:\d\d/.test(time) ? time.slice(0, 5) : '12:00'}` : ''; };
       const d = read('nzInvDay'), on = read('nzInvOn');
+      if (d === amounts().d && on === state.inv.on) return;
       if (d !== amounts().d) setAmounts((now) => { now.d = d; });
       if (on !== state.inv.on) {
         state.inv.on = on;

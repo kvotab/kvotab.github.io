@@ -316,7 +316,7 @@
     setTimeout(() => { only = ''; }, 1000);
   }
   /* Where each drawing is on the page. */
-  const DRAWN = { chart: '#nzChart', chain: '#nzViewChain .nz-chain-draw', scheme: '#nzViewScheme .nz-chain-draw', radiation: '#nzRadChart', inventory: '#nzInvChart' };
+  const DRAWN = { chart: '#nzChart', chain: '#nzViewChain .nz-chain-draw', scheme: '#nzViewScheme .nz-chain-draw', radiation: '#nzRadChart', inventory: '#nzInvChart', trends: '#nzTrendChart' };
   function onPaper(tag, html, after) {
     const e = document.createElement(tag);
     e.className = 'nz-paper';

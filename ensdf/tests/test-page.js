@@ -194,7 +194,8 @@ check(`each action of the page and of what the scripts write is registered (${re
 console.log('\n3. Classes\n');
 /* What only marks a place, for a script or a test to find it by, and has its looks from another class or none at all. */
 const MARKS = new Set(`nz-chainview nz-chartview nz-edge-label nz-help-keys nz-hot-ring nz-inv-badrow nz-kind- nz-pop-open nz-rad-notes nz-ray-head
-  nz-ray-line nz-scheme-parent nz-schemeview nz-skips nz-spec-brush nz-spec-kind nz-spec-mark nz-tabof nz-topic`.split(/\s+/).filter(Boolean));
+  nz-ray-line nz-scheme-parent nz-schemeview nz-skips nz-spec-brush nz-spec-kind nz-spec-mark nz-tabof nz-topic nz-trend-beside nz-trend-here
+  nz-trend-line nz-trend-mark nz-trend-names nz-trend-off`.split(/\s+/).filter(Boolean));
 /* Written in two parts: nz-kind-${kind}. */
 const PUT_TOGETHER = /^nz-kind-(adopted|decay|reaction)$/;
 const PROPERTIES = new Set(all(/(--nz-[\w-]+)/g, css + page + [...text.values()].join('\n')).map((p) => p.slice(2)));

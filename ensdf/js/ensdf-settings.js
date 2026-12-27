@@ -46,7 +46,7 @@
 
   /* The views of the main area, the panel's tabs, and what the Find nuclides view can look by. */
   const VIEWS = ['chart', 'chain', 'scheme', 'lines'];
-  const TABS = ['nuclide', 'levels', 'radiation', 'datasets', 'inventory', 'help'];
+  const TABS = ['nuclide', 'levels', 'radiation', 'datasets', 'inventory', 'trends', 'help'];
   const FINDERS = ['lines', 'peaks', 'lives', 'diffs', 'own'];
   /* How many nuclides the reader's own list holds. */
   const MOST_OWN = 60;
@@ -78,6 +78,7 @@
   const FIND = (at) => at.view === 'lines';
   const RADIATION = (at) => at.tab === 'radiation';
   const INVENTORY = (at) => at.tab === 'inventory';
+  const TRENDS = (at) => at.tab === 'trends';
 
   /*
     [where in the state, from the start, its kind, its name in an address, where it matters]
@@ -170,6 +171,11 @@
     ['inv.yLog', true, bool, 'logvalue', INVENTORY],
     /* The chain the span was set for. */
     ['inv.for', '', text(40)],
+    /* The Trends tab. what: the quantity followed (ensdf-trends.js's QUANTITIES); along: the nuclide's isotopes, isotones or
+       isobars; beside: whether the lines next to that one are drawn too. */
+    ['trend.what', 'halflife', one('halflife', 'qb', 'qe', 'qa', 'q2b', 'qbn', 'sn', 'sp', 's2n', 's2p', 'e2'), 'quantity', TRENDS],
+    ['trend.along', 'isotopes', one('isotopes', 'isotones', 'isobars'), 'along', TRENDS],
+    ['trend.beside', false, bool, 'beside', TRENDS],
     /* The reader's own arrangement of the page. legend.open: the chart's legend unfolded, or null for by the room there
        is; oneKey: whether the keys that work without Ctrl or Cmd do. */
     ['legend.open', null, orNull(bool)],

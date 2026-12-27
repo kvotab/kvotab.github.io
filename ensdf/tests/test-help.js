@@ -36,7 +36,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..', '..');
 const use = (name) => require(path.join(ROOT, 'ensdf/js', `ensdf-${name}.js`));
 const C = use('core'), P = use('parse'), L = use('lines'), PEAKS = use('peaks'), LIB = use('library'), SEL = use('select');
-const CITE = use('cite'), SET = use('settings'), AM = use('amounts'), S = use('scheme'), CO = use('coincidence');
+const CITE = use('cite'), SET = use('settings'), AM = use('amounts'), S = use('scheme'), CO = use('coincidence'), V = use('derive'), T = use('trends');
 
 let checks = 0;
 const failures = [];
@@ -116,7 +116,7 @@ const found = (energies, life = 0) => L.find(rd, idx, { kind: 'g', energies, tol
 /* ---------------------------------------------------------------- 1 */
 console.log('\n1. Its subjects, and what leads to them');
 check('the Help has its subjects, each with a heading and an address the page takes for one', [...topics].filter(([id, t]) => !/^(?:help-|nzHelp)[\w-]*$/.test(id) || !t.heading).map(([id]) => id), none);
-check('... twenty of them, in four parts', [topics.size, (HELP.match(/class="nz-help-part"/g) || []).length], [20, 4]);
+check('... twenty-one of them, in four parts', [topics.size, (HELP.match(/class="nz-help-part"/g) || []).length], [21, 4]);
 {
   const all = [PAGE, ...SCRIPTS].join('\n');
   const named = [...all.matchAll(/data-topic="([\w-]+)"/g), ...all.matchAll(/more: \{ label: '[^']*', id: '([\w-]+)' \}/g), ...all.matchAll(/href="#((?:help-|nzHelp)[\w-]+)"/g)].map((m) => m[1]);
@@ -132,6 +132,7 @@ check('... twenty of them, in four parts', [topics.size, (HELP.match(/class="nz-
     if (data.life !== undefined && !livesOf.has(data.life)) return true;
     if (data.view !== undefined && !SET.VIEWS.includes(data.view)) return true;
     if (data.tab !== undefined && !SET.TABS.includes(data.tab)) return true;
+    if (data.quantity !== undefined && !T.QUANTITIES.includes(data.quantity)) return true;
     if (does === 'goName') return !C.findState(idx, data.name || '');
     if (does === 'findOpen') return !SET.FINDERS.includes(data.way);
     if (does === 'linesExample') return !/^[ga]$/.test(data.kind) || none(L.energies(data.text).list);
@@ -316,6 +317,60 @@ check('an energy in keV in the field at the top is an energy', [(L.typed('661.7 
   check('... which is read as that much of it', list.map((x) => [nameOf(x), x.v, x.unit]), [['137Cs', 5, 'MBq']]);
 }
 
+/* Trends */
+{
+  const at = (name, what) => { const s = state(name); return T.valueOf(idx, s.z, s.a, what).v; };
+  const mev = (keV) => (keV / 1000).toFixed(1);
+  const line = (way, no, what) => T.along(idx, way, no, what).filter((p) => p.value && !p.value.doubt);
+  says('help-tasks', `After 132Sn it takes a step down, from ${mev(at('132Sn', 's2n'))} MeV to ${mev(at('134Sn', 's2n'))} MeV two neutrons on: with ${T.placeOf('isotopes', 50, 132)} neutrons a shell is full`);
+  const step = (z, n) => { const [p, q] = [n, n + 2].map((m) => T.valueOf(idx, z, z + m, 's2n')); return p && q ? p.v - q.v : NaN; };
+  says('help-tasks', 'It sinks evenly with each pair of neutrons that is added');
+  check('... up to there: by less than a fifth of that step', Array.from({ length: 15 }, (_, i) => step(50, 52 + 2 * i)).filter(Number.isFinite), (steps) => steps.length > 10 && steps.every((d) => d > 0 && d < step(50, 82) / 5));
+  const next = T.beside(idx, 'isotopes', 50, 's2n');
+  says('help-tasks', `Tick the box with ${listed(next.map((z) => T.tagged('isotopes', z)))}`);
+  check('... which take the step at the same place', next.map((z) => step(z, 82) > 3 * step(z, 78)), Array(4).fill(true));
+  says('help-trends', `${Math.round(at('132Sn', 'e2'))} keV for 132Sn, and low where nuclei are far from round, ${Math.round(at('238U', 'e2'))} keV for 238U`);
+  says('help-trends', `In ${LABEL} there are ${V.doubts(idx)} such Q-values and separation energies`);
+  const { q } = state('177Au').nuc, about = V.doubtful(idx, 79, 177, 'qa').about;
+  says('help-trends', `The Q(α) of 177Au, for one, is given as ${q[6]} keV, where the neighbours tell of about ${(Math.round(about / 100) * 100).toLocaleString('en')}`);
+
+  /* The rules that it tells of, along every line of the chart. */
+  const median = (list) => list.slice().sort((p, r) => p - r)[list.length >> 1];
+  for (const [what, way, from, to] of [['s2n', 'isotopes', 20, 92], ['s2p', 'isotones', 20, 150]]) {
+    const usual = [], past = [];
+    for (let no = from; no <= to; no++) { const m = new Map(line(way, no, what).map((p) => [p.at, p.value.v])); for (const [k, v] of m) if (k % 2 === 0 && m.has(k + 2)) (T.MAGIC.includes(k) ? past : usual).push(v - m.get(k + 2)); }
+    check(`${what} along ${way}: less with each pair, and ${(median(past) / median(usual)).toFixed(1)} times the usual step past a full shell`, [usual.concat(past).filter((d) => d < 0).length / usual.length < 0.02, median(past) > 2 * median(usual)], [true, true]);
+  }
+  const above = (what, way, from, to, odd) => { let n = 0, more = 0; for (let no = from; no <= to; no += way === 'isobars' ? 2 : 1) { const m = new Map(line(way, no, what).map((p) => [p.at, p.value.v])); for (const [k, v] of m) if (k % 2 === odd && m.has(k - 1) && m.has(k + 1)) { n++; if (v > (m.get(k - 1) + m.get(k + 1)) / 2) more++; } } return [n > 500, n - more]; };
+  check('S(n) along isotopes: a neutron with a partner is held harder, everywhere', above('sn', 'isotopes', 8, 100, 0), [true, 0]);
+  check('Q(β⁻) along isobars with an even mass number: an odd Z has more, everywhere', above('qb', 'isobars', 16, 256, 1), [true, 0]);
+  const wrong = [];
+  let looked = 0;
+  for (let a = 15; a <= 209; a += 2) {
+    const p = line('isobars', a, 'qb'), stable = p.filter((x) => x.stable).map((x) => x.at);
+    if (p.some((x, i) => i && x.value.v >= p[i - 1].value.v)) wrong.push(`${a} rises`);
+    if (!stable.length) continue;
+    looked++;
+    if (p.some((x) => (x.at >= Math.max(...stable) ? x.value.v >= 0 : x.at < Math.min(...stable) && x.value.v <= 0))) wrong.push(`${a} is not below zero from the stable one on`);
+  }
+  check('... with an odd one it falls all the way, and is below zero from the stable one on', [looked > 90, wrong], [true, []]);
+  /* Decades of half-life for each step, from the first unstable one to the last on either side of the stable ones. */
+  const rate = (way, from, to) => {
+    const out = [];
+    for (let no = from; no <= to; no++) {
+      const p = line(way, no, 'halflife'), stable = p.filter((x) => x.stable).map((x) => x.at);
+      for (const side of stable.length ? [-1, 1] : []) {
+        const far = p.filter((x) => (side < 0 ? x.at < Math.min(...stable) : x.at > Math.max(...stable)));
+        if (side < 0) far.reverse();
+        if (far.length > 3) out.push(Math.log10(far[0].value.v / far[far.length - 1].value.v) / Math.abs(far[0].at - far[far.length - 1].at));
+      }
+    }
+    return median(out);
+  };
+  const [bars, topes] = [rate('isobars', 40, 209), rate('isotopes', 18, 83)];
+  check(`half-lives shrink by ${bars.toFixed(2)} powers of ten a step along isobars, and by ${topes.toFixed(2)} along isotopes`, [bars > 0.7 && bars < 1.4, topes < 0.7 * bars], [true, true]);
+}
+
 /* Databases and citing */
 {
   const { releases } = load('nndc.js');
@@ -387,7 +442,7 @@ console.log('\n4. The page’s own parts');
   const CONTROLS = ['Find nuclides', 'Intensity', 'Half-life', 'Measured from', 'Half-life at least', 'Chain', 'Branches', 'Members', 'Direction', 'Save', 'Show on chart', 'Show all',
     'Values at', 'Show', 'Run through', 'When is a value reached?', 'Integrated over time', 'By dates', 'Inventory of', 'the chain on show', 'several nuclides', 'Add to my list', 'Database', 'Colour by', 'State',
     'Zoom in to read', 'Start the chain here', 'End the chain here', 'γ rays', 'Find', 'Open ENSDF…', 'Opened…', 'Copy link', 'Print…', 'Report a problem', 'Load the page again', 'Try again', 'Forget',
-    'grid', 'series', 'parents', 'daughters', 'by itself', 'any', 'Nuclides listed', 'At NNDC: download, then open', 'Evaluation date', 'Elsewhere', 'Specific activity', 'Decay heat', 'Energy per decay', 'To cite'];
+    'grid', 'series', 'parents', 'daughters', 'isotopes', 'isotones', 'isobars', 'by itself', 'any', 'Nuclides listed', 'At NNDC: download, then open', 'Evaluation date', 'Elsewhere', 'Specific activity', 'Decay heat', 'Energy per decay', 'To cite'];
   const marked = new Set([...HELP.matchAll(/<(b|i)>([\s\S]*?)<\/\1>/g)].map((m) => plain(m[2]).replace(/\.$/, '')));
   check('each control listed in this test is one the Help names', CONTROLS.filter((c) => !marked.has(c)), none);
   const there = decoded(REST).toLowerCase();
@@ -409,7 +464,7 @@ console.log('\n4. The page’s own parts');
 }
 {
   /* The table of what Save has: a row for each menu, with a picture where the menu has one. */
-  const PLACE = { Chart: 'chart', 'Decay chain': 'chain', 'Decay scheme': 'scheme', 'Find nuclides': 'found', Nuclide: 'nuclide', Levels: 'levels', Radiation: 'radiation', 'Data sets': 'datasets', Inventory: 'inventory' };
+  const PLACE = { Chart: 'chart', 'Decay chain': 'chain', 'Decay scheme': 'scheme', 'Find nuclides': 'found', Nuclide: 'nuclide', Levels: 'levels', Radiation: 'radiation', 'Data sets': 'datasets', Inventory: 'inventory', Trends: 'trends' };
   const rows = [...topics.get('help-files').html.matchAll(/<th scope="row">([^<]*)<\/th><td>([^<]*)<\/td>/g)].map((m) => [m[1], PLACE[m[1]], /\ba picture\b/.test(m[2]), /\ba table\b/.test(m[2])]);
   const menus = [...PAGE.matchAll(/data-save="(\w+)"/g)].map((m) => m[1]);
   check('the table of what Save has goes through the page’s menus', rows.map((r) => r[1]), menus);

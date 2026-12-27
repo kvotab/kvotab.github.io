@@ -29,6 +29,7 @@
     { ask: 'How much of a daughter is there after a day?', of: ['99Mo', '99mTc'], does: 'nz:goName', data: { name: '99Mo', tab: 'inventory' }, see: '99mTc growing in from 99Mo' },
     { ask: 'Which nuclide gives off this γ ray?', of: ['137Cs'], does: 'nz:linesExample', data: { text: '661.7', kind: 'g' }, see: 'a line at 661.7 keV' },
     { ask: 'Which nuclides are behind a whole spectrum?', of: ['60Co', '137Cs', '241Am'], does: 'nz:peaksExample', data: { text: '59.5 88.0 122.1 136.5 165.9 391.7 514.0 661.7 898.0 1173.2 1332.5 1836.1', life: '1d' }, see: 'the twelve peaks of a calibration source' },
+    { ask: 'Where is a shell of neutrons full?', of: ['120Sn', '132Sn', '134Sn'], does: 'nz:goName', data: { name: '120Sn', tab: 'trends', quantity: 's2n' }, see: 'S(2n) along the isotopes of tin' },
   ];
 
   /* A nuclide's name in a text, set as it is everywhere: 60Co, 99mTc. */

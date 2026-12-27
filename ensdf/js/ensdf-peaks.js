@@ -53,18 +53,21 @@
      has put the two together. */
   const isNumber = (t) => /^(\d+[.,]?\d*|[.,]\d+)(e[-+]?\d+)?(MeV)?$/i.test(t || '');
   /* What a table set out with blanks is made of. What stands in brackets belongs to what is before it: "Energy (keV)". */
-  const CELLS = /[^\s;]+(?:[ ]+\([^)]*\))?/g;
+  const CELLS = /[^\s;]+(?:[ ]+\([^)]{0,60}\))?/g;
+  /* And its heading, where the unit may be written in other ways: "E [MeV]", "Energy / keV", "Energy in keV". */
+  const TITLES = /[^\s;]+(?:[ ]+(?:[([][^)\]]{0,60}[)\]]|(?:[/,][ ]?|in[ ])?[km]ev\b))?/gi;
 
   /**
    * A list of peaks as typed or pasted: energies in keV, set apart by blanks,
    * semicolons or lines. What a spectrum program lists has a peak on each
    * line, and its area and more beside it: where several lines have as many
    * columns, more than one, only one of the columns is the energies. It is
-   * the one with "energy", "keV" or "MeV" at its head, or else the first that
-   * is all numbers and does more than count the peaks. A line may have fewer
-   * columns or more, as where only some peaks have a nuclide's name after
-   * them, or a mark before them. Numbers that grow from the first to the
-   * last, line after line, are a list that goes on over several lines.
+   * the one with "energy", "keV", "MeV" or "centroid" at its head, or else
+   * the first that is all numbers and does more than count the peaks. A line
+   * may have fewer columns or more, as where only some peaks have a
+   * nuclide's name after them, or a mark before them. Numbers that grow from
+   * the first to the last, line after line, are a list that goes on over
+   * several lines.
    *
    * @returns {{list: number[], bad: string[], more: boolean, column: number, columns: number}}
    *   column, columns: which of how many the energies were taken from, 1 of 1
@@ -85,46 +88,73 @@
     if (!(wide > 1) || full.length < 3 || !(words || full.length === peaks.length)) return list();
     if (!words && full.flat().every((c, i, all) => !i || valueOf(c) > valueOf(all[i - 1]))) return list();
     if (mark === ',' && lines.slice(0, -1).every((t) => /,\s*$/.test(t))) return list();
-    const first = rows.indexOf(full[0]), heads = lines.slice(0, first), head = rows.slice(0, first).filter((r) => r.length === wide).pop();
+    const first = rows.indexOf(full[0]), lineOf = new Map(rows.map((r, i) => [r, lines[i]]));
     const filled = full[0].map((_, c) => c).filter((c) => full.every((r) => isNumber(r[c])));
-    const over = head ? (what) => head.findIndex((c) => what.test(c)) : overIn(heads, full.map((r) => lines[rows.indexOf(r)]));
-    const named = (what) => filled.find((c) => c === over(what));
     const counts = (c) => { const v = full.map((r) => +r[c]); return v.every((x, i) => Number.isInteger(x) && (!i || x > v[i - 1])) && v[v.length - 1] - v[0] < 2 * v.length; };
-    const at = named(/energ/i) ?? named(/[km]ev/i) ?? filled.find((c) => !counts(c));
+    /* The words over each column, a line of the heading after the other, the one next to the numbers first. */
+    const over = mark ? (t, i) => (rows[i].length === wide ? rows[i] : []) : wordsOver(full.map((r) => lineOf.get(r)), wide, filled.includes(0) && !counts(0));
+    const heads = lines.slice(0, first).map(over).reverse();
+    const named = (is) => { for (const h of heads) { const c = filled.find((x) => h[x] && is(h[x])); if (c !== undefined) return c; } return undefined; };
+    const energy = (w) => /nerg|^e(?:\u03B3|[_ ]?g(?:amma)?)?$/i.test(w);
+    const at = named((w) => energy(w) && !ANOTHER.test(w)) ?? named((w) => /[km]ev/i.test(w) && !ANOTHER.test(w)) ?? named((w) => /centroid/i.test(w)) ?? named(energy) ?? filled.find((c) => !counts(c));
     if (at === undefined) return list();
     /* A line of another length is a peak's where all up to the energy is of the same kind as in the others, a mark before
        it apart: "M 2 661.66 9000" is, and "Total 10700" is not. */
     const alike = (r) => r.length > at && r.slice(0, at + 1).every((c, i) => isNumber(c) === isNumber(full[0][i]));
     const cellOf = (r) => (r.length === wide || alike(r) ? r[at] : r.length > wide && !isNumber(r[0]) && alike(r.slice(1)) ? r[at + 1] : null);
-    const got = L.energies(`${peaks.map(cellOf).filter((c) => c !== null).join(' ')}${over(/mev/i) === at ? ' MeV' : ''}`, MOST);
-    const other = rows.slice(first).filter((r) => peaks.includes(r) && cellOf(r) === null);
+    /* In MeV where that is over the column, or where the heading has no other unit and no peak is at 20 keV or more. */
+    const said = lines.slice(0, first).join(' ');
+    const inMeV = heads.some((h) => /mev/i.test(h[at] || '')) || (/mev/i.test(said) && !/kev/i.test(said) && full.every((r) => valueOf(r[at]) < 20));
+    const got = L.energies(`${peaks.map(cellOf).filter((c) => c !== null).join(' ')}${inMeV ? ' MeV' : ''}`, MOST);
+    const other = peaks.slice(peaks.indexOf(full[0])).filter((r) => cellOf(r) === null);
     return { ...got, bad: got.bad.concat(other.map((r) => r.join(' '))), column: at + 1, columns: wide };
   }
   const valueOf = (t) => parseFloat(t.replace(',', '.'));
+  /* An energy that is not the peak's: "FWHM (keV)", "Range (keV)", "Library energy", "Energy error". */
+  const ANOTHER = /fwhm|fwtm|width|range|resol|window|librar|tabul|start|end\b|err|unc|sigma|delta|diff|[\u00B1%]/i;
 
   /**
-   * Which column a word of the heading stands over, in a table set out with
-   * blanks whose heading has more words than there are columns: the first
-   * word of all stands over the first column, and any where the columns are
-   * in line, as a program prints them, over the one it is nearest to.
+   * What stands over each column of a table set out with blanks, whose
+   * heading may have more words than there are columns. A line with as many
+   * words as columns has one for each: words with their unit, or by
+   * themselves, or with those that belong together as one ("Net area",
+   * "Peak No."). Otherwise, where the columns are in line, as a program
+   * prints them, each word is over the column that it is nearest to. And
+   * where they are not, as the blanks between them are lost on the way out
+   * of many a report, only the first word of all is known to be over the
+   * first column.
    *
-   * @param {string[]} heads - the lines of the heading
    * @param {string[]} lines - those of the peaks, each with as many columns
-   * @returns {function(RegExp): number} the column, or -1
+   * @param {number} wide - how many
+   * @param {boolean} begins - whether the first column may be the energies
+   * @returns {function(string): string[]} for a line of the heading, the
+   *   words over each column, with '' or nothing for one that has none
    */
-  function overIn(heads, lines) {
+  function wordsOver(lines, wide, begins) {
     const spans = lines.map((t) => [...t.matchAll(CELLS)].map((m) => [m.index, m.index + m[0].length]));
-    const cols = spans[0].map((_, c) => [Math.min(...spans.map((s) => s[c][0])), Math.max(...spans.map((s) => s[c][1]))]);
+    const cols = spans[0].map((_, c) => spans.reduce(([from, to], s) => [Math.min(from, s[c][0]), Math.max(to, s[c][1])], [Infinity, 0]));
     const inLine = cols.every((col, c) => [0, 1].some((side) => spans.every((s) => s[c][side] === spans[0][c][side])) && (!c || col[0] > cols[c - 1][1]));
-    return (what) => {
-      const word = heads.map((t) => ({ t, m: new RegExp(`\\S*(?:${what.source})\\S*`, 'i').exec(t) })).find((x) => x.m);
-      if (!word) return -1;
-      if (!word.t.slice(0, word.m.index).trim() && !inLine) return 0;
-      if (!inLine) return -1;
-      const mid = word.m.index + word.m[0].length / 2, off = cols.map(([from, to]) => Math.max(from - mid, mid - to, 0));
-      return off.indexOf(Math.min(...off));
+    return (t) => {
+      const cells = t.match(TITLES) || [];
+      if (cells.length === wide) return cells;
+      const out = Array(wide).fill('');
+      if (inLine) {
+        for (const m of t.matchAll(/[^\s;]+/g)) {
+          const mid = m.index + m[0].length / 2, off = cols.map(([from, to]) => Math.max(from - mid, mid - to, 0)), c = off.indexOf(Math.min(...off));
+          out[c] = `${out[c]} ${m[0]}`.trim();
+        }
+        return out;
+      }
+      const joined = t.replace(BEFORE, '$1_');
+      const fits = [t.match(/[^\s;]+/g) || [], joined.match(TITLES) || [], joined.replace(AFTER, '_').match(TITLES) || []].find((way) => way.length === wide);
+      if (fits) return fits;
+      if (begins && cells.length) out[0] = cells[0];
+      return out;
     };
   }
+  /* Words that go with the next one, and those that go with the one before. */
+  const BEFORE = /\b(net|gross|peak|roi|rel\.?|relative|count|continuum|background)[ ]+(?=[^\s(;])/gi;
+  const AFTER = /[ ]+(?=(?:unc|err|sigma|rate|no\b|nr\b|number))/gi;
 
   /* The lines of every nuclide that lives long enough, its own and those of the daughters it carries: kept for each
      list of lines and each half-life. */

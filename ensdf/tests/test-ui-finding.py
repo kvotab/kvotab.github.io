@@ -1003,6 +1003,9 @@ async def part_peaks():
         await page.until("document.getElementById('nzFindBad').hidden", False, tries=200, pause=.05)
         v = await page.js(SPECTRUM)
         check('what is no energy is said and the field marked, the rest looked for', (v['bad'], v['marked'], v['said'], sorted(r[0] for r in v['nuclides'])), ('Not read as an energy: dog. Energies are in keV, or have MeV after them, with a blank or a line between.', ['nzPeaksE'], '3 peaks', ['137Cs', '60Co']))
+        await pasted(page, '#nzPeaksE', ' '.join(str(100 + 7 * i) for i in range(130)))
+        await page.until("document.getElementById('nzPeaksSay').textContent", '100 peaks: the first 100 are taken', tries=200, pause=.05)
+        check('of more peaks than can be looked for the first hundred are taken, and that is said', await page.ev("document.getElementById('nzPeaksSay').textContent"), '100 peaks: the first 100 are taken')
         await pasted(page, '#nzPeaksE', '661.7 1173.2 1332.5')
         await page.until("document.getElementById('nzFindBad').hidden", True, tries=200, pause=.05)
 
@@ -1084,6 +1087,12 @@ async def part_own():
         await page.retype('#nzOwnText', '')
         await page.until("document.getElementById('nzFindBad').hidden", True, tries=100, pause=.05)
         check('... and the mark goes with the next key', (await page.js(OWN))['marked'], [])
+        await page.type('dog cat Cs-200 K-99 tin')
+        await page.key('Enter')
+        await page.until("document.getElementById('nzFindBad').hidden", False, tries=100, pause=.05)
+        check('... several that cannot be read for the same reason are told together', (await page.js(OWN))['bad'], '“dog” and “cat” are not names of nuclides. “Cs-200” and “K-99” are not in this database. “tin” needs its mass number too.')
+        await page.retype('#nzOwnText', '')
+        await page.until("document.getElementById('nzFindBad').hidden", True, tries=100, pause=.05)
 
         # The order.
         await page.click('#nzLinesTable .nz-th[data-by="life"]')
@@ -1173,6 +1182,18 @@ async def part_own():
         v = await page.js(OWN)
         check('... and what was taken off one’s own is back in it, though a link has its list on show meanwhile', (v['list'], 'It came with a link, and is not kept.' in v['sum'], await page.js("JSON.parse(localStorage.getItem('kvot-ensdf-v1')).own.list")),
               (['60Co', '137Cs', '226Ra', '90Sr'], True, ['60Co']))
+
+        # The list of the link made one's own after something was taken off it.
+        await page.click('#nzLinesTable .nz-x', await page.js("[...document.querySelectorAll('#nzLinesTable .nz-x')].findIndex((b) => b.dataset.name === '137Cs')"))
+        await owned(page, '3 nuclides')
+        await page.click('#nzLinesSum [data-on-click="nz:ownKeep"]')
+        await page.until("JSON.parse(localStorage.getItem('kvot-ensdf-v1')).own.list.length", 3, tries=100, pause=.05)
+        mine = await page.js(OWN)
+        await page.click('#nzUndo [data-on-click="nz:undo"]')
+        await page.until("JSON.parse(localStorage.getItem('kvot-ensdf-v1')).own.list.length", 4, tries=100, pause=.05)
+        v = await page.js(OWN)
+        check('Add it to my own list keeps the list of a link, and Undo of what was taken off it before that puts it back there',
+              (mine['list'], 'It came with a link' in mine['sum'], v['list'], await page.js("JSON.parse(localStorage.getItem('kvot-ensdf-v1')).own.list")), (['60Co', '226Ra', '90Sr'], False, ['60Co', '137Cs', '226Ra', '90Sr'], ['60Co', '137Cs', '226Ra', '90Sr']))
         check('own, a list in a link: no error reached the console', page.errors, [])
     async with tab() as page:
         # Isomers that share their label with another, what is said to be about so much, and a file that does not come.
@@ -1182,6 +1203,23 @@ async def part_own():
         v = await owned(page, '3 nuclides')
         check('own: an isomer that goes by the energy of its level can be in the list, and is not its ground state', (v['list'], [r[1].replace(' ×', '') for r in v['rows']], v['bad']), (['124Sn(2325.01)', '69Ge(397.96)', '105Te'], ['124Sn (2325.01)', '69Ge (397.96)', '105Te'], ''))
         check('... an intensity that the file has as about so much is shown as that', [r[v['heads'].index('α particles, keV (%)')] for r in v['rows']][2], lambda t: '(≈ 100)' in t)
+        await page.click('#nzOwnClear')
+        await page.until("ENSDFPage.state.own.list.length", 0, tries=100, pause=.05)
+        await page.retype('#nzOwnText', '243Am')
+        await page.key('Enter')
+        await owned(page, '1 nuclide')
+        await page.choose('#nzOwnWith', '1y')
+        await page.choose('#nzOwnShow', 'g')
+        await page.choose('#nzOwnMinI', '0.1')
+        v = await owned(page, 'of 0.1 % or more')
+        check('... and so is one of a daughter in the table of all lines, at its share (the 227.83 keV of 239Np with 243Am)', [r[2:5] for r in v['rows'] if r[2].startswith('227.83')], [['227.83 calc.', '≈ 0.51', '239Np']])
+        await page.choose('#nzOwnMinI', '1')
+        await page.choose('#nzOwnShow', 'side')
+        await page.click('#nzOwnClear')
+        await page.until("ENSDFPage.state.own.list.length", 0, tries=100, pause=.05)
+        await page.retype('#nzOwnText', '124Sn(2325.01) 69Ge(397.96) 105Te')
+        await page.key('Enter')
+        await owned(page, '3 nuclides')
         await page.block('*/a/137.js*')
         await page.retype('#nzOwnText', '137Cs')
         await page.key('Enter')

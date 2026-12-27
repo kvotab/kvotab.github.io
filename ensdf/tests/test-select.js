@@ -120,6 +120,10 @@ check('... the stable ones, and all of them', [list({ decay: 'stable' }), list({
 check('... a stable one lives longer than any half-life asked for', list({ decay: 'all', from: 1e30 }), ['21Ne']);
 const row = S.select(here, { states: 'isomers' })[0];
 check('... a row has its activity per gram and its energy per decay', [+(row.activity / ((Math.LN2 / 7200) * C.AVOGADRO / 20)).toPrecision(9), row.energy], [1, 1.5]);
+{
+  const life = (dt) => S.select(db([{ z: 20, a: 48, s: [st(0, '1 Y', Y, [['B-', 100]], { dt })] }]), {})[0].aSign;
+  check('... whose activity is at most so much where the half-life is at least so long, and the other way about', ['', 'GT', 'GE', 'LT', 'LE', 'AP'].map(life), ['', '<', '≤', '>', '≥', '≈']);
+}
 check('sorted: by name, by share, and turned round, those without a value last either way',
   [list({}, 'name').slice(0, 3), S.sorted(S.select(here, { decay: 'bm' }), 'share').map(nameOf), S.sorted(S.select(here, { decay: 'bm' }), 'share', true).map(nameOf)],
   [['20Ne', '20Ne/1', '20Na'], ['20Ne', '25Na', '30Al', '30Al/1', '20Ne/1', '30P'], ['20Ne/1', '20Ne', '25Na', '30Al', '30Al/1', '30P']]);

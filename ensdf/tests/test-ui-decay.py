@@ -27,6 +27,16 @@ what pointing, pressing and choosing do to it.
   sources    where the data are from: how they are cited and copied, the links
              to other pages and to NNDC, the Data sets tab with its
              references, and a decay data set that opens its decay
+  trends     the Trends tab: a quantity along isotopes, isotones or isobars,
+             its chart, its table and what is said of the nuclide chosen; the
+             card of a mark pointed at, a value that is an estimate, a limit
+             or far off, one that cannot be right, none at all
+  steps      from nuclide to nuclide there: a mark or a name pressed, the
+             arrow keys and what is said at each, the way back, the lines
+             beside; ways to the tab from other parts of the page, a link,
+             and the files
+  looks      the tab in both themes, on phones, by touch and at every width
+             of the panel, and no name on a mark
   small      phones, narrow windows and both themes: nothing sideways, texts
              that stand out from what is under them
 
@@ -363,6 +373,8 @@ async def part_radiation():
         check('... what there is only one of is not a choice: no menu of radiation, none of daughters, no names of colours', (v['kind'], v['with'], v['keys'], v['log']), (None, None, [], 'log'))
         check('... the axes and the strongest lines are named', [x in v['ticks'] for x in ('γ energy (keV)', 'Intensity, per 100 decays of 60Co', '1332.5', '2000', '0.01')], [True] * 5)
         check('... and a screen reader is told what it is', v['label'], 'The γ rays of 60Co by itself: 6 lines from 347.14 to 2505.7 keV, the strongest at 1332.49 keV, 99.98 per 100 decays of 60Co. The arrow keys go from line to line, and the tables below list them.')
+        ends = await page.js("[...[...document.querySelectorAll('#nzRadTables table')].find((t) => t.caption.textContent.startsWith('β−')).tBodies[0].rows].map((r) => r.cells[0].textContent)")
+        check('... its end points are the file’s, all three: no asterisk, and no note on one', (ends, [n for n in v['notes'] if 'asterisk' in n]), (['317.88 10', '670 20', '1492 20'], []))
         check('... each γ ray in the table goes from one level to another', v['rows'][:2], ['347.14 7|0.0075 4|[E2]|2505.748 → 2158.612', '826.10 3|0.0076 8|M1+E2|2158.612 → 1332.508'])
 
         # A line pointed at, picked, and looked up.
@@ -409,6 +421,10 @@ async def part_radiation():
         v = await along(page, '1y')
         check('with those that live less than a year the lines of 214Bi and 214Pb are there, per 100 decays of 226Ra, the strongest first',
               (v['captions'], v['rows'][:3], v['keys']), (['γ rays per 100 decays of 226Ra (376)'], ['609.321 7|45.44|214Bi|β−', '351.9320 21|35.71|214Pb|β−', '295.224 2|18.47|214Pb|β−'], ['226Ra', '222Rn', '214Pb', '214Bi', '214Po', '210Tl']))
+        await page.ev("document.getElementById('nzPaneRadiation').scrollTop = 120; 1")
+        down = await page.js("document.getElementById('nzPaneRadiation').scrollTop")
+        await page.ev("EnsdfUI.renderRadiation(); window.__frames(4).then(() => 1)")
+        check('... and drawn again, the tab is as far down as it was', (down > 60, await page.js("document.getElementById('nzPaneRadiation').scrollTop")), (True, down))
         check('... who they are and how much of the decay goes through each is said, and how many lines are too weak to be seen', (v['notes'][0].split('. ')[0], v['line'].endswith('lines are too weak to show beside the strongest.')),
               ('Taken along: 222Rn, 218Po, 214Pb, 218At 0.02 %, 214Bi, 214Po, 210Tl 0.021 %', True))
         await page.click('#nzRadKeys button', 3)
@@ -465,10 +481,27 @@ async def part_radiation():
         check('22Na: the photons of its positrons are a dashed stick at 511 keV, said to be worked out, and not in the table, which is the file’s',
               (v['sticks'], v['dashed'], v['notes'][0], v['captions'], 'ε decay' in await page.ev("document.querySelector('#nzRadTables h4').textContent")),
               (2, 1, 'The annihilation line at 511.0 keV, 179.9 per 100 decays, is worked out here, two photons for each positron: ENSDF has no record of it.', ['γ rays (1)', 'ε and β+ branches (2)'], True))
+        await page.ev("ENSDFPage.select('Cu-56'); 1")
+        v = await radiation(page, '56Cu')
+        check('56Cu: its branches’ positrons add up to more than one for each decay: one is counted, and that is said', v['notes'][0],
+              'The annihilation line at 511.0 keV, 200 per 100 decays, is worked out here, two photons for each positron: ENSDF has no record of it. The positrons in the data set add up to 128.2 per 100 decays; one is counted for each decay.')
+        await page.ev("ENSDFPage.select('Na-20'); 1")
+        v = await radiation(page, '20Na')
+        sets = await page.js("[...document.querySelectorAll('#nzRadTables .nz-rad')].map((s) => [s.querySelector('.nz-raw').textContent, [...s.querySelectorAll('caption')].map((c) => c.textContent).find((c) => c.startsWith('γ'))])")
+        twice = [n for n in v['notes'] if 'twice over' in n]
+        check('20Na: one decay in two data sets: the chart has the lines of one of them, the tables have those of both, and it is said which',
+              (twice, sets, int(re.search(r': (\d+) lines', v['label']).group(1)) < 16 + 23, sum(1 for x in v['ticks'] if x == '1633.6')),
+              (['The ε decay of 20Na is in the database twice over. The chart has the lines of the data set 20NA B+ DECAY:2, and the tables have those of both.'], [['20NA B+A DECAY', None], ['20NA B+ DECAY:1', 'γ rays (16)'], ['20NA B+ DECAY:2', 'γ rays (23)']], True, 1))
+        check('... and what the chart leaves out is counted: ten of which there is only an upper limit', [n for n in v['notes'] if n.startswith('Not on the chart')], ['Not on the chart: 10 given only as an upper limit.'])
+        check('... and a share that the file writes 8.E-5 is set as the others are', await page.js("[...document.querySelectorAll('#nzRadTables td')].map((c) => c.textContent).filter((c) => /^8/.test(c) && /5 3$|E-/.test(c))"), ['8×10−5 3'])
+        await page.ev("ENSDFPage.select('Cs-137'); 1")
+        await radiation(page, '137Cs')
+        check('137Cs: of three end points one is not in the file: it alone has an asterisk', await page.js("[...[...document.querySelectorAll('#nzRadTables table')].find((t) => t.caption.textContent.startsWith('β−')).tBodies[0].rows].map((r) => r.cells[0].textContent).sort()"), ['1176 1', '514.03 23', '892.13*'])
         await page.ev("ENSDFPage.select('K-40'); 1")
         v = await radiation(page, '40K')
         b = await page.js("[...document.querySelectorAll('#nzRadTables table')].find((t) => t.caption.textContent.startsWith('β−')).tBodies[0].rows[0].cells[0].textContent")
-        check('an end point the file does not give is worked out, and said to be (40K: Q less nothing, 1310.9 keV)', (b.startswith('1310.'), any(n.startswith('An end point E') for n in v['notes'])), (True, True))
+        check('an end point the file does not give is worked out, and said to be (40K: Q less nothing, 1310.9 keV)', (b, [n for n in v['notes'] if 'asterisk' in n]),
+              ('1310.89*', ['An end point Emax with an asterisk is worked out, the Q-value less the level fed: ENSDF gives one only where it was measured.']))
         await page.ev("ENSDFPage.select('Ni-60'); 1")
         v = await radiation(page, '60Ni')
         said = "document.querySelector('#nzPaneRadiation p:not([hidden])').textContent.trim()"
@@ -814,6 +847,471 @@ PAST = """((text) => { const box = document.createElement('div'); box.style.cssT
   box.remove(); return [t.length > 4, out]; })(%s)"""
 
 
+# ---------------------------------------------------------------------- trends
+TREND = """(() => { const g = (id) => document.getElementById(id), text = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : null), svg = document.querySelector('#nzTrendChart:not([hidden]) svg'), t = document.querySelector('#nzTrendTable table');
+  const saves = document.querySelector('[data-save="trends"]').getClientRects().length > 0; if (!t) return { empty: text(g('nzPaneTrends')), line: text(g('nzTrendLine')), saves };
+  return { saves, title: text(g('nzTrendTitle')), what: g('nzTrendWhat').value, way: g('nzTrendAlong').value, ways: [...g('nzTrendAlong').options].map((o) => o.textContent), box: g('nzTrendBesideBox').hidden ? null : text(g('nzTrendBesideBox')), ticked: g('nzTrendBeside').checked,
+    marks: svg ? svg.querySelectorAll('.nz-trend-mark').length : null, beside: svg ? svg.querySelectorAll('.nz-trend-beside path').length : null, names: svg ? [...svg.querySelectorAll('.nz-trend-names text')].map(text) : [], here: svg ? (svg.querySelector('.nz-trend-here') || { tagName: null }).tagName : null,
+    label: svg && svg.getAttribute('aria-label'), words: svg ? [...svg.querySelectorAll('text')].map(text) : [], keys: [...document.querySelectorAll('#nzTrendKeys li')].map(text), line: text(g('nzTrendLine')),
+    says: text(t.caption), heads: [...t.tHead.rows[0].cells].map(text), rows: [...t.tBodies[0].rows].map((r) => [...r.cells].map(text)), now: text(t.querySelector('tr[aria-current="true"] th')), notes: [...document.querySelectorAll('#nzTrendTable .nz-note li')].map(text) }; })()"""
+CLICK = ' Click a mark to choose that nuclide.'
+CHART = '#nzTrendChart svg'
+
+
+# Marks of the chart as they are drawn: the shape of each, filled or open, and which way its arrow goes.
+SHAPES = """((keys) => { const svg = document.querySelector('#nzTrendChart svg'), bg = svg.querySelector('rect').getAttribute('fill'), y = (e) => { const b = e.getBBox(); return b.y + b.height / 2; };
+  return keys.map((k) => { const g = svg.querySelector(`.nz-trend-mark[data-key="${k}"]`); if (!g) return null; const [m, arrow] = g.children;
+    return `${m.tagName}, ${m.getAttribute('fill') === bg ? 'open' : 'filled'}${arrow ? `, an arrow ${y(arrow) < y(m) ? 'up' : 'down'}` : ''}`; }); })(%s)"""
+# The marks of the lines beside that the name of the one selected lies on.
+UNDER = """(() => { const svg = document.querySelector('#nzTrendChart svg'), b = svg.querySelector('text[font-weight="600"][paint-order]').getBBox();
+  return [...svg.querySelectorAll('.nz-trend-beside path')].filter((p) => p.getAttribute('stroke') === 'none').flatMap((p) => [...p.getAttribute('d').matchAll(/M([-\\d.]+),([-\\d.]+)a/g)].map((m) => [+m[1] + 1.3, +m[2]]))
+    .filter(([x, y]) => x > b.x && x < b.x + b.width && y > b.y + 2 && y < b.y + b.height - 3); })()"""
+# Values at the axis whose lines are closer than a line of text is high.
+TIGHT = """(() => { const all = [...document.querySelectorAll('#nzTrendChart svg text[text-anchor="end"]')].map((t) => [t.textContent, +t.getAttribute('y')]).sort((p, q) => p[1] - q[1]);
+  return all.slice(1).map((p, i) => [all[i][0], p[0], p[1] - all[i][1]]).filter((d) => d[2] < 11); })()"""
+# How many pieces the curve is in, and how many it ought to be: it ends where the next mark is not `apart` on, and at a stable nuclide's half-life.
+PIECES = """((apart, ends) => { const m = [...document.querySelectorAll('.nz-trend-mark')].map((g) => [+g.dataset.key.split(',')[1], ends && g.firstElementChild.tagName === 'rect']);
+  return [document.querySelector('.nz-trend-line').getAttribute('d').match(/M/g).length, m.filter(([a, st], i) => !i || a - m[i - 1][0] > apart || st || m[i - 1][1]).length]; })(%s)"""
+# The lines that say how far off a value may be: the place of each, and its two ends; and where a mark is, in the same measure.
+OFF = """(() => { const p = document.querySelector('.nz-trend-off'); return p ? [...p.getAttribute('d').matchAll(/M([\\d.]+),([\\d.]+)V([\\d.]+)/g)].map((m) => m.slice(1).map(Number)) : []; })()"""
+CENTRE = "(() => { const c = document.querySelector('.nz-trend-mark[data-key=\"%s\"]').firstElementChild.getBBox(); return [c.x + c.width / 2, c.y + c.height / 2]; })()"
+# Every mark of the line by its nuclide, and every one of the lines beside, each with where it is in the window.
+MARKS = "[...document.querySelectorAll('.nz-trend-mark')].map((g) => { const r = g.firstElementChild.getBoundingClientRect(); return [g.dataset.key, r.x + r.width / 2, r.y + r.height / 2]; })"
+BESIDE = """(() => { const r = document.querySelector('#nzTrendChart svg').getBoundingClientRect();
+  return [...document.querySelectorAll('.nz-trend-beside path')].flatMap((p) => [...p.getAttribute('d').matchAll(/M([\\d.]+),([\\d.]+)a/g)].map((m) => [+m[1] + 1.3 + r.left, +m[2] + r.top])); })()"""
+# How many lines go across the chart besides its grid: the one at nought, where values are on both sides of it.
+NOUGHT = "[...document.querySelectorAll('#nzTrendChart svg > line')].filter((l) => l.getAttribute('y1') === l.getAttribute('y2')).length"
+# What is drawn at the place pointed at.
+POINTED = "[...document.querySelector('#nzTrendChart svg > g[data-screen]').children].map((e) => e.tagName)"
+
+
+async def spot(page, z, a):
+    """Where the mark of a nuclide is in the window, the chart brought into view first."""
+    return await page.js("""(async () => { document.getElementById('nzTrendChart').scrollIntoView({ block: 'nearest' }); await window.__frames(2);
+      const e = document.querySelector('.nz-trend-mark[data-key="%d,%d"]'); if (!e) return null; const r = e.firstElementChild.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()""" % (z, a))
+
+
+async def between(page, p, q, part):
+    """A point so far on the way from the mark of one nuclide to that of another: past the second where part is over 1."""
+    (x0, y0), (x1, y1) = await spot(page, *p), await spot(page, *q)
+    return x0 + (x1 - x0) * part, y0 + (y1 - y0) * part
+
+
+async def trend(page):
+    await page.ev('window.__frames(2).then(() => 1)')
+    return await page.js(TREND)
+
+
+async def part_trends():
+    async with tab() as page:
+        await page.goto(BASE + '#120Sn')
+        await page.click('#nzTabs [data-tab="trends"]')
+        v = await trend(page)
+        check('the Trends tab of 120Sn: half-lives along the isotopes of tin, a mark for each that has one, 120Sn with a ring',
+              (v['title'], v['what'], v['way'], v['marks'], v['here'], v['says'], v['saves']), ('Half-life along the isotopes of tin (Z = 50)', 'halflife', 'isotopes', 41, 'circle', 'Half-life along the isotopes of tin (Z = 50) (41 of 42)', True))
+        check('... the three lines that it is on by their numbers, and the elements that can be drawn beside', (v['ways'], v['box'], v['ticked']), (['isotopes, Z 50', 'isotones, N 70', 'isobars, A 120'], 'with Cd, In, Sb, Te', False))
+        check('... half-lives by powers of ten, the stable ones above them, both full shells named', [w in v['words'] for w in ('1 s', '1 y', 'stable', 'N = 50', 'N = 82', '120Sn', '100', '140')], [True] * 8)
+        check('... squares for the stable ones and circles for the others, with an arrow up where no more is known than that it is longer', await page.js(SHAPES % json.dumps(['50,120', '50,132', '50,99'])), ['rect, filled', 'circle, filled', 'circle, filled, an arrow up'])
+        check('... joined from one to the next, but not to a stable one', await page.js(PIECES % '1, true'), lambda p: p[0] == p[1] > 10)
+        check('... what the marks are, and what the nuclide chosen has', (v['keys'], v['line']), (['stable', 'radioactive', 'known only as a limit'], '120Sn is stable.' + CLICK))
+        check('... and what a screen reader is told of it', v['label'], 'Half-life along the isotopes of tin (Z = 50): 41 of 42 nuclides have a value, from > 760 ns for 99Sn to 2.18E5 y for 126Sn. The arrow keys go from nuclide to nuclide, and the table below lists them.')
+        check('the table has every one of them, also one that has no value, with its decay, and the one chosen marked',
+              (v['heads'], len(v['rows']), v['rows'][0], [r for r in v['rows'] if '—' in r or r[2] == 'unknown'], v['now']), (['Nuclide', 'N', 'T½', 'Decay'], 42, ['99Sn', '49', '> 760 ns', 'ε ?, εp ?'], [['140Sn', '90', 'unknown', 'β− 100 %, β−n ?, β−2n ?']], '120Sn'))
+        check('... and says what a dashed line and an arrow are', v['notes'], ['Each value is of the ground state.', 'A dashed line stands where a shell of neutrons is full.', 'An arrow points the way that a value known only as a limit may lie.'])
+
+        await page.move(*await between(page, (50, 138), (50, 139), 2))
+        check('the pointer where there is no mark says of whom and why', await page.js(TIP), ['140Sntin-140', 'unknown'])
+        await page.pick('140Sn')
+        check('... and so does the line under the chart', (await trend(page))['line'], 'The half-life of 140Sn is not known.' + CLICK)
+        await page.pick('12C')
+        check('where every nuclide of a line has a value, the table says how many they are', (await trend(page))['says'], lambda s: re.fullmatch(r'Half-life along the isotopes of carbon \(Z = 6\) \(\d\d\)', s))
+        await page.pick('120Sn')
+
+        # Another quantity: worked out, with where it is from.
+        await page.choose('#nzTrendWhat', 's2n')
+        v = await trend(page)
+        check('S(2n): its own axis in MeV, the value of 120Sn in keV with its uncertainty and what it is the sum of',
+              (v['title'], 'S(2n) (MeV)' in v['words'], v['marks'], v['line']), ('S(2n) along the isotopes of tin (Z = 50)', True, 38, '120Sn: S(2n) 15588.3 keV ± 1.3, which is S(n) of 120Sn + S(n) of 119Sn.' + CLICK))
+        rows = {r[0]: r[1:] for r in v['rows']}
+        check('... in the table with the half-life beside, an estimate said to be one, and a dash for none', (v['heads'], rows['132Sn'], rows['136Sn'], rows['105Sn'][:2]), (['Nuclide', 'N', 'S(2n) (keV)', 'T½'], ['82', '12564 ± 8', '39.7 s 8'], ['86', '5611 est.', '345 ms 15'], ['55', '—']))
+        check('... what the quantity is, and that open marks are estimates', (v['notes'][0].startswith('Energy it takes to remove two neutrons.'), v['notes'][-1], v['keys']),
+              (True, 'An open mark is an estimate: from systematics or calculated, or worked out from such a value (est.).', ['stable', 'radioactive', 'estimated']))
+        check('the curve has a gap where there is no value: 104Sn and 107Sn are not joined', await page.js(PIECES % '1, false'), [2, 2])
+        check('... and the mark of an estimate is open', await page.js(SHAPES % json.dumps(['50,120', '50,132', '50,136'])), ['rect, filled', 'circle, filled', 'circle, open'])
+
+        # The card.
+        x, y = await spot(page, 50, 132)
+        await page.move(x, y)
+        check('the pointer on a mark says what it is', (await page.js(TIP), await page.js(POINTED)), (['132Sntin-132', 'S(2n) 12564 keV ± 8', 'T½ 39.7 s 8'], ['line', 'circle']))
+        told = []
+        for part in (0.4, 0.6):
+            await page.move(*await between(page, (50, 130), (50, 131), part))
+            told.append((await page.js(TIP))[0][:5])
+        check('... beside one, that of the nearest', told, ['130Sn', '131Sn'])
+        await page.move(*await between(page, (50, 103), (50, 104), 2))
+        check('... where there is no value, that there is none', (await page.js(TIP), await page.js(POINTED)), (['105Sntin-105', 'S(2n) no value', 'T½ 32.7 s 5'], ['line']))
+        await page.move(*await spot(page, 50, 120))
+        check('... and of a stable one, that it is', await page.js(TIP), ['120Sntin-120', 'S(2n) 15588.3 keV ± 1.3', 'stable'])
+        await page.move(700, 20)
+        check('... and nothing when it has gone', (await page.js(TIP), await page.js(POINTED)), (None, []))
+        await page.pick('105Sn')
+        check('one that has no value: the line under the chart says so', (await trend(page))['line'], '105Sn has no S(2n) in this database.' + CLICK)
+        await page.pick('136Sn')
+        check('an estimate is said to be one', (await trend(page))['line'], '136Sn: S(2n) 5611 keV (estimated), which is S(n) of 136Sn + S(n) of 135Sn.' + CLICK)
+        await page.choose('#nzTrendWhat', 'e2')
+        v = await trend(page)
+        check('of first 2+ levels, which only every other nuclide has, each mark is joined to the next', (v['marks'] > 15, await page.js(PIECES % '2, false')), lambda g: g[0] and g[1][0] == g[1][1] < 3)
+        await page.pick('61V')
+        await page.choose('#nzTrendWhat', 'qa')
+        await trend(page)
+        (x, y), (_, high), (_, low) = [await page.js(CENTRE % f'23,{a}') for a in (61, 58, 65)]
+        by, off = 1580 * (low - high) / (15040 - 9100), await page.js(OFF)
+        check('a value that may be far off has a line through its mark, as far up and down as that: 61V’s Q(α), ± 1580 keV',
+              [[round(abs(p - q)) for p, q in zip(l, (x, y + by, y - by))] for l in off if abs(l[0] - x) < 1], [[0, 0, 0]])
+        check('... and not one that is known better than its mark is high', 2 < len(off) < 9)
+        await page.choose('#nzTrendWhat', 's2n')
+
+        # Isotones and isobars.
+        await page.pick('132Sn')
+        await page.click('#nzTrendBeside')
+        await page.choose('#nzTrendAlong', 'isotones')
+        v = await trend(page)
+        check('along isotones: N = 82, the elements under the axis, the shell of 50 protons, and the neutron numbers beside',
+              (v['title'], v['heads'][1], [w in v['words'] for w in ('Z = 50', 'Sn', 'Xe', '50')], v['box'], sorted(v['names'])), ('S(2n) along the isotones with N = 82', 'Z', [True] * 4, 'with N 80, 81, 83, 84', ['N 80', 'N 81', 'N 82', 'N 83', 'N 84']))
+        check('... the dashed line is then of protons, and nothing goes below nought', ('A dashed line stands where a shell of protons is full.' in v['notes'], await page.js(NOUGHT)), (True, 0))
+        await page.choose('#nzTrendAlong', 'isobars')
+        await page.choose('#nzTrendWhat', 'qb')
+        await page.click('#nzTrendBeside')
+        v = await trend(page)
+        rows = {r[0]: r[2] for r in v['rows']}
+        check('along isobars: A = 132, whose Q(β−) is above nought before 132Xe and below at it, with a line at nought', (v['title'], rows['132Te'][0].isdigit(), rows['132Xe'][0], v['line'].split('.')[0], await page.js(NOUGHT)), ('Q(β−) along the isobars with A = 132', True, '−', '132Sn: Q(β−) 3089 keV 3', 1))
+
+        await page.pick('137Ba')
+        await page.choose('#nzTrendWhat', 'qe')
+        check('Q(ε), which is Q(β−) of the isobar with a proton less turned round, says whose', (await trend(page))['line'], '137Ba: Q(ε) −1175.63 keV 18, which is minus Q(β−) of 137Cs.' + CLICK)
+
+        # Values that cannot be right, and none.
+        await page.pick('177Au')
+        await page.choose('#nzTrendWhat', 'qa')
+        await page.choose('#nzTrendAlong', 'isotopes')
+        v = await trend(page)
+        check('177Au’s Q(α), a figure too long in the file, is said to be wrong, with what its neighbours give, and has no mark but one at the axis',
+              (v['line'], v['here'], v['marks'], max(float(w) for w in v['words'] if re.fullmatch(r'\d+', w) and int(w) < 60)), ('177Au: the Q(α) in the file, 56298 keV 4, does not agree with the values of the neighbouring nuclides, which give about 6,299 keV. It is not drawn.' + CLICK, 'path', 40, 6.0))
+        check('... the table has it with the same words, and a note that it is not drawn', (next(r for r in v['rows'] if r[0] == '177Au')[2], v['notes'][-1]), ('56298 4does not agree with the values of the neighbouring nuclides, which give about 6,299 keV', 'Not drawn: 177Au, whose value does not agree with those of the neighbouring nuclides.'))
+        check('... and that an open mark is an estimate, of which none here is worked out', v['notes'][-2], 'An open mark is an estimate: from systematics or calculated.')
+        await page.move(*await page.at('#nzTrendChart .nz-trend-here'))
+        check('... and the card at its place says what is wrong', await page.js(TIP), ['177Augold-177', 'Q(α) does not agree with the values of the neighbouring nuclides, which give about 6,299 keV', 'T½ 1.501 s 20'])
+        await page.pick('149Lu')
+        await page.choose('#nzTrendWhat', 'qb')
+        check('149Lu’s Q(β−), of which its isobars tell', (await trend(page))['line'], '149Lu: the Q(β−) in the file, 12170 keV (calculated), cannot be right: isobars with fewer protons have less. It is not drawn.' + CLICK)
+        await page.pick('210Th')
+        await page.choose('#nzTrendWhat', 'qe')
+        check('210Th’s Q(ε), by the Q(β−) of 210Ac: what its neighbours give is turned round with it', (await trend(page))['line'], '210Th: the Q(ε), −5270 keV 60, which is minus Q(β−) of 210Ac in the file, does not agree with the values of the neighbouring nuclides, which give about 5,270 keV. It is not drawn.' + CLICK)
+        await page.click('#nzTabs [data-tab="nuclide"]')
+        check('... and on the Nuclide tab too', await page.js("[...document.querySelectorAll('#nzPaneNuclide .nz-warn')].map((e) => e.closest('tr').textContent.replace(/\\s+/g, ' ')).filter((t) => t.includes('Q(ε)'))"), ['Q(ε)−5270 keV 60minus Q(β−) of 210Acdoes not agree with the values of the neighbouring nuclides, which give about 5,270 keV'])
+        await page.click('#nzTabs [data-tab="trends"]')
+        await page.pick('31K')
+        await page.choose('#nzTrendWhat', 'halflife')
+        v = await trend(page)
+        check('a half-life known only to be shorter has its arrow down, and is written with its sign', (await page.js(SHAPES % json.dumps(['19,31', '19,39'])), v['line']), (['circle, filled, an arrow down', 'rect, filled'], '31K has a half-life of < 10 ps.' + CLICK))
+        await page.pick('99mTc')
+        v = await trend(page)
+        check('where all the marks are of one kind there is no key; and of an isomer it is said whose half-life this is', (v['keys'], v['line']), ([], '99Tc has a half-life of 2.111×105 y 12. That is the ground state, and not 99mTc.' + CLICK))
+        await page.move(*await spot(page, 43, 99))
+        card = await page.js(TIP)
+        await page.choose('#nzTrendWhat', 'e2')
+        v = await trend(page)
+        check('the card goes when there is no chart under the pointer any more', (card[0][:4], await page.js(TIP)), ('99Tc', None))
+        check('of 99mTc, along whose isotopes there is no first 2+ level, there is no chart, and it says why and whose ground state it is of',
+              (v['marks'], await page.js("document.getElementById('nzTrendChart').getClientRects().length"), v['keys'], v['line'], v['says'], v['now']), (None, 0, [], '99Tc has an odd number of protons or of neutrons, and a first 2+ level is given for nuclides with an even number of both. That is the ground state, and not 99mTc. None of the isotopes of technetium (Z = 43) has one.', 'E(2+₁) along the isotopes of technetium (Z = 43) (0 of 37)', '99Tc'))
+        await page.click('#nzTrendBeside')
+        v = await trend(page)
+        check('... with those beside it there is one, of theirs', (v['marks'], v['names'], v['line'].endswith('Click a mark to choose that nuclide.')), (0, ['Pd', 'Ru', 'Mo', 'Zr'], True))
+        await page.click('#nzTrendBeside')
+        await page.pick('278Mt')
+        v = await trend(page)
+        check('where no line beside has a value either, none is offered', (v['marks'], v['box']), (None, None))
+        await page.pick('3H')
+        await page.choose('#nzTrendWhat', 'halflife')
+        v = await trend(page)
+        check('a short row has each of its nuclides named under the axis, and the name of the shell is clear of the ring', ([w for w in v['words'] if re.fullmatch(r'\d+', w)], await page.js("(() => { const r = document.querySelector('.nz-trend-here').getBoundingClientRect(), t = [...document.querySelectorAll('#nzTrendChart text')].find((e) => e.textContent === 'N = 2').getBoundingClientRect(); return t.left > r.right || t.top > r.bottom || t.bottom < r.top; })()")),
+              ([str(n) for n in range(1, 8)] + [str(n) for n in range(7)], True))
+        check('no error reached the console', page.errors, [])
+
+
+async def part_steps():
+    async with tab() as page:
+        await page.goto(BASE + '#120Sn;tab=trends;quantity=s2n;along=isotopes')
+        await trend(page)
+        # A mark pressed, and a name in the table.
+        await page.ev("document.getElementById('nzPaneTrends').scrollTop = 60; 1")
+        x, y = await spot(page, 50, 132)
+        before = await page.js("document.getElementById('nzPaneTrends').scrollTop")
+        await page.mouse(x, y)
+        await page.move(700, 20)
+        v = await trend(page)
+        s = await page.js("[...window.__now(), document.getElementById('nzWho').textContent, document.getElementById('nzTip').hidden, document.getElementById('nzPaneTrends').scrollTop]")
+        check('a press on a mark chooses that nuclide for the whole page, the tab and the place in it as they were', (s, v['now'], v['line'].split(',')[0]), (['50,132,0', '50,132,0', 'chart', 'trends', '132Sn tin-132', True, before], '132Sn', '132Sn: S(2n) 12564 keV ± 8'))
+        await page.ev("document.querySelector('.nz-trend-table a[data-a=\"118\"]').scrollIntoView({ block: 'center' }); 1")
+        before = await page.js("document.getElementById('nzPaneTrends').scrollTop")
+        # Safari gives a link that is pressed no focus: the tab it is in has it then.
+        await page.ev("window.__led = 'nzPaneTrends'; document.getElementById('nzTrendTable').addEventListener('focusin', (ev) => { window.__led = ev.target.textContent; }, { once: true }); 1")
+        await page.click('.nz-trend-table a[data-a="118"]')
+        await trend(page)
+        s, led = await page.js("[[window.__now()[0], document.getElementById('nzPaneTrends').scrollTop, document.activeElement.id || document.activeElement.textContent, location.hash], window.__led]")
+        check('... so does one on a name in the table, which stays under the pointer with the focus where the press put it', (s, led in ('118Sn', 'nzPaneTrends'), before > 200), (['50,118,0', before, led, '#118Sn;tab=trends;quantity=s2n'], True, True))
+
+        await page.pick('132Te')
+        await trend(page)
+        check('... and one of another element begins at the top', await page.js("[window.__now()[0], document.getElementById('nzPaneTrends').scrollTop]"), ['52,132,0', 0])
+        await page.pick('118Sn')
+        await trend(page)
+
+        # The arrow keys.
+        await page.ev("document.querySelector('#nzTrendChart svg').focus(); 1")
+        await page.move(*await spot(page, 50, 118))
+        card = await page.js(TIP)
+        pane = await page.js("document.getElementById('nzPaneTrends').scrollTop")
+        went = []
+        for key in ('ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'End', 'Home'):
+            await page.key(key)
+            await page.ev('window.__frames(2).then(() => 1)')
+            went.append(await page.js("[window.__key(ENSDFPage.state.sel).replace(/,0$/, ''), document.activeElement === document.querySelector('#nzTrendChart svg')]"))
+        check('on the chart the arrow keys go along the line, up and down to the next element at the same N, Home and End to its ends, and the keyboard stays there',
+              went, [['50,119', True], ['50,120', True], ['50,119', True], ['51,120', True], ['50,119', True], ['49,118', True], ['49,137', True], ['49,96', True]])
+        check('... and the card of what the pointer is on goes at the first of them, and the tab does not move', (card[0][:5], await page.js(TIP), await page.js("document.getElementById('nzPaneTrends').scrollTop") - pane), ('118Sn', None, 0))
+        await page.move(700, 20)
+        await page.key('End', alt=True)
+        check('... but not with Alt held, which is the browser’s own', await page.js("window.__key(ENSDFPage.state.sel)"), '49,96,0')
+        await page.key('ArrowLeft')
+        await page.need("document.getElementById('nzSay').textContent", 'what is said at the end of the line', 'No nuclide further left.')
+        await page.key('End')
+        await page.key('ArrowRight')
+        await page.need("document.getElementById('nzSay').textContent", 'what is said at its other end', 'No nuclide further right.')
+        await page.key('Home')
+        await page.key('ArrowRight')
+        await page.need("document.getElementById('nzSay').textContent.startsWith('indium-97')", 'a step told of', True)
+        said = await page.ev("document.getElementById('nzSay').textContent")
+        check('... each step is told with its half-life and its value, or that it has none', said, lambda s: 'half-life' in s and re.search(r'S\(2n\) (?:not given|[\d.]+ keV)$', s))
+        await page.click('#nzBack')
+        await page.need('window.__key(ENSDFPage.state.sel)', 'back where the keys began', '50,118,0')
+        check('... and all of them are one step back', await page.js('window.__now()'), ['50,118,0', '50,118,0', 'chart', 'trends'])
+        await page.pick('176Au')
+        await page.choose('#nzTrendWhat', 'qa')
+        await page.ev("document.querySelector('#nzTrendChart svg').focus(); 1")
+        await page.key('ArrowRight')
+        await page.need("document.getElementById('nzSay').textContent.startsWith('gold-177')", 'a step told of', True)
+        check('a value that cannot be right is told as one', await page.js("document.getElementById('nzSay').textContent"), lambda s: s.endswith('Q(alpha): the value does not agree with its neighbours’'))
+        await page.choose('#nzTrendWhat', 'halflife')
+        await page.key('ArrowRight')
+        await page.need("document.getElementById('nzSay').textContent.startsWith('gold-178')", 'a step told of', True)
+        check('... and a half-life once', await page.js("document.getElementById('nzSay').textContent.match(/half-life/gi).length"), 1)
+        await page.pick('163Tm')
+        await page.choose('#nzTrendWhat', 'qb')
+        await page.choose('#nzColour', 'qb')
+        await page.key('ArrowRight')
+        await page.need("document.getElementById('nzSay').textContent.startsWith('thulium-164')", 'a step told of', True)
+        check('... a value with its sign, and once where the chart is coloured by the same', await page.js("document.getElementById('nzSay').textContent.match(/Q.*$/)[0]"), 'Q(beta minus) about minus 1100 keV')
+        await page.choose('#nzColour', 'mode')
+        await page.choose('#nzTrendWhat', 's2n')
+        await page.pick('99Sn')
+        await page.key('ArrowUp')
+        await page.ev('window.__frames(2).then(() => 1)')
+        up = await page.js('window.__key(ENSDFPage.state.sel)')
+        await page.choose('#nzTrendWhat', 'halflife')
+        await page.pick('294Og')
+        await page.key('ArrowUp')
+        await page.need("document.getElementById('nzSay').textContent", 'what is said over the last element', 'No line further up.')
+        check('... up from 99Sn to the nearest there is of antimony, and over oganesson there is no more', up, '51,104,0')
+        await page.choose('#nzTrendWhat', 's2n')
+
+        # The lines beside.
+        await page.pick('132Sn')
+        await page.click('#nzTrendBeside')
+        v = await trend(page)
+        check('with those beside: four more lines, each named at its end, the own one among them', (v['ticked'], v['beside'], sorted(v['names']), v['marks']), (True, 8, ['Cd', 'In', 'Sb', 'Sn', 'Te'], 38))
+        x, y = await spot(page, 50, 130)
+        await page.move(x, y)
+        t = await page.js(TIP)
+        check('... and the card has theirs at the same N too, from the one with fewest protons on', [r.split()[0] for r in t[3:]], ['128Cd', '129In', '131Sb', '132Te'])
+        # Between a mark and the nearest one of the lines beside: the element's own, also a little past the middle; and at the other, that one.
+        marks, theirs = await page.js(MARKS), await page.js(BESIDE)
+        nearest = [(m, min((b for b in theirs if abs(b[0] - m[1]) < 1), key=lambda b: abs(b[1] - m[2]), default=m[1:])) for m in marks]
+        (key, px, py), (_, qy) = next(p for p in nearest if 9 < abs(p[1][1] - p[0][2]) < 40)
+        told = []
+        for at in ((py + qy) / 2 + (1 if qy > py else -1), qy):
+            await page.move(px, at)
+            told.append((await page.js(TIP))[0].startswith(f'{key.split(",")[1]}Sn'))
+        check('... the element’s own comes before one that is hardly nearer', told, [True, False])
+        s = await page.js("""(() => { const h = document.querySelector('.nz-trend-hit').getBBox(), x = [...document.querySelectorAll('.nz-trend-beside path')].flatMap((p) => [...p.getAttribute('d').matchAll(/[ML]([\\d.]+),/g)].map((m) => +m[1])); return [Math.min(...x) >= h.x, Math.max(...x) <= h.x + h.width, x.length > 200]; })()""")
+        check('... and those beside are drawn as far as the element’s own go', s, [True, True, True])
+        box = await page.js("(() => { const r = document.querySelector('#nzTrendChart svg').getBoundingClientRect(); return [r.top, r.bottom]; })()")
+        # Where the element has no value: that is told, unless the mark of another is close by.
+        (px, _), theirs = await between(page, (50, 103), (50, 104), 2), await page.js(BESIDE)
+        ends = [b[1] for b in theirs if abs(b[0] - px) < 1]
+        told = []
+        for at in (max(ends) + 70, max(ends) + 1):
+            await page.move(px, at)
+            told.append((await page.js(TIP))[:2])
+        check('... and where the element has none, that, but for close to the mark of another', (told[0], told[1][0][:3], 'keV' in told[1][1]), lambda g: g[0] == ['105Sntin-105', 'S(2n) no value'] and g[1] != '105' and g[2])
+        await page.move(x, box[0] + 40)
+        t = await page.js(TIP)
+        check('... that of the element whose mark is nearest first', t[0][:5], '132Te')
+        await page.mouse(x, box[0] + 40)
+        await page.move(700, 20)
+        v = await trend(page)
+        check('... which a press there chooses: the line is then that element’s', (await page.js('window.__now()[0]'), v['title'], v['box']), ('52,132,0', 'S(2n) along the isotopes of tellurium (Z = 52)', 'with Sn, Sb, I, Xe'))
+        check('no error reached the console', page.errors, [])
+
+    async with tab() as page:
+        # Ways to it.
+        await page.goto(BASE)
+        await page.click('#nzTabs [data-tab="trends"]')
+        v = await trend(page)
+        check('with no nuclide chosen the tab says what it is for, with nothing to save', (len(v.get('empty', '')) > 10, v['saves']), (True, False))
+        await page.click('#nzTabs [data-tab="nuclide"]')
+        await page.ev("ENSDFPage.state.trend.along = 'isobars'; 1")
+        await page.click('.nz-tasks [data-quantity="s2n"]')
+        v = await trend(page)
+        check('the first page’s question on full shells opens S(2n) of tin', (v['title'], v['now'], await page.js('window.__now()[3]')), ('S(2n) along the isotopes of tin (Z = 50)', '120Sn', 'trends'))
+        await page.pick('299Ubn')
+        v = await trend(page)
+        check('one searched for and not observed that is alone on its line has only the line that says so, with nothing to save', ('empty' in v, v['line'], v['saves']), (True, '299Ubn has no S(2n) in this database. None of the isotopes of unbinilium (Z = 120) has one.', False))
+        await page.pick('120Sn')
+        await trend(page)
+        await page.click('#nzTabs [data-tab="nuclide"]')
+        await page.click('#nzPaneNuclide [data-on-click="nz:trendOf"][data-what="qa"]')
+        v = await trend(page)
+        check('... and a press on the name of an energy on the Nuclide tab, that energy', (v['title'], await page.js('document.activeElement.id')), ('Q(α) along the isotopes of tin (Z = 50)', 'nzTabTrends'))
+        n = await page.js("document.querySelectorAll('#nzPaneNuclide [data-on-click=\"nz:trendOf\"]').length")
+        await page.choose('#nzColour', 'sn')
+        menus = await page.js("['nzTrendWhat', 'nzColour'].map((id) => [...document.getElementById(id).querySelectorAll('option')].map((o) => o.value))")
+        check('... each of them can be followed, and all that can be is on the chart’s own menu', (n >= 8, [w for w in menus[0] if w not in menus[1]], len(menus[0])), (True, [], 11))
+        await page.click('#nzPanel [data-info-key="trends"] .info-btn')
+        info = await page.js("(() => { const p = document.getElementById('kvot-info-panel'); return [[...p.querySelectorAll('h3, .info-panel-kicker')].map((e) => e.textContent), p.textContent.includes('Trends along the chart')]; })()")
+        check('its (i) says what is drawn and what to look for, and leads to the Help', (info[0][0], 'The chart' in info[0], 'What to look for' in info[0], info[1]), ('Trends', True, True, True))
+        await page.ev('KvotInfo.close(); 1')
+
+        # By a link, and once more after a reload.
+        await page.goto(BASE + '#120Sn;tab=trends;quantity=e2;along=isotones;beside=yes')
+        v = await trend(page)
+        check('a link opens it as it was: the quantity, the line and those beside', (v['title'], v['ticked'], v['box']), ('E(2+₁) along the isotones with N = 70', True, 'with N 66, 68, 72, 74'))
+        await page.reload()
+        check('... and so does a reload', (await trend(page))['title'], 'E(2+₁) along the isotones with N = 70')
+        said = []
+        await page.choose('#nzTrendWhat', 'sp')
+        said.append(await page.js('location.hash'))
+        await page.choose('#nzTrendAlong', 'isobars')
+        said.append(await page.js('location.hash'))
+        await page.click('#nzTrendBeside')
+        said.append(await page.js('location.hash'))
+        check('... what is chosen anew is the reader’s own setting, and no longer one that the address has', said, ['#120Sn;tab=trends;along=isotones;beside=yes', '#120Sn;tab=trends;beside=yes', '#120Sn;tab=trends'])
+        await page.reload()
+        v = await trend(page)
+        check('... which is kept for the next visit', (v['title'], v['ticked']), ('S(p) along the isobars with A = 120', False))
+        s = await page.js("""(() => { const a = document.querySelector('.nz-trend-table a[data-z="52"]'); let left = null;
+          window.addEventListener('click', (ev) => { left = !ev.defaultPrevented; ev.preventDefault(); }, { once: true });
+          a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); return [left, a.getAttribute('href'), window.__key(ENSDFPage.state.sel)]; })()""")
+        check('a name pressed with Ctrl held is a link that the browser opens in a tab of its own', s, [True, '#120Te', '50,120,0'])
+
+        # Files.
+        await page.goto(BASE + '#177Au;tab=trends;quantity=qa;along=isotopes;beside=yes')
+        f = await page.save('trends', 'csv')
+        t = Sheet(f['text'])
+        rows = {r[0]: r for r in t.rows}
+        check('CSV: called after the line and the quantity, with what is beside it', (f['name'], f['bom'], t.about.get('of'), t.about.get('beside it')), ('ensdf-260901-Au-isotopes-Q-alpha.csv', True, 'the ground states', 'Ir, Pt, Hg, Tl'))
+        check('... each nuclide with its value and its uncertainty in keV, how sure it is, and its half-life', (rows['177Au'][:5], rows['177Au'][6].startswith('does not agree with the values of the neighbouring nuclides, which give about 6,299 keV'), rows['176Ir'][1:4], [r[0] for r in t.rows[:41]] == [r[0] for r in t.rows if r[1] == '79']),
+              (['177Au', '79', '98', '177', '56298'], True, ['77', '99', '176'], True))
+        f = await page.save('trends', 'svg')
+        root = ET.fromstring(f['text'])
+        words = [''.join(e.itertext()) for e in root.iter('{http://www.w3.org/2000/svg}text')]
+        check('SVG: the chart with what it is, what is left out of it, what the marks are and where it is from', (f['name'], 'var(' in f['text'], words[0], any(w.startswith('Without 177Au, 186Tl, whose values do not agree with those') for w in words), [w in words for w in ('stable', 'radioactive', 'estimated')], words[-1]),
+              ('ensdf-260901-Au-isotopes-Q-alpha.svg', False, 'Q(α) along the isotopes of gold (Z = 79)', True, [True] * 3, 'ENSDF 2026-09-01 · kvotab.se/ensdf.html'))
+        check('... all of it inside the picture', await page.js(PAST % json.dumps(f['text'])), [True, []])
+        f = await page.save('trends', 'png')
+        check('... and PNG as an image', (f['name'], f['text'][1:4], f['size'] > 20000), ('ensdf-260901-Au-isotopes-Q-alpha.png', 'PNG', True))
+        await page.choose('#nzTrendWhat', 's2n')
+        t = Sheet((await page.save('trends', 'csv'))['text'])
+        s = {r[0]: r[4:8] for r in t.rows}
+        check('... of a quantity that is worked out, what from and whether it is an estimate', (s['197Au'][3], [r[2] for r in s.values() if r[2]][:1], all(re.fullmatch(r'-?[\d.]+', r[0]) for r in s.values() if r[0])), ('S(n) of 197Au + S(n) of 196Au', ['estimated'], True))
+        await page.choose('#nzTrendWhat', 'halflife')
+        t = Sheet((await page.save('trends', 'csv'))['text'])
+        check('... of half-lives with the ways of decay, and in seconds', (next(r for r in t.rows if r[0] == '198Au')[4:6], abs(float(next(r for r in t.rows if r[0] == '198Au')[6]) / 86400 - 2.694) < 0.01, next(r for r in t.rows if r[0] == '197Au')[4]), (['2.6941 D', '2'], True, 'stable'))
+        check('no error reached the console', page.errors, [])
+
+
+# Charts by themselves, one after another, and what is found in each.
+EACH = """(() => { const out = [], st = ENSDFPage.state; for (const [who, what, along, beside] of %s) {
+  ENSDFPage.select(who); Object.assign(st.trend, { what, along, beside }); EnsdfUI.renderTrends(); for (const x of %s) out.push([who, what, along, ...x]); } return out; })()"""
+ALONE = ('120Sn halflife isotopes', '136Xe s2p isotones', '208Pb e2 isotopes', '48Ca halflife isotopes', '7Be qa isotopes', '15B halflife isotopes', '36Mg qa isotopes', '106Sn sn isotones', '218U sn isotopes', '146Pm qa isotopes',
+         '95Se qb isobars', '96Br qb isobars', '148Yb qa isobars', '157La halflife isobars', '157La qb isobars', '163Nd halflife isobars', '163Nd s2n isobars')
+BESIDES = ('132Sn s2n isotopes', '137Cs qb isobars', '90Zr e2 isotones', '4He sn isotopes', '132Sn qe isotones', '140Cs qb isotopes', '159Re qb isobars', '159Re halflife isotopes', '172Pt sn isotones')
+ROOMY = ('54Co s2n isotones', '69Mn sn isotones', '73Ge sn isotopes', '107Sb qa isotopes')
+# The names in the chart that lie on a mark of its line, under its axis or over its top, and any two texts of it that lie on one another. A text
+# is as high as its letters are, from where its line stands: the boxes that the browsers have for one differ by several pixels.
+NAMES = """(() => { const svg = document.querySelector('#nzTrendChart svg'), at = (e) => { const b = e.getBBox(); return { left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height }; };
+  const text = (t) => { const y = +t.getAttribute('y'), s = parseFloat(getComputedStyle(t).fontSize); return { ...at(t), top: y - s * (t.querySelector('[dy^="-"]') ? 0.9 : 0.7), bottom: y + s * (/[gjpqy(]/.test(t.textContent) ? 0.2 : 0) }; };
+  const named = (s) => [...svg.querySelectorAll(s)].map((t) => [t.textContent, text(t)]), names = named('text[paint-order], .nz-trend-names text'), all = named('text');
+  const axis = at([...svg.children].find((e) => e.tagName === 'path')).bottom, marks = [...svg.querySelectorAll('.nz-trend-mark')].map((g) => ['a mark', at(g.firstElementChild)]);
+  const touch = (p, q) => p.left < q.right - 1 && p.right > q.left + 1 && p.top < q.bottom - 1 && p.bottom > q.top + 1;
+  const out = []; for (const [n, b] of names) { if (b.bottom > axis + 2) out.push([n, 'under the axis']); if (b.top < 15) out.push([n, 'over the chart']); for (const [m, c] of marks) if (touch(b, c)) out.push([n, m]); }
+  all.forEach(([n, b], i) => { for (const [m, c] of all.slice(i + 1)) if (touch(b, c)) out.push([n, m]); }); if (!names.length) out.push(['no names', '']); return out; })()"""
+
+
+async def part_looks():
+    # Both themes, and a panel and a phone as narrow as they come.
+    for theme in ('light', 'dark'):
+        async with tab(theme) as page:
+            await page.goto(BASE + '#120Sn;tab=trends;quantity=s2n;along=isotopes;beside=yes')
+            bg, texts = await page.js(TEXTS % json.dumps(CHART))
+            low = [(t, round(contrast(c, bg), 2)) for c, t in texts if contrast(c, bg) < 4.5]
+            check(f'{theme}: every text of the chart stands out from its ground (4.5 to 1 or more)', (low, len(texts) >= 3), ([], True))
+            pairs = await page.js(COLOURS % json.dumps({'keys': '#nzTrendKeys li', 'line': '#nzTrendLine', 'hint': '#nzTrendLine .nz-dim', 'box': '#nzTrendBesideBox', 'name': '.nz-trend-table a', 'cell': '.nz-trend-table td', 'now': '.nz-trend-table tr.current td', 'est': '.nz-trend-table .nz-dim', 'notes': '#nzTrendTable .nz-note li'}))
+            low = {k: round(contrast(*v), 2) for k, v in pairs.items() if v and contrast(*v) < 4.5}
+            check(f'{theme}: so do the words round it', (low, sorted(k for k, v in pairs.items() if not v)), ({}, []))
+            if theme == 'light':
+                await page.click('footer .theme-toggle')
+                await asyncio.sleep(0.4)
+                now, texts = await page.js(TEXTS % json.dumps(CHART))
+                check('the theme switched, the chart is drawn again in the other’s colours', (now != bg, min(contrast(c, now) for c, _ in texts) >= 4.5), (True, True))
+    async with tab() as page:
+        # The names in the chart, each clear of the line's own marks and of the other names. Those with little room for them are here.
+        await page.goto(BASE + '#120Sn;tab=trends')
+        await trend(page)
+        on = await page.js(EACH % (json.dumps([[*c.split(), False] for c in ALONE] + [[*c.split(), True] for c in BESIDES]), NAMES))
+        check(f'in {len(ALONE) + len(BESIDES)} charts no name lies on a mark of the line, and no text on another', on, [])
+        on = await page.js(EACH % (json.dumps([[*c.split(), True] for c in ROOMY]), UNDER))
+        check('... nor the one selected, where there is room for it, on a mark of the lines beside', on, [])
+        on = await page.js(EACH % (json.dumps([[*c.split(), False] for c in ALONE]), TIGHT))
+        check('... and the values at the axis stand apart, “stable” over them too', on, [])
+        for w, h in ((390, 664), (320, 560)):
+            await page.goto(BASE + '#120Sn;tab=trends;quantity=s2n;along=isobars;beside=yes', w, h)
+            s = await page.js(SIDEWAYS % json.dumps('#nzTabs [role="tab"], .nz-rad-bar *, #nzTrendChart svg, #nzTrendKeys li, #nzTrendLine, #nzTrendTable .nz-note, .nz-trend-table'))
+            check(f'{w} × {h}: the tabs, the tab’s menus, chart, table and notes are inside the window', s, [True, []])
+        await page.goto(BASE + '#120Sn;tab=trends;quantity=s2n;along=isotopes', 390, 664)
+        x, y = await spot(page, 50, 132)
+        await page.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+        await page.call('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x + 1, 'y': y}]})
+        await page.ev('window.__frames(2).then(() => 1)')
+        card = await page.js(TIP)
+        await page.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        await page.need('window.__key(ENSDFPage.state.sel)', 'a tap', '50,132,0')
+        await trend(page)
+        check('a tap on a mark chooses that nuclide, with no card over the chart, which the finger hides', (card, await page.js(TIP)), (None, None))
+        await page.call('Emulation.setTouchEmulationEnabled', {'enabled': False})
+        await page.goto(BASE + '#120Sn;tab=trends;quantity=s2n')
+        cut = []
+        for w in (331, 340, 356, 357, 380, 396, 397, 440, 470, 471, 502, 520, 521, 600):
+            await page.ev(f"document.getElementById('nzPanel').style.cssText = 'flex: none; width: {w}px; min-width: 0; max-width: none'; 1")
+            await page.ev('window.__frames(4).then(() => 1)')
+            got = await page.js("""(() => { const l = document.getElementById('nzTabs'), svg = document.querySelector('#nzTrendChart svg'), c = svg.getBoundingClientRect(), p = document.getElementById('nzPaneTrends').getBoundingClientRect();
+              return [l.scrollWidth <= l.clientWidth, c.left >= p.left && c.right <= p.right, c.width > 0.8 * (p.width - 40), Math.abs(svg.viewBox.baseVal.width - c.width) < 8]; })()""")
+            if got != [True, True, True, True]:
+                cut.append((w, got))
+        check('at every width that the panel can have, all seven tabs are in their row, and the chart fills the panel, drawn to that width', cut, [])
+        check('narrow: no error reached the console', page.errors, [])
+
+
 async def part_small():
     for theme in ('light', 'dark'):
         async with tab(theme) as page:
@@ -906,6 +1404,6 @@ async def part_small():
         check('small, narrow: no error reached the console', page.errors, [])
 
 
-PARTS = {'scheme': part_scheme, 'together': part_together, 'radiation': part_radiation, 'others': part_others, 'sources': part_sources, 'small': part_small}
+PARTS = {'scheme': part_scheme, 'together': part_together, 'radiation': part_radiation, 'others': part_others, 'sources': part_sources, 'trends': part_trends, 'steps': part_steps, 'looks': part_looks, 'small': part_small}
 
 run_parts(PARTS)

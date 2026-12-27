@@ -32,6 +32,8 @@
     renderScheme, renderSchemeControls, setupScheme,
     // ensdf-ui-inventory.js
     renderInventory, setupInventory,
+    // ensdf-ui-trends.js
+    renderTrends, setupTrends,
     // ensdf-ui-find.js
     setupSearch, setupFind, renderFind,
     // ensdf-ui-help.js
@@ -347,6 +349,7 @@
     setupScheme();
     setupRadiation();
     setupInventory();
+    setupTrends();
     setupSearch();
     setupFind();
     setupSaves();
@@ -364,6 +367,7 @@
       renderScheme();
       if (state.tab === 'inventory') renderInventory();
       if (state.tab === 'radiation') renderRadiation();
+      if (state.tab === 'trends') renderTrends();
     });
     await begin(false);
   }

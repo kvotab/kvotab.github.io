@@ -42,16 +42,17 @@
   const NEUTRON = 782.347;
 
   /* Every value of a database as numbers, kept for it: v the values, u their uncertainties, 0 for one that has none,
-     and est where the value is one from systematics or calculated. */
+     and est where the value is one from systematics or calculated. Those of the nuclides that the chart leaves out are
+     among them, for they tell of their neighbours' too; out has which they are, and nothing is worked out from theirs. */
   const TABLES = new WeakMap();
   function tableOf(idx) {
     let t = TABLES.get(idx);
     if (t) return t;
     const list = idx.list, n = list.length;
-    t = { list, at: new Map(), v: new Float64Array(4 * n).fill(NaN), u: new Float64Array(4 * n), est: new Uint8Array(4 * n), off: new Map() };
+    t = { list, at: new Map(), v: new Float64Array(4 * n).fill(NaN), u: new Float64Array(4 * n), est: new Uint8Array(4 * n), out: list.map((x) => !!x.hidden), off: new Map() };
     list.forEach((x, i) => {
       t.at.set(x.z * 1000 + x.a, i);
-      if (!x.q || x.hidden) return;
+      if (!x.q) return;
       for (let f = 0; f < 4; f++) {
         const text = x.q[2 * f];
         if (text === undefined || text === null || text === '') continue;
@@ -66,6 +67,7 @@
     TABLES.set(idx, t);
     single(t);
     together(t);
+    falling(t);
     return t;
   }
 
@@ -86,18 +88,24 @@
   /*
     The values of neighbours are tied to each other: each is a difference of
     masses, and round a closed way over the chart the differences add up to
-    nothing. For each nuclide, five such ways:
+    nothing. For each nuclide, six such ways:
 
       Q(b-)(Z,A) + S(n)(Z,A) - S(p)(Z+1,A) = the neutron's Q(b-)
       S(n)(Z,A) + S(p)(Z,A-1) = S(p)(Z,A) + S(n)(Z-1,A-1)
       Q(b-)(Z,A) - Q(b-)(Z,A-1) = S(n)(Z+1,A) - S(n)(Z,A)
       Q(b-)(Z,A) - Q(b-)(Z-1,A-1) = S(p)(Z+1,A) - S(p)(Z,A)
       Q(a)(Z,A) - Q(a)(Z,A-1) = S(n)(Z-2,A-4) - S(n)(Z,A)
+      Q(a)(Z,A) - Q(a)(Z-1,A-1) = S(p)(Z-2,A-4) - S(p)(Z,A)
 
     One that does not close has a wrong value in it, and the value that is in
     most of those, and in few that do close, is the one: 173Ir's S(n) of
     1.0960 keV is in seven, and all of them close with 10960. It is set
     aside, and what is left is gone through again.
+
+    A seventh way would tie the Q(a) of two isobars to the Q(b-) of theirs.
+    It is not gone, for values along an alpha chain that are wrong together,
+    from one calculation, close it among themselves: those of 294Lv, 290Fl and
+    286Cn.
 
     The first way stays within one mass number, which one evaluator has done
     from one mass evaluation: it closes to 12 keV in nine of ten. The others go
@@ -130,6 +138,7 @@
       add(0, FAR, [[1, key(z, a, QB)], [-1, key(z, a - 1, QB)], [-1, key(z + 1, a, SN)], [1, key(z, a, SN)]]);
       add(0, FAR, [[1, key(z, a, QB)], [-1, key(z - 1, a - 1, QB)], [-1, key(z + 1, a, SP)], [1, key(z, a, SP)]]);
       add(0, FAR, [[1, key(z, a, QA)], [-1, key(z, a - 1, QA)], [-1, key(z - 2, a - 4, SN)], [1, key(z, a, SN)]]);
+      add(0, FAR, [[1, key(z, a, QA)], [-1, key(z - 1, a - 1, QA)], [-1, key(z - 2, a - 4, SP)], [1, key(z, a, SP)]]);
     }
     const suspects = [...of].filter(([, l]) => l.some((w) => w.bad)).map(([k]) => k);
     for (;;) {
@@ -152,17 +161,51 @@
     }
   }
 
+  /*
+    At the edge of what is known no way closes round a value. But isobars lie
+    across a valley, and from each to the next with a proton more Q(b-) is
+    less: by 1.5 MeV as a rule, and with an even mass number so from one to
+    the next but one, for a pair of protons is worth much there. It never
+    rises. 149Lu's is given as 12170 keV, where that of 149Tm is -10610: what
+    stands there is the energy of its electron capture.
+  */
+  const RISE = 2500;
+  function falling(t) {
+    const rows = new Map();
+    t.list.forEach(({ z, a }, i) => {
+      const k = 4 * i + QB, row = 2 * a + (a % 2 ? 0 : z % 2);
+      if (!Number.isNaN(t.v[k]) && !t.off.has(k)) (rows.get(row) || rows.set(row, []).get(row)).push({ z, k });
+    });
+    const clash = (p, q) => (t.v[p.k] - t.v[q.k]) * Math.sign(p.z - q.z) > RISE;
+    for (let row of rows.values()) {
+      for (;;) {
+        const against = (p) => row.filter((q) => clash(p, q)).length;
+        const worst = row.reduce((w, p) => (against(p) > against(w) ? p : w)), most = against(worst);
+        /* Of two that stand against each other, with as many against the one as the other, it may be either. */
+        if (!most || row.some((p) => clash(p, worst) && against(p) === most)) break;
+        t.off.set(worst.k, { why: 'isobars' });
+        row = row.filter((p) => p !== worst);
+      }
+    }
+  }
+
   /**
    * What is wrong with a value of a nuclide, if something is.
    *
    * @param {Object} idx - ensdf-core's index()
-   * @param {string} field - 'qb', 'sn', 'sp' or 'qa'
+   * @param {string} field - 'qb', 'sn', 'sp' or 'qa'; or 'qe', the Q(b-) of
+   *   the isobar with a proton less turned round, and what is said of it too
    * @returns {{why: string, about?: number|null}|null} why: 'unbound', a
-   *   separation energy that a nuclide which lives this long cannot have, or
+   *   separation energy that a nuclide which lives this long cannot have;
    *   'neighbours', one that the values of the neighbouring nuclides speak
-   *   against, with what they give in its place, keV, where they agree
+   *   against, with what they give in its place, keV, where they agree; or
+   *   'isobars', a Q(b-) above those of isobars that have fewer protons
    */
   function doubtful(idx, z, a, field) {
+    if (field === 'qe') {
+      const d = doubtful(idx, z - 1, a, 'qb');
+      return d && Number.isFinite(d.about) ? { ...d, about: -d.about } : d;
+    }
     const t = tableOf(idx), i = t.at.get(z * 1000 + a);
     return i === undefined ? null : t.off.get(4 * i + FIELDS.indexOf(field)) || null;
   }
@@ -195,7 +238,7 @@
     const refs = new Set(), of = [];
     for (const [sign, dz, da, f] of DERIVED[what]) {
       const i = t.at.get((z + dz) * 1000 + a + da), k = i === undefined ? -1 : 4 * i + f;
-      if (k < 0 || Number.isNaN(t.v[k]) || t.off.has(k)) return null;
+      if (k < 0 || t.out[i] || Number.isNaN(t.v[k]) || t.off.has(k)) return null;
       v += sign * t.v[k];
       if (t.u[k] > 0) sq += t.u[k] * t.u[k]; else known = false;
       if (t.est[k]) est = true;

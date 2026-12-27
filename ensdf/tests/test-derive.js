@@ -55,8 +55,8 @@ const value = {
   sp: (z, a) => mass(z - 1, a - 1) + HYDROGEN - mass(z, a),
   qa: (z, a) => mass(z, a) - mass(z - 2, a - 4) - HELIUM,
 };
-/** Fourteen elements with twelve isotopes each, and the neutron. */
-function made(change = () => {}) {
+/** Fourteen elements with twelve isotopes each, and the neutron; and some more nuclides, if given. */
+function made(change = () => {}, more = []) {
   const nuclides = [{ z: 0, a: 1, n: 1, s: [{ e: '0.0', t: '10.2 M', ts: 612, br: [['B-', 100, []]] }], q: ['782.347', '1', '', '', '', '', '', '', '2021WA16'] }];
   for (let z = 42; z < 56; z++) {
     const mid = Math.round(2.35 * z);
@@ -65,6 +65,7 @@ function made(change = () => {}) {
       nuclides.push({ z, a, n: a - z, s: [{ e: '0.0', t: '100 S', ts: 100, br: [] }], q: [...q, '2021WA16'] });
     }
   }
+  nuclides.push(...more);
   const get = (z, a) => nuclides.find((n) => n.z === z && n.a === a);
   change(get);
   return C.index({ release: { id: 'made' }, nuclides });
@@ -90,6 +91,29 @@ for (const [what, z, a, f, by] of [
   /* Two of them, side by side: the first set aside does not hide the second. */
   const idx = made((get) => { spoil(48, 113, 'sn', (t) => (Number(t) / 1000).toFixed(3))(get); spoil(49, 113, 'sn', (t) => (Number(t) / 1000).toFixed(3))(get); });
   check('two misprints side by side are both found, and nothing beside them', doubted(idx), ['48,113 sn', '49,113 sn']);
+}
+{
+  /* A Q(alpha) is tied to those of its isotopes, and to those of the nuclides with a proton more or less as well. */
+  const qa = spoil(50, 118, 'qa', (t) => (Number(t) * 10).toFixed(1));
+  const alone = made((get) => { qa(get); get(50, 117).q[6] = ''; get(50, 119).q[6] = ''; });
+  check('a Q(α) with a figure too many, between two isotopes that have none: the nuclides with a proton more and less tell', doubted(alone), ['50,118 qa']);
+  /* One reported and not observed since. What is left to speak against the misprint goes by its values. */
+  const witness = (aq) => made((get) => { qa(get); get(50, 119).q[6] = ''; get(51, 119).q[6] = ''; get(48, 114).aq = aq; });
+  const left = witness('NOT OBSERVED');
+  check('... a nuclide that the chart leaves out bears witness as others do', [left.get(48, 114).hidden, doubted(left), doubted(witness(undefined))], [true, ['50,118 qa'], ['50,118 qa']]);
+  check('... and nothing is worked out from its values', [V.derived(left, 48, 114, 's2n'), V.derived(left, 48, 115, 's2n'), V.derived(witness(undefined), 48, 115, 's2n') !== null], [null, null, true]);
+}
+{
+  /* At the edge: a nuclide with a Q(beta-) of which no other value tells. */
+  const edge = (z, a, qb) => ({ z, a, n: a - z, s: [{ e: '0.0', t: '100 S', ts: 100, br: [] }], q: [qb.toFixed(1), 'CA', '', '', '', '', '', '', '2019MO01'] });
+  const idx = made(undefined, [edge(58, 129, 12170)]);
+  check('a Q(β⁻) at the edge above those of isobars with fewer protons, as that of 149Lu, is doubted, and no other', [doubted(idx), V.doubtful(idx, 58, 129, 'qb')], [['58,129 qb'], { why: 'isobars' }]);
+  /* Isobars of A = 190 by themselves, [Z, Q(beta-)]: which are doubted. */
+  const among = (...list) => doubted(made(undefined, list.map(([z, qb]) => edge(z, 190, qb)))).map((s) => +s.split(',')[0]);
+  check('... two in one row are both found, whichever has more', [among([70, 5000], [72, 3000], [74, 1000], [76, 9000], [78, 11000]), among([70, 5000], [72, 3000], [74, 1000], [76, 12000], [78, 9000])], [[76, 78], [76, 78]]);
+  check('... one 2 MeV above the others is not doubted', among([70, 600], [72, 300], [74, 0], [76, 2300]), []);
+  check('... nor either of two that stand against each other, with nobody else or as many against each', [among([70, -5000], [72, 9000]), among([70, -4000], [72, -5000], [74, 12000], [76, 9000])], [[], []]);
+  check('... nor one with an odd number of protons for those with an even, which have less', among([70, 1000], [72, 500], [74, 0], [75, 3600]), []);
 }
 {
   /* Another mass evaluation: all of one mass number 400 keV off, and with values from systematics 2 MeV. */
@@ -142,8 +166,12 @@ const at = (name) => { const s = C.findState(idx, name); return { ...s, nuc: idx
   check(`${REL}: 173Ir’s S(n) of 1.0960 keV, 186Tl’s of 8197E3 and 99Sn’s S(p) of 13337, with what they ought to be, MeV`,
     [why('173Ir', 'sn'), why('186Tl', 'sn'), why('99Sn', 'sp')], [['neighbours', 11], ['neighbours', 8.2], ['neighbours', 1.3]]);
   check('... 210Ac’s Q(β⁻) and 170Au’s S(p), whose signs are turned round', [why('210Ac', 'qb'), why('170Au', 'sp')], [['neighbours', -5.3], ['neighbours', -1.5]]);
+  check('... the Q(α) of 177Au, with a figure too many, of 186Tl and 18Na, with a decimal point astray, and of 103Rb, 108Nb and 98Rh, whose signs are turned round',
+    ['177Au', '186Tl', '18Na', '103Rb', '108Nb', '98Rh'].map((n) => why(n, 'qa')), [['neighbours', 6.3], ['neighbours', 5.7], ['neighbours', -9.4], ['neighbours', -12.2], ['neighbours', -7.9], ['neighbours', -1.4]]);
+  check('... the Q(β⁻) of 31K, 149Lu and 214U, which is the energy of their electron capture', ['31K', '149Lu', '214U'].map((n) => why(n, 'qb')), Array(3).fill(['isobars', null]));
+  check('... of a Q(ε), which is the Q(β⁻) of the isobar with a proton less turned round, what is wrong with that, turned round with it', [why('210Th', 'qe'), V.doubtful(idx, 72, 149, 'qe'), why('120Sn', 'qe')], [['neighbours', 5.3], { why: 'isobars' }, null]);
   check('... and the separation energies of A = 105, which are all negative there, though 105Rh lives 35 h', ['105Zr', '105Mo', '105Ru', '105Rh', '105Pd'].map((n) => (why(n, 'sn') || [])[0]), Array(5).fill('unbound'));
-  check('... 43 of its 13,074 values in all, and none of a stable nuclide but 105Pd', [V.doubts(idx), idx.shown.filter((n) => n.s[0] && n.s[0].st && V.FIELDS.some((f) => V.doubtful(idx, n.z, n.a, f))).map((n) => `${n.z},${n.a}`)], [43, ['46,105']]);
+  check('... 52 of its 13,074 values in all, and none of a stable nuclide but 105Pd', [V.doubts(idx), idx.shown.filter((n) => n.s[0] && n.s[0].st && V.FIELDS.some((f) => V.doubtful(idx, n.z, n.a, f))).map((n) => `${n.z},${n.a}`)], [52, ['46,105']]);
 }
 {
   /* Q(2 beta-), MeV, from "New calculations for phase space factors involved in double beta decay", arXiv:1307.0290. */

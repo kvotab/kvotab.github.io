@@ -228,9 +228,13 @@
   const QUALIFIER = { LT: '<', GT: '>', LE: '≤', GE: '≥', AP: '≈', CA: '', SY: '' };
   const QUALIFIER_NOTE = { CA: 'calculated', SY: 'from systematics' };
 
+  /** A number as it is read: ".0277" is 0.0277, and "980." and "8.E-5" need no point. (It says there that the figures are all
+      known; beside a unit it is the end of a sentence.) */
+  const pointed = (s) => String(s).trim().replace(/^([-+]?)\.(?=\d)/, (_, sign) => `${sign}0.`).replace(/^([-+]?\d+)\.(?=$|E)/i, '$1');
+
   /** 1.0E-5 -> 1.0×10⁻⁵, as the Nuclear Data Sheets would set it. */
   function expText(s) {
-    return String(s).replace(/(\d)E([+-]?)(\d+)/gi, (_, d, sign, e) => `${d}×10${sup((sign === '-' ? '-' : '') + String(+e))}`);
+    return pointed(s).replace(/(\d)E([+-]?)(\d+)/gi, (_, d, sign, e) => `${d}×10${sup((sign === '-' ? '-' : '') + String(+e))}`);
   }
 
   /**
@@ -240,8 +244,7 @@
    * @returns {{value: string, unc: string, plus: string, minus: string, q: string, note: string}}
    */
   function valueParts(value, unc) {
-    /* "100." has a point to say that its figures are all known: beside a unit it reads as the end of a sentence. */
-    const v = String(value || '').trim().replace(/^(\d+)\.$/, '$1');
+    const v = String(value || '').trim();
     const u = String(unc || '').trim().toUpperCase();
     const out = { value: expText(v), unc: '', plus: '', minus: '', q: '', note: '' };
     if (!u) return out;
@@ -261,7 +264,7 @@
   function energyText(text, unc) {
     const t = String(text === undefined || text === null ? '' : text).trim();
     const m = /^(\d+)(?:\.(\d*))?E([+-]?\d+)$/i.exec(t);
-    if (!m) return t;
+    if (!m) return pointed(t);
     const digits = m[1] + (m[2] || ''), at = m[1].length + Number(m[3]);
     if (at < -5 || (unc && Number(m[3]) > 0)) return t;
     if (at <= 0) return `0.${'0'.repeat(-at)}${digits}`;

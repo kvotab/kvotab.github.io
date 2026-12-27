@@ -114,7 +114,7 @@ window.__differ = (p, q) => { let n = 0; for (let i = 0; i < p.length; i += 4) i
 """
 
 # Named by the key pressed; the rest are typed.
-KEYS = {'Enter': 13, 'Escape': 27, 'Tab': 9, 'ArrowDown': 40, 'ArrowUp': 38, 'ArrowLeft': 37, 'ArrowRight': 39, 'Backspace': 8, ' ': 32}
+KEYS = {'Enter': 13, 'Escape': 27, 'Tab': 9, 'ArrowDown': 40, 'ArrowUp': 38, 'ArrowLeft': 37, 'ArrowRight': 39, 'Home': 36, 'End': 35, 'Backspace': 8, ' ': 32}
 MARKS = {'(': ('Digit8', 56), ')': ('Digit9', 57), '.': ('Period', 190), ',': ('Comma', 188), '-': ('Minus', 189), '+': ('Equal', 187), '/': ('Slash', 191), ' ': ('Space', 32), ';': ('Semicolon', 186)}
 
 
@@ -204,8 +204,8 @@ class Tab:
         await send('mouseReleased', last[0], last[1], 0)
         return held
 
-    async def key(self, key, shift=False):
-        prm = {'key': key, 'code': 'Space' if key == ' ' else key, 'windowsVirtualKeyCode': KEYS[key], 'modifiers': 8 if shift else 0}
+    async def key(self, key, shift=False, alt=False):
+        prm = {'key': key, 'code': 'Space' if key == ' ' else key, 'windowsVirtualKeyCode': KEYS[key], 'modifiers': (8 if shift else 0) + (1 if alt else 0)}
         text = {'Enter': '\r', ' ': ' '}.get(key)
         await self.call('Input.dispatchKeyEvent', dict(prm, type='keyDown', **({'text': text} if text else {})))
         await self.call('Input.dispatchKeyEvent', dict(prm, type='keyUp'))

@@ -24,6 +24,9 @@
                           level by level
      ensdf-ui-inventory   the Inventory tab: what a chain, or a mixture of
                           nuclides, comes to over time
+     ensdf-ui-trends      the Trends tab: how a quantity goes along the
+                          isotopes, the isotones or the isobars of the
+                          nuclide selected
      ensdf-ui-find        finding a nuclide: the search field and what it
                           offers while a name is typed, and the Find
                           nuclides view, first of all by the energy of a
@@ -56,8 +59,9 @@
    behind a whole spectrum ensdf-peaks.js, a list of nuclides side by side
    and the library of their lines ensdf-library.js, the nuclides by
    half-life, decay and difference ensdf-select.js, what follows from a
-   database's values ensdf-derive.js, and how an evaluation is cited
-   ensdf-cite.js. Amounts and dates as typed are ensdf-units.js, what
+   database's values ensdf-derive.js, those of a line of the chart
+   ensdf-trends.js and their drawing ensdf-trends-svg.js, and how an
+   evaluation is cited ensdf-cite.js. Amounts and dates as typed are ensdf-units.js, what
    becomes of several nuclides together ensdf-amounts.js, and the settings,
    what is kept of them and the page's addresses ensdf-settings.js. These
    files keep the state, load and switch databases, and fill the panel and
@@ -345,6 +349,19 @@ const EnsdfUI = {};
    * @param {string} value - the one in use
    */
   const switchHtml = (label, action, options, value) => `<span class="nz-switch" role="group" aria-label="${esc(label)}"><span aria-hidden="true">${esc(label)}</span>${options.map(([id, text]) => `<button type="button" data-on-click="${action}" data-value="${esc(id)}" aria-pressed="${id === value}">${text}</button>`).join('')}</span>`;
+  /* What the chart's cells can be coloured by and a line of them followed in, by what the values are of: every mode of ensdf-core.js's
+     COLOUR_MODES is here once. The options of a menu of those among `ids`. */
+  const GROUPS = [
+    ['', ['halflife', 'mode']],
+    ['Energy released', ['qb', 'qe', 'qa', 'q2b', 'qbn']],
+    ['Energy to remove', ['sn', 'sp', 's2n', 's2p']],
+    ['Other', ['e2', 'year']],
+  ];
+  function quantityMenu(ids) {
+    const option = (id) => `<option value="${id}">${esc(C.COLOUR_MODES[id].label)}${id === 'e2' ? ', even-even' : ''}</option>`;
+    return GROUPS.map(([name, all]) => [name, all.filter((id) => ids.includes(id)).map(option).join('')]).map(([name, html]) => (name && html ? `<optgroup label="${name}">${html}</optgroup>` : html)).join('');
+  }
+
   /* The one in use marked, in a switch that is there already. */
   function setSwitch(box, value) { for (const b of box.querySelectorAll('.nz-switch button')) b.setAttribute('aria-pressed', String(b.dataset.value === value)); }
 
@@ -360,13 +377,19 @@ const EnsdfUI = {};
   /**
    * A part of the page drawn anew, with the keyboard left where it was: on
    * the control that does the same to the same, or, where there is none any
-   * longer, on what `or` says.
+   * longer, on what `or` says. A tab stays as far down as it was: where a
+   * drawing and a table change at the same time Safari has it at its top.
    *
    * @param {HTMLElement} box - what holds all that is drawn anew
    * @param {function()} draw
    * @param {function(): HTMLElement} [or]
    */
   function redraw(box, draw, or) {
+    const pane = box.closest('.nz-pane'), top = pane ? pane.scrollTop : 0;
+    keyboardKept(box, draw, or);
+    if (top && pane.scrollTop !== top) pane.scrollTop = top;
+  }
+  function keyboardKept(box, draw, or) {
     const el = document.activeElement;
     if (!el || el === box || !box.contains(el)) { draw(); return; }
     const mark = markOf(el), alike = [...box.querySelectorAll(el.tagName)].filter((x) => markOf(x) === mark);
@@ -529,6 +552,6 @@ const EnsdfUI = {};
   Object.assign(ui, {
     $, esc, state, TABS, VIEWS, saveState, loadState, keptOf, keepBehind, borrow, keep, keepAmounts, followAmounts, nameHtml,
     nucLink, otherTab, supHtml, statedModes, ownBranches, assumedBranches, nameOf, fmtDate, lifeOption, chainRows,
-    showTip, hideTip, say, badField, switchHtml, setSwitch, redraw, lead, offerUndo, closePop,
+    showTip, hideTip, say, badField, switchHtml, setSwitch, quantityMenu, redraw, lead, offerUndo, closePop,
   });
 }(EnsdfUI));

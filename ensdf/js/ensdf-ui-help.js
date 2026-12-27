@@ -7,7 +7,7 @@
    (ensdf.html#help-chain); fills in what it says of the release on show;
    and makes the report of a problem, for its reader to send. Here are also
    the texts of the (i) panels that belong to no one view: the chart, the
-   chain, and the panel's tabs but Radiation, which has its own.
+   chain, and the panel's tabs but Radiation and Trends, which have their own.
 
    Searching: a paragraph, a list item or a table's row stays when it has
    every word typed, the words of the headings over it among them. Letters

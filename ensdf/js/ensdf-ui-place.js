@@ -24,6 +24,8 @@
     renderScheme,
     // ensdf-ui-inventory.js
     amountsText, takeAmounts,
+    // ensdf-ui-trends.js
+    trendTitle, trendInWords,
     // ensdf-ui-help.js
     showHelp, helpTopic,
     // ensdf-ui-chart.js
@@ -137,7 +139,8 @@
     remember('db');
   }
 
-  /* A nuclide in words, for whoever does not see the chart: what its hover card says, with the value it is coloured by. */
+  /* A nuclide in words, for whoever does not see the chart: what its hover card says, with the value it is coloured by and the one
+     that is followed in the Trends tab. */
   function inWords() {
     const { z, a, k } = state.sel, n = state.idx.get(z, a), st = n.s[k];
     const out = [C.name(z, a, k, n).long, `Z ${z}`, `N ${a - z}`];
@@ -146,8 +149,10 @@
       out.push(st.st ? 'stable' : `half-life ${C.halfLifeText(st)}`);
       out.push(...statedModes(st));
     }
-    const value = state.view === 'chart' ? colourValue(n) : '';
-    if (value) out.push(value);
+    /* The chart may be coloured by what the Trends tab follows: that is said once. */
+    const followed = state.tab === 'trends' ? trendInWords() : '';
+    if (state.view === 'chart' && !(followed && state.colour === state.trend.what)) out.push(colourValue(n));
+    out.push(followed);
     return C.spoken(out.filter(Boolean).join(', '));
   }
 
@@ -180,13 +185,15 @@
     were: the nuclide selected, the start of the chain and which way it
     runs, the view and the tab, and the database. A click on the chart, on a
     box of the chain or on a link, a search and a new start of the chain go
-    somewhere; a run of arrow-key steps over the chart is one place, the last;
-    the tab, the view and the settings change the place the reader is at.
+    somewhere; a run of arrow-key steps is one place, the last; the tab, the
+    view and the settings change the place the reader is at.
   */
   let histIndex = 0;       // this entry's number among the page's own entries: 0 is the first
   let lastFrom = '';       // what made the place: arrow-key steps go on in their own
   let lastPlace = null;    // the place last remembered, for an entry the browser made itself
-  const GOES = ['chart', 'keys', 'chain', 'panel', 'search', 'list', 'test'];
+  const GOES = ['chart', 'keys', 'line', 'chain', 'panel', 'search', 'list', 'test'];
+  /* Steps by the arrow keys, over the chart or along a line of the Trends tab. */
+  const STEPS = ['keys', 'line'];
   const entry = () => (history.state && history.state.nz ? history.state : null);
 
   /* A place in words, for the Back button's name: "234Th, in the chain of 238U". */
@@ -204,7 +211,7 @@
     const name = state.sel ? nameIn(state.sel).text : '';
     const here = { nz: 1, db: state.source.key, sel: state.sel, root: state.root, name, dir: state.chainOpt.dir, view: state.view, tab: state.tab };
     const same = cur && ['sel', 'root'].every((f) => alike(cur[f], here[f]) || (!cur[f] && !here[f]));
-    const go = !!cur && !same && GOES.includes(from) && !(from === 'keys' && lastFrom === 'keys');
+    const go = !!cur && !same && GOES.includes(from) && !(STEPS.includes(from) && lastFrom === from);
     const address = `#${addressHash(false)}`;
     try {
       if (go) {
@@ -372,7 +379,7 @@
     if (what === 'panel') {
       if (state.tab === 'inventory') return state.inv.of === 'mix' || !state.root ? 'Inventory of several nuclides' : `Inventory of ${state.chainOpt.dir === 'up' ? `the parents of ${plain(state.root)}` : `the ${plain(state.root)} chain`}`;
       const name = state.sel ? plain(state.sel) : 'a nuclide';
-      return { levels: `Levels of ${name}`, radiation: `Radiation of ${name}`, datasets: `Data sets of ${name}` }[state.tab] || (state.sel ? name : 'Chart of nuclides');
+      return { levels: `Levels of ${name}`, radiation: `Radiation of ${name}`, datasets: `Data sets of ${name}`, trends: state.sel && trendTitle() }[state.tab] || (state.sel ? name : 'Chart of nuclides');
     }
     if (state.view === 'lines') return FOUND[state.finder] || FOUND.lines;
     if (!state.sel) return 'Chart of nuclides';
@@ -407,6 +414,7 @@
       if (!s) { notifyUser(`${el.dataset.name} is not in ${releaseName()}.`); return; }
       /* The nuclide first: the view and the tab are of the place gone to, and not of the one left. */
       select(s, { from: 'search' });
+      if (el.dataset.quantity) Object.assign(state.trend, { what: el.dataset.quantity, along: 'isotopes' });
       if (el.dataset.view) ui.setView(el.dataset.view);
       if (el.dataset.tab) ui.setTab(el.dataset.tab);
     },

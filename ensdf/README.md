@@ -58,12 +58,13 @@ folder.
 | `js/ensdf-select.js` | the nuclides of a half-life and a way of decay, and what differs between two sources, whose isomers it pairs; and what Radionuclide Decay Chains and Dose Coefficients call a state, for the links to them |
 | `js/ensdf-library.js` | the reader's own list: what each nuclide on it comes to, and every line of them all |
 | `js/ensdf-derive.js` | what follows from the values of a database: Q(ε), Q(2β⁻), Q(β⁻n), S(2n) and S(2p), the heat of a gram, the half-life a way of decay would have by itself, how much energy fission gives; and which Q-values and separation energies cannot be right, as those of the neighbouring nuclides show |
+| `js/ensdf-trends.js` | one quantity along the isotopes, isotones or isobars of a nuclide: each value and how sure it is, the lines beside, the full shells and the axis |
 | `js/ensdf-units.js` | numbers, amounts with their units, and dates, as a reader types them |
 | `js/ensdf-amounts.js` | what the Inventory tab asks besides: several nuclides as one chain, a pasted list of them, a time as typed, when a value is reached or greatest, and what an amount was on an earlier day |
 | `js/ensdf-settings.js` | every setting of the page once: its values, what is kept of it for the next visit, and what it is called in an address (`ensdf.html#137Cs;view=scheme;tab=radiation`) |
 | `js/ensdf-suggest.js` | what a name being typed into the search may come to, likeliest first |
 | `js/ensdf-cite.js` | how an evaluation, and the database, is cited |
-| `js/ensdf-chart.js`, `js/ensdf-chain.js`, `js/ensdf-scheme-svg.js`, `js/ensdf-spectrum.js`, `js/ensdf-inventory.js`, `js/ensdf-dom.js` | the drawings: the chart of nuclides, the decay-chain chart, the decay scheme, a nuclide's lines, the inventory over time, and what they share |
+| `js/ensdf-chart.js`, `js/ensdf-chain.js`, `js/ensdf-scheme-svg.js`, `js/ensdf-spectrum.js`, `js/ensdf-inventory.js`, `js/ensdf-trends-svg.js`, `js/ensdf-dom.js` | the drawings: the chart of nuclides, the decay-chain chart, the decay scheme, a nuclide's lines, the inventory over time, a quantity from nuclide to nuclide, and what they share |
 | `js/ensdf-ui*.js` | the page, in files that share one object (`ensdf-ui-core.js` lists them) |
 | `js/ensdf-open.js`, `js/ensdf-worker.js` | opening an ENSDF release or file of your own, held in a worker |
 | `js/ensdf-sources.js`, `js/ensdf-menu.js` | the releases on the site, those opened and NNDC's archive, and the menu that offers them |
@@ -127,10 +128,10 @@ level, 69Ge (397.96) or 124Sn (2325.01), so that every state has a name that
 `findState()` leads back to it from: addresses, amounts and lists go by names.
 
 A value of the file is shown as the file has it, also where it cannot be right:
-`doubtful()` in `js/ensdf-derive.js` finds 43 Q-values and separation energies
+`doubtful()` in `js/ensdf-derive.js` finds 52 Q-values and separation energies
 in this release that those of the neighbouring nuclides contradict, and the
-page says so beside each, leaves it grey on the chart and reckons nothing from
-it.
+page says so beside each, leaves it grey on the chart and out of the Trends
+tab's curves, and reckons nothing from it.
 
 An energy that rests on found or scaled feedings is flagged (`emitx`), and so
 is one that is too low, because a way of decay is left out or less than nine in
@@ -156,6 +157,7 @@ Publication 107 that Find nuclides compares with are the site's own copy,
 ```sh
 node ensdf/tests/test-parse.js          # the reader, the chains and the release on the site
 node ensdf/tests/test-derive.js         # what follows from the values, and which of them cannot be right
+node ensdf/tests/test-trends.js         # a quantity along isotopes, isotones or isobars
 node ensdf/tests/test-scheme.js         # decay schemes, the lines of a nuclide, how the data are cited
 node ensdf/tests/test-coincidence.js    # which γ rays come in one decay, and how often: by hand, by dice, over the release
 node ensdf/tests/test-find.js           # nuclides by energy and by a whole spectrum, a list of one's own, the search's suggestions
@@ -168,7 +170,7 @@ node ensdf/tests/test-page.js           # the page's markup, its addresses to ot
 node ensdf/tests/test-ui-files.js       # the page script's files against the rules they share
 python3 ensdf/tests/test-ui.py          # needs a server and a headless Chrome
 python3 ensdf/tests/test-ui-finding.py  # the same: the search, Find nuclides, the legend, the typed time, the panel
-python3 ensdf/tests/test-ui-decay.py    # the same: the decay scheme, the Radiation tab, where the data are from
+python3 ensdf/tests/test-ui-decay.py    # the same: the decay scheme, the Radiation and Trends tabs, where the data are from
 python3 ensdf/tests/test-ui-page.py     # the same: what is saved, printed and copied, the Help, slow and missing files, the keyboard
 ```
 

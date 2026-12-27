@@ -68,6 +68,7 @@ async def shown(page, what):
         'datasets': "!!document.querySelector('.nz-sets tr')",
         'inventory': "!!document.querySelector('#nzInvChart svg')",
         'nuclide': "!!document.querySelector('#nzPaneNuclide h3')",
+        'trends': "!!document.querySelector('#nzTrendChart svg .nz-trend-mark')",
         'help': "ENSDFPage.state.tab === 'help'",
     }[what]
     await page.need(ready, f'{what} drawn')
@@ -125,7 +126,7 @@ async def part_files():
                 table, rest = ['xlsx', 'csv', 'copyTable'], ['link', 'print']
                 drawn = ['png', 'svg', 'copyPicture']
                 check('every Save menu offers the same in the same order: the picture where there is one, the table, a link and the paper', menus,
-                      {**{k: drawn + table + rest for k in ('chart', 'chain', 'scheme', 'radiation', 'inventory')}, **{k: table + rest for k in ('found', 'nuclide', 'levels', 'datasets')}})
+                      {**{k: drawn + table + rest for k in ('chart', 'chain', 'scheme', 'radiation', 'inventory', 'trends')}, **{k: table + rest for k in ('found', 'nuclide', 'levels', 'datasets')}})
                 check('... and only the part on show has one', await page.js("[...document.querySelectorAll('[data-save]')].filter((el) => el.getClientRects().length).map((el) => el.dataset.save)"), ['chain', 'radiation'])
                 n = await page.ev('window.__saved.length')
                 await page.click('[data-save="chain"] .nz-pop-btn')
@@ -141,6 +142,9 @@ async def part_files():
             await page.click('#nzTabs [data-tab="inventory"]')
             await shown(page, 'inventory')
             got['inventory'] = await page.save('inventory', 'svg')
+            await page.click('#nzTabs [data-tab="trends"]')
+            await shown(page, 'trends')
+            got['trends'] = await page.save('trends', 'svg')
             await page.click('#nzViews [data-view="scheme"]')
             await shown(page, 'scheme')
             got['scheme'] = await page.save('scheme', 'svg')
@@ -155,13 +159,13 @@ async def part_files():
                 check('the PNG is the same picture with three dots to each of its pixels', size, (round(3 * p['width']), round(3 * p['height'])))
             check(f'files, {theme}: no error reached the console', page.errors, [])
     names = {k: f['name'] for k, f in pictures['light'].items()}
-    check('the pictures are called after what is in them', names, {'chain': 'decay-chain-226Ra.svg', 'radiation': 'ensdf-260901-226Ra-gamma.svg', 'inventory': 'inventory-226Ra-Bq.svg', 'scheme': 'decay-scheme-226Ra.svg', 'chart': 'chart-of-nuclides-260901.svg'})
+    check('the pictures are called after what is in them', names, {'chain': 'decay-chain-226Ra.svg', 'radiation': 'ensdf-260901-226Ra-gamma.svg', 'inventory': 'inventory-226Ra-Bq.svg', 'trends': 'ensdf-260901-Ra-isotopes-half-life.svg', 'scheme': 'decay-scheme-226Ra.svg', 'chart': 'chart-of-nuclides-260901.svg'})
     # The name that a clip has within its file is drawn by lot.
     same = {t: {k: re.sub(r'nzInvClip\w+', 'nzInvClip', f['text']) for k, f in got.items()} for t, got in pictures.items()}
     check('... and are the same in the dark theme as in the light', [k for k in names if same['light'][k] != same['dark'][k]], [])
     p = {k: picture(f['text']) for k, f in pictures['light'].items()}
     check('... each begins with what it is of, and ends with the release and the page it is from', {k: (v['words'][0], v['words'][-1]) for k, v in p.items()},
-          lambda w: all(re.search('226Ra|Chart of nuclides', a) and b == 'ENSDF 2026-09-01 · kvotab.se/ensdf.html' for a, b in w.values()))
+          lambda w: all(re.search('226Ra|radium|Chart of nuclides', a) and b == 'ENSDF 2026-09-01 · kvotab.se/ensdf.html' for a, b in w.values()))
     check('... and has its typeface in it, and nothing that is fetched from elsewhere', {k: ('400' in v['faces'], v['elsewhere']) for k, v in p.items()}, {k: (True, []) for k in p})
 
     # A workbook, and the same table as text.
@@ -320,11 +324,16 @@ async def part_paper():
         await shown(page, 'datasets')
         p = await paper(lambda: page.save('datasets', 'print', pressed=True))
         check('its data sets', (p['h1'], fine(p)), ('Data sets of <sup>226</sup>Ra', FINE))
+        await page.click('#nzTabs [data-tab="trends"]')
+        await page.choose('#nzTrendWhat', 's2n')
+        await shown(page, 'trends')
+        p = await paper(lambda: page.save('trends', 'print', pressed=True))
+        check('a quantity from nuclide to nuclide, drawn and in its table', (p['h1'], p['panes'], p['drawings'], p['rows'] > 30, fine(p)), ('S(2n) along the isotopes of radium (Z = 88)', ['trends'], [[True, True]], True, FINE))
 
         await page.click('#nzTabs [data-tab="help"]')
         p = await paper()
         topics = await page.ev("document.querySelectorAll('#nzHelpText .nz-topic').length")
-        check('with the Help open, the Help is printed by itself', (p['what'], p['panes'], p['h1'].endswith(': Help'), topics, fine(p)), ('help', ['help'], True, 20, FINE))
+        check('with the Help open, the Help is printed by itself', (p['what'], p['panes'], p['h1'].endswith(': Help'), topics, fine(p)), ('help', ['help'], True, 21, FINE))
         check('paper: no error reached the console', page.errors, [])
 
     # The sheets that come out of the printer.
@@ -366,7 +375,7 @@ async def part_help():
         await page.need("ENSDFPage.state.tab", 'the Help', 'help')
         h = await page.js(HELP)
         groups = await page.js("[...document.querySelectorAll('#nzHelpParts .nz-help-group')].map((g) => g.querySelectorAll('a').length)")
-        check('? opens the Help, with its contents and the keyboard in its search field', (h['on'], h['parts'], len(h['topics']), sum(groups), len(groups)), ('nzHelpFind', True, 20, 20, 4))
+        check('? opens the Help, with its contents and the keyboard in its search field', (h['on'], h['parts'], len(h['topics']), sum(groups), len(groups)), ('nzHelpFind', True, 21, 21, 4))
         whole = h['lines']
 
         async def search(text):
@@ -637,7 +646,40 @@ async def part_waiting():
         then = await page.js(SCHEME)
         check('... and then its own is there', (then['drawn'], then['says'], then['save']), (True, '', ['scheme', 'levels']))
         await page.hold()
+
+        # It comes when another nuclide has been chosen, which was there before it.
+        await page.hold('*/data/260901/a/*88.js*')
+        await page.pick('88Y')
+        await page.need("document.getElementById('nzPaneLevels').textContent.trim()", 'the levels of 88Y on their way', 'Loading…')
+        await page.pick('60Co')
+        await shown(page, 'levels')
+        levels = "document.getElementById('nzPaneLevels').textContent"
+        co = await page.ev(levels)
+        await page.let(len(page.held) - 1)
+        await page.need("ENSDFPage.state.details.has(88)", 'the file of 88Y')
+        await page.ev('window.__frames(5).then(() => 1)')
+        check('a file that comes when another nuclide has been chosen is kept, and the tab goes on showing the one chosen', (await page.js("window.__key(ENSDFPage.state.sel)"), await page.ev(levels) == co), ('27,60,0', True))
+        await page.hold()
         check('waiting, a nuclide’s file: no error reached the console', page.errors, [])
+
+    # The file of a nuclide comes when the reader has gone over to another database, which has the nuclide too.
+    async with tab() as page:
+        await page.goto(BASE + '#3H')
+        await page.hold('*/data/260901/a/003.js*')
+        await page.click('#nzTabs [data-tab="levels"]')
+        await page.need("document.getElementById('nzPaneLevels').textContent.trim()", 'the levels on their way', 'Loading…')
+        await open_zip(page, 'ensdf_990101.zip', fixture_zip_b64())
+        await page.need('ENSDFPage.state.source.label', 'the file opened', 'ENSDF 2099-01-01')
+        await shown(page, 'levels')
+        own = "[ENSDFPage.state.source.label, ENSDFPage.state.details.get(3) === window.__own, document.getElementById('nzPaneLevels').textContent.replace(/\\s+/g, ' ').trim()]"
+        await page.ev("window.__own = ENSDFPage.state.details.get(3); 1")
+        before = await page.js(own)
+        await page.let(0)
+        await page.need("performance.getEntriesByType('resource').some((e) => e.name.includes('/a/003.js') && e.responseEnd > 0)", 'the file of the database before')
+        await page.ev('window.__frames(5).then(() => 1)')
+        check('a file that comes when another database has been chosen is not taken for that one’s', (before[:2], await page.js(own) == before), (['ENSDF 2099-01-01', True], True))
+        await page.hold()
+        check('waiting, another database: no error reached the console', page.errors, [])
 
 
 # ---------------------------------------------------------------------------
@@ -822,7 +864,7 @@ async def part_marks():
     for theme in ('light', 'dark'):
         async with tab(theme) as page:
             unmarked, seen = [], 0
-            for address, what in (('#226Ra;view=chain;tab=nuclide', 'chain'), ('#226Ra;view=scheme;tab=radiation', 'radiation'), ('#226Ra;tab=inventory', 'inventory'), ('#60Co;view=lines;tab=levels;find=lives', 'found'), ('#60Co;tab=help', 'chart'), ('#60Co;tab=datasets', 'datasets')):
+            for address, what in (('#226Ra;view=chain;tab=nuclide', 'chain'), ('#226Ra;view=scheme;tab=radiation', 'radiation'), ('#226Ra;tab=inventory', 'inventory'), ('#60Co;view=lines;tab=levels;find=lives', 'found'), ('#60Co;tab=help', 'chart'), ('#60Co;tab=datasets', 'datasets'), ('#60Co;tab=trends', 'trends')):
                 await page.goto(BASE + address)
                 await shown(page, what)
                 await page.key('Tab')
@@ -830,11 +872,12 @@ async def part_marks():
                 seen += n
                 unmarked += [f'{address}: {b}' for b in bad]
             check(f'{theme}: whatever has the keyboard is marked by a line of three times the contrast ({seen} controls)', (unmarked, seen > 300), ([], True))
-            await page.goto(BASE + '#60Co;view=scheme')
+            await page.goto(BASE + '#60Co;view=scheme;tab=trends')
             await shown(page, 'scheme')
+            await shown(page, 'trends')
             await page.key('Tab')
             same = []
-            for sel in ('#nzViewScheme svg [tabindex="0"]', '#nzViewScheme svg a, #nzViewScheme svg [data-on-click]'):
+            for sel in ('#nzViewScheme svg [tabindex="0"]', '#nzViewScheme svg a, #nzViewScheme svg [data-on-click]', '#nzTrendChart svg'):
                 if not await page.js(f'!!document.querySelector({json.dumps(sel)})'):
                     continue
                 await page.ev("document.activeElement.blur(); 1")
@@ -881,7 +924,7 @@ async def part_led():
           }
           return [[...done.values()], lost]; })()"""
         pressed, lost = [], []
-        for address, what in (('#226Ra;view=chain;tab=nuclide', 'chain'), ('#60Co;view=scheme;tab=radiation', 'radiation'), ('#226Ra;tab=radiation;daughters=all', 'radiation'), ('#226Ra;tab=inventory', 'inventory'),
+        for address, what in (('#226Ra;view=chain;tab=nuclide', 'chain'), ('#60Co;view=scheme;tab=radiation', 'radiation'), ('#226Ra;tab=radiation;daughters=all', 'radiation'), ('#226Ra;tab=inventory', 'inventory'), ('#60Co;tab=trends', 'trends'),
                               ('#60Co;view=lines;tab=levels;find=lives;shortest=1+y', 'found'), ('#60Co;view=lines;tab=datasets;find=diffs', 'found'), ('#60Co;view=lines;find=own;nuclides=60Co,137Cs', 'found'), ('#226Ra;tab=help', 'help')):
             await page.goto(BASE + address)
             await shown(page, what)
@@ -982,7 +1025,7 @@ async def part_named():
             return r['result']['result']['value']
 
         for address, what in (('#226Ra;tab=nuclide', 'nuclide'), ('#226Ra;view=chain;tab=levels', 'levels'), ('#226Ra;view=scheme;tab=radiation', 'radiation'), ('#226Ra;view=chain;tab=inventory;layout=series', 'inventory'),
-                              ('#226Ra;view=lines;tab=datasets;find=lives;shortest=1+y', 'found'), ('#60Co;view=lines;tab=help;find=peaks', 'help'), ('', 'chart')):
+                              ('#226Ra;view=lines;tab=datasets;find=lives;shortest=1+y', 'found'), ('#60Co;view=lines;tab=help;find=peaks', 'help'), ('#120Sn;tab=trends;beside=yes', 'trends'), ('', 'chart')):
             await page.goto(BASE + address)
             await shown(page, what)
             await page.ev('window.__frames(3).then(() => 1)')

@@ -178,8 +178,8 @@
     return lo;
   }
 
-  /* Numbers without their uncertainty, as it is written after them: 661.66(2), 661.66 (2), 661.66 ± 0.02, 661.66 +- 0.02. */
-  const bare = (text) => text.replace(/(\d[.,]?)[ \t]*(?:\(\d+\)|(?:\u00B1|\+\/?-)[ \t]*(?:\d+[.,]?\d*|[.,]\d+))/g, '$1');
+  /* Numbers without their uncertainty, as it is written after them: 661.66(2), 661.66 (0.02), 661.66 ± 0.02, 661.66 +- 0.02. */
+  const bare = (text) => text.replace(/(\d[.,]?)[ \t]*(?:\((?:\d+|0?[.,]\d+)\)|(?:\u00B1|\+\/?-)[ \t]*(?:\d+[.,]?\d*|[.,]\d+))/g, '$1');
 
   /**
    * What a reader typed, as energies: "661.7", "1173.2 1332.5", "1173,2;
@@ -197,7 +197,7 @@
    *   whether there were more than are taken
    */
   function energies(text, most = MAX_ENERGIES) {
-    const list = [], bad = [];
+    const list = new Set(), bad = [];
     /* Text, the unit it is in, text, the unit it is in, and last text without one. */
     const parts = bare(String(text || '')).replace(/(\d[.,]?\s*)[km]e?\s*$/i, '$1').split(/([km]ev)/i);
     for (let i = 0; i < parts.length; i += 2) {
@@ -209,11 +209,11 @@
           if (!p) continue;
           const v = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(p) ? (times === 1 ? +p : +(p * times).toPrecision(12)) : NaN;
           if (!(v > 0) || !Number.isFinite(v)) bad.push(p);
-          else if (!list.includes(v)) list.push(v);
+          else list.add(v);
         }
       }
     }
-    return { list: list.slice(0, most), bad, more: list.length > most };
+    return { list: [...list].slice(0, most), bad, more: list.size > most };
   }
 
   /* No nuclide has a mass number above this, so that a number that is higher is no name begun. */
@@ -229,7 +229,7 @@
    *   few gamma rays are
    */
   function typed(text) {
-    const m = /^([\d.,;\s]*\d[\d.,;\s]*)([km]ev)?$/i.exec(String(text || '').trim());
+    const m = /^([\d.,;\s]+?)([km]ev)?$/i.exec(String(text || '').trim());
     if (!m) return null;
     const { list, bad } = energies(m[1], Infinity);
     if (bad.length || !list.length) return null;

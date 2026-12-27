@@ -589,11 +589,12 @@ button.nz-decay:focus-visible { outline: 2px solid var(--accent-line); outline-o
 .nz-fold { align-self: center; margin: 0 0 5px 6px; border-color: transparent; background: none; color: var(--text-secondary); }
 .nz-fold:hover { color: var(--text-primary); }
 /* The panel is as wide as its reader drags it, down to 330 px, and full
-   width on a phone; the six tabs close up as it narrows, so that they
+   width on a phone; the seven tabs close up as it narrows, so that they
    always fit beside the button that folds it away. */
 @container nzpanel (max-width: 520px) { .nz-tabs [role="tab"] { padding: 0 7px; } }
-@container nzpanel (max-width: 460px) { .nz-tabs { padding-left: 4px; padding-right: 3px; } .nz-tabs [role="tab"] { padding: 0 5px; font-size: 11px; } .nz-tablist { gap: 1px; } .nz-fold { margin-left: 2px; } }
-@container nzpanel (max-width: 385px) { .nz-tabs [role="tab"] { padding: 0 3px; font-size: 10.5px; } }
+@container nzpanel (max-width: 470px) { .nz-tabs { padding-left: 4px; padding-right: 3px; } .nz-tabs [role="tab"] { padding: 0 5px; font-size: 11px; } .nz-tablist { gap: 1px; } .nz-fold { margin-left: 2px; } }
+@container nzpanel (max-width: 396px) { .nz-tabs [role="tab"] { padding: 0 3px; font-size: 10.5px; } }
+@container nzpanel (max-width: 356px) { .nz-tablist { gap: 0; } .nz-tabs [role="tab"] { padding: 0 2px; letter-spacing: -.02em; } }
 
 /* What was asked for and is not in this release, over what is shown in its place. */
 .nz-asked { flex: none; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--border-color); background: var(--bg-secondary); box-shadow: inset 3px 0 0 var(--accent-line); font-size: 12px; line-height: 1.45; }
@@ -754,6 +755,17 @@ th[aria-sort="ascending"] .nz-th::after { clip-path: polygon(50% 0, 100% 100%, 0
 .nz-sf { margin: 4px 0 12px; }
 .nz-sf > summary { padding: 4px 0; font-weight: 600; cursor: pointer; }
 .nz-sf[open] > summary { margin-bottom: 4px; }
+
+/* The Trends tab has the same bar, chart and line; under its chart a key of its marks. */
+.nz-trend-svg { display: block; width: 100%; height: auto; outline: none; -webkit-user-select: none; user-select: none; }
+.nz-rad-chart:has(.nz-trend-svg:focus-visible) { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.nz-trend-hit { cursor: pointer; }
+.nz-trend-keys { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: 11.5px; }
+.nz-trend-keys:empty { display: none; }
+.nz-trend-keys li { display: inline-flex; gap: 5px; align-items: center; }
+.nz-trend-keys svg { flex: none; }
+.nz-trend-table { margin-top: 12px; }
+.nz-trend-table .nz-warn { white-space: normal; }
 
 /* ==========================================================================
    10. THE INVENTORY
@@ -1074,7 +1086,7 @@ body:has(.nz-undo:not([hidden])) .failure-banner { bottom: calc(var(--footer-hei
 /* The colours that say something stay as they are, on the ground they were chosen for; what is pressed or open, told
    elsewhere by a colour, has a frame in the system's own. */
 @media (forced-colors: active) {
-  :is(.nz-chart, .nz-chain-draw, .nz-rad-chart, .nz-inv-chart, .nz-sw, .nz-spec-sw, .nz-inv-sw, .nz-ramp) { forced-color-adjust: none; }
+  :is(.nz-chart, .nz-chain-draw, .nz-rad-chart, .nz-inv-chart, .nz-trend-keys svg, .nz-sw, .nz-spec-sw, .nz-inv-sw, .nz-ramp) { forced-color-adjust: none; }
   :is(.nz-rad-chart, .nz-inv-chart) { background: var(--bg-surface); }
   .nz-chain-draw:not([data-style="grid"]) { background: var(--bg-primary); }
   .nz-chart :is(.nz-legend, .nz-picked, .nz-drop) { forced-color-adjust: auto; }
@@ -1172,7 +1184,7 @@ body:has(.nz-undo:not([hidden])) .failure-banner { bottom: calc(var(--footer-hei
   .nz-inv-table { min-width: 0; }
 
   /* What can only be pressed. What is pressed and read as well, a nuclide's name, stays. */
-  .nz-screen, .nz-chainhere, .nz-copy, .nz-x, .nz-inv-out, .nz-btn, .nz-narrow, .nz-rad-bar, .nz-rad-sets, .nz-rad-line, .nz-rad-range, .nz-rad-sort, .nz-inv-of, .nz-inv-add, .nz-inv-lead, .nz-inv-bar, .nz-inv-tools, .nz-inv-time, .nz details:not([open]), .nz .nz-pane::before, .nz-help-search, #nzHelpParts, .nz-help-foot, .nz-help .nz-check { display: none !important; }
+  .nz-screen, .nz-chainhere, .nz-copy, .nz-x, .nz-inv-out, .nz-btn, .nz-narrow, .nz-rad-bar, .nz-rad-sets, .nz-rad-line, .nz-rad-range, .nz-rad-sort, .nz-trend-keys, .nz-inv-of, .nz-inv-add, .nz-inv-lead, .nz-inv-bar, .nz-inv-tools, .nz-inv-time, .nz details:not([open]), .nz .nz-pane::before, .nz-help-search, #nzHelpParts, .nz-help-foot, .nz-help .nz-check { display: none !important; }
   .nz :is(.nz-lines-sum, .nz-note, .nz-chain-note) .nz-link:not([data-on-click="nz:go"]) { display: none; }
   .nz :is(a, .nz-link) { color: inherit; text-decoration: none; }
   /* An amount given is a text there, in the place of its field. */

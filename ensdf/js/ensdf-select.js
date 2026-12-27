@@ -95,7 +95,7 @@
       return C.ELEMENTS.findIndex(([sym, name], z) => (z > 0 && sym.toLowerCase() === low) || name.toLowerCase() === low);
     };
     const dash = String.fromCharCode(0x2013);
-    for (const tok of String(text ?? '').replace(new RegExp(`\\s*[-${dash}]\\s*`, 'g'), '-').split(/[\s,;]+/)) {
+    for (const tok of String(text ?? '').replace(/\s+/g, ' ').replace(new RegExp(` ?[-${dash}] ?`, 'g'), '-').split(/[\s,;]+/)) {
       if (!tok) continue;
       const ends = tok.split('-').map(one);
       if (ends.length > 2 || ends.some((z) => z < 0) || (ends.length > 1 && new Set(tok.split('-').map((s) => /^\d/.test(s))).size > 1)) { bad.push(tok); continue; }

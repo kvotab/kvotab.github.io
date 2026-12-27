@@ -602,6 +602,15 @@ check('plain text for a <select>', C.asciiText('²³⁸U · 5.45×10⁻⁵ %'), 
 check('names: 99mTc from "99mTc"', C.parseQuery('99mTc'), { z: 43, a: 99, iso: 'm' });
 check('names: "99Mo" is molybdenum, not an isomer of oxygen', C.parseQuery('99Mo'), { z: 42, a: 99, iso: '' });
 check('names: Tc-99m, cobalt-60, 178m2Hf', [C.parseQuery('Tc-99m').a, C.parseQuery('cobalt-60').z, C.parseQuery('178m2Hf').iso], [99, 27, 'm2']);
+check('numbers are set in one way, however the file writes them',
+  ['1.0E-5', '8.E-5', '31.E+2', '-9.E2', '.0277', '-.036', '.20E+3', '980.', '-17.', '0.', '12.50', '108+X', 'S(N)+.5', ''].map((v) => C.asciiText(C.valueParts(v, '').value)),
+  ['1.0E-5', '8E-5', '31E2', '-9E2', '0.0277', '-0.036', '0.20E3', '980', '-17', '0', '12.50', '108+X', 'S(N)+.5', '']);
+check('... and an energy without a power of ten that only moves its point', ['8355734E-9', '980.', '31.E+2', '.5', '1332.508', '108+X'].map((v) => C.energyText(v)),
+  ['0.008355734', '980', '3100', '0.5', '1332.508', '108+X']);
+{
+  const near = { s: [{ e: '0' }, { e: '100.0', ms: 'M' }, { e: '100.6', ms: 'M' }] };
+  check('names: ... of two levels within a keV of the energy the nearer one is meant, and none that is further off', ['(100.4)', '(100.1)', '(101.5)', '(102)', '(97)'].map((e) => C.stateForLabel(near, e)), [2, 1, 2, -1, -1]);
+}
 check('names: a lone isomer is m even when flagged M1', C.name(91, 234, 1, idx.get(91, 234)).text, '234mPa');
 check('names: 178m2Hf', C.name(72, 178, 2, idx.get(72, 178)).text, '178m2Hf');
 /* The evaluators flag two isomers of 69Ge and three of 144Tb as M, and those of 124Sn as nothing and M1. */

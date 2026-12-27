@@ -181,14 +181,14 @@ const says = (re) => (v) => !!v && re.test(v.why || '');
     return out;
   };
   /* Every setting that has a name in an address, by itself, at a value it does not have from the start. */
-  const other = { view: 'chain', tab: 'radiation', colour: 'qa', 'chainOpt.dir': 'up', 'chainOpt.style': 'series', finder: 'lives', 'lines.kind': 'a', 'lines.by': 'name', 'lives.by': 'name', 'lives.states': 'isomers', 'diffs.what': 'only', 'diffs.by': 'name', 'rad.kind': 'a', radSort: 'intensity', 'inv.of': 'mix', 'inv.unit': 'd', 'own.list': ['137Cs', '110mAg'], 'own.show': 'a' };
+  const other = { view: 'chain', tab: 'radiation', colour: 'qa', 'chainOpt.dir': 'up', 'chainOpt.style': 'series', finder: 'lives', 'lines.kind': 'a', 'lines.by': 'name', 'lives.by': 'name', 'lives.states': 'isomers', 'diffs.what': 'only', 'diffs.by': 'name', 'rad.kind': 'a', radSort: 'intensity', 'inv.of': 'mix', 'inv.unit': 'd', 'own.list': ['137Cs', '110mAg'], 'own.show': 'a', 'trend.what': 's2n', 'trend.along': 'isobars' };
   const lost = [];
   for (const s of S.SPEC) {
     if (!s.name) continue;
     const state = S.fresh();
     const v = s.path in other ? other[s.path] : typeof s.start === 'boolean' ? !s.start : s.start === null || typeof s.start === 'number' ? 2.5 : 'x1';
     /* On the place where it matters. */
-    const at = ['chart', 'chain', 'scheme', 'lines'].flatMap((view) => ['nuclide', 'radiation', 'inventory'].flatMap((tab) => S.FINDERS.map((finder) => ({ view, tab, finder })))).find((p) => s.on(p));
+    const at = ['chart', 'chain', 'scheme', 'lines'].flatMap((view) => ['nuclide', 'radiation', 'inventory', 'trends'].flatMap((tab) => S.FINDERS.map((finder) => ({ view, tab, finder })))).find((p) => s.on(p));
     Object.assign(state, at);
     S.put(state, s.path, v);
     if (JSON.stringify(S.get(back(state), s.path)) !== JSON.stringify(v)) lost.push(s.path);

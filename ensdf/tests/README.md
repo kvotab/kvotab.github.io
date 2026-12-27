@@ -1,6 +1,6 @@
 # Tests for ensdf.html
 
-Sixteen suites. Twelve need only Node; the four that drive the page need a
+Seventeen suites. Thirteen need only Node; the four that drive the page need a
 server and headless Chrome. Each prints a line for every check, `ok` or `FAIL`
 with what it got, and at its end how many passed; its exit status is 0 when all
 did.
@@ -9,6 +9,7 @@ did.
 |---|---|
 | `test-parse.js` | the reader, the chains and the release on the site |
 | `test-derive.js` | what follows from the values of a release, and which of them cannot be right |
+| `test-trends.js` | a quantity along isotopes, isotones or isobars |
 | `test-scheme.js` | decay schemes, the lines of a nuclide, how the data are cited |
 | `test-coincidence.js` | which γ rays of a decay come together, and how often |
 | `test-find.js` | nuclides by energy, by a whole spectrum and by name, and the reader's own list |
@@ -21,12 +22,12 @@ did.
 | `test-ui-files.js` | the page script's files against the rules they share |
 | `test-ui.py` | in a browser: the chart, the chain, the Inventory tab, databases, layout |
 | `test-ui-finding.py` | in a browser: the search, Find nuclides, the legend, the panel's figures |
-| `test-ui-decay.py` | in a browser: the decay scheme, the Radiation tab, where the data are from |
+| `test-ui-decay.py` | in a browser: the decay scheme, the Radiation and Trends tabs, where the data are from |
 | `test-ui-page.py` | in a browser: what is saved, copied and printed, the Help, slow and missing files, addresses, the keyboard |
 
 **After a new release** (`ensdf/scripts/gen-ensdf.mjs`): `test-parse.js
---every-setting`, `test-derive.js`, `test-select.js`, `test-find.js` and
-`test-help.js`. What fails there and is no fault says which name, count or
+--every-setting`, `test-derive.js`, `test-trends.js`, `test-select.js`,
+`test-find.js` and `test-help.js`. What fails there and is no fault says which name, count or
 sentence the release has changed. The browser suites name nuclides and energies
 of the release on the site as well.
 
@@ -148,13 +149,28 @@ Four parts, of `ensdf-derive.js`:
    known by another way. One value at a time is then spoilt as real files have
    them spoilt, by a decimal point astray or a sign turned round, and has to be
    the only one called doubtful.
-2. **The release**: the misprints that are in it, by name, 43 of its 13,074
+2. **The release**: the misprints that are in it, by name, 52 of its 13,074
    values in all, and of stable nuclides only 105Pd's; and Q-values and
    separation energies as they have been published.
 3. **Heat**, against the specific powers of the calorimetry of plutonium;
    partial half-lives, with the limits turned round; fission, and where the
    energy that is left out for it matters.
 4. How a value worked out is written, with its uncertainty.
+
+## A quantity along isotopes, isotones or isobars
+
+    node ensdf/tests/test-trends.js
+
+Three parts, of `ensdf-trends.js`:
+
+1. **A value**, in a made-up database: the file's own figures, limits and
+   estimates, stable nuclides, those worked out, and a value that cannot be
+   right.
+2. **A line**: which nuclides are on it and where along it, those beside it, its
+   name and its full shells; and the axis, for energies and for half-lives.
+3. **The release**: every quantity along every line there is, each value on its
+   axis and with ticks enough to read it by; that each is the value which the
+   chart is coloured by; and values as they have been published.
 
 ## Decay schemes, the lines of a nuclide, and how the data are cited
 
@@ -369,7 +385,7 @@ reads the scripts says that it is left out.
 
     node ensdf/tests/test-ui-files.js
 
-The page script is eighteen files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
+The page script is twenty files, `ensdf-ui-core.js` to `ensdf-ui.js`, that
 share one object, `EnsdfUI`, as rtm.html's do; `ensdf-ui-core.js` lists them
 and the rules they keep. The files are read, not run, and checked by
 `../../resources/tests/ui-files.js`, the checks rtm.html's files are held to (its README says
@@ -486,6 +502,14 @@ one does not reach another. They wait for what they ask about, not for a time.
 - **sources**: how the data are cited; the links to the site's other pages, each
   by the name it has there and only where it is there, and to NNDC; the Data sets
   tab.
+- **trends**: a quantity along isotopes, isotones and isobars: the marks, the
+  curve and its gaps, the axis, the words under it, the table, the card at the
+  pointer, a value that cannot be right, and a nuclide or a line without one.
+- **steps**: a mark or a name pressed, the arrow keys, those beside, what a screen
+  reader is told; the ways to the tab, its settings kept and in the address, and
+  its files.
+- **looks**: the tab in both themes, no name in a chart on another or on a mark,
+  under a finger, and at every width that the panel can have.
 - **small**: the colours in both themes, five widths of window, and what is saved
   on a phone, with all its words inside the picture.
 

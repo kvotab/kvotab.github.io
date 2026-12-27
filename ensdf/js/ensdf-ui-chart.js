@@ -12,7 +12,7 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, saveState, supHtml, statedModes, assumedBranches, nameOf, fmtDate, showTip, hideTip, say,
+    $, esc, state, saveState, supHtml, statedModes, assumedBranches, nameOf, fmtDate, showTip, hideTip, say, quantityMenu,
     // ensdf-ui-save.js
     saves, releaseId,
   } = ui;
@@ -37,16 +37,8 @@
   /* ---------------------------------------------------------------------
      What the cells are coloured by
      --------------------------------------------------------------------- */
-  /* The menu, by what the values are of. Every mode of ensdf-core.js's is in it once. */
-  const GROUPS = [
-    ['', ['halflife', 'mode']],
-    ['Energy released', ['qb', 'qe', 'qa', 'q2b', 'qbn']],
-    ['Energy to remove', ['sn', 'sp', 's2n', 's2p']],
-    ['Other', ['e2', 'year']],
-  ];
   function setupColours() {
-    const option = (id) => `<option value="${id}">${esc(C.COLOUR_MODES[id].label)}${id === 'e2' ? ', even-even' : ''}</option>`;
-    $('nzColour').innerHTML = GROUPS.map(([name, ids]) => (name ? `<optgroup label="${name}">${ids.map(option).join('')}</optgroup>` : ids.map(option).join(''))).join('');
+    $('nzColour').innerHTML = quantityMenu(Object.keys(C.COLOUR_MODES));
     showColour();
   }
 

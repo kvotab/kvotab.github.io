@@ -45,7 +45,7 @@
   function names(text, idx) {
     /* What stands in brackets is one word: (70.0+Y). */
     const words = String(text ?? '').match(/[^\s,;:|/+()]*\([^()\r\n]*\)|[^\s,;:|/+]+/g) || [];
-    const list = [], bad = [];
+    const list = new Map(), bad = [];
     for (let i = 0; i < words.length;) {
       let used = 0, p = null;
       for (let n = Math.min(3, words.length - i); n > 0 && !used; n--) {
@@ -55,10 +55,10 @@
       const name = words.slice(i, i + Math.max(1, used)).join(' ');
       i += Math.max(1, used);
       const at = p && p.a !== undefined ? C.findState(idx, name) : null;
-      if (at) { if (!list.some((x) => x.z === at.z && x.a === at.a && x.k === at.k)) list.push(at); continue; }
+      if (at) { const key = `${at.z},${at.a},${at.k}`; if (!list.has(key)) list.set(key, at); continue; }
       bad.push({ text: name, why: !p ? 'is not the name of a nuclide' : p.a === undefined ? 'needs its mass number too' : 'is not in this database' });
     }
-    return { list, bad };
+    return { list: [...list.values()], bad };
   }
 
   /**

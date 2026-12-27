@@ -7,9 +7,9 @@
    Q-values and evaluation, with how it is cited and where else the nuclide
    is), its adopted levels and its data sets, the last two from the detail
    file of its mass number. The Radiation tab is ensdf-ui-radiation.js, the
-   Inventory tab ensdf-ui-inventory.js and the Help ensdf-ui-help.js; what
-   the panel has before a nuclide is chosen is ensdf-ui-start.js. The map of
-   the page's files is in ensdf-ui-core.js.
+   Inventory tab ensdf-ui-inventory.js, the Trends tab ensdf-ui-trends.js and
+   the Help ensdf-ui-help.js; what the panel has before a nuclide is chosen is
+   ensdf-ui-start.js. The map of the page's files is in ensdf-ui-core.js.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -56,14 +56,17 @@
     const s = state.sel, who = s ? `${s.z},${s.a}` : '';
     if (who !== shownFor) {
       shownFor = who;
-      for (const p of document.querySelectorAll('.nz-pane')) if (p.dataset.pane !== 'help') p.scrollTop = 0;
-      if (state.tab !== 'help') ui.panelFromTop();
+      /* A nuclide of the same line in the Trends tab is one further down in the same list. */
+      const stays = state.tab === 'trends' && ui.onLine(s);
+      for (const p of document.querySelectorAll('.nz-pane')) if (p.dataset.pane !== 'help' && !(stays && p.dataset.pane === 'trends')) p.scrollTop = 0;
+      if (state.tab !== 'help' && !stays) ui.panelFromTop();
     }
     if (state.tab === 'nuclide') renderNuclide();
     else if (state.tab === 'levels') renderLevels();
     else if (state.tab === 'radiation') ui.renderRadiation();
     else if (state.tab === 'datasets') renderDatasets();
     else if (state.tab === 'inventory') ui.renderInventory();
+    else if (state.tab === 'trends') ui.renderTrends();
     else ui.renderHelp();
     if (state.tab !== 'inventory') { ui.invStop(); ui.invBuckets(); }
     showSaves();
@@ -305,13 +308,15 @@
   const WORKED = [['s2n', 'S(2n)'], ['s2p', 'S(2p)'], ['q2b', 'Q(2β⁻)'], ['qbn', 'Q(β⁻n)']];
   const LABEL = Object.fromEntries(OWN.map(([f, label]) => [f, label]));
 
-  /* Why a value is not to be trusted, in words: the file's own stands, and is not put right. */
-  function doubtHtml(z, a, field) {
+  /* Why a value is not to be trusted, in words, or '': the file's own stands, and is not put right. */
+  function doubtText(z, a, field) {
     const d = DERIVE.doubtful(state.idx, z, a, field);
     if (!d) return '';
-    return `<div class="nz-warn">${d.why === 'unbound' ? 'cannot be right: a nuclide that lives this long is bound'
-      : `does not agree with the values of the neighbouring nuclides${Number.isFinite(d.about) && d.about !== null ? `, which give about ${count(Math.round(d.about)).replace(/^-/, '−')} keV` : ''}`}</div>`;
+    return d.why === 'unbound' ? 'cannot be right: a nuclide that lives this long is bound'
+      : d.why === 'isobars' ? `cannot be right: isobars with fewer protons have ${field === 'qe' ? 'more' : 'less'}`
+      : `does not agree with the values of the neighbouring nuclides${Number.isFinite(d.about) ? `, which give about ${minus(count(Math.round(d.about)))} keV` : ''}`;
   }
+  const doubtHtml = (z, a, field) => { const why = doubtText(z, a, field); return why && `<div class="nz-warn">${why}</div>`; };
 
   /* The sum a value is, in names: "S(n) of 210Pb + S(n) of 209Pb". */
   const sumHtml = (d) => d.of.map((t, i) => `${t.sign < 0 ? (i ? ' − ' : 'minus ') : i ? ' + ' : ''}${supHtml(LABEL[t.field])} of ${nameHtml(t.z, t.a, 0, state.idx.get(t.z, t.a))}`).join('')
@@ -321,19 +326,20 @@
   const negated = (t) => (t.startsWith('-') ? t.slice(1) : `-${t.replace(/^\+/, '')}`);
 
   function energiesHtml(z, a, nuc) {
-    const row = (name, value, what) => `<tr><th scope="row">${supHtml(name)}</th><td>${value}</td><td class="nz-dim">${what}</td></tr>`;
-    const rows = OWN.map(([f, name, at, what]) => [f, row(name, valUnc(nuc.q[at], nuc.q[at + 1], 'keV'), what + doubtHtml(z, a, f))]);
+    /* The name of each opens it in the Trends tab. */
+    const row = (f, name, value, what) => `<tr><th scope="row"><button type="button" class="nz-link" data-on-click="nz:trendOf" data-what="${f}">${supHtml(name)}</button></th><td>${value}</td><td class="nz-dim">${what}</td></tr>`;
+    const rows = OWN.map(([f, name, at, what]) => [f, row(f, name, valUnc(nuc.q[at], nuc.q[at + 1], 'keV'), what + doubtHtml(z, a, f))]);
     const lower = state.idx.get(z - 1, a), qe = lower && lower.q && Number.isFinite(P.num(lower.q[0])) ? lower.q : null;
-    if (qe) rows.splice(1, 0, ['qe', row('Q(ε)', valUnc(negated(String(qe[0]).trim()), qe[1], 'keV'), `minus Q(β<sup>−</sup>) of ${nameHtml(z - 1, a, 0, lower)}${doubtHtml(z - 1, a, 'qb')}`)]);
+    if (qe) rows.splice(1, 0, ['qe', row('qe', 'Q(ε)', valUnc(negated(String(qe[0]).trim()), qe[1], 'keV'), `minus Q(β<sup>−</sup>) of ${nameHtml(z - 1, a, 0, lower)}${doubtHtml(z, a, 'qe')}`)]);
     for (const [f, name] of WORKED) {
       const d = DERIVE.derived(state.idx, z, a, f);
       if (!d) continue;
       const r = DERIVE.rounded(d.v, d.u);
-      rows.push([f, row(name, `<span class="nz-val">${esc(r.v.replace(/^-/, '−'))} keV${r.u ? ` ± ${esc(r.u)}` : ''}</span>`, sumHtml(d))]);
+      rows.push([f, row(f, name, `<span class="nz-val">${esc(r.v.replace(/^-/, '−'))} keV${r.u ? ` ± ${esc(r.u)}` : ''}</span>`, sumHtml(d))]);
     }
     const ref = nuc.q[8];
     return `<h3>Q-values and separation energies</h3><div class="nz-table-wrap"><table class="nz-kv"><caption class="nz-sr">Energies of decay and of separation, in keV</caption><tbody>${rows.map(([, r]) => r).join('')}</tbody></table></div>`
-      + (ref ? `<p class="nz-note">Source: ${esc(ref)}${/WA\d\d/i.test(ref) ? ' (Atomic Mass Evaluation)' : ''}.</p>` : '');
+      + `<p class="nz-note">${ref ? `Source: ${esc(ref)}${/WA\d\d/i.test(ref) ? ' (Atomic Mass Evaluation)' : ''}. ` : ''}Press the name of one to see how it goes from nuclide to nuclide.</p>`;
   }
 
   /* ---------------------------------------------------------------------
@@ -566,6 +572,7 @@
     radiation: ['Radiation', 'The γ rays, α particles and β branches of the nuclide’s decay, drawn and listed, by itself or with its daughters.'],
     datasets: ['Data sets', 'What the evaluators had to go by: every decay and reaction data set, with its references.'],
     inventory: ['Inventory', 'How an amount of the nuclide and all that it decays to change over time: in Bq, mol, grams or watts.'],
+    trends: ['Trends', 'How the half-life, a Q-value or a separation energy goes along the isotopes, the isotones or the isobars of the nuclide.'],
   };
   const emptyHtml = (tab) => (state.sel && !state.idx ? '' : `<div class="nz-welcome"><h2>${EMPTY[tab][0]}</h2><p>${EMPTY[tab][1]}</p>${state.idx ? '<p>Choose a nuclide on the chart, or type its name in the search field.</p>' : ''}</div>`);
 
@@ -707,7 +714,7 @@
       if (st.emit) for (const [i, what] of [[0, 'alpha particles'], [1, 'electrons'], [2, 'photons']]) if (st.emit[i] > 0) plus(`energy per decay, ${what}`, st.emit[i], '', 'MeV', st.emitx & 1 ? 'not all of it is known' : st.emitx & 6 ? 'estimated in part' : '');
     }
     if (nuc.q) {
-      for (const [f, name, at] of OWN) plus(C.asciiText(name), nuc.q[at], nuc.q[at + 1], 'keV', DERIVE.doubtful(state.idx, z, a, f) ? 'does not agree with the values of the neighbouring nuclides' : nuc.q[8] || '');
+      for (const [f, name, at] of OWN) plus(C.asciiText(name), nuc.q[at], nuc.q[at + 1], 'keV', C.asciiText(doubtText(z, a, f)).replace('−', '-') || nuc.q[8] || '');
       for (const [f, name] of [['qe', 'Q(ε)'], ...WORKED]) { const d = DERIVE.derived(state.idx, z, a, f), r = d && DERIVE.rounded(d.v, d.u); if (r) plus(C.asciiText(name).replace('ε', 'EC'), r.v, '', 'keV', `worked out${r.u ? `, +- ${r.u} keV` : ''}`); }
     }
     const branches = [];
@@ -805,6 +812,6 @@
   // What the files after this one use of it.
   Object.assign(ui, {
     renderPanel, renderHead, loadDetail, detailFor, notLoadedHtml, emptyHtml, noRadiation, leadOnHtml, valUnc,
-    tableValue, signedHtml, lifeHtml, figuresHtml,
+    tableValue, signedHtml, lifeHtml, figuresHtml, sumHtml, doubtText,
   });
 }(EnsdfUI));

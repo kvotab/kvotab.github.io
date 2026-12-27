@@ -3,12 +3,12 @@
 
    The chart of nuclides (ensdf-chart.js), the chain drawing
    (ensdf-chain.js), the decay scheme (ensdf-scheme-svg.js), the spectrum
-   (ensdf-spectrum.js), the inventory chart (ensdf-inventory.js) and the
-   page around them set their text in one face, take their colours from the
-   page's theme tokens and set the superscripts ensdf-core.js hands out in
-   the same way. Those few things are here, once, and with them what makes
-   a drawing a picture that stands by itself: its heading, its key and its
-   source.
+   (ensdf-spectrum.js), the inventory chart (ensdf-inventory.js), a line of
+   the chart followed (ensdf-trends-svg.js) and the page around them set
+   their text in one face, take their colours from the page's theme tokens
+   and set the superscripts ensdf-core.js hands out in the same way. Those
+   few things are here, once, and with them what makes a drawing a picture
+   that stands by itself: its heading, its key and its source.
 
    One global: KVOT_ENSDF_DOM.
    ========================================================================== */
@@ -133,8 +133,9 @@
    * @param {string} [p.title] - "Decay chain of ²³⁸U"
    * @param {string[]} [p.lines] - under it
    * @param {SVGSVGElement} p.drawing - with a viewBox; copied
-   * @param {Array<{text: string, colour?: string, edge?: string, line?: {width: number, dash?: string}}>} [p.keys]
-   *   each a patch of a colour, or a piece of a line of it
+   * @param {Array<{text: string, colour?: string, edge?: string, line?: {width: number, dash?: string}, mark?: SVGElement}>} [p.keys]
+   *   each a patch of a colour, or a piece of a line of it, or a mark drawn
+   *   round the middle of 14 by 14
    * @param {string} [p.keysTitle]
    * @param {string} [p.source] - "ENSDF 2026-09-01"
    * @returns {{svg: string, width: number, height: number}} a file by itself
@@ -163,7 +164,8 @@
       for (const k of p.keys) {
         const w = 24 + textWidth(k.text, 12) + 16;
         if (x > M && x + w - 16 > M + inner) { x = M; y += 18; }
-        if (k.line) el('line', { x1: x, y1: y + 8, x2: x + 18, y2: y + 8, stroke: k.colour, 'stroke-width': k.line.width || 2, 'stroke-dasharray': k.line.dash }, svg);
+        if (k.mark) el('g', { transform: `translate(${x + 7} ${y + 8})` }, svg).append(k.mark);
+        else if (k.line) el('line', { x1: x, y1: y + 8, x2: x + 18, y2: y + 8, stroke: k.colour, 'stroke-width': k.line.width || 2, 'stroke-dasharray': k.line.dash }, svg);
         else el('rect', { x, y: y + 2, width: 14, height: 12, rx: 2, fill: k.colour, stroke: k.edge }, svg);
         richText(el('text', { x: x + 24, y: y + 12, fill: ink, 'font-size': 12 }, svg), k.text, 12);
         x += w;

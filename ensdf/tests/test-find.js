@@ -264,6 +264,9 @@ for (const [what, text, want] of [
   ['... with MeV after each energy', '0.05954 MeV 1200\n0.66166 MeV 9000\n1.1732 MeV 500', [THREE, 1, 2]],
   ['energies in MeV, one on each line', '0.05954 MeV\n0.66166 MeV\n1.1732 MeV', [THREE, 1, 1]],
   ['... with an uncertainty in brackets after each energy, with a blank before it or without', '59.54(1) 1200 0.8\n661.66 (2) 9000 1.2\n1173.2(3) 500 1.7', [THREE, 1, 3]],
+  ['... or as a decimal in them', '59.54 (0.01) 1200 0.8\n661.66 (0.02) 9000 1.2\n1173.2 (.03) 500 1.7', [THREE, 1, 3]],
+  ['... with a part in brackets after the areas, which is no column', '59.54 1200 (3.5 %) 0.8\n661.66 9000 (1.2 %) 1.2\n1173.2 500 (5.1 %) 1.7', [THREE, 1, 3]],
+  ['... with a daughter in brackets after some of the names', 'Am-241 59.54 1200\nCs-137 (Ba-137m) 661.66 9000\nCo-60 1173.2 500\nCo-60 1332.5 480', [[59.54, 661.66, 1173.2, 1332.5], 2, 3]],
   ['... with powers of ten', '1 5.954E+01 1.2E+03\n2 6.6166E+02 9.0E+03\n3 1.1732E+03 5.0E+02', [THREE, 2, 3]],
   ['... with commas between the columns, and points in the numbers', '59.54,1200\n661.66,9000\n1173.2,500', [THREE, 1, 2]],
   ['... out of a CSV file, with a heading', 'Channel,"Energy (keV)",Area\n120.1,59.54,1200\n1322.8,661.66,9000\n2344.6,1173.2,500', [THREE, 2, 3]],
@@ -274,12 +277,35 @@ for (const [what, text, want] of [
   ['... with a mark before some of its lines, and a number in its heading', 'Peak  Energy   Net area\n No.  (keV)   1 sigma %\n  1    59.54   1.2E+003\nM 2   661.66   9.0E+003\nm 3   911.20   3.0E+002\n  4  1173.20   5.0E+002\n  5  1332.50   4.8E+002', [[59.54, 661.66, 911.2, 1173.2, 1332.5], 2, 3]],
   ['energies in lines of three, each larger than the one before: a list', '59.5 88.0 122.1\n136.5 165.9 391.7\n514.0 661.7 898.0', [[59.5, 88, 122.1, 136.5, 165.9, 391.7, 514, 661.7, 898], 1, 1]],
   ['... or with a comma at the end of each line, whatever their order', '661.7, 59.5,\n1173.2, 88.0,\n1332.5, 122.1', [[661.7, 59.5, 1173.2, 88, 1332.5, 122.1], 1, 1]],
-  ['energies with their uncertainties', '661.66(2) 1173.2 (3) 1332.5 ± 0.1 1460.8+-0.2', [[661.66, 1173.2, 1332.5, 1460.8], 1, 1]],
+  ['... whatever their order, on four lines of two', '661.7, 59.5,\n1173.2, 88.0,\n1332.5, 122.1,\n1408.0, 136.5,\n', [[661.7, 59.5, 1173.2, 88, 1332.5, 122.1, 1408, 136.5], 1, 1]],
+  ['a CSV file with every cell in quotes', '"Energy (keV)","Area"\n"59.54","1200"\n"661.66","9000"\n"1173.2","500"', [THREE, 1, 2]],
+  /* As they come out of a report as text, with one blank between the columns: what stands over what is known by the words alone. */
+  ['a report with its blanks lost: the unit of the first column', 'Energy (MeV) Net peak area\n0.05954 1200 5\n0.66166 90000 12\n1.1732 500 3', [THREE, 1, 3]],
+  ['... or in square brackets', 'E [MeV] Area Unc\n0.05954 1200 5\n0.66166 90000 12\n1.1732 500 3', [THREE, 1, 3]],
+  ['... beside a width in another unit', 'E [MeV] FWHM [keV] Net peak area\n0.05954 0.87 1200 5\n0.66166 1.31 90000 12\n1.1732 1.72 500 3', [THREE, 1, 4]],
+  ['... X-rays in keV under a title with MeV in it', 'Calibrated to 2 MeV\nEnergy (keV) Area\n5.90 1200\n6.49 300\n13.95 500', [[5.9, 6.49, 13.95], 1, 2]],
+  ['... or of a column that nothing is known to stand over', 'Nuclide Energy (MeV) Net peak area\nAm-241 0.05954 1200 5\nCs-137 0.66166 90000 12\nCo-60 1.1732 500 3', [THREE, 2, 4]],
+  ['... but not by a title with MeV in it, over energies in keV', 'Calibrated to 2 MeV\nNuclide Energy Net peak area\nAm-241 59.54 1200 5\nCs-137 661.66 90000 12\nCo-60 1173.2 500 3', [THREE, 2, 4]],
+  ['... a channel and not the energy before it, with words that go together', 'Channel Energy (keV) Net area\n120.1 59.54 1200\n1322.8 661.66 90000\n2344.6 1173.2 500', [THREE, 2, 3]],
+  ['... a number and a channel', 'Peak No. Channel Energy / keV Net area Area uncert.\n1 120.1 59.54 1200 35\n2 1322.8 661.66 90000 120\n3 2344.6 1173.2 500 25', [THREE, 3, 5]],
+  ['... a heading of two lines, the second with a word for each column', 'Peak ROI ROI Peak Energy FWHM Net Peak Net Area Continuum\nNo. start end centroid (keV) (keV) Area Uncert. Counts\n1 230 246 238.12 59.54 0.87 1.20E+003 35.1 210\n2 1310 1335 1322.80 661.66 1.31 9.00E+003 95.4 340\n3 2330 2360 2344.60 1173.20 1.72 5.00E+002 25.0 120', [THREE, 5, 9]],
+  ['... the centroid, where what is in keV is a range and a library', 'ROI # RANGE (keV) GROSS NET +/- CENTROID FWHM LIBRARY (keV)\n1 55.1 63.2 2500 1200 80 59.54 0.87 Am-241\n2 655.0 668.0 9900 9000 110 661.66 1.31 Cs-137\n3 1168.0 1178.0 700 500 40 1173.20 1.72 Co-60', [THREE, 7, 9]],
+  ['... the peak’s energy, not its width before it', 'Nuclide\tFWHM (keV)\tEnergy error (keV)\tEnergy (keV)\nAm-241\t0.87\t0.02\t59.54\nCs-137\t1.31\t0.03\t661.66\nCo-60\t1.72\t0.1\t1173.2', [THREE, 4, 4]],
+  ['... or the library’s, where no other is given', 'Nuclide\tActivity\tLibrary energy\nAm-241\t5.1\t59.54\nCs-137\t12.0\t661.66\nCo-60\t3.3\t1173.2', [THREE, 3, 3]],
+  ['... a title that begins with “Energy” is no heading of the numbers of the peaks', 'Energy calibration of 1 December\nNr Net area centroid\n1 1200 59.54\n2 90000 661.66\n3 500 1173.2', [THREE, 3, 3]],
+  ['... the heading next to the numbers goes before one further off', 'Energy\tArea\nArea\tEnergy\n1200\t59.54\n90000\t661.66\n500\t1173.2', [THREE, 2, 2]],
+  ['... in line, with the unit on the second line of the heading', 'Peak   Centroid    Energy     Net\n No.   (channel)   (MeV)     area\n   1     120.14   0.05954     1200\n   2    1322.80   0.66166    90000\n   3    2344.60   1.17320      500', [THREE, 3, 4]],
+  ['energies with their uncertainties', '661.66(2) 1173.2 (3) 1332.5 ± 0.1 1460.8+-0.2 2614.5 (0.01)', [[661.66, 1173.2, 1332.5, 1460.8, 2614.5], 1, 1]],
   ['... with decimal commas, in MeV', '0,66166(2) 1,1732 ± 0,0003 MeV', [[661.66, 1173.2], 1, 1]],
   ['two lines of two energies are no table', '661.7 1173.2\n1332.5 59.5', [[661.7, 1173.2, 1332.5, 59.5], 1, 1]],
   ['nothing', '', [[], 1, 1]],
 ]) check(`peaks read: ${what}`, read(text), want);
 check('... what is no energy is named', K.read('cs 661.7 keV').bad, ['cs']);
+{
+  /* A spectrum pasted channel by channel, and a text of nothing but brackets: each done with at once, where a search for every line or bracket through all of the text takes minutes. */
+  const t0 = process.cpuUsage(), long = K.read(`Channel Energy (keV) Counts\n${Array.from({ length: 200000 }, (_, i) => `${i} ${(20 + i * 0.37).toFixed(2)} ${(i * 7919) % 5000}`).join('\n')}`), odd = K.read('1 ('.repeat(200000)), work = process.cpuUsage(t0);
+  check('... a text of 200,000 lines or brackets is read as any other', [long.list.length, long.column, long.more, odd.list, (work.user + work.system) / 1e6 < 20], [100, 2, true, [1], true]);
+}
 check('... and so is a line of a table that is no peak’s', [K.read('Energy Area FWHM\n59.54 1200 0.8\n661.66 9000 1.2\n1173.2 500 1.7\nTotal 10700')].map((r) => [r.list, r.bad]), [[THREE, ['Total 10700']]]);
 check('... a hundred at the most, and it is told that there were more', [K.read(Array.from({ length: 130 }, (_, i) => 100 + i).join(' ')).list.length, K.read(Array.from({ length: 130 }, (_, i) => 100 + i).join(' ')).more], [100, true]);
 

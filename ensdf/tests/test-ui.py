@@ -637,6 +637,13 @@ async def part_inventory():
         rows = table(f['text'])
         head = next((i for i, r in enumerate(rows) if len(r) > 10), 0)
         check('the values save as CSV, after what they are of', (f['name'], f['bom'], len(rows) - head > 200, rows[:head], rows[head][:3]), lambda v: v[:3] == ('inventory-238U-total.csv', True, True) and any('226Ra' in c for r in v[3] for c in r) and v[4][0] == 'time (y)' and v[4][1].startswith('238U'))
+        # The chart and the table change together, which is where Safari has a tab at its top.
+        await page.ev("document.getElementById('nzPaneInventory').scrollTop = 200; 1")
+        down = await page.js("document.getElementById('nzPaneInventory').scrollTop")
+        await page.choose('#nzInvQty', 'Bq')
+        await page.need("document.querySelector('#nzInvChart svg').textContent.includes('Activity (Bq)')", 'the chart of the activity')
+        await page.ev('window.__frames(3).then(() => 1)')
+        check('another quantity leaves the tab as far down as it was', (down > 100, await page.js("document.getElementById('nzPaneInventory').scrollTop")), (True, down))
         await page.click('#nzTabs [data-tab="nuclide"]')
         check('leaving the tab puts the boxes back', await page.until(f'{FULL_BOXES}.length', 0), 0)
 
@@ -745,6 +752,19 @@ async def part_amounts():
         four = ('now', 'life', 'name', 'amount')
         check('every value, half-life, name and amount fits its column, in the panel as it opens and at 330 px', ([wide[x] for x in four], [narrow[x] for x in four]), ([True] * 4, [True] * 4))
         check('... the table fits the panel at both, beside a scroll bar: in the narrow one the half-life stands under the name', (wide['bar'], wide['scrolls'], wide['lives'], narrow['scrolls'], narrow['lives'], narrow['under']), (True, False, True, False, False, True))
+
+        # The time span of a chain is its own.
+        await page.pick('226Ra')
+        await page.need('ENSDFPage.state.inv.for', 'the chain of 226Ra', '88,226,0')
+        await page.retype('#nzInvEnd', '321')
+        await page.key('Tab')
+        await page.need('ENSDFPage.state.inv.end', 'the span typed', 321)
+        await page.pick('137Cs')
+        await page.need('ENSDFPage.state.inv.for', 'the chain of 137Cs', '55,137,0')
+        other = await page.ev("document.getElementById('nzInvEnd').value")
+        await page.pick('226Ra')
+        await page.need('ENSDFPage.state.inv.for', 'the chain of 226Ra again', '88,226,0')
+        check('a time span given for one chain is not another’s, and is there again when the reader comes back to the first', (other, await page.ev("document.getElementById('nzInvEnd').value")), ('1000', '321'))
         check('amounts: no error reached the console', page.errors, [])
 
 
@@ -793,6 +813,17 @@ async def part_mixture():
         back = await held(page, 'mix', ['55,137,0 5 MBq', '27,60,0 2.5 kBq', '95,241,0 37 kBq'])
         check('a nuclide taken out comes back to its place by Undo, and one added meanwhile stays', (out, said, more, back), (['27,60,0 2.5 kBq'], '137Cs is taken out of the mixture.', ['27,60,0 2.5 kBq', '95,241,0 37 kBq'], ['55,137,0 5 MBq', '27,60,0 2.5 kBq', '95,241,0 37 kBq']))
 
+        # Put in again by hand before Undo is pressed: the amount given last is the one that counts.
+        await page.click('.nz-inv-out[data-key="55,137,0"]')
+        await held(page, 'mix', ['27,60,0 2.5 kBq', '95,241,0 37 kBq'])
+        await listed(page, 'Cs-137 1 g')
+        await held(page, 'mix', ['27,60,0 2.5 kBq', '95,241,0 37 kBq', '55,137,0 1 g'])
+        await page.click('[data-on-click="nz:undo"]')
+        await page.need("document.getElementById('nzUndo').hidden", 'the line of Undo gone')
+        check('... and one put in again meanwhile, with another amount, keeps that amount', sorted(await page.js(f'({HELD})("mix")')), ['27,60,0 2.5 kBq', '55,137,0 1 g', '95,241,0 37 kBq'])
+        await page.retype('#nzPaneInventory input[data-key="55,137,0"]', '5 MBq')
+        await page.until(f'({HELD})("mix").includes("55,137,0 5 MBq")', True, tries=40, pause=0.1)
+
         # A chain's amounts cleared, and another chain on show by the time they are put back.
         await inventory_of(page, '226Ra')
         await page.click('[data-on-click="nz:invOf"][data-value="chain"]')
@@ -806,7 +837,8 @@ async def part_mixture():
         await page.retype('#nzPaneInventory input[data-key="92,238,0"]', '3 g')
         await held(page, '92,238,0', ['92,238,0 3 g'])
         await page.click('[data-on-click="nz:undo"]')
-        check('Undo puts amounts back into the chain they were cleared from, whatever is on show by then', (said, await held(page, '88,226,0', ['88,226,0 5 MBq']), await page.js(f'({HELD})("92,238,0")'), (await page.js(FIELDS))['92,238,0']), ('Every amount of the 226Ra chain is cleared.', ['88,226,0 5 MBq'], ['92,238,0 3 g'], '3 g'))
+        told = await page.until("document.getElementById('failureBanner').textContent.includes('What was taken out is back where it was.')", True, tries=40, pause=.05)
+        check('Undo puts amounts back into the chain they were cleared from, whatever is on show by then, and says so where that is another', (said, told, await held(page, '88,226,0', ['88,226,0 5 MBq']), await page.js(f'({HELD})("92,238,0")'), (await page.js(FIELDS))['92,238,0']), ('Every amount of the 226Ra chain is cleared.', True, ['88,226,0 5 MBq'], ['92,238,0 3 g'], '3 g'))
 
         # Units that are read and are not among those that the menu offers.
         units = []
@@ -821,17 +853,35 @@ async def part_mixture():
 
         # What is not followed, and what only a limit is known of.
         notes = {}
-        for name, start in (('257Es', 'Not every decay'), ('185Pb', 'A way of decay'), ('252Cf', 'What a fission'), ('60Co', 'Not every decay')):
+        for name, start in (('257Es', 'Not every decay'), ('185Pb', 'A way of decay'), ('252Cf', 'What a fission'), ('248Bk', 'The database has only a limit'), ('60Co', 'Not every decay')):
             await inventory_of(page, f'{name};life=all')
             notes[name] = await page.js(f'({NOTE})({json.dumps(start)})')
         check('decays that go where the database does not say are told of: 257Es, of which none is followed, and 60Co, of which all are', (notes['257Es'], notes['60Co']), lambda v: '257Es (none is)' in v[0] and v[1] == '')
         check('... and what stands in for a percentage that is not there, and fission', (notes['185Pb'], notes['252Cf']), lambda v: '185Pb (ε as 66 %)' in v[0] and '3.1 % of the decays of 252Cf' in v[1])
+        check('... and a half-life of which the database has only a limit, which is taken for the half-life itself', notes['248Bk'], 'The database has only a limit of the half-life of these, and it is taken as it stands: 248Bk (> 9 y).')
 
         # An address with amounts: a stable nuclide has none in becquerel.
         await page.goto(f'{BASE}#226Ra;tab=inventory;db=260901;amounts=226Ra:1MBq,206Pb:5,210Pb:2kBq')
         await page.need("!!document.querySelector('#nzPaneInventory .nz-inv-table input')", 'the inventory of a link')
         fields = {k: v for k, v in (await page.js(FIELDS)).items() if not v.startswith(' ')}
         check('an address that gives a stable nuclide an activity has it told, and shows it nowhere', (fields, await page.ev("document.getElementById('failureBanner').textContent.includes('could not be read: 206Pb:5')")), ({'88,226,0': '1 MBq', '82,210,0': '2 kBq'}, True))
+
+        # An isomer is kept with the energy of its level: where another database had counted it as the second, it is the first here.
+        await page.click('[data-on-click="nz:invOf"][data-value="mix"]')
+        await page.need("document.querySelectorAll('.nz-inv-out').length", 'the mixture', 3)
+        await listed(page, 'Tc-99m 1 GBq')
+        await page.need("document.querySelectorAll('.nz-inv-out').length", 'the isomer in it', 4)
+        tc = [await page.js("ENSDFPage.state.amounts.get('mix').e['43,99,1']")]
+        await page.retype('#nzPaneInventory input[data-key="43,99,1"]', '2 GBq')
+        await page.until(f'({HELD})("mix").includes("43,99,1 2 GBq")', True, tries=40, pause=0.1)
+        tc.append(await page.js("ENSDFPage.state.amounts.get('mix').e['43,99,1']"))
+        await page.ev("(() => { const { e } = ENSDFPage.state.amounts.get('mix'); e['43,99,2'] = e['43,99,1']; delete e['43,99,1']; })(); 1")
+        await page.choose('#nzInvQty', 'mol')
+        await page.need("(document.querySelector('#nzInvChart svg') || {}).textContent.includes('Amount')", 'the chart of amounts')
+        check('an isomer’s amount is kept with the energy of its level, and is that isomer’s whatever number another database gave it', (tc, (await page.js(FIELDS)).get('43,99,1')), ([[1, 'GBq', '142.6836'], [2, 'GBq', '142.6836']], '2 GBq'))
+        await page.choose('#nzInvQty', 'Bq')
+        await page.click('.nz-inv-out[data-key="43,99,1"]')
+        await page.need("document.querySelectorAll('.nz-inv-out').length", 'the isomer out of it', 3)
 
         # A database that has none of them.
         await page.click('[data-on-click="nz:invOf"][data-value="mix"]')
@@ -912,6 +962,14 @@ async def part_when():
         up = await page.js(day)
         moved = [b - a for a, b in zip((2019, 3, 1), map(int, up[0].split('-')))]
         check('three presses of an arrow in a date are three days, months or years, in the same field, which keeps the keyboard', (sorted(moved), up[1:3], up[3] == f'{up[0]}T12:00'), ([0, 0, 3], [True, True], True))
+        # Safari tells of what is typed at once, and of a change first when the field is left.
+        kept = "(ENSDFPage.state.amounts.get('55,137,0') || {}).d || ''"
+        typed = []
+        for field, value, want in (('nzInvDay', '2018-05-04', '2018-05-04T12:00'), ('nzInvDayAt', '08:30', '2018-05-04T08:30'), ('nzInvDayAt', '', '2018-05-04T12:00')):
+            await page.ev(f"(() => {{ const f = document.getElementById('{field}'); f.value = '{value}'; f.dispatchEvent(new Event('input', {{ bubbles: true }})); }})(); 1")
+            typed.append(await page.until(kept, want, tries=20))
+        check('... and a day, and a time of day, are taken as they are typed, without the word that comes when the field is left; a time taken away is noon', typed, ['2018-05-04T12:00', '2018-05-04T08:30', '2018-05-04T12:00'])
+        await page.ev("document.getElementById('nzInvDayAt').value = '12:00'; 1")
         for i in (2, 20, 202):   # the year on its way to 2026
             await page.ev(f"nzDay.value = '{i:04d}-12-26'; nzDay.dispatchEvent(new Event('change', {{ bubbles: true }})); 1")
             await page.ev('new Promise((done) => setTimeout(done, 300))')
@@ -1179,6 +1237,13 @@ async def part_databases():
         await page.need("ENSDFPage.state.source.key", 'the built-in release again', 'b:260901')
         left = await page.js(f"KVOT_ENSDF_SOURCES.IDB.list().then((l) => [{LIST}, document.getElementById('nzManage').hidden, l.length])")
         check('forgetting it goes back to the built-in release, and nothing of it is kept', left, [two[:1], True, 0])
+        # The dialog is still open, and nothing outside it can be pressed: the way back is in it.
+        said = await page.ev("document.getElementById('nzUndoText').textContent")
+        await page.click('#nzUndo [data-on-click="nz:undo"]')
+        back = await page.until('ENSDFPage.state.source.label', 'ENSDF 2099-01-01', tries=60, pause=.1)
+        check('... Undo can be pressed while the dialog is open, and has it back, on show as it was', (said, back, await page.ev("document.getElementById('nzBases').open"), await page.js('KVOT_ENSDF_SOURCES.IDB.list().then((l) => l.length)')), ('ENSDF 2099-01-01 is forgotten.', 'ENSDF 2099-01-01', True, 1))
+        await page.click('#nzBasesBody [data-on-click="nz:baseForget"]')
+        await page.need("ENSDFPage.state.source.key", 'the built-in release once more', 'b:260901')
         await page.key('Escape')
         check('... and the dialog closed, the keyboard is on the menu, since the button that opened it is gone', await page.until('document.activeElement.id', 'nzDb', tries=40, pause=.05), 'nzDb')
 

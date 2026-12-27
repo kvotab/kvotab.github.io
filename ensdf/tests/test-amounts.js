@@ -114,7 +114,9 @@ const bqOf = (m, i) => over(m, (r, q) => r.A[q][i]);
   r = read('Cs-137 1 kBq\r\nCo-60 2 kBq\r\n');
   check('a sheet from Windows has both its line ends', line(r) === '55,137,0 1 kBq | 27,60,0 2 kBq' && !r.bad.length, [line(r), r.bad]);
   r = Q.readList('Cs-137 5\nCo-60 5 kBq', idx, '');
-  check('where no unit is chosen, an amount needs its own', line(r) === '27,60,0 5 kBq' && r.bad.length === 1 && /no unit/.test(r.bad[0].why), [line(r), r.bad]);
+  check('where no unit is chosen, an amount needs its own', line(r) === '27,60,0 5 kBq' && r.bad.length === 1 && r.bad[0].why === 'the amount has no unit: write 5 MBq or 2 g', [line(r), r.bad]);
+  r = read('He-9 5 Bq\nHe-9 5 g');
+  check('an activity of a nuclide whose half-life nobody knows is told, and its mass taken', line(r) === '2,9,0 5 g' && r.bad.length === 1 && /its half-life is not known/.test(r.bad[0].why), [line(r), r.bad]);
   r = read('Xx-300 1 kBq\nHe-99 1 kBq');
   check('a nuclide that is not there is not another', !r.list.length && r.bad.length === 2, r);
 }

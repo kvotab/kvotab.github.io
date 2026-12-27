@@ -62,7 +62,7 @@
       window.addEventListener('unhandledrejection', function (ev) { if (gone) ev.stopImmediatePropagation(); });
     })();
   </script>
-  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
+  <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
   <link rel="stylesheet" href="./ensdf/css/ensdf.css?v=20261226a">
   <!-- The chart's own mark, in the kvot mark's language (see ensdf-icon.svg).
@@ -379,6 +379,7 @@
               <button type="button" role="tab" id="nzTabRadiation" aria-controls="nzPaneRadiation" aria-selected="false" tabindex="-1" data-tab="radiation" data-on-click="nz:tab">Radiation</button>
               <button type="button" role="tab" id="nzTabDatasets" aria-controls="nzPaneDatasets" aria-selected="false" tabindex="-1" data-tab="datasets" data-on-click="nz:tab">Data sets</button>
               <button type="button" role="tab" id="nzTabInventory" aria-controls="nzPaneInventory" aria-selected="false" tabindex="-1" data-tab="inventory" data-on-click="nz:tab">Inventory</button>
+              <button type="button" role="tab" id="nzTabTrends" aria-controls="nzPaneTrends" aria-selected="false" tabindex="-1" data-tab="trends" data-on-click="nz:tab">Trends</button>
               <button type="button" role="tab" id="nzTabHelp" aria-controls="nzPaneHelp" aria-selected="false" tabindex="-1" data-tab="help" data-on-click="nz:tab">Help</button>
             </div>
             <button type="button" class="nz-icon nz-fold" id="nzFold" data-on-click="nz:fold" aria-expanded="true" aria-controls="nzPanel" aria-label="Hide the panel"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M3 3l4 4-4 4M7.5 3l4 4-4 4"/></svg></button>
@@ -395,11 +396,13 @@
                 <span data-save="radiation" data-for="radiation"></span>
                 <span data-save="datasets" data-for="datasets"></span>
                 <span data-save="inventory" data-for="inventory"></span>
+                <span data-save="trends" data-for="trends"></span>
                 <span class="kvot-info-slot" data-info-key="nuclide" data-for="nuclide"></span>
                 <span class="kvot-info-slot" data-info-key="levels" data-for="levels"></span>
                 <span class="kvot-info-slot" data-info-key="radiation" data-for="radiation"></span>
                 <span class="kvot-info-slot" data-info-key="datasets" data-for="datasets"></span>
                 <span class="kvot-info-slot" data-info-key="inventory" data-for="inventory"></span>
+                <span class="kvot-info-slot" data-info-key="trends" data-for="trends"></span>
               </div>
             </div>
             <label class="nz-field nz-statebox" id="nzStateBox" hidden>State <select id="nzState" data-on-change="nz:statePick"></select></label>
@@ -409,6 +412,7 @@
           <section class="nz-pane" role="tabpanel" data-pane="radiation" id="nzPaneRadiation" aria-labelledby="nzTabRadiation" tabindex="0" hidden></section>
           <section class="nz-pane" role="tabpanel" data-pane="datasets" id="nzPaneDatasets" aria-labelledby="nzTabDatasets" tabindex="0" hidden></section>
           <section class="nz-pane nz-inv" role="tabpanel" data-pane="inventory" id="nzPaneInventory" aria-labelledby="nzTabInventory" tabindex="0" hidden></section>
+          <section class="nz-pane" role="tabpanel" data-pane="trends" id="nzPaneTrends" aria-labelledby="nzTabTrends" tabindex="0" hidden></section>
           <!-- ============================ the Help ============================ -->
           <!-- Its subjects are the .nz-topic in it, each with an h3 whose id is also its address, ensdf.html#help-chart.
                The list of them, the search and the figures of the release on show are ensdf-ui-help.js's. The numbers
@@ -433,6 +437,7 @@
                     <li><b>Follow it down.</b> Decay chain draws what it decays to, step by step, with the share of the decays that goes each way. With Direction at <i>parents</i> it draws everything that decays to it.</li>
                     <li><b>Look closely at one decay.</b> Decay scheme draws the levels of the daughter and the γ rays between them; the Radiation tab has the γ rays and α particles as a chart and in tables.</li>
                     <li><b>Give it an amount.</b> The Inventory tab follows an activity, an amount or a mass of it, and what grows in from it, over time.</li>
+                    <li><b>See it among its neighbours.</b> The Trends tab follows its half-life, or an energy, from nuclide to nuclide along its isotopes, its isotones or its isobars.</li>
                     <li><b>Or begin with a measurement.</b> Find nuclides lists the nuclides that have a line at an energy, or that explain a whole spectrum together. An energy can be typed in the field at the top as well: <code>661.7 keV</code>.</li>
                   </ul>
                   <p>An (i) opens a panel on what it stands beside. The arrow at the left of the search goes back to where you were.</p>
@@ -485,6 +490,12 @@
                     <li>Open <button type="button" class="nz-link" data-on-click="nz:findOpen" data-way="own">my list of nuclides</button>, type or paste their names, <code>60Co 137Cs 241Am 152Eu</code>, and press Enter. <b>Add to my list</b>, over the panel, puts the nuclide there in it too.</li>
                     <li>Side by side, the list has half-lives, ways of decay, energies, heat and the strongest lines.</li>
                     <li>Set <b>Show</b> to γ rays or α particles for every line of them. <b>Save</b> gives it as a library, for a program that analyses spectra.</li>
+                  </ol>
+                  <h4>Where is a shell full?</h4>
+                  <ol>
+                    <li>Open <button type="button" class="nz-link" data-on-click="nz:goName" data-name="120Sn" data-tab="trends" data-quantity="s2n">S(2n) along the isotopes of tin</button>: what it takes to remove two neutrons. It sinks evenly with each pair of neutrons that is added.</li>
+                    <li>After <sup>132</sup>Sn it takes a step down, from 12.6 MeV to 6.0 MeV two neutrons on: with 82 neutrons a shell is full. The dashed lines stand at the numbers that fill one.</li>
+                    <li>Tick the box <b>with</b> Cd, In, Sb and Te. The elements on either side take the step at the same place.</li>
                   </ol>
                   <h4>What differs from an earlier release?</h4>
                   <ol>
@@ -584,10 +595,10 @@
                     <tr><th scope="row"><kbd>Enter</kbd></th><td>keeps what is picked out, as the space bar does, and <kbd>Esc</kbd> lets it go</td></tr>
                     <tr><th scope="row"><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></th><td>zoom in, zoom out, show the whole scheme</td></tr>
                   </table>
-                  <h4>The charts of the Radiation and Inventory tabs</h4>
-                  <table class="nz-help-table nz-help-keys" aria-label="The charts of the Radiation and Inventory tabs">
-                    <tr><th scope="row"><kbd>←</kbd> <kbd>→</kbd></th><td>the next line by energy; the next time drawn, with <kbd>Shift</kbd> ten steps on</td></tr>
-                    <tr><th scope="row"><kbd>↑</kbd> <kbd>↓</kbd></th><td>Radiation: the next stronger line, the next weaker</td></tr>
+                  <h4>The charts of the Radiation, Inventory and Trends tabs</h4>
+                  <table class="nz-help-table nz-help-keys" aria-label="The charts of the Radiation, Inventory and Trends tabs">
+                    <tr><th scope="row"><kbd>←</kbd> <kbd>→</kbd></th><td>Radiation: the next line by energy. Inventory: the next time drawn, with <kbd>Shift</kbd> ten steps on. Trends: the next nuclide</td></tr>
+                    <tr><th scope="row"><kbd>↑</kbd> <kbd>↓</kbd></th><td>Radiation: the next stronger line, the next weaker. Trends: the line of the chart beside, as the next element</td></tr>
                     <tr><th scope="row"><kbd>Home</kbd> <kbd>End</kbd></th><td>the first, the last</td></tr>
                     <tr><th scope="row"><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></th><td>Radiation: a smaller part of the chart, a larger one, all of it</td></tr>
                   </table>
@@ -646,7 +657,7 @@
                     <li><b>Decay</b>: the ways the state decays, the share of the decays that goes each way, and the partial half-life. A share that is not in the adopted data says where it is from.</li>
                     <li><b>Daughters</b> and <b>Parents</b>: what it decays to, and every state that decays straight to it, the longest lived first.</li>
                     <li><b>Energy per decay</b>: as α particles, electrons and photons, without neutrinos and without what the daughters give off. <sup>137</sup>Cs has next to no photons, since the 661.7 keV γ ray is that of <sup>137m</sup>Ba.</li>
-                    <li><b>Q-values and separation energies</b> of the ground state. Some are worked out from those of other nuclides, and the row says which. One that does not agree with its neighbours has a warning, and stands as the file has it.</li>
+                    <li><b>Q-values and separation energies</b> of the ground state. Some are worked out from those of other nuclides, and the row says which. One that does not agree with its neighbours has a warning, and stands as the file has it. Press the name of one, and the Trends tab follows it from nuclide to nuclide.</li>
                     <li><b>Evaluation</b>: who made it, when it was entered, up to which day papers were read, and how to cite it.</li>
                     <li><b>Elsewhere</b>: the same nuclide in other tools of this site and at NNDC.</li>
                   </ul>
@@ -739,6 +750,7 @@
                   <p>With a year or more, 609.3 and 351.9 keV find <sup>226</sup>Ra, “via” <sup>214</sup>Bi and <sup>214</sup>Pb. They do not find <sup>238</sup>U: <sup>234</sup>U, <sup>230</sup>Th and <sup>226</sup>Ra, which live longer than a year, stand between.</p>
                   <h4>A whole spectrum</h4>
                   <p>Type or paste up to 100 peaks, and they are shared out among the nuclides that together explain them: first the nuclide that explains the most, then the one that explains the most of what is left. Beside each stand the strong lines it ought to have and has no peak for. The areas of the peaks and the detector’s efficiency are not asked for, so the answer is a suggestion to check.</p>
+                  <p>Of a table pasted whole, the energies are the column with “energy”, “keV” or “MeV” at its head, or else the first column of numbers that does more than count the peaks. Under the field it says which column was taken. If it is not the right one, paste that column by itself.</p>
                   <h4>Half-lives</h4>
                   <p>Every ground state and isomer whose half-life lies between the two typed: <code>30 d</code>, <code>5.3 h</code>, <code>2.1 My</code>. A number by itself is in years, and a field left empty sets no bound. The list can be narrowed to a way of decay and its share, to some elements, <code>Cs Ba</code> or <code>57-71</code>, and to ground states or isomers. Spontaneous fission in 1 % or more finds <sup>252</sup>Cf.</p>
                   <h4>Differences</h4>
@@ -776,6 +788,33 @@
                   <h4>Members left out</h4>
                   <p>The inventory has the chain as it is drawn. A member that the chain’s settings leave out decays as fast as it is made, and what it gives off is counted with the one that feeds it. Set <b>Members</b> to all, and each is followed by itself.</p>
                 </section>
+
+                <section class="nz-topic">
+                  <h3 id="help-trends" tabindex="-1">Trends along the chart</h3>
+                  <p>The tab follows one quantity of the ground states from nuclide to nuclide, along a line of the chart that goes through the nuclide chosen. The first menu has the quantity: the half-life, a Q-value, a separation energy, or the energy of the first 2<sup>+</sup> level. The second has the line:</p>
+                  <ul>
+                    <li><b>isotopes</b>, which have the same number of protons: a row of the chart;</li>
+                    <li><b>isotones</b>, which have the same number of neutrons: a column;</li>
+                    <li><b>isobars</b>, which have the same mass number: a slanting line, on which each is another element.</li>
+                  </ul>
+                  <h4>What is drawn</h4>
+                  <ul>
+                    <li><b>The marks.</b> A square is a stable nuclide and a circle a radioactive one, with a ring round the one chosen. An open mark is an estimate, and an arrow points the way a limit goes.</li>
+                    <li><b>Full shells.</b> A dashed line stands at each magic number: of neutrons along isotopes, of protons along isotones and isobars.</li>
+                    <li><b>The lines beside.</b> The box <b>with</b> draws the two lines on either side too, thin and grey.</li>
+                    <li><b>Another nuclide.</b> Press a mark, or a name in the table, and that nuclide is chosen on the whole page.</li>
+                  </ul>
+                  <h4>What it shows</h4>
+                  <ul>
+                    <li>S(2n) along isotopes, and S(2p) along isotones, sink evenly, and take a step down just past a full shell.</li>
+                    <li>S(n) along isotopes goes up and down, for a neutron that has a partner is held harder than one that has none.</li>
+                    <li>E(2<sup>+</sup><sub>1</sub>) is high where a shell is full, 4041 keV for <sup>132</sup>Sn, and low where nuclei are far from round, 45 keV for <sup>238</sup>U.</li>
+                    <li>Q(β⁻) along isobars with an odd mass number falls from each to the next, and is below zero from the stable one on. With an even mass number it goes up and down: the nuclides with an odd <i>Z</i> have more.</li>
+                    <li>Half-lives along isobars are longest at the stable ones, and shrink by about a power of ten for each step away from them. Along isotopes they shrink more slowly.</li>
+                  </ul>
+                  <h4>What is not drawn</h4>
+                  <p>Where a nuclide has no value, the curve has a gap. A value that does not agree with those of the neighbouring nuclides is left out too, and the table has it with a word of warning. In ENSDF 2026-09-01 there are 52 such Q-values and separation energies. The Q(α) of <sup>177</sup>Au, for one, is given as 56298 keV, where the neighbours tell of about 6,300.</p>
+                </section>
               </section>
 
               <section class="nz-help-part">
@@ -805,6 +844,7 @@
                     <tr><th scope="row">Radiation</th><td>a picture of the chart; a table of every line of every decay data set, or of the nuclide with its daughters</td></tr>
                     <tr><th scope="row">Data sets</th><td>a table of the data sets</td></tr>
                     <tr><th scope="row">Inventory</th><td>a picture of the chart; a table of the values over time</td></tr>
+                    <tr><th scope="row">Trends</th><td>a picture of the chart; a table of the nuclides along the line, with their values</td></tr>
                   </table>
                   <ul>
                     <li><b>A picture</b> is a PNG for a document, or an SVG for a drawing program, which stays sharp at any size. Both are in the colours of the light theme and name the release they are from.</li>
@@ -903,7 +943,7 @@
                   <ul>
                     <li><b>By keyboard.</b> Everything on the page can be reached and worked by the keyboard: see <a href="#help-keys" data-on-click="nz:helpGo" data-topic="help-keys">Keys, mouse and touch</a>. Two buttons at the start of the page lead past the menus.</li>
                     <li><b>With a screen reader.</b> On the chart, each nuclide that the arrow keys come to is said, with its half-life and how it decays. The boxes of a decay chain, the levels and γ rays of a decay scheme and the lines of a spectrum have names too.</li>
-                    <li><b>In tables.</b> What the drawings show is also in a table: the members of a chain under it, the levels and lines on the Levels and Radiation tabs, the values of an inventory under its chart, and every ground state under Save, over the chart.</li>
+                    <li><b>In tables.</b> What the drawings show is also in a table: the members of a chain under it, the levels and lines on the Levels and Radiation tabs, the values of an inventory and of a trend under their charts, and every ground state under Save, over the chart.</li>
                     <li><b>Not by colour alone.</b> A half-life or a way of decay that the chart shows by a colour stands in words in the cell’s own text and in the panel, and a press on a legend entry picks its nuclides out.</li>
                     <li><b>Larger text, more contrast, less movement.</b> The page follows the browser’s zoom and the system’s settings for contrast and motion.</li>
                   </ul>
@@ -1013,6 +1053,7 @@
       ensdf-units      numbers as they are typed, amounts and their units, days
       ensdf-settings   what is remembered of the page's settings, and what a link has of them
       ensdf-derive     energies worked out from a nuclide's neighbours, those that do not fit in, and decay heat
+      ensdf-trends     a quantity along isotopes, isotones or isobars
       ensdf-suggest    what a name being typed in the search may come to
       ensdf-lines      the lines of a database, and the nuclides that have them (also run by gen-ensdf.mjs)
       ensdf-library    nuclides side by side, and every line they have
@@ -1028,6 +1069,7 @@
       ensdf-scheme-svg the decay-scheme drawing (SVG)
       ensdf-inventory  the inventory chart (SVG)
       ensdf-spectrum   the chart of a nuclide's lines (SVG)
+      ensdf-trends-svg the chart of a quantity along a line of nuclides (SVG)
       ensdf-sources    the releases on the site, those opened, NNDC's archive
       ensdf-menu       the menu's ENSDF entries, the dialog for one at NNDC, files opened or dropped (also rdc.html's)
       ensdf-ui-*       this page, in the files ensdf-ui-core.js lists; ensdf-ui.js, the last, starts it
@@ -1042,6 +1084,7 @@
   <script src="./ensdf/js/ensdf-units.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-settings.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-derive.js?v=20261226a"></script>
+  <script src="./ensdf/js/ensdf-trends.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-suggest.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-lines.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-library.js?v=20261226a"></script>
@@ -1057,6 +1100,7 @@
   <script src="./ensdf/js/ensdf-scheme-svg.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-inventory.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-spectrum.js?v=20261226a"></script>
+  <script src="./ensdf/js/ensdf-trends-svg.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-sources.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-menu.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-ui-core.js?v=20261226a"></script>
@@ -1068,6 +1112,7 @@
   <script src="./ensdf/js/ensdf-ui-pairs.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-ui-scheme.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-ui-inventory.js?v=20261226a"></script>
+  <script src="./ensdf/js/ensdf-ui-trends.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-ui-find.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-ui-peaks.js?v=20261226a"></script>
   <script src="./ensdf/js/ensdf-ui-lists.js?v=20261226a"></script>
