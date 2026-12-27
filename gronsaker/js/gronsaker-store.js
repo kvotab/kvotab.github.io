@@ -87,6 +87,11 @@
     const n = 1 + Math.round((thu - dateOf(plus(monday(`${year}-01-04`), 3))) / 604800000);
     return { key: `${year}-W${two(n)}`, year, week: n, days: Array.from({ length: 7 }, (_, i) => plus(first, i)) };
   }
+  /** The month a day is in, by the calendar: { key: '2026-12', year, month: 1 to 12, days }. */
+  function month(key) {
+    const [year, n] = key.split('-').map(Number), at = `${key.slice(0, 7)}-`;
+    return { key: key.slice(0, 7), year, month: n, days: Array.from({ length: new Date(year, n, 0).getDate() }, (_, i) => at + two(i + 1)) };
+  }
 
   // ── The family ───────────────────────────────────────────────────────────
 
@@ -277,8 +282,20 @@
     return out;
   }
 
+  /**
+   * What a text that was kept says: { all, broken }. broken: there is something in it, but not what this page can read. It
+   * may have been cut short. An empty store looks the same on the page and is another thing: over this one nothing is
+   * to be written before it has been put aside (gronsaker-safe.js).
+   */
+  function read(text, animals) {
+    if (!text) return { all: fresh(), broken: false };
+    let raw = null;
+    try { raw = JSON.parse(text); } catch (e) { return { all: fresh(), broken: true }; }
+    const all = sound(raw, animals), some = x => !!x && typeof x === 'object' && Object.keys(x).length > 0;
+    return { all, broken: !raw || typeof raw !== 'object' || Array.isArray(raw) || (!all.family.length && (some(raw.family) || some(raw.days))) };
+  }
   function load(storage, animals) {
-    try { const t = storage.getItem(KEY); return t ? sound(JSON.parse(t), animals) : fresh(); } catch (e) { return fresh(); }
+    try { return read(storage.getItem(KEY), animals).all; } catch (e) { return fresh(); }
   }
   /** False when the browser will not keep it: a private window, or no room. */
   function save(storage, all) {
@@ -336,10 +353,38 @@
     if (!mine.family.length && weekly(read)) out.per = read.per;
     return out;
   }
+  /**
+   * How it was, in place of what is here: `then` is an earlier copy of this store. The family's is as it was; what belongs to
+   * this phone is as it is now, where there still is a garden here to have it from.
+   */
+  function back(now, then) {
+    const out = sound({ ...then, here: [], calls: { ...now.calls, ...then.calls }, set: now.family.length ? { ...then.set, ...now.set } : then.set, seen: [...new Set([...now.seen, ...then.seen])], saved: now.saved > then.saved ? now.saved : then.saved });
+    delete out.mark;
+    return now.mark ? { ...out, mark: now.mark } : out;
+  }
+  /** What one store has and another has not: { who: their names, days: on how many days there is something noted that the other lacks }. */
+  function beyond(all, other) {
+    const who = {}, what = {};
+    for (const m of all.family) { const at = known(other.family, m); if (at) who[m.id] = at.id; }
+    for (const o of all.own) { const at = other.own.find(x => x.id === o.id) || other.own.find(x => same(x.name) === same(o.name)); if (at) what[o.id] = at.id; }
+    const lacks = (day, m, list) => !who[m] || list.some(id => !has(other, day, who[m], what[id] || id));
+    return { who: all.family.filter(m => !who[m.id]).map(m => m.name), days: Object.keys(all.days).filter(day => Object.entries(all.days[day]).some(([m, list]) => lacks(day, m, list))).length };
+  }
+
+  /**
+   * What was eaten, for a spreadsheet: a line for each day, person and sort. A Swedish Excel wants semicolons, and the mark
+   * at the beginning, without which it reads å as two letters. What begins as a formula is made into words.
+   */
+  function toTable(all) {
+    const cell = t => { const s = /^[=+\-@]/.test(t) ? `'${t}` : t; return /[";]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }, kind = v => (v.kind === 'notter' ? (v.group === 'fron' ? 'Frön' : v.own ? 'Nötter och frön' : 'Nötter') : V.KINDS.find(k => k.id === v.kind).whole);
+    const rows = [['Datum', 'Vecka', 'Vem', 'Sort', 'Slag', 'Färg']];
+    for (const day of Object.keys(all.days).sort()) for (const m of all.family) for (const id of eaten(all, day, m.id)) { const v = veg(all, id); if (v) rows.push([day, String(week(day).week), m.name, v.name, kind(v), V.COLOURS.find(c => c.id === v.colour).name]); }
+    return '\uFEFF' + rows.map(r => r.map(cell).join(';') + '\r\n').join('');
+  }
 
   const api = {
-    KEY, TURN, MOST, HOLDS, GOAL, WEEK, keyOf, dateOf, today, plus, isDay, weekday, monday, meant, week,
-    fresh, emptied, member, here, weekly, goal, aim, eaten, has, put, drop, call, own, veg, isOn, dished, tidy, newId, isMade, isId, paged, sound, load, save, toFile, fromFile, crowded, merge,
+    KEY, TURN, MOST, HOLDS, GOAL, WEEK, keyOf, dateOf, today, plus, isDay, weekday, monday, meant, week, month,
+    fresh, emptied, member, here, weekly, goal, aim, eaten, has, put, drop, call, own, veg, isOn, dished, tidy, newId, isMade, isId, paged, sound, read, load, save, toFile, fromFile, crowded, merge, back, beyond, toTable,
   };
   if (node) module.exports = api;
   root.GR_STORE = api;

@@ -1,12 +1,14 @@
 # Tests for gronsaker.html (Grönsakslandet)
 
-Nine suites. Seven run in Node and need nothing else:
+Twelve suites. Nine run in Node and need nothing else:
 
     node gronsaker/tests/test-veg.js         # the sorts, the dishes, what is told of each
     node gronsaker/tests/test-text.js        # the field that takes a word, a list or a sentence
     node gronsaker/tests/test-sentences.js   # 1,369 everyday sentences, and how many are read rightly
     node gronsaker/tests/test-store.js       # what is remembered
+    node gronsaker/tests/test-safe.js        # which copies stay, and that they can be read
     node gronsaker/tests/test-game.js        # what the days add up to
+    node gronsaker/tests/test-example.js     # the example, whatever day it is
     node gronsaker/tests/test-art.js         # the drawings
     node gronsaker/tests/test-family.js      # what a family's phones share
 
@@ -65,7 +67,7 @@ brings them in step with the family link's own code
   with the same (`family/tests/adapter.js`); so do three that take people, sorts
   and dishes away and make them again, begin anew and bring earlier days back.
 
-The eighth drives the page in a headless Chrome, with a finger:
+The tenth drives the page in a headless Chrome, with a finger:
 
     python3 resources/tests/serve.py 8886
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -102,14 +104,25 @@ Its parts each have a browser context of their own, and five are at work at once
 | `days` | another day, four in the morning, a phone taken up again the next day, light and season |
 | `garden`, `pause` | the rainbow, the goal, what comes to the garden and when it is shown |
 | `week` | the week, and the picture that is sent on |
+| `month`, `year` | the calendar of a month and the months of a year: how green a day is, what they add up to, and where the arrows end |
+| `choose` | the calendar that the day's name opens, by finger and by the keys |
 | `weekly`, `signs` | goals for the week instead of the day: one choice for all of them, different sorts from Monday to Sunday, what the beds, the week and the lines say of it, in every size of window; and that a goal is not reached by being moved |
 | `packets`, `facts` | the seed packets, what is told on them, what each thinks of a vegetable, and one that is never proposed but can be wished for |
+| `seek` | the search among the packets, misspelt words and other food in it, and what is in season |
 | `bingo`, `wheel`, `guess` | the games |
-| `settings`, `files` | the family, the file |
-| `windows`, `asleep` | the same page in two windows, and in one that has not been told what the other wrote |
+| `paper` | the papers for the refrigerator: what stands on them, how many sheets they are, and when they go |
+| `printed` | what the browser prints of each tab and of the boxes, from a phone and from a computer, in light and in dark: all of it, on white, and nothing that is only there to be pressed |
+| `settings`, `files`, `table` | the family, the file, the table for a spreadsheet |
+| `copies`, `undoing`, `rescue` | the copies the page keeps by itself, *Ångra* after somebody or all of it was taken away, the question before that, and a store that cannot be read |
+| `aside` | where the line with that *Ångra* lies: over none of the buttons at the top |
+| `remind` | the word about saving a file: when it comes, and when it does not |
+| `trial` | the example: that everything in it can be pressed, and that nothing is written down by whoever has only looked at it |
+| `oops` | a part of the page that does not come, one that is broken, a browser that is too old, and what is said when something goes wrong |
+| `app` | the page as an app: the manifest, its icons, the button that lays it on the home screen |
+| `windows`, `asleep` | the same page in two windows, also while a name is being written in one of them and after Enter, and in one that has not been told what the other wrote |
 | `phones`, `lying` | nine sizes of window, from the smallest phone to a computer: nothing outside, nothing cut, nothing covered; and a phone's page made half as large again |
 | `light`, `dark` | the contrast of every text, a name for everything to press, nothing too small for a finger |
-| `keys`, `focus` | without a pointer, and where the keys are when what they were on has gone |
+| `keys`, `focus`, `nowhere` | without a pointer, and where the keys are when what they were on has gone: never nowhere, and never out of sight |
 | `told` | what whoever does not see the screen is told |
 | `forced` | the colours of somebody who has chosen their own |
 | `alone` | a family of one: every text says *du* |
@@ -162,7 +175,23 @@ After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too; the full window is in `resources/tests/site/test-chrome-full-window.py`
 (`FW_PAGES=gronsaker`).
 
-The ninth has several phones at once: browser contexts with a storage of their
+The eleventh does nothing that anybody has thought of. It presses, writes, shuts
+boxes and changes its mind as the dice fall, some twenty times a second, often
+before the page is done with the last thing:
+
+    python3 gronsaker/tests/test-random.py              # four visitors, less than a minute
+    python3 gronsaker/tests/test-random.py 41 42 43     # these ones: the numbers are the seeds
+
+After every step it asks what has to be so whatever anybody does: no error, no
+"undefined" among the words, nothing wider than the window, what the browser
+keeps is what the page has, the example is not kept, and an *Ångra* that is
+pressed at once puts everything back. The page is loaded again three times on the
+way and has to come back the same, and at the end somebody can still note a
+vegetable. Every fourth visitor has only the keys, and is asked where they are;
+one in four has two windows open. A finding comes with the nine steps before it.
+It uses the server and the browser of `test-ui.py`, Safari's engine too.
+
+The twelfth has several phones at once: browser contexts with a storage of their
 own, in a Chrome without sound that it starts itself, with a server for the pages
 and one for the family (`family/tests/devices.py`), all on free ports.
 
@@ -175,17 +204,19 @@ and one for the family (`family/tests/devices.py`), all on free ports.
 | `story` | a mother has had the garden for weeks; the father comes in with his own phone, puts himself in the garden and notes what he has eaten, and she sees it on hers |
 | `both` | two note at the same time for the same child |
 | `things` | what has come to the garden is told once on each phone, wherever it was noted, and of many at once the last few |
-| `hands` | what comes in the middle of a sentence, a dish, a name or a press waits until that is done, and no longer than two minutes |
+| `hands` | what comes in the middle of a sentence, a dish, a name or a press waits until that is done, and no longer than two minutes. At a computer a name is done with Enter, though the field has the focus still |
 | `still` | what one looks at stays where it is, and a packet that is open goes on from what has come |
 | `undo` | the strip says how it is now, and *Ångra* puts back what it says and nothing that another phone has changed |
 | `removing` | a person, a sort, a dish and the whole garden: gone on all phones, and the question says that it will be |
 | `emptied` | somebody has begun anew by mistake: the first page, which is on all phones then, says how to get the garden back, and all of it comes back |
+| `regret` | *Ångra* and the page's own copies after somebody, or all of it, was taken away: back on all phones, whole and once |
 | `first` | the garden comes to a first page where somebody has begun to write, by a link and by a code; whoever is not in the garden is asked once |
 | `gardens` | two who have a garden each, and one of fourteen people |
 | `file` | a file that is read in takes nothing from anybody |
 | `tabs` | two windows of one phone beside another phone |
 | `mostly` | whom a press is for to begin with, each phone's own choice |
 | `readable` | all that has come for several phones, in light and dark and four sizes of window |
+| `example` | somebody looks at the example when the family's garden comes, or is emptied: nothing that was tried goes to the others, and the example is over when there is a garden |
 | `kitchen` | no connection: the page starts from its copy, and what is noted goes when there is one again (in Chrome) |
 
 In Safari's engine: `FAM_CDP_PORT=9416`, with the stand-in started as above. How

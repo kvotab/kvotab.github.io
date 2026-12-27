@@ -236,23 +236,42 @@
     return shuffled([...green, ...rest], rnd).map(v => v.id);
   }
 
-  // ── The week ─────────────────────────────────────────────────────────────
+  // ── The week, the month and the year ─────────────────────────────────────
 
-  function week(all, key) {
-    const w = S.week(key), days = w.days.map(d => day(all, d)), set = new Set(days.flatMap(d => [...d.set])), had = packets(all);
-    const first = firsts(all), before = S.week(S.plus(w.days[0], -7)).days.reduce((s, d) => { together(all, d).forEach(id => s.add(id)); return s; }, new Set());
+  /** What some days in a row have given, by their keys. earlier: the days that they are held against. */
+  function span(all, keys, earlier) {
+    const days = keys.map(d => day(all, d)), set = new Set(days.flatMap(d => [...d.set])), had = packets(all);
+    const first = firsts(all), before = new Set(earlier.flatMap(d => [...together(all, d)]));
     return {
-      ...w, days, set, colours: colours(all, set), before: before.size,
-      fresh: [...set].filter(id => had.get(id).first >= w.days[0]),
+      days, set, colours: colours(all, set), before: before.size,
+      fresh: [...set].filter(id => had.get(id).first >= keys[0]),
       rainbows: days.filter(d => d.rainbow).length,
       kinds: KINDS.map(k => [k, [...set].filter(id => S.veg(all, id).kind === k).length]), clovers: days.map(d => clover(d.kinds)).filter(Boolean),
       each: all.family.map((m, i) => {
         const lists = days.map(d => d.each[i].list), mine = new Set(lists.flat()), best = days.reduce((a, d) => (d.each[i].list.length > a.each[i].list.length ? d : a));
         // often: what they had on most of its days, if on more than one. fresh: what they had for the first time ever.
         const on = id => lists.filter(l => l.includes(id)).length, often = [...mine].reduce((a, id) => (on(id) > (a ? on(a) : 1) ? id : a), null);
-        return { id: m.id, set: mine, colours: colours(all, mine), best: best.each[i].list.length ? { key: best.key, n: best.each[i].list.length } : null, often, fresh: [...mine].filter(id => first[m.id].get(id) >= w.days[0]) };
+        return { id: m.id, set: mine, colours: colours(all, mine), best: best.each[i].list.length ? { key: best.key, n: best.each[i].list.length } : null, often, fresh: [...mine].filter(id => first[m.id].get(id) >= keys[0]) };
       }),
     };
+  }
+  function week(all, key) { const w = S.week(key); return { ...w, ...span(all, w.days, S.week(S.plus(w.days[0], -7)).days) }; }
+  /** What there was on most of some days: [[id, on how many of them]], the most first. */
+  function oftest(all, days) {
+    const on = new Map();
+    for (const d of days) for (const id of d.set) on.set(id, (on.get(id) || 0) + 1);
+    return [...on].sort((a, b) => b[1] - a[1] || rank(all, a[0]) - rank(all, b[0]));
+  }
+  /** A month, held against the one before it. */
+  function month(all, key) {
+    const m = S.month(key), s = span(all, m.days, S.month(S.plus(m.days[0], -1)).days);
+    return { ...m, ...s, oftest: oftest(all, s.days) };
+  }
+  /** A year: its twelve months, each { key, days: [[day, how many sorts]], set }, and what all of it has given. */
+  function year(all, n) {
+    const months = Array.from({ length: 12 }, (_, i) => S.month(`${n}-${String(i + 1).padStart(2, '0')}-01`)), before = Object.keys(all.days).filter(d => d.startsWith(`${n - 1}-`)), keys = Object.keys(all.days).filter(d => d.startsWith(`${n}-`)).sort();
+    const s = keys.length ? span(all, keys, before) : span({ ...all, days: {} }, [`${n}-01-01`], []), by = new Map(s.days.map(d => [d.key, d]));
+    return { ...s, year: n, oftest: oftest(all, s.days), months: months.map(m => ({ ...m, days: m.days.map(d => [d, by.has(d) ? by.get(d).set.size : 0]), set: new Set(m.days.flatMap(d => (by.has(d) ? [...by.get(d).set] : []))) })) };
   }
 
   // ── The week's bingo card ────────────────────────────────────────────────
@@ -464,7 +483,7 @@
   const api = {
     RAINBOW, KINDS, CLOVER, POINTS, THINGS, LEVELS, TASKS, LINES, SQUARE, USUAL,
     seed, chance, pick, shuffled, colourOf, colours, kinds, clover, offers, played, kind, together, day, goals, points, things, next, level, packets, firsts,
-    ranked, usual, inSeason, harvested, hint, wheel, week, weekDays, letters, can, deal, swap, mend, asks, would, card, stands, news, quiz,
+    ranked, usual, inSeason, harvested, hint, wheel, span, week, month, year, weekDays, letters, can, deal, swap, mend, asks, would, card, stands, news, quiz,
   };
   if (node) module.exports = api;
   root.GR_GAME = api;

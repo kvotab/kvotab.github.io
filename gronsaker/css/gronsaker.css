@@ -38,6 +38,7 @@
   --gr-font: ui-rounded, "SF Pro Rounded", var(--font-sans);
   --gr-tabs: 0px;
 }
+@media screen {
 :root[data-theme="dark"] {
   --gr-paper: #151a14;
   --gr-card: #1e251c;
@@ -54,6 +55,7 @@
   --gr-shade: rgba(0, 0, 0, .4);
   --rod: #ef6a5c; --gul: #f7b63e; --gron: #6fbf5a; --lila: #b57cc6; --vit: #d8c59a;
   --rod-tint: #4b2825; --gul-tint: #473a1a; --gron-tint: #284226; --lila-tint: #3c2b47; --vit-tint: #3d392b;
+}
 }
 
 /* The page never scrolls as a whole: kvot.css sizes .content between the
@@ -82,6 +84,9 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* What is asked once on a phone that the garden has come to from the others. */
 .gr-guest { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 13px; border: 1px solid var(--gr-line); border-radius: 16px; background: var(--gr-card); line-height: 1.35; }
 .gr-guest p { flex: 1 1 200px; font-weight: 600; }
+.gr-guest p:has(> b) { font-weight: 400; }
+/* Over somebody else's garden, for as long as it is shown. */
+.gr-trial { border-color: transparent; background: var(--gul-tint); }
 
 [data-c="rod"] { --own: var(--rod); --tint: var(--rod-tint); }
 [data-c="gul"] { --own: var(--gul); --tint: var(--gul-tint); }
@@ -135,7 +140,7 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gr-btn-small .gr-icon svg { width: 19px; height: 19px; }
 .gr-row { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 10px; }
 /* Whatever is pressed gives way a little, instead of the grey that a phone lays over it. */
-:is(.gr-btn:not(:disabled), .gr-chip, .gr-iconbtn, .gr-tabs button, .gr-headbtn, .gr-person, .gr-square, .gr-got, .gr-packkind, .gr-colour, .gr-animal, .gr-drawer):active { transform: scale(.96); }
+:is(.gr-btn:not(:disabled), .gr-chip, .gr-iconbtn, .gr-tabs button, .gr-headbtn, .gr-person, .gr-square, .gr-got, .gr-packkind, .gr-colour, .gr-animal, .gr-drawer, .gr-toast-act):active { transform: scale(.96); }
 
 .gr-chip {
   display: inline-flex; align-items: center; gap: 7px; box-sizing: border-box; flex: none;
@@ -199,7 +204,7 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 [data-light="dawn"] .gr-sun, [data-light="dusk"] .gr-sun { top: 40%; background: #ffb45c; }
 [data-light="night"] .gr-sun { background: transparent; box-shadow: inset calc(-9px * var(--u)) calc(4px * var(--u)) 0 0 #fff2c4; transform: rotate(-22deg); }
 .gr-cloud { width: calc(62px * var(--u)); opacity: .82; animation: gr-drift 46s linear infinite alternate; }
-.gr-cloud svg { display: block; width: 100%; height: auto; }
+.gr-cloud svg { display: block; width: 100%; height: auto; overflow: visible; }
 .gr-cloud-1 { left: 36%; top: 9%; }
 .gr-cloud-2 { left: 58%; top: 27%; width: calc(44px * var(--u)); animation-duration: 60s; animation-direction: alternate-reverse; }
 .gr-cloud-3 { left: 22%; top: 46%; width: calc(48px * var(--u)); animation-duration: 74s; }
@@ -245,6 +250,8 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gr-day-name b { font-family: var(--gr-font); font-weight: 700; font-size: 1.02rem; }
 .gr-day-name span { font-size: .8rem; color: #4c5745; }
 .gr-day-name.is-past b { color: #a04413; }
+.gr-day-name b { display: inline-flex; align-items: center; gap: 1px; }
+.gr-day-name .gr-icon svg { width: 15px; height: 15px; margin-right: -4px; opacity: .7; }
 .gr-everyone { min-height: 44px; margin-right: auto; padding: 0 14px; border: 0; border-radius: 22px; background: #fffdf5; color: #1f5a30; box-shadow: 0 2px 8px rgba(30, 40, 60, .18); font: inherit; font-size: .97rem; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .gr-next { position: relative; width: 50px; height: 50px; padding: 0; border: 0; border-radius: 50%; background: #fffdf5; box-shadow: 0 2px 8px rgba(30, 40, 60, .18); cursor: pointer; touch-action: manipulation; }
 .gr-next svg { position: absolute; inset: 1px; width: 48px; height: 48px; }
@@ -353,7 +360,7 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* All of them lie in four drawers. What is in the open one lies on the shelf
    under them, and its front has the shelf's colour. */
 .gr-all { --shelf: #f3e4c8; display: flex; flex-direction: column; }
-:root[data-theme="dark"] .gr-all { --shelf: #2b261a; }
+@media screen { :root[data-theme="dark"] .gr-all { --shelf: #2b261a; } }
 .gr-chest { display: flex; gap: 9px; }
 .gr-drawer { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; background: transparent; color: #33210f; font: inherit; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .09s; }
 /* Some of what is in it looks out over the edge. */
@@ -373,8 +380,8 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gr-shelf { display: flex; flex-direction: column; --side: 16px; gap: 13px; margin-top: 9px; padding: 16px var(--side) 18px; border-radius: 20px; background: var(--shelf); }
 .gr-chest:has(> :first-child[aria-expanded="true"]) + .gr-shelf { border-top-left-radius: 0; }
 .gr-chest:has(> :last-child[aria-expanded="true"]) + .gr-shelf { border-top-right-radius: 0; }
-:root[data-theme="dark"] .gr-shelf { --gr-card: #393325; --gr-line: #514935; }
-:root[data-theme="dark"] .gr-drawer-front { background: #c48f5a; box-shadow: inset -3px -5px 0 #9a6b3d; }
+@media screen { :root[data-theme="dark"] .gr-shelf { --gr-card: #393325; --gr-line: #514935; } }
+@media screen { :root[data-theme="dark"] .gr-drawer-front { background: #c48f5a; box-shadow: inset -3px -5px 0 #9a6b3d; } }
 .gr-shelf .gr-tile:not(.is-on, .gr-tile-add) { box-shadow: 0 1px 0 1px rgba(110, 76, 34, .17); }
 .gr-shelf .gr-tile-add { border-color: rgba(110, 86, 44, .42); }
 .gr-shelf-foot { gap: 8px; padding-top: 5px; }
@@ -415,9 +422,12 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* What was eaten that day. */
 .gr-harvest { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.gr-got { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 3px 11px 3px 5px; border: 0; border-radius: 22px; background: var(--tint); color: var(--gr-text); font: inherit; font-size: .95rem; font-weight: 600; cursor: pointer; touch-action: manipulation; }
-.gr-got .gr-pic { width: 36px; height: 36px; }
-.gr-got-who { display: inline-flex; }
+.gr-got { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 44px; padding: 3px 11px 3px 5px; border: 0; border-radius: 22px; background: var(--tint); color: var(--gr-text); font: inherit; font-size: .95rem; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.gr-got .gr-pic { flex: none; width: 36px; height: 36px; }
+/* A name of somebody's own may be one long word: it is broken, and not the page. */
+.gr-harvest > li { max-width: 100%; }
+.gr-got, .gr-person > span { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.gr-got-who { flex: none; display: inline-flex; }
 .gr-bowrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .gr-bowrow p { flex: 1 1 260px; text-wrap: pretty; }
 .gr-cloverrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 11px; }
@@ -495,17 +505,66 @@ button.gr-each-row { width: calc(100% + 8px); cursor: pointer; touch-action: man
 .gr-goaldots { display: flex; gap: 3px; }
 .gr-goaldots i { box-sizing: border-box; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--gr-edge); }
 .gr-goaldots i.is-on { background: var(--gr-green-fill); border-color: var(--gr-green-fill); }
+
+/* ── The month, the year, and a day to go to ──────────────────────────── */
+
+/* A day is the greener the more sorts there were: four steps, and none for nothing. */
+:root { --g1: #e3f0d2; --g2: #cbe4b0; --g3: #a9d285; --g4: #83bf5f; }
+@media screen { :root[data-theme="dark"] { --g1: #24361f; --g2: #2c4a28; --g3: #345e34; --g4: #3e7341; } }
+[data-green="1"] { --g: var(--g1); } [data-green="2"] { --g: var(--g2); } [data-green="3"] { --g: var(--g3); } [data-green="4"] { --g: var(--g4); }
+
+.gr-cal { display: flex; flex-direction: column; gap: 4px; max-width: 460px; width: 100%; margin: 0 auto; }
+.gr-cal-row { display: grid; grid-template-columns: 22px repeat(7, minmax(0, 1fr)); gap: 4px; align-items: stretch; }
+.gr-cal-row > span { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.gr-cal-row.is-head, .gr-cal-week { color: var(--gr-soft); font-size: .82rem; }
+.gr-cal-week { font-variant-numeric: tabular-nums; }
+.gr-date { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; width: 100%; min-height: 46px; padding: 3px 5px; border: 1.5px solid var(--gr-line); border-radius: 11px; background: var(--g, transparent); color: var(--gr-text); font: inherit; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.gr-date[data-green]:not([data-green="0"]) { border-color: transparent; }
+.gr-date b { font-size: 1.02rem; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.gr-date:disabled { border-color: transparent; color: var(--gr-soft); opacity: .55; cursor: default; }
+.gr-date.is-today { border-color: var(--gr-green); }
+.gr-date.is-today b { font-weight: 800; }
+.gr-date[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--gr-card), 0 0 0 4px var(--gr-green); }
+.gr-date:active:not(:disabled) { transform: scale(.94); }
+@media (hover: hover) { .gr-date:hover:not(:disabled), .gr-yearmonth:hover:not(:disabled) { border-color: var(--gr-edge); } }
+/* The colours of a day, each in its place in the rainbow. */
+.gr-ribbon { display: flex; width: 100%; max-width: 34px; height: 6px; padding: 1px; box-sizing: border-box; border-radius: 3px; overflow: hidden; background: #fffdf5; }
+.gr-ribbon i { flex: 1; }
+.gr-ribbon i.is-on { background: var(--own); }
+.gr-yearmonths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.gr-yearmonth { display: flex; flex-direction: column; gap: 5px; box-sizing: border-box; min-width: 0; padding: 7px 8px 9px; border: 1.5px solid var(--gr-line); border-radius: 14px; background: transparent; color: var(--gr-text); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.gr-yearmonth b { font-size: .95rem; font-weight: 700; line-height: 1.1; }
+.gr-yearmonth:disabled { border-color: transparent; color: var(--gr-soft); cursor: default; }
+.gr-yearmonth:active:not(:disabled) { transform: scale(.97); }
+.gr-yeardays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.gr-yeardays i { aspect-ratio: 1; border-radius: 28%; background: var(--g, var(--gr-sunk)); }
+.gr-yeardays i:first-child { grid-column-start: var(--lead); }
+.gr-yeardays i.is-today { outline: 1.5px solid var(--gr-green); outline-offset: .5px; }
+.gr-chip > small { color: var(--gr-soft); font-size: .88rem; font-weight: 400; }
+.gr-choose { display: flex; flex-direction: column; gap: 10px; }
+.gr-choose h2 { margin: 0; font-size: 1.12rem; font-weight: 700; line-height: 1.2; }
+@media (min-width: 560px) { .gr-yearmonths { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
 @media (min-width: 860px) {
   /* The week and its days under each other, and beside them each of the family, of whom there may be many. */
-  #gr-week { display: grid; grid-template: auto auto 1fr / repeat(2, minmax(0, 1fr)); align-items: start; }
+  #gr-week { display: grid; grid-template: auto auto auto 1fr / repeat(2, minmax(0, 1fr)); align-items: start; }
   #gr-week > * { grid-column: 1 / -1; }
-  #gr-week > .gr-weekcard:not(.is-alone) { grid-area: 1 / 1; }
-  #gr-week > .gr-chartcard { grid-area: 2 / 1; }
-  #gr-week > .gr-chartcard + .gr-card { grid-area: 1 / 2 / 4; }
+  #gr-week > .gr-weekcard:not(.is-alone) { grid-area: 2 / 1; }
+  #gr-week > .gr-chartcard { grid-area: 3 / 1; }
+  #gr-week > .gr-chartcard + .gr-card { grid-area: 2 / 2 / 5; }
+  /* A month beside what it has given; a year over it. */
+  #gr-week:not([data-view="week"]) { grid-template-rows: auto; align-items: stretch; }
+  #gr-week:not([data-view="week"]) > .gr-card { grid-column: auto; }
+  #gr-week > .gr-calcard:is(.is-year, :last-child) { grid-column: 1 / -1 !important; }
+  .gr-yearmonths { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
 /* ── The seed packets ─────────────────────────────────────────────────── */
 
+.gr-packpart { display: flex; flex-direction: column; gap: 16px; }
+/* (No bar of heads comes here, so what is written in may stand at the very top.) */
+.gr-content:has(#gr-packets:not([hidden])) { scroll-padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+@media (pointer: coarse) { .gr-packfound { min-height: calc(100dvh - 140px); } }
 .gr-packhead { gap: 9px; }
 .gr-packsum { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; font-size: 1.12rem; font-weight: 600; line-height: 1.1; }
 .gr-packsum b { font-family: var(--gr-font); font-size: 2.6rem; font-weight: 800; line-height: 1; }
@@ -534,7 +593,7 @@ button.gr-each-row { width: calc(100% + 8px); cursor: pointer; touch-action: man
   border: 0; border-radius: 5px 5px 10px 10px; background: linear-gradient(100deg, transparent 62%, rgba(255, 255, 255, .26) 62% 74%, transparent 74%) var(--tint); box-shadow: 0 1px 0 1px var(--gr-shade), 0 3px 8px var(--gr-shade);
   color: var(--gr-text); font: inherit; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .1s;
 }
-:root[data-theme="dark"] .gr-pack { background-image: linear-gradient(100deg, transparent 62%, rgba(255, 255, 255, .05) 62% 74%, transparent 74%); }
+@media screen { :root[data-theme="dark"] .gr-pack { background-image: linear-gradient(100deg, transparent 62%, rgba(255, 255, 255, .05) 62% 74%, transparent 74%); } }
 .gr-pack:active { transform: scale(.96); }
 .gr-pack::before {
   content: ""; position: absolute; inset: 0 0 auto; height: var(--fold); border-radius: 5px 5px 0 0; background: var(--own);
@@ -550,7 +609,7 @@ button.gr-each-row { width: calc(100% + 8px); cursor: pointer; touch-action: man
 .gr-pack.is-none { background: var(--gr-sunk); box-shadow: inset 0 0 0 1.5px var(--gr-line); color: var(--gr-soft); }
 .gr-pack.is-none::before { background: var(--gr-line); }
 .gr .gr-pack.is-none > .gr-pic { filter: brightness(0); opacity: .17; }
-:root[data-theme="dark"] .gr .gr-pack.is-none > .gr-pic { filter: brightness(0) invert(1); opacity: .16; }
+@media screen { :root[data-theme="dark"] .gr .gr-pack.is-none > .gr-pic { filter: brightness(0) invert(1); opacity: .16; } }
 .gr-pack.is-none .gr-pack-name { font-weight: 600; }
 .gr-pack.is-none .gr-steps { visibility: hidden; }
 
@@ -695,7 +754,7 @@ button.gr-each-row { width: calc(100% + 8px); cursor: pointer; touch-action: man
   display: flex; align-items: center; gap: 9px; box-sizing: border-box; min-height: 60px; padding: 7px 8px 7px 9px;
   border-radius: 30px; background: #26301f; color: #f4f3e4; box-shadow: 0 6px 24px rgba(20, 26, 12, .38); font-family: var(--font-sans); -webkit-user-select: none; user-select: none;
 }
-:root[data-theme="dark"] .gr-given { background: #39462f; }
+@media screen { :root[data-theme="dark"] .gr-given { background: #39462f; } }
 .gr-given.is-going { opacity: 0; transition: opacity .45s ease-in; }
 .gr-given-pic { display: flex; flex: none; padding: 2px; border: 0; border-radius: 50%; background: rgba(255, 253, 240, .16); cursor: pointer; touch-action: manipulation; }
 .gr-given-pic .gr-pic { width: 40px; height: 40px; }
@@ -730,12 +789,20 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-toast { position: fixed; left: 50%; top: calc(var(--header-height) + max(12px, env(safe-area-inset-top, 0px))); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(480px, calc(100vw - 28px)); box-sizing: border-box; padding: 11px 20px; border-radius: 24px; background: #26301f; color: #f7f6e8; font-family: var(--font-sans); font-size: 1rem; line-height: 1.32; box-shadow: 0 8px 28px rgba(20, 26, 12, .34); cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 .gr-toast.is-new { pointer-events: none; }
 /* At a computer the tabs are at the top: it comes under them, over the sky. */
-@media screen and (min-width: 681px) and (min-height: 501px), screen and (min-width: 681px) and (pointer: fine) { .gr-toast { top: calc(var(--header-height) + 88px); } }
+@media screen and (min-width: 681px) and (min-height: 501px), screen and (min-width: 681px) and (pointer: fine) { .gr-toast:not(.has-act) { top: calc(var(--header-height) + 88px); } }
 /* Not over the heads, which choose whom the next press is for. */
-.gr-who:not([hidden]) ~ .gr-toast { top: calc(var(--header-height) + 62px + env(safe-area-inset-top, 0px)); }
+.gr-who:not([hidden]) ~ .gr-toast:not(.has-act) { top: calc(var(--header-height) + 62px + env(safe-area-inset-top, 0px)); }
 /* Nor over the strip, where that lies over the question right under them. */
-.gr-body:has(.gr-askrow > .gr-given:not([hidden])) .gr-who:not([hidden]) ~ .gr-toast { top: calc(var(--header-height) + 126px + env(safe-area-inset-top, 0px)); }
+.gr-body:has(.gr-askrow > .gr-given:not([hidden])) .gr-who:not([hidden]) ~ .gr-toast:not(.has-act) { top: calc(var(--header-height) + 126px + env(safe-area-inset-top, 0px)); }
 .gr-toast img, .gr-toast .gr-clover svg { width: 30px; height: 30px; flex: none; margin: -4px 0 -4px -8px; }
+/* What was done can be undone in the line that tells of it. That one stays for a while, so it lies where the strip with
+   its Ångra does and not over the buttons at the top; but on the first page those that matter are at the bottom. */
+.gr-toast.has-act { top: auto; bottom: calc(var(--footer-height) + var(--gr-tabs) + 10px); padding: 6px 7px 6px 20px; border-radius: 28px; }
+.gr-body:has(#gr-hello:not([hidden])) .gr-toast.has-act { top: calc(var(--header-height) + max(12px, env(safe-area-inset-top, 0px))); bottom: auto; }
+/* (In a box one can scroll what is last in it up from under the line.) */
+.gr-dialog:has(> .gr-toast.has-act:not([hidden])) .gr-dialog-body { padding-bottom: 84px; }
+.gr-toast-act { flex: none; min-height: 44px; padding: 0 15px; border: 0; border-radius: 22px; background: rgba(255, 253, 240, .16); color: inherit; font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.gr-toast-act:focus-visible { outline: 3px solid #7dbcf0; outline-offset: 1px; }
 
 /* ── The first time ───────────────────────────────────────────────────── */
 
@@ -743,7 +810,10 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-hello h2 { margin: 18px 0 6px; font-size: 1.75rem; font-weight: 800; line-height: 1.12; text-wrap: balance; }
 .gr-hello #gr-hello-body > p { color: var(--gr-soft); font-size: 1.06rem; line-height: 1.5; }
 .gr-hello h3 { margin: 20px 0 10px; font-size: 1.15rem; }
-.gr-hello-go { margin-top: 16px; }
+/* What it is all for stays in sight while the names are written. */
+.gr-first .gr { padding-bottom: 30px; }
+.gr-hello-go { position: sticky; bottom: 0; z-index: 1; margin: 4px calc(-1 * var(--side, 22px)) -30px; padding: 14px var(--side, 22px); background: linear-gradient(transparent, var(--gr-paper) 13px); }
+.gr-hello-look, .gr-hello-kept { margin-top: 14px; }
 .gr-hello #gr-hello-body > .gr-hello-home { display: flex; align-items: flex-start; gap: 11px; margin-top: 14px; padding: 11px 14px; border-radius: 16px; background: var(--gr-sunk); color: var(--gr-text); font-size: .98rem; line-height: 1.4; }
 .gr-hello-home .gr-icon { margin-top: -2px; color: var(--gr-green); }
 .gr-hello-home .gr-icon svg { width: 25px; height: 25px; }
@@ -783,16 +853,16 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   width: min(620px, calc(100vw - 20px)); max-height: min(90vh, 860px); max-height: min(90dvh, 860px);
   box-sizing: border-box; padding: 0; overflow: hidden;
   border: 0; border-radius: 26px; background: var(--gr-paper); color: var(--gr-text);
-  box-shadow: 0 18px 50px rgba(20, 26, 12, .4); font-family: var(--font-sans);
+  box-shadow: 0 18px 50px rgba(20, 26, 12, .4); font-family: var(--font-sans); overflow-wrap: break-word;
 }
 .gr-dialog[open] { display: flex; flex-direction: column; }
 .gr-dialog, .gr-dialog-body { outline: none; }
 .gr-dialog::backdrop { background: rgba(26, 32, 18, .55); }
-:root[data-theme="dark"] .gr-dialog { box-shadow: 0 0 0 1px var(--gr-line), 0 18px 50px rgba(0, 0, 0, .7); }
-:root[data-theme="dark"] .gr-dialog::backdrop { background: rgba(0, 0, 0, .62); }
+@media screen { :root[data-theme="dark"] .gr-dialog { box-shadow: 0 0 0 1px var(--gr-line), 0 18px 50px rgba(0, 0, 0, .7); } }
+@media screen { :root[data-theme="dark"] .gr-dialog::backdrop { background: rgba(0, 0, 0, .62); } }
 .gr-dialog-small { width: min(440px, calc(100vw - 20px)); }
 .gr-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 8px 22px; }
-.gr-dialog-head h2 { margin: 0; font-weight: 700; font-size: 1.35rem; line-height: 1.2; }
+.gr-dialog-head h2 { min-width: 0; margin: 0; font-weight: 700; font-size: 1.35rem; line-height: 1.2; overflow-wrap: anywhere; }
 .gr-dialog-body { --pad: 22px; padding: 6px var(--pad) var(--pad); overflow: hidden auto; overscroll-behavior: contain; line-height: 1.5; display: flex; flex-direction: column; gap: 12px; }
 .gr-dialog-body p { margin: 0; }
 .gr-dialog-body h2 { margin: 8px 0 0; font-size: 1.35rem; font-weight: 700; }
@@ -803,7 +873,7 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-dialog-body a { color: var(--gr-green); text-decoration: underline; text-underline-offset: 2px; }
 /* What only some look for is folded away under its heading. */
 .gr-fold { border-top: 1px solid var(--gr-line); }
-.gr-fold:last-child { border-bottom: 1px solid var(--gr-line); }
+.gr-fold:last-of-type { border-bottom: 1px solid var(--gr-line); }
 .gr-fold + .gr-fold { margin-top: -12px; }
 .gr-fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 50px; border-radius: 10px; cursor: pointer; list-style: none; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 .gr-fold > summary::-webkit-details-marker { display: none; }
@@ -824,8 +894,8 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-switch[aria-checked="true"] { background: var(--gr-green-fill); border-color: var(--gr-green-fill); }
 .gr-switch[aria-checked="true"] i { background: #fff; transform: translateX(24px); }
 .gr-pickwho { display: flex; flex-wrap: wrap; gap: 7px; }
-.gr-person { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 2px 13px 2px 4px; border: 2px solid var(--gr-line); border-radius: 23px; background: var(--gr-card); color: var(--gr-text); font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
-.gr-person .gr-head { width: 36px; height: 36px; }
+.gr-person { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 44px; padding: 2px 13px 2px 4px; border: 2px solid var(--gr-line); border-radius: 23px; background: var(--gr-card); color: var(--gr-text); font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.gr-person .gr-head { flex: none; width: 36px; height: 36px; }
 .gr-person[aria-pressed="true"] { border-color: var(--c); }
 .gr-person[aria-pressed="false"] { opacity: .55; }
 /* Where nobody is chosen yet, all of them are there to be chosen. */
@@ -839,6 +909,17 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-ownlist li { display: flex; align-items: center; gap: 10px; }
 .gr-ownlist .gr-pic { width: 34px; height: 34px; }
 .gr-ownlist span { flex: 1; min-width: 0; }
+/* The settings are long: their parts by name, always at the top of them. */
+.gr-parts { position: sticky; top: -6px; z-index: 2; display: flex; gap: 7px; flex: none; margin: 0 calc(-1 * var(--pad)); padding: 2px var(--pad) 9px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; background: linear-gradient(var(--gr-paper) calc(100% - 7px), transparent); }
+.gr-parts::-webkit-scrollbar { display: none; }
+#gr-settings-body { scroll-padding-top: 62px; }
+/* The copies that the page has made, and what one of them would bring. */
+.gr-copies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.gr-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 10px; box-sizing: border-box; width: 100%; padding: 9px 11px 10px 15px; border: 1.5px solid var(--gr-line); border-radius: 16px; background: var(--gr-card); color: var(--gr-text); font: inherit; line-height: 1.3; text-align: left; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.gr-copy > .gr-icon { grid-area: 1 / 2 / 4; color: var(--gr-soft); }
+.gr-copy > small { font-size: .93rem; color: var(--gr-soft); }
+@media (hover: hover) { .gr-copy:hover { border-color: var(--gr-edge); } }
+.gr-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 15px 14px; border: 1px solid var(--gr-line); border-radius: 18px; background: var(--gr-card); overflow-wrap: anywhere; }
 /* What the family link writes there (family/js/family.js). */
 .gr-phones { display: flex; flex-direction: column; gap: 10px; }
 
@@ -851,7 +932,7 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 .gr-things-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 9px; }
 .gr-things-list li { display: flex; flex-direction: column; align-items: center; padding: 9px 5px; border-radius: 18px; background: var(--gr-sunk); text-align: center; line-height: 1.2; }
 .gr-things-list .gr-thing-pic { width: 62px; height: 62px; filter: brightness(0); opacity: .22; }
-:root[data-theme="dark"] .gr-things-list .gr-thing-pic { filter: brightness(0) invert(1); opacity: .2; }
+@media screen { :root[data-theme="dark"] .gr-things-list .gr-thing-pic { filter: brightness(0) invert(1); opacity: .2; } }
 .gr-things-list b { font-size: .92rem; margin-top: 4px; }
 .gr-things-list small { font-size: .82rem; color: var(--gr-soft); }
 .gr-things-list .is-here { background: var(--gr-card); box-shadow: 0 0 0 1px var(--gr-line); }
@@ -894,7 +975,8 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
    colours that the system has for it; pictures keep their own, and so does
    whatever says something by being filled or not. */
 @media (forced-colors: active) {
-  .gr-scene, .gr-pack, .gr-drawer, .gr-clover, .gr-sign, .gr-disc, .gr-hub, .gr-bowdots, .gr-dot, .gr-meter i, .gr-steps, .gr-goaldots, .gr-rounds, .gr-levels li::before, .gr-months, .gr-col-cells { forced-color-adjust: none; }
+  .gr-scene, .gr-pack, .gr-drawer, .gr-clover, .gr-sign, .gr-disc, .gr-hub, .gr-bowdots, .gr-dot, .gr-meter i, .gr-steps, .gr-goaldots, .gr-rounds, .gr-levels li::before, .gr-months, .gr-col-cells, .gr-ribbon, .gr-yeardays, .gr-date:not(:disabled) { forced-color-adjust: none; }
+  .gr-date[aria-pressed="true"] { outline: 3px solid Highlight; outline-offset: 2px; }
   :is(.gr-chip, .gr-person, .gr-animal, .gr-face-btn, .gr-packkind)[aria-pressed="true"], :is(.gr-seg button, .gr-colour, .gr-switch)[aria-checked="true"], .gr-tabs button[aria-selected="true"], .gr-col.is-today { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
   .gr-col.is-today :is(.gr-col-day, .is-none) { color: inherit; }
   .gr-person[aria-pressed="false"] { opacity: 1; }
@@ -929,8 +1011,9 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-tabs svg { width: 25px; height: 25px; }
 }
 @media screen and (max-width: 680px) {
+  .gr-views .gr-seg { display: flex; }
+  .gr-views .gr-seg button { flex: 1; }
   .gr { --side: 12px; padding: max(8px, env(safe-area-inset-top, 0px)) var(--side) calc(var(--gr-tabs) + 88px); gap: 9px; }
-  .gr-first .gr { padding-bottom: 30px; }
   .gr-home, .gr-add { gap: 10px; }
   .gr-top { gap: 7px; }
   .gr-brand { gap: 7px; }
@@ -960,8 +1043,6 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-cast > span { bottom: 38px; width: 18%; left: calc(8% + var(--i) * 22%); }
   .gr-cast-row { height: 56px; }
   .gr-cast-row .gr-pic { width: 11.5%; margin-bottom: 12px; }
-  /* What it is all for stays in sight while the names are written. */
-  .gr-hello-go { position: sticky; bottom: 0; z-index: 1; margin: 4px calc(-1 * var(--side)) -30px; padding: 14px var(--side) 14px; background: linear-gradient(transparent, var(--gr-paper) 13px); }
   #gr-week > .is-alone { min-height: calc(100dvh - var(--gr-tabs) - 150px); }
   .gr-packkinds { gap: 6px; }
   .gr-packkind { padding-inline: 5px; }
@@ -974,6 +1055,7 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-given.has-heads:not(.is-two) .gr-given-pic { display: none; }
 }
 @media screen and (max-width: 374px) {
+  .gr-cal, .gr-cal-row { gap: 3px 2px; }
   .gr-tasterow { grid-template-columns: 34px 1fr repeat(3, 44px); gap: 0; }
   .gr-tasterow > span { padding-left: 6px; }
   .gr-tasterow .gr-head { width: 34px; height: 34px; }
@@ -991,6 +1073,9 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 /* The sound can be turned on and off among the settings too, and the words of the bingo need all the room there is. */
 @media screen and (max-width: 359px) {
   #gr-sound { display: none; }
+  /* A day is as wide as a finger needs, and the number of the week gives way. */
+  .gr-cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .gr-cal-week, .gr-cal-row.is-head > :first-child { display: none !important; }
   .gr-bingo { gap: 5px; margin-inline: -8px; }
   .gr-square { padding-inline: 1px; }
 }
@@ -1040,3 +1125,108 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-sky { height: 56px; }
   .gr-beds[data-n] { --bed: 24dvh; }
 }
+
+/* ── The box with the papers ──────────────────────────────────────────── */
+
+.gr-print { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 16px; align-items: start; }
+.gr-print + .gr-print { padding-top: 18px; border-top: 1px solid var(--gr-line); }
+.gr-print > :last-child { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; min-width: 0; }
+.gr-print h3 { margin: 0; }
+.gr-print-pic { padding: 3px; border-radius: 5px; background: #fffdf5; box-shadow: 0 0 0 1px var(--gr-line), 0 4px 10px var(--gr-shade); rotate: -2deg; }
+.gr-print:nth-child(even) .gr-print-pic { rotate: 1.6deg; }
+.gr-print-pic svg { display: block; width: 100%; height: auto; }
+.gr-print-how { display: flex; flex-wrap: wrap; gap: 8px; }
+#gr-paper { display: none; }
+
+/* ── On paper ─────────────────────────────────────────────────────────── */
+
+/* The browser's own command prints what one is looking at, dark on white whichever theme the screen has: the tab that
+   is open, or the box over it, and nothing that is only there to be pressed. */
+@media print {
+  @page { margin: 12mm; }
+  :root { color-scheme: light; --gr-paper: #fff; --gr-card: #fff; --gr-sunk: #f3f0e4; --gr-line: #d5cdb3; --gr-text: #22301c; --gr-soft: #4c5645; --header-height: 0px; --footer-height: 0px; --gr-tabs: 0px; }
+  html, body.gr-body { position: static; inset: auto; width: auto; height: auto; min-height: 0; overflow: visible; background: #fff !important; }
+  body.gr-body, body.gr-body * { animation: none !important; transition: none !important; }
+  body.gr-body > :not(.gr-content, #gr-paper, dialog[open]) { display: none !important; }
+  .gr-content { position: static; width: auto; height: auto; min-height: 0; margin: 0; padding: 0; overflow: visible; }
+  .gr, .gr-dialog, #gr-paper { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .gr { max-width: none; min-height: 0; padding: 0; }
+  .gr :is(.gr-top, .gr-tabs, .gr-refused, .gr-guest, .gr-views, .gr-field, .gr-found, .gr-chips, .gr-askrow, .gr-firsttip, .gr-usual, .gr-all, .gr-btn, .gr-offers, .gr-day-step, .gr-day-name svg, .gr-next, .gr-everyone, .gr-flake, .gr-fall) { display: none !important; }
+  .gr-hello :is(form, .gr-row, .gr-hello-home, .gr-hello-other) { display: none !important; }
+  .gr-weeknav > .gr-iconbtn { visibility: hidden; }
+  .gr-press, .gr-each-row > .gr-icon { display: none; }
+  .gr-card, .gr-scene, .gr-group, .gr-print { break-inside: avoid; }
+  .gr-card, .gr-pack, .gr-day, .gr-print-pic { box-shadow: none; }
+  .gr-print-pic { outline: 1px solid var(--gr-line); }
+  /* Seven packets side by side: all there are then take four papers and not seven. */
+  .gr-packs { grid-template-columns: repeat(7, 1fr); gap: 2.6mm 2.2mm; }
+  .gr-pack { --fold: 12px; min-height: 27mm; padding: calc(var(--fold) + 4px) 3px 6px; outline: 1px solid var(--gr-line); break-inside: avoid; }
+  .gr .gr-pack > .gr-pic { width: 13mm; }
+  .gr-pack-name { padding: 2px 0 3px; font-size: 8pt; }
+  .gr-pack .gr-steps i { width: 7px; height: 7px; border-width: 1px; }
+  .gr-pack-wish { top: 6px; right: 3px; }
+  .gr-scene { margin: 0; }
+  /* A box is a sheet of its own, as long as what is in it. */
+  body.gr-body:has(> dialog[open]) > .gr-content { display: none; }
+  .gr-dialog::backdrop { display: none; }
+  .gr-dialog[open] { position: static; inset: 0 0 auto; width: auto; max-width: none; height: auto; max-height: none; margin: 0; border: 0; border-radius: 0; outline: 0; box-shadow: none; overflow: visible; }
+  .gr-fold > summary, .gr-dialog li { break-inside: avoid; }
+  .gr-dialog-body { height: auto; max-height: none; padding-inline: 4px; overflow: visible; }
+  .gr-dialog-head { padding-inline: 4px; }
+  /* The chapters of the help are open on paper, where nobody can press them. */
+  #gr-help .gr-fold > summary > svg { display: none; }
+  #gr-help .gr-fold::details-content { content-visibility: visible; }
+  .gr-dialog :is(.gr-iconbtn, .gr-btn, .gr-dialog-foot, .gr-parts) { display: none !important; }
+
+  /* The papers for the refrigerator. */
+  :root.gr-printing body.gr-body > :not(#gr-paper) { display: none !important; }
+  :root.gr-printing #gr-paper { --mm: 1mm; display: block; width: calc(186 * var(--mm)); margin: 0 auto; color: #22301c; font-family: var(--font-sans); font-size: 11pt; line-height: 1.35; }
+  #gr-paper p { margin: 0; }
+  .gr-pp { break-inside: avoid; }
+  .gr-pp + .gr-pp { break-before: page; }
+  .gr-pp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: calc(6 * var(--mm)); min-height: calc(19 * var(--mm)); }
+  .gr-pp-head h2 { margin: 0; font-family: var(--gr-font); font-size: 25pt; font-weight: 800; line-height: 1.1; }
+  .gr-pp-head p { margin-top: calc(1 * var(--mm)); font-size: 12.5pt; color: #4c5645; }
+  .gr-pp-who { display: flex; flex: none; }
+  .gr-pp-who .gr-head { width: calc(15 * var(--mm)); height: calc(15 * var(--mm)); margin-left: calc(-2 * var(--mm)); }
+  .gr-pp-who:has(> :nth-child(7)) .gr-head { width: calc(10 * var(--mm)); height: calc(10 * var(--mm)); }
+  .gr-pp-how { margin-bottom: calc(4 * var(--mm)) !important; font-size: 11.5pt; }
+  .gr-pp-foot { margin-top: calc(4 * var(--mm)) !important; font-size: 9.5pt; color: #4c5645; }
+  .gr-pp-foot b { font-weight: 600; color: #22301c; }
+
+  .gr-bowday { display: grid; grid-template-columns: calc(29 * var(--mm)) calc(46 * var(--mm)) 1fr; align-items: center; gap: calc(6 * var(--mm)); box-sizing: border-box; height: calc(27.5 * var(--mm)); border-top: 1px solid #b9b29a; }
+  .gr-bowday:last-child { border-bottom: 1px solid #b9b29a; }
+  .gr-bowday > p { display: flex; flex-direction: column; }
+  .gr-bowday b { font-family: var(--gr-font); font-size: 14pt; font-weight: 700; }
+  .gr-bowday span { font-size: 10.5pt; color: #4c5645; }
+  .gr-daybow svg { display: block; width: 100%; height: auto; }
+  .gr-writing { align-self: stretch; display: flex; flex-direction: column; justify-content: space-evenly; padding-bottom: calc(2 * var(--mm)); }
+  .gr-writing i { height: calc(7.6 * var(--mm)); box-sizing: border-box; border-bottom: 1px solid #a8a189; }
+
+  .gr-squares { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(2.4 * var(--mm)); }
+  .gr-squares > div { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(1.5 * var(--mm)); box-sizing: border-box; height: calc(47 * var(--mm)); padding: calc(2 * var(--mm)); border: 1.5px solid #a8a189; border-radius: calc(4 * var(--mm)); text-align: center; }
+  .gr-squares > .is-done { background: #dcedc6; border-color: #57a046; }
+  .gr-squares b { font-size: 11.5pt; font-weight: 600; line-height: 1.15; hyphens: manual; }
+  .gr-pp .gr-sign { height: calc(23 * var(--mm)); }
+  .gr-pp .gr-sign .gr-pic, .gr-pp .gr-sign .gr-clover svg { width: calc(23 * var(--mm)); height: calc(23 * var(--mm)); }
+  .gr-pp .gr-sign > span > svg { width: calc(23 * var(--mm)); height: auto; }
+  .gr-pp .gr-pair > img { width: 48%; max-width: calc(20 * var(--mm)); height: auto; aspect-ratio: 1; }
+  .gr-pp .gr-pair > * + * { margin-left: calc(-4 * var(--mm)); }
+  .gr-pp .gr-ball { width: calc(19 * var(--mm)); height: calc(19 * var(--mm)); }
+  .gr-pp .gr-starsign svg { width: calc(21 * var(--mm)); height: calc(21 * var(--mm)); }
+  .gr-pp .gr-sign > .gr-letter { min-width: calc(20 * var(--mm)); height: calc(20 * var(--mm)); border-radius: calc(4 * var(--mm)); font-size: 34pt; }
+  .gr-pp .gr-numbers { gap: calc(1 * var(--mm)); }
+  .gr-pp .gr-numbers > .gr-letter { flex: 0 0 auto; min-width: calc(11 * var(--mm)); height: calc(14 * var(--mm)); border-radius: calc(3 * var(--mm)); font-size: 22pt; }
+  .gr-pp .gr-numbers > .gr-letter:only-child { min-width: calc(20 * var(--mm)); height: calc(20 * var(--mm)); font-size: 32pt; }
+  .gr-pp .gr-square-tick { right: calc(1.5 * var(--mm)); top: calc(1.5 * var(--mm)); }
+
+  .gr-buying { list-style: none; margin: calc(3 * var(--mm)) 0 0; padding: 0; }
+  .gr-buying li { display: flex; align-items: center; gap: calc(4 * var(--mm)); height: calc(10.5 * var(--mm)); border-bottom: 1px solid #a8a189; break-inside: avoid; }
+  .gr-buying i { flex: none; box-sizing: border-box; width: calc(5 * var(--mm)); height: calc(5 * var(--mm)); border: 1.5px solid #6f6a58; border-radius: calc(1 * var(--mm)); }
+  .gr-buying .gr-pic { width: calc(8.5 * var(--mm)); height: calc(8.5 * var(--mm)); }
+  .gr-buying b { font-size: 13pt; font-weight: 600; }
+  .gr-pp-season { margin-top: calc(4 * var(--mm)) !important; }
+  .gr-pp.is-buy { break-inside: auto; }
+}
+/* A phone and an iPad count their papers on one size and print them on another: a width that both have room for makes the count right. */
+@supports (-webkit-touch-callout: none) { @media print { :root.gr-printing #gr-paper { --mm: calc(620px / 186); } } }

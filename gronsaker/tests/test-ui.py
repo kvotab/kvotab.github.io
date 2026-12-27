@@ -18,6 +18,7 @@ GR_TOGETHER says how many parts are run at a time, GR_ENOUGH after how many
 faults a part stops, and driver.py's own settings hold here as well. Leaves the exit status 1 if anything is not as it should be.
 """
 import asyncio
+import base64
 import functools
 import json
 import os
@@ -119,6 +120,11 @@ def is_open(id):
     return f"document.getElementById('gr-{id}').open"
 
 
+async def thumb(p):
+    """Does the page take it for a phone? (The stand-in for Safari's engine has the mouse of a Mac, however small the window is.)"""
+    return await p.ev("matchMedia('(pointer: coarse)').matches")
+
+
 async def beside(p, ms=400):
     """Until so much time has gone by on the page's own clock: a second press is then a new one."""
     t = await p.ev('performance.now()')
@@ -136,6 +142,14 @@ async def shut(p, id, how='Escape'):
     else:
         await p.click(how)
     await p.when(f'!{is_open(id)}', f'{id} shut')
+
+
+async def today(p):
+    """Back to today, by the box that the day's name opens."""
+    await p.click('.gr-day-name')
+    await p.when(is_open('sheet'))
+    await p.press('Till i dag')
+    await p.when("GR.inspect().day === GR.app.today() && !" + is_open('sheet'), 'today again')
 
 
 async def tab(p, name):
@@ -796,8 +810,7 @@ async def whole(c):
     await c.soon(p, 'a dish goes to that day too', f"[GR.inspect().day, {ate('m3')}[0].includes('rodlok'), {ate('m3', day=YESTERDAY)}]", [YESTERDAY, True, [[]]])
     await p.press('Skriv upp 2 sorter')
     await c.soon(p, 'with the rest', f"[{ate('m3')}[0].includes('pumpa'), {field}]", [True, ''])
-    await p.click('.gr-day-name')
-    await p.when(f"GR.inspect().day === '{TODAY}'")
+    await today(p)
     await p.type('#gr-find', 'I går åt Elsa gurka och i dag tomat')
     await p.when(there('.gr-preview'))
     c.has('two days cannot be noted at once', await p.text('.gr-preview'), 'Det står mer än en dag här.')
@@ -1248,14 +1261,20 @@ async def help(c):  # noqa: A001: it is what the button is called
     await p.click('[data-on-click="gr:help"]')
     await p.when(is_open('help'))
     folds = "[...document.querySelectorAll('#gr-help .gr-fold:not([hidden])')]"
-    c.ok('the long chapters are folded', await p.js(f"{folds}.map(f => [f.querySelector('h3').textContent, f.open])"), [[t, False] for t in ('För vuxna', 'Var försiktiga med', 'På telefonen', 'Det som sparas', 'Källor')])
-    for i in range(5):
+    c.ok('the long chapters are folded', await p.js(f"{folds}.map(f => [f.querySelector('h3').textContent, f.open])"), [[t, False] for t in ('Frågor och svar', 'För vuxna', 'Var försiktiga med', 'På telefonen', 'Det som sparas', 'Källor')])
+    for i in range(6):
         await p.click('#gr-help .gr-fold > summary', i)
         await c.soon(p, f'chapter {i + 1} opens', f"(f => [f.open, f.lastElementChild.getBoundingClientRect().height > 40])({folds}[{i}])", [True, True])
     c.ok('nothing in it is wider than the box', await p.js("(b => [b.scrollWidth <= b.clientWidth, [...b.querySelectorAll('p, li, h3')].filter(e => e.getBoundingClientRect().right > b.getBoundingClientRect().right + .5).length])(document.querySelector('#gr-help .gr-dialog-body'))"), [True, 0])
-    await p.click('#gr-help .gr-fold > summary', 1)
-    await c.soon(p, 'and is folded again', f"{folds}.map(f => f.open)", [True, False, True, True, True])
-    c.ok('links go to a page of their own, and tell it nothing', await p.js("[...document.querySelectorAll('#gr-help a')].filter(a => !a.href.startsWith('https://') || a.target !== '_blank' || !a.relList.contains('noopener')).map(a => a.href)"), [])
+    await p.click('#gr-help .gr-fold > summary', 2)
+    await c.soon(p, 'and is folded again', f"{folds}.map(f => f.open)", [True, True, False, True, True, True])
+    c.ok('links go to a page of their own, and tell it nothing', await p.js("[...document.querySelectorAll('#gr-help a:not(#gr-mail)')].filter(a => !(a.href.startsWith('https://') || a.getAttribute('href') === './privacy.html') || a.target !== '_blank' || !a.relList.contains('noopener')).map(a => a.href)"), [])
+    stamp = await p.ev("/v=(\\w+)/.exec([...document.scripts].find(s => s.src.includes('/js/gronsaker.js')).src)[1]")
+    c.ok('a letter about the page says which version it is of, and nothing else', [await p.ev("decodeURIComponent(document.getElementById('gr-mail').href)"), await p.text('.gr-write')], [f'mailto:pa@kvotab.se?subject=Grönsakslandet, version {stamp}', f'Är något fel, eller saknar ni något? Skriv till oss. Version {stamp}.'])
+    # Each button, tab and heading that it speaks of is called that elsewhere on the page too.
+    files = [os.path.join(ROOT, 'gronsaker', 'js', f) for f in os.listdir(os.path.join(ROOT, 'gronsaker', 'js'))] + [os.path.join(ROOT, 'family', 'js', 'family-words.js')]
+    page = re.sub(r'(?s)<dialog class="gr-dialog" id="gr-help".*?</dialog>', '', open(os.path.join(ROOT, 'gronsaker.html'), encoding='utf-8').read()) + ''.join(open(f, encoding='utf-8').read() for f in files if f.endswith('.js'))
+    c.ok('what it speaks of is there', [w for w in sorted(set(await p.js("[...document.querySelectorAll('#gr-help i')].map(e => e.textContent)"))) if w not in page], [])
     # The numbers are those that the game goes by.
     said = re.sub(r'\s+', ' ', await p.ev("document.getElementById('gr-help').textContent"))
     n = await p.js('({ sorts: GR_VEG.VEG.filter(v => !v.quiet).length, kinds: GR_VEG.KINDS.length, need: GR_GAME.CLOVER, p: GR_GAME.POINTS, at: GR_GAME.LEVELS.map(l => l.at), goal: GR_STORE.member("x", "rav").goal })')
@@ -1264,6 +1283,7 @@ async def help(c):  # noqa: A001: it is what the button is called
     c.has('of the clover', said, f'har {word[n["kinds"]]} blad', f'{word[n["need"]].capitalize()} av dem på samma dag blir en treklöver, alla {word[n["kinds"]]} en fyrklöver.')
     c.has('of the drops', said, f'en droppe vatten för varje sort ni äter på en dag och {word[n["p"]["first"]]} till när sorten är ny för er', f'En treklöver ger {word[n["p"]["clover"]]} droppar, en hel regnbåge {word[n["p"]["rainbow"]]}, och en fyrklöver {word[n["p"]["clover"] + n["p"]["fourth"]]}, precis som en rad på bingobrickan.')
     c.ok('... a row gives as many as a four-leaf clover, and a sort one', [n['p']['row'], n['p']['sort']], [n['p']['clover'] + n['p']['fourth'], 1])
+    c.has('of the copies', said, f'sparar de {word[await p.ev("GR_SAFE.DAYS")]} senaste dagarna och sedan en i veckan, {word[round(await p.ev("GR_SAFE.WEEKS") * 7 / 30)]} månader bakåt')
     c.has('of the goal', said, f'{word[n["goal"]].capitalize()} sorter om dagen är sidans förslag', 'Där kan målet också gälla per vecka: då räknas olika sorter från måndag till söndag')
     c.ok('of what is never proposed', await p.js("GR_VEG.VEG.filter(v => v.quiet).map(v => v.name)"), ['Stjärnfrukt', 'Paranötter', 'Hampafrön'])
     c.has('... all three are there', said, 'Paranötter, hampafrön och stjärnfrukt föreslår sidan aldrig')
@@ -1274,7 +1294,7 @@ async def help(c):  # noqa: A001: it is what the button is called
     await q.when(is_open('help'))
     await q.ev(f"({folds}[1].querySelector('summary').focus(), 1)")
     await q.key('Enter')
-    await c.soon(q, 'by Enter too', f"{folds}.map(f => f.open)", [False, True, False, False, False])
+    await c.soon(q, 'by Enter too', f"{folds}.map(f => f.open)", [False, True, False, False, False, False])
     await q.key('Escape')
     await c.soon(q, 'and out again', is_open('help'), False)
 
@@ -1364,7 +1384,7 @@ async def careful(c):
     c.has('over the nuts', await p.text('.gr-care'), 'Hela nötter kan fastna i halsen. Barn under fem år får dem malda, finhackade eller som slätt nötsmör.')
     await p.press('Allergi? Välj vad som ska vara med')
     await p.when(is_open('settings'))
-    c.ok('from there one comes straight to what can be left out', await p.js("(h => { const b = document.getElementById('gr-settings-body').getBoundingClientRect(), r = h.getBoundingClientRect(); return [h.textContent, r.top >= b.top - 1 && r.top < b.top + 60]; })(document.querySelector('#gr-settings [data-part=off]'))"), ['Allergi? Välj vad som ska vara med', True])
+    c.ok('from there one comes straight to what can be left out', await p.js("(h => { const o = document.querySelector('.gr-parts').getBoundingClientRect(), b = { top: o.bottom }, r = h.getBoundingClientRect(); return [h.textContent, r.top >= b.top - 1 && r.top < b.top + 30]; })(document.querySelector('#gr-settings [data-part=off]'))"), ['Allergi? Välj vad som ska vara med', True])
     await p.click('[role="switch"][aria-label="Nötter"]')
     await c.soon(p, 'without nuts', 'GR.inspect().all.off', ['gnotter'])
     await shut(p, 'settings')
@@ -1512,8 +1532,8 @@ async def days(c):
     await p.click('.gr-day-step', 0)
     await c.soon(p, 'and one more', pill, ['Tisdag', '22 dec'])
     c.ok('asked for by its name', await p.text('#gr-question'), 'Vad åt alla i tisdags?')
-    await p.click('.gr-day-name')
-    await c.soon(p, 'a press on the name goes to today', pill, ['I dag', 'fre 25 dec'])
+    await today(p)
+    c.ok('and to today again', await p.js(pill), ['I dag', 'fre 25 dec'])
     c.ok('nothing of it is here', await p.count('.gr-plant'), 0)
 
     # The day turns at four, not at midnight.
@@ -1530,7 +1550,7 @@ async def days(c):
     await q.when("GR.inspect().day === '2026-12-25'")
     await q.ev("__day('2026-12-28T08:00:00'); dispatchEvent(new Event('focus')); 1")
     c.ok('whoever looks at another day stays there', await q.ev('GR.inspect().day'), '2026-12-25')
-    await q.click('.gr-day-name')
+    await today(q)
     await c.soon(q, 'a new week, a new card', 'Object.keys(GR.inspect().all.cards)', ['2026-W52', '2026-W53'])
 
     # Summer and winter, day and night.
@@ -1631,7 +1651,7 @@ async def week(c):
     await p.when('__said.shared.length + __said.saved.length')
     said = await p.js('[...__said.shared.flat(), ...__said.saved]')
     c.ok('the picture', said[0][0], 'gronsaker-vecka-52.png')
-    c.ok('it is 1080 by 1350 and has something on it', await p.js("GR_WEEK.picture(GR_GAME.week(GR.inspect().all, '%s')).then(b => createImageBitmap(b).then(i => [i.width, i.height, b.size > 60000])).then(v => { window.__pic = v; }) && 1" % TODAY), 1)
+    c.ok('it is 1080 by 1350 and has something on it', await p.js("GR_WEEK.picture(GR_GAME.week(GR.inspect().all, '%s'), 'vecka 52').then(b => createImageBitmap(b).then(i => [i.width, i.height, b.size > 60000])).then(v => { window.__pic = v; }) && 1" % TODAY), 1)
     await c.soon(p, 'its size', 'window.__pic || null', [1080, 1350, True])
     # A phone lets a page share only straight after a press: a picture that took too long to draw is sent by the next one.
     await p.ev('''(() => { const m = window.matchMedia.bind(window), s = navigator.share.bind(navigator), b = HTMLCanvasElement.prototype.toBlob;
@@ -1665,6 +1685,207 @@ async def week(c):
     await q.load(family('Kim', goal=2, days=eaten('2026-12-15: m1 gurka morot | 2026-12-21: m1 gurka morot | 2026-12-22: m1 gurka tomat')))
     await tab(q, 'Veckan')
     c.has('one alone', await q.text('#gr-week'), 'Din vecka', 'Ny smak: tomat.', 'Målet nått 2 dagar. Det är 2 sorter om dagen.')
+
+
+# The days of a calendar that something was noted on, and how green each is.
+GREEN = "[...document.querySelectorAll('.gr-date')].filter(e => e.dataset.green !== '0').map(e => [e.dataset.day, Number(e.dataset.green)])"
+# What stands over it, and whether there is anything before it and after it.
+OVER_IT = "[...document.querySelectorAll('.gr-weeknav h2, .gr-weeknav > div span')].filter(e => e.getClientRects().length).map(e => e.textContent).concat([...document.querySelectorAll('.gr-weeknav button')].filter(e => e.getClientRects().length).map(b => !b.disabled))"
+SOME = eaten('2026-10-30: m1 gurka tomat | 2026-12-02: m1 gurka tomat morot majs apple; m2 gurka blabar | 2026-12-03: m2 gurka | 2026-12-24: m1 gurka kiwi')
+
+
+@part
+async def month(c):
+    """A month: a calendar that is the greener the more there was, and all that it gave."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days=SOME))
+    await tab(p, 'Veckan')
+    views = "[...document.querySelectorAll('.gr-views [role=radio]')].map(b => [b.textContent, b.getAttribute('aria-checked')])"
+    c.ok('the week first, and the two others beside it', await p.js(views), [['Vecka', 'true'], ['Månad', 'false'], ['År', 'false']])
+    await p.press('Månad')
+    await p.when(there('.gr-cal'))
+    c.ok('the month that we are in', await p.js(OVER_IT), ['Den här månaden', 'december 2026', True, False])
+    c.ok('the greener, the more', await p.js(GREEN), [['2026-12-02', 3], ['2026-12-03', 1], ['2026-12-24', 1]])
+    c.ok('its days, from Monday to Sunday', await p.js("[...document.querySelectorAll('.gr-cal-row')].slice(1).map(r => [r.firstChild.textContent, ...[...r.children].slice(1).map(e => e.textContent)])"),
+         [['49', '', '1', '2', '3', '4', '5', '6'], ['50', *map(str, range(7, 14))], ['51', *map(str, range(14, 21))], ['52', *map(str, range(21, 28))], ['53', '28', '29', '30', '31', '', '', '']])
+    c.ok('what is to come cannot be pressed', await p.js("[...document.querySelectorAll('.gr-date:disabled')].map(b => b.textContent)"), ['26', '27', '28', '29', '30', '31'])
+    c.ok('each day says what it was', await p.js("['02', '05', '24', '25', '28'].map(d => document.querySelector(`[data-day=\"2026-12-${d}\"]`)).map(b => [b.getAttribute('aria-label'), b.getAttribute('aria-current')])"),
+         [['onsdag 2 december: 6 sorter', None], ['lördag 5 december: inget uppskrivet', None], ['torsdag 24 december: 2 sorter', None], ['fredag 25 december: inget uppskrivet', 'date'], ['måndag 28 december: inte än', None]])
+    c.ok('and shows its colours, in the order of the rainbow', await p.js("['02', '03', '05'].map(d => [...document.querySelectorAll(`[data-day=\"2026-12-${d}\"] .gr-ribbon i`)].map(i => i.classList.contains('is-on')))"), [[True, True, True, True, False], [False, False, True, False, False], []])
+    c.ok('a day is as wide as a finger needs', await p.js("[...document.querySelectorAll('.gr-date')].map(b => b.getBoundingClientRect()).filter(r => r.width < 38 || r.height < 44).length"), 0)
+    c.ok('all that it gave', [await p.text('.gr-big'), await p.js(texts('.gr-facts li:not(.gr-kindrow)'))], ['7olika sorter', ['5 nya för er', '4 av 5 färger', '1 treklöver']])
+    c.ok('what they had on the most days', await p.js(f"{texts('.gr-own-sorts')}[0]"), lambda t: t.startswith('Gurka3 dagar') and 'Tomat1 dag' in t)
+    c.ok('and what was new to them', sorted((await p.js("[...document.querySelectorAll('.gr-own-sorts')][1].textContent.match(/[A-ZÅÄÖ][a-zåäö]+/g)"))), ['Blåbär', 'Kiwi', 'Majs', 'Morot', 'Äpple'])
+    c.ok('nobody is held against anybody: no names here', await p.js("['Mamma', 'Elsa'].filter(n => document.getElementById('gr-week').textContent.includes(n))"), [])
+    c.ok('no id twice, and everything has a name', [await p.js(TWICE), await p.js(NAMELESS)], [[], []])
+    await p.click('.gr-own-sorts .gr-chip', 0)
+    await p.when(is_open('packet'), 'each of the sorts opens its packet')
+    c.ok('its own', await p.text('#gr-packet-title'), 'Gurka')
+    await shut(p, 'packet')
+    # On to the ones before.
+    await p.click('.gr-weeknav button', 0)
+    await c.soon(p, 'a month without anything', OVER_IT, ['November', '2026', True, True])
+    c.has('says so, and no more', await p.text('#gr-week'), 'Inget uppskrivet den månaden.')
+    c.ok('there is nothing to save of it', [await p.count('.gr-weekhero'), await p.seen('.gr-own-sorts'), 'som bild' in await p.text('#gr-week')], [0, False, False])
+    await p.click('.gr-weeknav button', 0)
+    await c.soon(p, 'the first there is: no further back', OVER_IT, ['Oktober', '2026', False, True])
+    c.ok('from the first day that something was noted', await p.js("[...document.querySelectorAll('.gr-date:not(:disabled)')].map(b => b.textContent)"), ['30', '31'])
+    c.ok('where everything is new nothing is said of it', [await p.count('.gr-own-sorts'), 'nya för er' in await p.text('#gr-week')], [1, False])
+    await p.press('Vecka', '.gr-views button')
+    await c.soon(p, 'the week of that time', OVER_IT, ['Vecka 44', '26 oktober–1 november', False, True])
+    await p.press('Månad')
+    await c.soon(p, 'and its month again', OVER_IT, ['Oktober', '2026', False, True])
+    # A day is a way to the garden of that day, and the month waits.
+    await p.click('[data-day="2026-10-30"]')
+    await c.soon(p, 'a press on a day goes there', '[GR.inspect().tab, GR.inspect().day, document.querySelectorAll(".gr-plant").length]', ['today', '2026-10-30', 2])
+    await tab(p, 'Veckan')
+    c.ok('and the month is as it was left', await p.js(OVER_IT), ['Oktober', '2026', False, True])
+    await p.click('.gr-weeknav button', 1)
+    await p.click('.gr-weeknav button', 1)
+    await c.soon(p, 'December again', OVER_IT, ['Den här månaden', 'december 2026', True, False])
+    await p.press('Spara månaden som bild')
+    await p.when('__said.shared.length + __said.saved.length')
+    c.ok('the picture', (await p.js('[...__said.shared.flat(), ...__said.saved]'))[0][0], 'gronsaker-2026-12.png')
+    # What is noted meanwhile is seen here as well.
+    await p.ev("(GR_STORE.put(GR.app.all, '2026-12-25', 'm1', 'paron', true), GR.app.change(() => {}), 1)")
+    await c.soon(p, 'one more day is green', GREEN, [['2026-12-02', 3], ['2026-12-03', 1], ['2026-12-24', 1], ['2026-12-25', 1]])
+
+    # Held against the month before, when that is a pleasure; and a best day of many sorts is what green is told by.
+    q = await c.page()
+    many = ' '.join('gurka tomat morot majs apple banan broccoli blabar rodpaprika arter clementin avokado paron blomkal vitkal spenat'.split())
+    await q.load(family('Mamma', 'Elsa', days=eaten(f'2026-11-10: m1 gurka tomat | 2026-12-01: m1 {many} | 2026-12-02: m1 gurka tomat morot majs | 2026-12-04: m1 gurka tomat morot majs apple banan broccoli blabar | 2026-12-07: m1 gurka')))
+    await tab(q, 'Veckan')
+    await q.press('Månad')
+    await q.when(there('.gr-cal'))
+    c.ok('green is told by the best day', await q.js(GREEN), [['2026-12-01', 4], ['2026-12-02', 1], ['2026-12-04', 2], ['2026-12-07', 1]])
+    c.ok('more than the month before', (await q.js(texts('.gr-facts li:not(.gr-kindrow)')))[:2], ['14 fler än månaden innan', '14 nya för er'])
+    c.has('the first of many', await q.text('#gr-week'), 'Nya smaker')
+    # One alone.
+    r = await c.page()
+    await r.load(family('Kim', days=eaten('2026-11-20: m1 gurka | 2026-12-21: m1 gurka tomat')))
+    await tab(r, 'Veckan')
+    await r.press('Månad')
+    await r.when(there('.gr-cal'))
+    c.has('one alone', await r.text('#gr-week'), 'Allt du har ätit', 'Ny smak', '1 ny för dig')
+    # Nothing at all: the three are not there to choose between.
+    await r.load(family('Kim'))
+    await tab(r, 'Veckan')
+    c.ok('before the first press there is only the week', [await r.count('.gr-views'), await r.text('.gr-weeknav h2')], [0, 'Den här veckan'])
+
+
+@part
+async def year(c):
+    """A year: its months, small, and all that it gave."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days={**eaten('2025-11-03: m1 gurka tomat; m2 gurka | 2025-12-31: m1 kiwi | 2026-02-10: m1 gurka'), **SOME}))
+    await tab(p, 'Veckan')
+    await p.press('År', '.gr-views button')
+    await p.when(there('.gr-yearmonths'))
+    c.ok('the year that we are in', await p.js(OVER_IT), ['2026', True, False])
+    small = "[...document.querySelectorAll('.gr-yearmonth')].map(b => [b.getAttribute('aria-label'), !b.disabled])"
+    c.ok('its months', await p.js(small), [['januari: inget uppskrivet', False], ['februari: 1 sort', True], *[[f'{m}: inget uppskrivet', False] for m in 'mars april maj juni juli augusti september'.split()], ['oktober: 2 sorter', True], ['november: inget uppskrivet', False], ['december: 7 sorter', True]])
+    c.ok('a square for each day, where it belongs in its week', await p.js("[...document.querySelectorAll('.gr-yeardays')].map(e => [e.children.length, getComputedStyle(e.firstChild).gridColumnStart])"),
+         [[31, '4'], [28, '7'], [31, '7'], [30, '3'], [31, '5'], [30, '1'], [31, '3'], [31, '6'], [30, '2'], [31, '4'], [30, '7'], [31, '2']])
+    c.ok('green as in the month', await p.js("[...document.querySelectorAll('.gr-yearmonth')][11].querySelectorAll('[data-green]').length"), 31)
+    c.ok('three days of December are', await p.js("[...[...document.querySelectorAll('.gr-yearmonth')][11].querySelectorAll('[data-green]')].flatMap((e, i) => e.dataset.green === '0' ? [] : [[i + 1, Number(e.dataset.green)]])"), [[2, 3], [3, 1], [24, 1]])
+    c.ok('all that it gave', [await p.text('.gr-big'), await p.js(texts('.gr-facts li:not(.gr-kindrow)'))], ['7olika sorter', ['4 fler än året innan', '4 nya för er', '4 av 5 färger', '1 treklöver']])
+    c.ok('no id twice, and everything has a name', [await p.js(TWICE), await p.js(NAMELESS)], [[], []])
+    await p.press('Spara året som bild')
+    await p.when('__said.shared.length + __said.saved.length')
+    c.ok('the picture', (await p.js('[...__said.shared.flat(), ...__said.saved]'))[0][0], 'gronsaker-2026.png')
+    await p.click('.gr-weeknav button', 0)
+    await c.soon(p, 'the year before, which began in November', f'[{OVER_IT}, {small}]', [['2025', False, True], [['november: 2 sorter', True], ['december: 1 sort', True]]])
+    await p.press('Dec', '.gr-yearmonth')
+    await c.soon(p, 'a press on a month opens it', OVER_IT, ['December', '2025', True, True])
+    c.ok('with its day', await p.js(GREEN), [['2025-12-31', 1]])
+    await p.press('År', '.gr-views button')
+    await c.soon(p, 'its year', OVER_IT, ['2025', False, True])
+    await p.press('Vecka', '.gr-views button')
+    await c.soon(p, 'and the last week of that', OVER_IT, ['Vecka 1', '29 december–4 januari', True, True])
+    await p.press('År', '.gr-views button')
+    await c.soon(p, 'which is of the year that it begins in', OVER_IT, ['2025', False, True])
+
+
+@part
+async def choose(c):
+    """Another day: the box that the day's name opens."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days=SOME))
+    await p.click('.gr-day-name')
+    await p.when(is_open('sheet'))
+    c.ok('it is about that', [await p.text('#gr-sheet-title'), await p.js(OVER_IT)], ['Välj dag', ['December', '2026', True, False]])
+    c.ok('the day that is open is marked', await p.js("[...document.querySelectorAll('.gr-date[aria-pressed=true]')].map(b => [b.dataset.day, b.getAttribute('aria-current')])"), [[TODAY, 'date']])
+    c.ok('one is there already: no way back to today', 'Till i dag' in await p.text('#gr-sheet'), False)
+    c.ok('the green ones have something', await p.js(GREEN), [['2026-12-02', 3], ['2026-12-03', 1], ['2026-12-24', 1]])
+    await p.click('[data-day="2026-12-09"]')
+    await c.soon(p, 'a press goes there', f"[GR.inspect().day, {is_open('sheet')}]", ['2026-12-09', False])
+    c.ok('it is asked about', await p.text('#gr-question'), 'Vad åt alla den 9 december?')
+    await p.veg('gurka')
+    await c.soon(p, 'and what is pressed was eaten then', ate('m1', 'm2', day='2026-12-09'), [['gurka']] * 2)
+    await gone(p)
+    await p.click('.gr-day-name')
+    await p.when(is_open('sheet'))
+    c.ok('that day is marked now, and it is green', await p.js("[...document.querySelectorAll('.gr-date[aria-pressed=true]')].map(b => [b.dataset.day, b.dataset.green])"), [['2026-12-09', '1']])
+    await p.click('#gr-sheet .gr-weeknav button', 0)
+    await c.soon(p, 'the month before', OVER_IT, ['November', '2026', True, True])
+    c.ok('none of its days is the open one', await p.count('.gr-date[aria-pressed=true]'), 0)
+    # Something from a holiday long ago may be noted too, though nothing was noted then: as far back as the arrow goes.
+    for _ in range(12):
+        await p.click('#gr-sheet .gr-weeknav button', 0)
+    await c.soon(p, 'more than a year back, and no further', OVER_IT, ['November', '2025', False, True])
+    c.ok('from the four hundredth day', await p.js("[...document.querySelectorAll('.gr-date:not(:disabled)')][0].dataset.day"), '2025-11-20')
+    await p.click('[data-day="2025-11-20"]')
+    await c.soon(p, 'there', 'GR.inspect().day', '2025-11-20')
+    c.ok('the arrow stops at the same day', await p.ev("document.querySelector('.gr-day-step').disabled"))
+    await today(p)
+
+    # What was noted before that can be gone back to all the same.
+    await p.load(family('Mamma', 'Elsa', days=eaten('2024-05-17: m1 gurka')))
+    await p.click('.gr-day-name')
+    await p.when(is_open('sheet'))
+    await p.ev("(() => { for (let i = 0; i < 40; i++) { const b = document.querySelector('#gr-sheet .gr-weeknav button'); if (b.disabled) break; b.click(); } return 1; })()")
+    await c.soon(p, 'as far as to the first day of all', OVER_IT, ['Maj', '2024', False, True])
+    await p.click('[data-day="2024-05-17"]')
+    await c.soon(p, 'and there it is', '[GR.inspect().day, document.querySelectorAll(".gr-plant").length]', ['2024-05-17', 1])
+
+    # By the keys.
+    q = await c.page(1180, 760, touch=False)
+    await q.load(family('Mamma', 'Elsa', days=SOME))
+    at = "document.activeElement.dataset.day || document.activeElement.className"
+    await q.ev("document.querySelector('.gr-day-name').focus(), 1")
+    await q.key('Enter')
+    await q.when(is_open('sheet'))
+    c.ok('the keys begin at the open day', await q.js(at), TODAY)
+    c.ok('one of the days is on the way of the Tab key', await q.js("[...document.querySelectorAll('.gr-date')].filter(b => b.tabIndex === 0).map(b => b.dataset.day)"), [TODAY])
+    for key, want in (('ArrowRight', TODAY), ('ArrowLeft', YESTERDAY), ('ArrowUp', '2026-12-17'), ('Home', '2026-12-14'), ('End', '2026-12-20'), ('ArrowDown', TODAY), ('PageUp', '2026-11-25'), ('PageUp', '2026-10-25'), ('ArrowRight', '2026-10-26'), ('PageDown', '2026-11-26'), ('ArrowDown', '2026-12-03')):
+        await q.key(key)
+        await c.soon(q, f'{key}', at, want)
+    c.ok('still one of them on the way', await q.js("[...document.querySelectorAll('.gr-date')].filter(b => b.tabIndex === 0).map(b => b.dataset.day)"), ['2026-12-03'])
+    await q.key('Enter')
+    await c.soon(q, 'Enter goes there', f"[GR.inspect().day, {is_open('sheet')}]", ['2026-12-03', False])
+    c.ok('and the keys are where they were', await q.js("document.activeElement.className"), lambda s: s.startswith('gr-day-name'))
+    await q.key('Enter')
+    await q.when(is_open('sheet'))
+    await q.key('Escape')
+    await q.when('!' + is_open('sheet'))
+    c.ok('Escape changes nothing', [await q.ev('GR.inspect().day'), await q.js("document.activeElement.className.split(' ')[0]")], ['2026-12-03', 'gr-day-name'])
+    # The same keys in the month.
+    await tab(q, 'Veckan')
+    await q.press('Månad')
+    await q.when(there('.gr-cal'))
+    await q.ev("document.querySelector('.gr-date[tabindex=\"0\"]').focus(), 1")
+    for key, want in (('PageUp', '2026-11-25'), ('PageUp', '2026-10-30'), ('PageUp', '2026-10-30'), ('ArrowRight', '2026-10-31'), ('ArrowRight', '2026-11-01')):
+        await q.key(key)
+        await c.soon(q, f'in the month, {key}', at, want)
+    c.ok('the month went with them', await q.js(OVER_IT), ['November', '2026', True, True])
+    await q.ev("document.querySelector('.gr-weeknav button').focus(), 1")
+    await q.key('Enter')
+    await c.soon(q, 'back to where there is no further back: the other arrow has the focus', "document.activeElement.getAttribute('aria-label')", 'Månaden efter')
+    await q.press('År', '.gr-views button')
+    await q.when(there('.gr-yearmonths'))
+    await q.ev("document.querySelector('[data-k=\"month-2026-12\"]').focus(), 1")
+    await q.key('Enter')
+    await c.soon(q, 'a month out of the year, and the keys are among its days', at, '2026-12-25')
 
 
 # What is said on the beds under the names that is not there whole, or broken in the middle ("12 av" and "40"), or in letters nobody can read.
@@ -1717,7 +1938,7 @@ async def weekly(c):
     await p.veg('morot')
     await p.when("__said.toasts.includes('Elsa nådde sitt mål för vecka 51!')", 'a word of that goal')
     c.ok('each was told of once', await p.js("[...new Set(__said.toasts)].filter(t => t.includes('mål'))"), ['Elsa har nått sitt mål för veckan!', 'Elsa nådde sitt mål för vecka 51!'])
-    await p.click('.gr-day-name')
+    await today(p)
     await tab(p, 'Veckan')
     far = "((e, box) => [box.querySelector('p').textContent, Math.round(100 * e.getBoundingClientRect().width / e.parentElement.getBoundingClientRect().width), document.querySelectorAll('#gr-sheet .gr-goaldots').length])(document.querySelector('#gr-sheet .gr-each-goal .gr-meter i'), document.querySelector('#gr-sheet .gr-each-goal'))"
     for i, want in enumerate((['Veckans mål är 20 olika sorter.', 20, 0], ['Veckans mål är nått. Det är 3 olika sorter.', 100, 0])):
@@ -1872,6 +2093,88 @@ async def packets(c):
 
 
 @part
+async def seek(c):
+    """A packet is found by its name, and what is in season by a press."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days=eaten(f'{YESTERDAY}: m1 vitkal gurka; m2 gurka'), off=['kiwi', 'notter']))
+    await tab(p, 'Fröpåsar')
+    packs = "[...document.querySelectorAll('.gr-pack')].filter(e => e.getClientRects().length).map(b => b.dataset.pack)"
+    cabbages = 'vitkal kalrot kalrabbi blomkal rodkal gronkal brysselkal spetskal salladskal fankal svartkal savojkal romanesco'.split()
+    await p.type('#gr-seek', 'kål')
+    await c.soon(p, 'all of that name, and no others', packs, cabbages)
+    if await thumb(p):
+        c.ok('on a phone the field goes to the top, for the keyboard takes the lower half', await p.ev("document.getElementById('gr-seek').getBoundingClientRect().top"), lambda y: 0 <= y < 30)
+    c.ok('what would show others makes room', await p.seen('#gr-packets [data-view]'), False)
+    await p.when("document.getElementById('gr-say').textContent === '13 fröpåsar: vitkål, kålrot, kålrabbi och blomkål'", 'it is told how many, and which first')
+    await p.press('Elsa', '#gr-packets .gr-person')
+    none = "(id => document.querySelector(`[data-pack=\"${id}\"]`).classList.contains('is-none'))"
+    await c.soon(p, 'hers, and still what is looked for', f"[{packs}.length, {none}('vitkal')]", [13, True])
+    await p.press('Hela familjen', '#gr-packets .gr-person')
+    await c.soon(p, 'and theirs', f"{none}('vitkal')", False)
+    await p.click('[data-pack="fankal"]')
+    await p.when(is_open('packet'))
+    await p.click('.gr-wish')
+    await p.when("document.querySelector('.gr-wish').getAttribute('aria-pressed') === 'true'")
+    await shut(p, 'packet')
+    c.ok('what is wished for is seen where it was found', await p.js(f"[document.querySelectorAll('.gr-packfound .gr-pack-wish').length, {packs}.length]"), [1, 13])
+    c.ok('no phone gets its keyboard back for it', await p.ev("document.activeElement.id !== 'gr-seek'"))
+    await p.click('#gr-packets .gr-clear')
+    await c.soon(p, 'the cross brings all of them back', f"[{packs}.length > 100, document.getElementById('gr-seek').value, document.querySelector('#gr-packets .gr-clear').hidden]", [True, '', True])
+    said = texts('.gr-packfound > :not(.gr-packs)')
+    for word, want, ids in (('gurrka', [], ['gurka']), ('vildhallon', ['Ingen fröpåse heter ”vildhallon”. Kanske den här?'], ['hallon']), ('kiwi', ['Kiwi har ingen fröpåse här: ni har valt bort den.'], []),
+                            ('mandel', ['Mandel har ingen fröpåse här: ni har valt bort nötter.'], []), ('daggört', ['Ingen fröpåse heter ”daggört”.', 'Lägg till ”daggört”'], [])):
+        await p.type('#gr-seek', word)
+        await c.soon(p, word, f'[{said}, {packs}]', [want, ids])
+    await p.type('#gr-seek', 'potatis')
+    await p.when(there('.gr-packfound .gr-dim'))
+    c.has('why there is none of the potato', (await p.js(said))[0], 'Potatis är gott, men Livsmedelsverket räknar den inte till frukt och grönt.')
+    await p.type('#gr-seek', 'flugsvamp')
+    await p.when(there('.gr-packfound .gr-stop'))
+    c.ok('of what is poisonous only that', [len(await p.js(said)), await p.js(packs)], [1, []])
+    # One of their own is made here, and nobody is said to have eaten it.
+    await p.type('#gr-seek', 'daggört')
+    await p.press('Lägg till ”daggört”')
+    await p.when(is_open('sheet'))
+    await p.press('Spara', '#gr-sheet .gr-btn-go')
+    await c.soon(p, 'one of their own', f"[GR.inspect().all.own.map(o => o.name), {packs}.length, {ate('m1', 'm2')}]", [['Daggört'], 1, [[], []]])
+    await p.press('Bär', '.gr-packkind > span')
+    await c.soon(p, 'a press on a kind shows that kind, and not what was looked for', f"[document.getElementById('gr-seek').value, {packs}.includes('blabar'), {packs}.includes('gurka')]", ['', True, False])
+    await p.type('#gr-seek', 'gurka')
+    await c.soon(p, 'and what is looked for is looked for among all', f"[{packs}.includes('gurka'), document.querySelectorAll('.gr-packkind[aria-pressed=true]').length]", [True, 0])
+    await tab(p, 'Lek')
+    await tab(p, 'Fröpåsar')
+    c.ok('whoever comes back begins anew', await p.js(f"[document.getElementById('gr-seek').value, {packs}.length > 100]"), ['', True])
+    c.ok('everything has a name, and Safari offers no contacts', [await p.js(NAMELESS), await p.js(LURE)], [[], []])
+
+    # In season: harvested in Sweden that month, or from the store.
+    await p.press('I säsong', '#gr-packets .gr-chip')
+    await p.when("document.querySelector('[data-view=season]').getAttribute('aria-pressed') === 'true'")
+    c.has('what that is', await p.text('#gr-packets'), 'Skördas i Sverige i december, eller finns från svenskt lager.')
+    c.ok('as the facts have it', await p.js(f"(l => [l.length > 10, l.every(id => GR_GAME.inSeason(id, 12)), l.includes('morot'), l.includes('jordgubbar'), l.length === GR_VEG.VEG.filter(v => GR_GAME.inSeason(v.id, 12) && GR_STORE.isOn(GR.app.all, v)).length])({packs})"), [True, True, True, False, True])
+    q = await c.page(1180, 760, touch=False, now='2026-06-28T10:00:00')
+    await q.load(family('Mamma'))
+    await tab(q, 'Fröpåsar')
+    await q.press('I säsong', '#gr-packets .gr-chip')
+    await c.soon(q, 'strawberries at midsummer', f"[{packs}.includes('jordgubbar'), {packs}.includes('apelsin')]", [True, False])
+    await q.press('Nötter och frön', '.gr-packkind > span')
+    c.has('where there is none that is said', await q.text('#gr-packets'), 'Inget av det skördas i Sverige den här månaden.')
+
+    # By the keys.
+    await q.type('#gr-seek', 'fänkål')
+    await q.key('Enter')
+    await q.when(is_open('packet'), 'Enter opens the one that is meant')
+    c.ok('that one', await q.text('#gr-packet-title'), 'Fänkål')
+    await shut(q, 'packet')
+    c.ok('and the keys are in the field again', await q.ev('document.activeElement.id'), 'gr-seek')
+    await q.type('#gr-seek', 'bär')
+    await q.key('Enter')
+    await beside(q)
+    c.ok('of several none is chosen for them', await q.ev(is_open('packet')), False)
+    await q.key('Escape')
+    await c.soon(q, 'Escape empties the field', "[document.getElementById('gr-seek').value, document.activeElement.id]", ['', 'gr-seek'])
+
+
+@part
 async def facts(c):
     """What is told of each vegetable is there, and fits."""
     p = await c.page(320, 548)
@@ -1900,6 +2203,15 @@ async def facts(c):
 @part
 async def pause(c):
     """What has come to the garden is not shown in the middle of something."""
+    async def goes_on(p, x, y):
+        """Somebody presses three times a second, and the page looks after each whether it may come now. Its clock stands still
+        but for that, for a press can take seconds on a busy computer; the pause is for what is to ring meanwhile. The clock
+        stands when this is done."""
+        await p.ev('__hold(), 1')
+        for _ in range(8):
+            await p.push(x, y)
+            await asyncio.sleep(.25)
+            await p.ev('__go(), __hold(300), 1')
     p = await c.page(fast=1)
     eight = {'days': eaten(f'{TODAY}: m1 tomat morot gurka aubergine'), 'cards': {WEEK: ['v:svartrot'] * 16}}
     await p.load(family('Mamma', 'Elsa', **eight))
@@ -1907,10 +2219,9 @@ async def pause(c):
     await p.veg('majs')
     await p.when(close, 'ten drops: the watering can is on its way')
     x, y = await p.js("(r => [r.left + r.width / 2, r.top + r.height * .7])(document.querySelector('.gr-sky').getBoundingClientRect())")
-    t = await p.ev('performance.now()')
-    while await p.ev(f'performance.now() - {t} < 2400'):
-        await p.push(x, y)
+    await goes_on(p, x, y)
     c.ok('it does not come while somebody goes on pressing', [await p.ev(is_open('new')), await p.js(coming)], [False, ['vattenkanna']])
+    await p.ev('__go(), 1')
     await p.push(*json.loads(await p.ev("(r => JSON.stringify([r.left + 90, r.top + r.height / 2]))(document.getElementById('gr-find').getBoundingClientRect())")))
     await p.when("document.activeElement.id === 'gr-find'")
     await p.call('Input.insertText', {'text': 'ro'})
@@ -1936,10 +2247,9 @@ async def pause(c):
     await r.push(x, y)
     await r.when("GR.inspect().all.here.join() === 'm2' && document.getElementById('gr-given').hidden", 'the strip is put away')
     x, y = await r.js("(r => [r.left + r.width / 2, r.top + r.height * .3])(document.querySelector('.gr-sky').getBoundingClientRect())")
-    t = await r.ev('performance.now()')
-    while await r.ev(f'performance.now() - {t} < 2400'):
-        await r.push(x, y)
+    await goes_on(r, x, y)
     c.ok('nor when the strip has been put away and the presses go on', [await r.ev(is_open('new')), await r.js(coming), await r.seen('#gr-given')], [False, ['vattenkanna'], False])
+    await r.ev('__go(), 1')
     await r.when(is_open('new'), 'and then it comes here too')
 
     # Taken back before it was shown: then it has not come.
@@ -1953,6 +2263,164 @@ async def pause(c):
 
 
 # Words that go on in the next line though no hyphen is drawn: no space and no soft hyphen stands before the break.
+# The papers that lie ready for the printer: what each is called, what stands under that, and how many heads.
+PAPERS = "[...document.querySelectorAll('#gr-paper .gr-pp')].map(e => [e.querySelector('h2').textContent, e.querySelector('.gr-pp-head p').textContent, e.querySelectorAll('.gr-pp-who img').length])"
+# What is there on paper though it is only for a finger, what is not there whole, and what does not lie on white.
+IDLE = "[...document.querySelectorAll('header, footer, input:not(.gr-member input), textarea, .gr-btn, .gr-iconbtn, .gr-top, .gr-tabs, .gr-views, .gr-chips, .gr-parts, .gr-field, .gr-press, .gr-day-step, .gr-next, .gr-given, .gr-who, .gr-toast')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden').map(e => e.id || e.className || e.tagName)"
+CLIPPED = "[...document.querySelectorAll('html, body, .gr-content, .gr, dialog[open], .gr-dialog-body, #gr-paper')].filter(e => e.getClientRects().length && (e.scrollHeight > Math.max(e.clientHeight, e.offsetHeight, e === document.documentElement ? 1e9 : 0) + 2 || getComputedStyle(e).position === 'fixed')).map(e => [e.id || e.className, e.scrollHeight, e.clientHeight])"
+WHITE = "[getComputedStyle(document.body).backgroundColor, [...document.body.children].filter(e => e.getClientRects().length).map(e => e.id || e.className)]"
+
+
+async def sheets(p):
+    """How many papers come out of the printer: A4, as in Sweden."""
+    r = await p.call('Page.printToPDF', {'paperWidth': 8.27, 'paperHeight': 11.69, 'preferCSSPageSize': True})
+    return len(re.findall(rb'/Type\s*/Page\b(?!s)', base64.b64decode(r['data'])))
+
+
+async def media(p, kind, dark=False):
+    """What the page is drawn for: 'print', or '' for the screen as it was."""
+    await p.call('Emulation.setEmulatedMedia', {'media': kind, 'features': [{'name': 'prefers-color-scheme', 'value': 'dark' if dark else 'light'}]})
+
+
+@part
+async def paper(c):
+    """For the door of the refrigerator: a week of rainbows, the card and a list for the shop; and what the browser's own command prints."""
+    p = await c.page()
+    chosen = "[...document.querySelectorAll('.gr-print-how [role=radio]')].filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.textContent)"
+    state = family('Mamma', 'Pappa', 'Elsa', 'Nils', days=eaten(f'{TODAY}: m1 gurka tomat; m3 gurka | {YESTERDAY}: m2 morot majs'), cards={WEEK: CARD}, wish=['fankal', 'kiwi', 'mango', 'mandel'], off=['notter'], saved=TODAY)
+    await p.load(state)
+    await tab(p, 'Veckan')
+    await p.press('Papper till kylskåpet')
+    await p.when(is_open('sheet'))
+    c.ok('the box', [await p.text('#gr-sheet-title'), await p.js(texts('.gr-print h3')), await p.js("[...document.querySelectorAll('.gr-print button.gr-btn')].map(b => b.getAttribute('aria-label'))")], ['Papper till kylskåpet', ['Veckans regnbågar', 'Veckans bingo', 'Inköpslista'], ['Skriv ut: Veckans regnbågar', 'Skriv ut: Veckans bingo', 'Skriv ut: Inköpslista']])
+    c.ok('this week, and one for all of them', await p.js(chosen), ['Den här veckan', 'Ett för alla'])
+    c.has('what will stand on the list; what is left out does not', await p.text('.gr-print:nth-child(3) .gr-dim'), 'Det ni vill prova: fänkål, kiwi och mango. Och tomma rader att fylla i.')
+    await p.click('[aria-label="Skriv ut: Veckans regnbågar"]')
+    await c.soon(p, 'one paper', '__said.printed', [['Veckans regnbågar']])
+    c.ok('about this week and all of them', await p.js(PAPERS), [['Veckans regnbågar', 'Vecka 52, 21–27 december', 4]])
+    c.ok('a rainbow and lines to write on for each day', await p.js("[...document.querySelectorAll('.gr-bowday')].map(d => [d.querySelector('p').textContent, d.querySelectorAll('svg circle').length, d.querySelectorAll('.gr-writing i').length])"), [[f'{d}{n} december', 10, 3] for d, n in zip(('Måndag', 'Tisdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lördag', 'Söndag'), range(21, 28))])
+    c.has('what to do with it', await p.text('.gr-pp-how'), 'Måla ett band för varje färg som någon av er äter')
+    c.ok('the page looks the same meanwhile, and nobody is told of a paper', [await p.seen('#gr-paper'), await p.ev("document.getElementById('gr-paper').getAttribute('aria-hidden')"), await p.ev(is_open('sheet'))], [False, 'true', True])
+    c.ok('it is one paper', await sheets(p), 1)
+    await media(p, 'print')
+    c.ok('and nothing but that', await p.js(WHITE), ['rgb(255, 255, 255)', ['gr-paper']])
+    await media(p, '')
+
+    # Next week, and one each.
+    await p.press('Nästa vecka')
+    await p.press('Ett var')
+    await c.soon(p, 'chosen', chosen, ['Nästa vecka', 'Ett var'])
+    await p.click('[aria-label="Skriv ut: Veckans regnbågar"]')
+    names = ['Mammas regnbågar', 'Pappas regnbågar', 'Elsas regnbågar', 'Nils regnbågar']
+    await c.soon(p, 'a paper each', '__said.printed[1]', names)
+    c.ok('with nobody else on it', await p.js(PAPERS), [[n, 'Vecka 53, 28 december–3 januari', 1] for n in names])
+    c.has('and it speaks to that one', await p.text('.gr-pp-how'), 'Måla ett band för varje färg du äter')
+    c.ok('it is four papers', await sheets(p), 4)
+
+    # The card and the list, from the box.
+    await p.click('[aria-label="Skriv ut: Veckans bingo"]')
+    await c.soon(p, 'the card', '__said.printed[2]', ['Veckans bingo'])
+    c.ok('for this week, with sixteen squares', [await p.js(PAPERS), await p.count('.gr-squares > div')], [[['Veckans bingo', 'Vecka 52, 21–27 december', 4]], 16])
+    c.ok('and what is done is done there too', await p.js("[...document.querySelectorAll('.gr-squares > .is-done > b')].map(e => e.textContent)"), await p.js("GR_GAME.card(GR.app.all, GR_STORE.week(GR.app.today()).key).cells.filter(x => x.by).map(x => GR_PLAY.shown(x))"))
+    c.ok('one paper', await sheets(p), 1)
+    await p.click('[aria-label="Skriv ut: Inköpslista"]')
+    await c.soon(p, 'the list', '__said.printed[3]', ['Att köpa'])
+    rows = "[...document.querySelectorAll('.gr-buying li')].map(e => e.textContent)"
+    c.ok('what they want to taste, but for the nuts, and lines to fill in', await p.js(rows), ['Fänkål', 'Kiwi', 'Mango'] + [''] * 15)
+    c.ok('whose words they are', await p.js(PAPERS), [['Att köpa', 'Det här vill vi prova', 4]])
+    season = await p.text('.gr-pp-season')
+    c.has('what is in season', season, 'I säsong i december: ', 'morot', ' och ')
+    c.ok('but nothing of what is left out, nor what stands there already', [w for w in ('nöt', 'mandel', 'fänkål') if w in season], [])
+    c.ok('one paper', await sheets(p), 1)
+
+    # It is there for as long as a printer may need it, and gone with the first press after that.
+    await shut(p, 'sheet')
+    for what, press in (('press', lambda: p.push(3, 200)), ('key', lambda: p.key('Shift'))):
+        await p.ev('__hold(), GR_PAPER.print.bingo().then(() => 1)')
+        await press()
+        c.ok(f'a {what} at once does not take it away', await p.count('#gr-paper'), 1)
+        await p.ev('__hold(6000), 1')
+        await press()
+        await c.soon(p, f'a {what} later does', "[document.querySelectorAll('#gr-paper').length, document.documentElement.classList.contains('gr-printing')]", [0, False])
+        await p.ev('__go(), 1')
+
+    # The same two from where they are.
+    await tab(p, 'Lek')
+    await p.press('Skriv ut brickan')
+    await c.soon(p, 'the card, from the card', '__said.printed.at(-1)', ['Veckans bingo'])
+    c.ok('the same squares in the same places', await p.js("JSON.stringify([...document.querySelectorAll('.gr-squares > div > b')].map(e => e.textContent)) === JSON.stringify([...document.querySelectorAll('.gr-square-text')].map(e => e.textContent))"))
+    await tab(p, 'Fröpåsar')
+    await p.press('Vill prova')
+    await p.press('Skriv ut listan')
+    await c.soon(p, 'the list, from among the packets', '__said.printed.at(-1)', ['Att köpa'])
+
+    # Nothing on the list yet; nothing noted that week; at the end of a week; one alone; an iPad.
+    q = await c.page(now='2026-12-26T09:00:00')
+    await q.load(family('Elsa', saved='2026-12-26'))
+    await q.ev("Object.defineProperties(Navigator.prototype, { standalone: { value: false, configurable: true }, maxTouchPoints: { value: 5, configurable: true } }), 1")
+    await tab(q, 'Veckan')
+    await q.press('Papper till kylskåpet')
+    await q.when(is_open('sheet'))
+    c.ok('on a Saturday it is the week to come that a paper is wanted for, and one alone has one', await q.js(chosen), ['Nästa vecka'])
+    c.has('how something comes to stand on the list', await q.text('.gr-print:nth-child(3) .gr-dim'), 'Tomma rader att fylla i. Tryck på stjärnan på en fröpåse')
+    c.ok('an iPad asks nothing the first time', 'blockerats' in await q.text('#gr-sheet'), False)
+    await q.click('[aria-label="Skriv ut: Veckans regnbågar"]')
+    await c.soon(q, 'her own', PAPERS, [['Veckans regnbågar', 'Vecka 53, 28 december–3 januari', 1]])
+    c.has('and it speaks to her', await q.text('.gr-pp-how'), 'varje färg du äter')
+    await q.click('[aria-label="Skriv ut: Inköpslista"]')
+    await c.soon(q, 'an empty list', PAPERS, [['Att köpa', 'Vad vill jag prova?', 1]])
+    c.ok('has only lines', await q.js(rows), [''] * 18)
+    await shut(q, 'sheet')
+    await q.press('Papper till kylskåpet')
+    await q.when(is_open('sheet'))
+    c.has('from the second time on an iPad says that the page has been stopped: what to do then', await q.text('#gr-sheet'), 'Säger surfplattan att sidan har blockerats från att skriva ut? Tryck på Tillåt.')
+
+
+@part
+async def printed(c):
+    """What the browser prints when somebody asks it to: what is open, whole, dark on white, and nothing that is there to be pressed."""
+    async def one(dark, phone):
+        p = await c.page() if phone else await c.page(1280, 800, touch=False)
+        await p.dark(dark)
+        at = f"{'a phone' if phone else 'a computer'}, {'dark' if dark else 'light'}"
+
+        async def look(what, most, shown):
+            await p.when('GR_DOM.settled()')
+            await media(p, 'print', dark)
+            c.ok(f'{at}, {what}: nothing to press', await p.js(IDLE), [])
+            c.ok(f'{at}, {what}: all of it', await p.js(CLIPPED), [])
+            c.ok(f'{at}, {what}: on white, and by itself', await p.js(WHITE), lambda v: v[0] == 'rgb(255, 255, 255)' and len(v[1]) == 1 and shown in v[1][0])
+            c.ok(f'{at}, {what}: it can be read', await p.js(CONTRAST), [])
+            c.ok(f'{at}, {what}: and no chapter is shut', await p.js("[...document.querySelectorAll('dialog[open] .gr-fold:not([hidden]) > :not(summary)')].filter(e => !e.hidden && !e.checkVisibility()).map(e => e.textContent.slice(0, 40))"), [])
+            await media(p, '', dark)
+            c.ok(f'{at}, {what}: no more papers than it needs', await sheets(p), lambda n: 1 <= n <= most)
+        await p.load()
+        c.ok(f'{at}: before there is anybody the first page says what it is', await p.seen('#gr-hello h2'))
+        await look('the first page', 1, 'gr-content')
+        await p.load({**BIG, 'saved': TODAY, 'cards': {WEEK: CARD}, 'days': {**BIG['days'], **eaten('2026-11-20: m1 gurka tomat | 2026-12-22: m2 gurka kiwi blabar mandel')}})
+        await look('the day', 2, 'gr-content')
+        await tab(p, 'Veckan')
+        await look('the week', 2, 'gr-content')
+        await p.press('Månad')
+        await p.when(there('.gr-cal'))
+        await look('the month', 2, 'gr-content')
+        await p.press('År', '.gr-views button')
+        await p.when(there('.gr-yearmonths'))
+        await look('the year', 2, 'gr-content')
+        await tab(p, 'Fröpåsar')
+        await look('all the packets', 5, 'gr-content')
+        await tab(p, 'Lek')
+        await look('the card and the games', 2, 'gr-content')
+        await tab(p, 'Landet')
+        for box, how, most in (('help', "document.querySelector('[data-on-click=\"gr:help\"]').click()", 9), ('packet', "GR_PACKETS.packet('gurka')", 2), ('settings', "document.querySelector('[data-on-click=\"gr:settings\"]').click()", 3)):
+            await p.ev(f'{how}, 1')
+            await p.when(is_open(box))
+            await look(f'the box {box}', most, 'gr-' + box)
+            await shut(p, box)
+        c.ok(f'{at}: and the screen is as it was', await p.js("[getComputedStyle(document.getElementById('gr-content')).overflowY, document.documentElement.dataset.theme]"), ['auto', 'dark' if dark else 'light'])
+    await asyncio.gather(one(False, True), one(True, False))
+
+
 SPLIT = """(sel => [...document.querySelectorAll(sel)].flatMap(e => {
   const out = [], r = document.createRange(), walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
   let was = null;
@@ -2157,6 +2625,7 @@ async def guess(c):
 async def settings(c):
     p = await c.page()
     await p.load(family('Mamma', 'Elsa', days=eaten(f'{TODAY}: m1 gurka; m2 gurka eokra1'), own=[{'id': 'eokra1', 'name': 'Okra', 'colour': 'lila'}], taste={'m2': {'gurka': 3}}, dishes=[{'id': 'r1', 'name': 'Okrafest', 'veg': ['eokra1']}], mark='k3 fikon'))
+    keeps = await places(c, p)
     c.ok('nobody is in the middle of something', await p.ev('GR.busy()'), False)
     await p.click('[data-on-click="gr:settings"]')
     await p.when(is_open('settings'))
@@ -2212,6 +2681,8 @@ async def settings(c):
     await p.when(there('#gr-hello'))
     c.ok('the first page again', [await p.all('all.family.length'), await p.ev(is_open('settings')), await p.ev("JSON.parse(localStorage.getItem(GR_STORE.KEY)).family.length")], [0, False, 0])
     c.ok('nothing is left but the mark by which others know it again', await p.js("(({ mark, days, own, taste, wish }) => [mark, days, own, taste, wish])(JSON.parse(localStorage.getItem(GR_STORE.KEY)))"), ['k3 fikon', {}, [], {}, []])
+    if keeps:
+        await p.when(there('#gr-hello-kept'), 'the way back to it, which comes a moment later and moves the fields down')
     await p.type('#gr-who-0', 'Mo')
     c.ok('whoever has begun to write a name is in the middle of something', await p.ev('GR.busy()'))
 
@@ -2267,6 +2738,618 @@ async def files(c):
     c.ok('a file that is something else changes nothing', await p.all('JSON.stringify(all)'), before)
 
 
+# What the copies are: why each was made, whose it is and for how many days, the latest first.
+COPIES = "GR_SAFE.list().then(l => JSON.stringify(l.map(x => [x.why, x.day, x.all.family.map(m => m.name), Object.keys(x.all.days).length])))"
+STORED = "(JSON.parse(localStorage.getItem(GR_STORE.KEY) || 'null') || {})"
+
+
+async def places(c, p):
+    """Has this browser a place for copies? (The stand-in for Safari's engine may have none.)"""
+    if await p.ev('GR_SAFE.able()'):
+        return True
+    c.ok('(this browser keeps no copies, and the page goes on without)', await p.ev(COPIES), '[]')
+    return False
+
+
+async def answer(p, text):
+    await p.when(is_open('ask'))
+    await p.press(text, '#gr-ask button')
+    await p.when(f"!{is_open('ask')}")
+
+
+@part
+async def copies(c):
+    """What goes by mistake comes back: by the line that tells of it, and from the copies that the page keeps by itself."""
+    p = await c.page()
+    was = family('Mamma', 'Elsa', days=eaten(f'2026-12-20: m1 gurka; m2 tomat | {YESTERDAY}: m2 morot e1okra'), own=[{'id': 'e1okra', 'name': 'Okra', 'colour': 'gron', 'kind': 'gront'}], dishes=[{'id': 'r1fest', 'name': 'Elsas fest', 'veg': ['gurka', 'morot']}], taste={'m2': {'tomat': 3}}, cards={WEEK: ['v:gurka'] * 16})
+    await p.load(was)
+    keeps = await places(c, p)
+    if keeps:
+        await p.when(f"{COPIES}.then(t => t !== '[]')", "the day's copy")
+        c.ok('the day begins with a copy of how it was', json.loads(await p.ev(COPIES)), [['', TODAY, ['Mamma', 'Elsa'], 2]])
+    whole = "(a => JSON.stringify([a.family, a.days, a.own, a.dishes, a.taste]))(GR.inspect().all)"
+    before = await p.ev(whole)
+    line = "(t => !t.hidden && t.textContent)(document.getElementById('gr-toast'))"
+
+    # Somebody goes, and comes back.
+    await p.click('[data-on-click="gr:settings"]')
+    await p.click('[aria-label="Ta bort Elsa"]')
+    await p.when(is_open('ask'))
+    c.has('what goes, and that there will be a copy', await p.text('#gr-ask'), 'Allt som Elsa har ätit försvinner också.', *(['Sidan sparar en kopia först, ifall ni ångrar er.'] if keeps else ['Det går inte att hämta tillbaka.']))
+    await answer(p, 'Ta bort')
+    await c.soon(p, 'she is gone', 'GR.inspect().all.family.map(m => m.name)', ['Mamma'])
+    c.ok('and the line that says so has a way back', await p.js(line), 'Elsa togs bort.Ångra')
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'she is back, with all that was hers', whole, before)
+    c.ok('also in the settings, that are open', await p.count('#gr-settings .gr-member'), 2)
+    c.ok('and the line has gone', await p.js(line), False)
+    c.ok('it is kept', await p.js(f'{STORED}.family.map(m => m.name)'), ['Mamma', 'Elsa'])
+
+    # A sort of their own.
+    await p.click('[aria-label="Ta bort Okra"]')
+    await answer(p, 'Ta bort')
+    await c.soon(p, 'the sort is gone from the days', ate('m2', day=YESTERDAY), [['morot']])
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'and back in them', whole, before)
+
+    # The line goes when something else is changed: Ångra is about the last thing alone.
+    await p.click('[aria-label="Ta bort Elsa"]')
+    await answer(p, 'Ta bort')
+    await p.when(there('.gr-toast-act'))
+    await shut(p, 'settings')
+    await p.veg('gurka')
+    await c.soon(p, 'something else is noted', ate('m1'), [['gurka']])
+    c.ok('and the line with its Ångra has gone', await p.js(there('.gr-toast-act')), False)
+    if not keeps:
+        return
+    # But there is the copy.
+    await gone(p)
+    await p.click('[data-on-click="gr:settings"]')
+    await p.press('Tidigare kopior')
+    await p.when(is_open('sheet'))
+    await p.when("document.querySelectorAll('.gr-copy').length === 4")
+    c.ok('one for each time, and one from the morning', (await p.js(texts('.gr-copy > span:not(.gr-icon)'))), ['Innan Elsa togs bort', 'Innan Okra togs bort', 'Innan Elsa togs bort', 'Som det var när dagen började'])
+    c.has('when it was, and what is in it', await p.text('.gr-copy'), 'I dag kl. 12.', '2 dagar för Mamma och Elsa')
+    await p.click('.gr-copy')
+    await p.when("!!document.querySelector('#gr-sheet .gr-choice')")
+    c.has('what it would bring back', await p.text('.gr-choice'), 'Lägg ihop kopian med landet, så kommer det här tillbaka: Elsa och det som är uppskrivet på 2 dagar. Inget försvinner.')
+    c.ok('or how it was, and what goes then', (await p.js(texts('.gr-choice > p')))[1], 'Eller gå tillbaka till landet precis som det var då. Det här försvinner: det som är uppskrivet på en dag.')
+    await p.press('Lägg ihop')
+    await c.soon(p, 'both are there: the copy, and what was noted since', "(a => [a.family.map(m => m.name), a.days['%s'].m2, a.days['%s'].m1, a.taste])(GR.inspect().all)" % (YESTERDAY, TODAY), [['Mamma', 'Elsa'], ['morot', 'e1okra'], ['gurka'], {'m2': {'tomat': 3}}])
+    c.has('and that can be undone as well', await p.js(line), 'Kopian är inlagd.', 'Ångra')
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'as it was before it', 'GR.inspect().all.family.map(m => m.name)', ['Mamma'])
+
+    # Back to the morning, and forth again.
+    await p.click('[data-on-click="gr:settings"]')
+    await p.press('Tidigare kopior')
+    await p.press('Som det var när dagen började', '.gr-copy > span')
+    await p.press('Byt till kopian')
+    await c.soon(p, 'the garden is as it was then', whole, before)
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'and as it was just now', "(a => [a.family.length, a.days['%s'].m1])(GR.inspect().all)" % TODAY, [1, ['gurka']])
+    c.ok('no more than five from before something, and the day\'s', len(json.loads(await p.ev(COPIES))), 6)
+
+    # All of it gone, and the first page has a way back. (That comes when the copy has been made, over the fields: here not until
+    # somebody can have seen them. And the clock is made to stand still in the very step that shows it: what is pressed just then
+    # was aimed at what stood there before.)
+    await p.click('[data-on-click="gr:settings"]')
+    await p.ev("""(() => {
+      const of = CacheStorage.prototype, open = of.open, free = new Promise(r => { window.__free = r; });
+      of.open = async function (n) { if (n === GR_SAFE.NAME) await free; return open.call(this, n); };
+      window.__clicks = 0; addEventListener('click', () => { __clicks++; }, true);
+      new MutationObserver((l, o) => { const k = document.getElementById('gr-hello-kept'); if (k && !k.hidden && k.querySelector('button')) { o.disconnect(); __hold(); } }).observe(document.getElementById('gr-hello'), { subtree: true, childList: true, attributes: true });
+      return 1; })()""")
+    await p.press('Börja om')
+    await answer(p, 'Ta bort allt')
+    await p.when(there('#gr-hello'))
+    c.has('the line says it', await p.js(line), 'Landet är tömt.', 'Ångra')
+    await p.when('GR_DOM.settled()')
+    await p.ev('__free(), 1')
+    await p.when(there('#gr-hello-kept'))
+    c.has('and so does the first page', await p.text('#gr-hello-kept'), 'Landet går att hämta tillbaka.', 'Det finns en kopia från i dag kl. 12.', '2 dagar för Mamma.')
+    n = await p.ev('__clicks')
+    await p.push(*await p.js("(r => [r.left + r.width / 2, r.top + r.height / 2])([...document.querySelectorAll('#gr-hello-kept button')].find(b => b.textContent.trim() === 'Hämta tillbaka').getBoundingClientRect())"))
+    await p.when(f'__clicks > {n}', 'the press has come to the page')
+    c.ok('a press that was on its way when it came is not for its button', [await p.all('all.family.length'), await p.seen('#gr-hello')], [0, True])
+    await p.ev('__go(), 1')
+    await p.press('Hämta tillbaka', '#gr-hello-kept button')
+    await c.soon(p, 'it is back', "(a => [a.family.map(m => m.name), a.days['%s'].m1])(GR.inspect().all)" % TODAY, [['Mamma'], ['gurka']])
+    c.ok('with a word to whoever is there', await p.js("__said.toasts[__said.toasts.length - 1]"), 'Välkommen tillbaka, Mamma!')
+
+    # Another day has a copy of its own; and all of them can be taken away.
+    await p.ev("__day('2026-12-26T08:00:00'), window.dispatchEvent(new Event('focus')), 1")
+    await p.when(f"{COPIES}.then(t => JSON.parse(t).some(x => x[1] === '2026-12-26'))", 'the copy of the next day')
+    await p.click('[data-on-click="gr:settings"]')
+    await p.press('Tidigare kopior')
+    await p.press('Ta bort kopiorna')
+    c.has('it says what that means', await p.text('#gr-ask'), 'Det som finns i landet nu står kvar.')
+    await answer(p, 'Ta bort')
+    await p.when(f"{COPIES}.then(t => t === '[]')", 'they are gone')
+    await c.soon(p, 'and so is the way to them', texts('#gr-settings [data-part=kept] ~ .gr-row .gr-btn'), ['Spara till fil', 'Läs in fil', 'Spara som tabell', 'Börja om'])
+    c.ok('the garden is there', await p.all('all.family.length'), 1)
+
+    # Whoever looks for a copy at once finds the one that is being made, however slow the browser is.
+    c.ok('the list waits for the last of them', await p.ev("""(async () => { const put = Cache.prototype.put; Cache.prototype.put = async function (...of) { await new Promise(r => setTimeout(r, 900)); return put.apply(this, of); };
+      try { GR_SAFE.before(JSON.stringify(GR.inspect().all), 'Innan provet'); return ((await GR_SAFE.list())[0] || {}).why; } finally { Cache.prototype.put = put; } })()"""), 'Innan provet')
+
+
+@part
+async def undoing(c):
+    """The same line for a dish and for a file."""
+    p = await c.page(1180, 760, touch=False)
+    await p.load(family('Mamma', 'Elsa', days=eaten(f'{YESTERDAY}: m1 gurka'), dishes=[{'id': 'r1fest', 'name': 'Elsas fest', 'veg': ['gurka', 'morot']}], dished={'r1fest': {'day': YESTERDAY, 'veg': ['gurka']}}))
+    await p.press('Elsas fest')
+    await p.when(is_open('sheet'))
+    await p.press('Ta bort rätten')
+    if await p.ev(is_open('ask')):
+        await answer(p, 'Ta bort')
+    await c.soon(p, 'the dish is gone', 'GR.inspect().all.dishes.length', 0)
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'and back, with what was in it the last time', '(a => [a.dishes.map(d => d.name), a.dished])(GR.inspect().all)', [['Elsas fest'], {'r1fest': {'day': YESTERDAY, 'veg': ['gurka']}}])
+    other = {'kind': 'gronsakslandet', **family('Farfar', days=eaten('2026-12-20: m1 morot'))}
+    other['family'][0]['id'], other['days'] = 'zz', {'2026-12-20': {'zz': ['morot']}}
+    await p.ev(GIVE % json.dumps(json.dumps(other)))
+    await answer(p, 'Lägg ihop')
+    await c.soon(p, 'a file is laid in', 'GR.inspect().all.family.map(m => m.name)', ['Mamma', 'Elsa', 'Farfar'])
+    c.has('and it is said', await p.text('#gr-toast'), 'Filen är inläst.')
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'and taken out again', '(a => [a.family.map(m => m.name), Object.keys(a.days)])(GR.inspect().all)', [['Mamma', 'Elsa'], [YESTERDAY]])
+    # Another window has noted something meanwhile: that is not what Ångra is about.
+    await p.click('[data-on-click="gr:settings"]')
+    await p.click('[aria-label="Ta bort Elsa"]')
+    await answer(p, 'Ta bort')
+    await p.when(there('.gr-toast-act'))
+    await p.ev("(a => { a.days['%s'] = { m1: ['kiwi'] }; localStorage.setItem(GR_STORE.KEY, JSON.stringify(a)); })(JSON.parse(localStorage.getItem(GR_STORE.KEY))), 1" % TODAY)
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'what came from elsewhere stays', "(a => [a.family.map(m => m.name), a.days['%s'].m1])(GR.inspect().all)" % TODAY, [['Mamma', 'Elsa'], ['kiwi']])
+    # By the keys: the line can be reached, and it waits for whoever is there.
+    await p.click('[aria-label="Ta bort Elsa"]')
+    await answer(p, 'Ta bort')
+    await p.when(there('.gr-toast-act'))
+    await p.ev("document.querySelector('.gr-toast-act').focus(), __late(), 1")
+    c.ok('it does not go while somebody is there', await p.seen('.gr-toast-act'))
+    await p.key('Enter')
+    await c.soon(p, 'Enter is a press', 'GR.inspect().all.family.map(m => m.name)', ['Mamma', 'Elsa'])
+    # The question is there with the press, also in a browser that is slow to say whether there is a place for copies: nobody gets to press something else in between.
+    at_once = """(() => { const of = CacheStorage.prototype, open = of.open; of.open = () => new Promise(() => {}); try { %s.click(); return document.getElementById('gr-ask').open; } finally { of.open = open; } })()"""
+    for what, button in (('about one of them', "document.querySelector('[aria-label=\"Ta bort Elsa\"]')"), ('about all of it', "[...document.querySelectorAll('#gr-settings button')].find(b => b.textContent.trim() === 'Börja om')")):
+        c.ok(f'the question comes at once: {what}', await p.js(at_once % button), True)
+        await answer(p, 'Avbryt')
+    # And one that takes another's place is answered by its own button, not by the other's end.
+    c.ok('two questions, one right after the other', json.loads(await p.ev("""(async () => { const one = GR_DOM.ask({ title: 'Ett?', yes: 'Ja' }), two = GR_DOM.ask({ title: 'Två?', yes: 'Ja' }), box = document.getElementById('gr-ask');
+      for (let i = 0; i < 5; i++) await new Promise(r => requestAnimationFrame(r));
+      const there = box.open; [...box.querySelectorAll('button')].pop().click(); return JSON.stringify([there, await one, await two]); })()""")), [True, False, True])
+    c.ok('a yes, and another question before the browser has told that the box was shut', json.loads(await p.ev("""(async () => { const box = document.getElementById('gr-ask'), last = () => [...box.querySelectorAll('button')].pop();
+      const one = GR_DOM.ask({ title: 'Ett?', yes: 'Ja' }); last().click(); const two = GR_DOM.ask({ title: 'Två?', yes: 'Ja' }), first = await one;
+      for (let i = 0; i < 5; i++) await new Promise(r => requestAnimationFrame(r));
+      const there = box.open; box.close(); return JSON.stringify([first, there, await two]); })()""")), [True, True, False])
+
+
+# Where the line with Ångra lies: what it covers of the buttons that one may want next, and whether it is there whole.
+OVER_THE = """(line => { const a = line.getBoundingClientRect(); return [a.left >= 0 && a.right <= innerWidth && a.top >= 0 && a.bottom <= innerHeight,
+  [...document.querySelectorAll('.gr-top button, .gr-tabs button, .gr-who button, dialog[open] .gr-dialog-head button, .gr-parts button, #gr-hello-go')].filter(e => { const b = e.getBoundingClientRect(); return b.width && !(a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left); }).map(e => e.getAttribute('aria-label') || e.textContent)]; })(document.getElementById('gr-toast'))"""
+
+
+@part
+async def aside(c):
+    """The line with Ångra stays for ten seconds: it lies where it hides none of the buttons at the top, on every size of window."""
+    async def one(w, h):
+        at = f'{w}×{h}'
+        p = await c.page(w, h, touch=w < 1000)
+        await p.load(family('Mamma', 'Pappa', 'Elsa', days=eaten(f'{TODAY}: m1 gurka tomat')))
+        await p.veg('morot')
+        await p.when(there('#gr-given'))
+        await p.click('[data-on-click="gr:settings"]')
+        await p.when(is_open('settings'))
+        await p.click('[aria-label="Ta bort Pappa"]')
+        await answer(p, 'Ta bort')
+        await p.when(there('.gr-toast-act'))
+        c.ok(f'{at}, in the settings: whole, and over none of them', await p.js(OVER_THE), [True, []])
+        await p.click('#gr-settings [data-on-click="gr:close"]')
+        await p.when('!' + is_open('settings') + ' && ' + there('.gr-toast-act'), 'the line has gone along to the page')
+        c.ok(f'{at}: on the page too, and the strip has made room for it', [await p.js(OVER_THE), await p.seen('#gr-given')], [[True, []], False])
+        await p.click('[data-on-click="gr:settings"]')
+        await p.when(is_open('settings'))
+        await p.press('Börja om')
+        await answer(p, 'Ta bort allt')
+        await p.when(there('#gr-hello') + ' && ' + there('.gr-toast-act'))
+        c.ok(f'{at}: on the first page it leaves the button at the bottom free', await p.js(f"(l => [l[0], l[1].includes('Börja odla')])({OVER_THE})"), [True, False])
+        await p.click('.gr-toast-act')
+        await c.soon(p, f'{at}: and it does what it says', "GR.inspect().all.family.map(m => m.name)", ['Mamma', 'Elsa'])
+    await asyncio.gather(*[one(*s) for s in ((390, 664), (320, 480), (844, 340), (1280, 760))])
+
+
+@part
+async def rescue(c):
+    """A store that cannot be read is neither lost nor in the way."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days=eaten(f'2026-12-20: m1 gurka; m2 tomat | {YESTERDAY}: m2 morot')))
+    keeps = await places(c, p)
+    if keeps:
+        await p.when(f"{COPIES}.then(t => t !== '[]')", "the day's copy")
+    cut = await p.ev("(t => { t = t.slice(0, -9); localStorage.setItem(GR_STORE.KEY, t); return t; })(localStorage.getItem(GR_STORE.KEY))")
+    await p.reload()
+    await p.when(there('#gr-hello-kept'))
+    says = await p.text('#gr-hello-kept')
+    c.has('the first page says what has happened', says, 'Det som var sparat här går inte att läsa.', *(['Men det finns en kopia från i dag: 2 dagar för Mamma och Elsa.'] if keeps else ['Har ni sparat en fil går den att läsa in.']))
+    c.ok('what was there is put aside, as it was', await p.ev('localStorage.getItem(GR_SAFE.ASIDE)'), cut)
+    await p.press('Spara det skadade till fil')
+    await p.when('__said.saved.length + __said.shared.length')
+    c.ok('and can be saved', await p.js('[...__said.saved, ...__said.shared[0] || []].map(s => s[0])'), ['gronsakslandet-skadat-2026-12-25.txt'])
+    if keeps:
+        await p.press('Hämta tillbaka', '#gr-hello-kept button')
+        await c.soon(p, 'the garden is back', '(a => [a.family.map(m => m.name), Object.keys(a.days).length])(GR.inspect().all)', [['Mamma', 'Elsa'], 2])
+        c.ok('also in what is kept', await p.js(f'{STORED}.family.length'), 2)
+    else:
+        await p.type('#gr-who-0', 'Mamma')
+        await p.press('Börja odla')
+        await p.when(there('#gr-home'))
+    c.ok('what was put aside is there still', await p.ev('localStorage.getItem(GR_SAFE.ASIDE)'), cut)
+    # Rubbish that comes while the page is open takes no good garden's place.
+    await p.ev("localStorage.setItem(GR_STORE.KEY, '{\"v\":1,\"family\":[{'), window.dispatchEvent(new Event('focus')), 1")
+    await p.when('GR_STORE.read(localStorage.getItem(GR_STORE.KEY)).broken === false')
+    c.ok('it is written down again', await p.js(f'{STORED}.family[0].name'), 'Mamma')
+    c.ok('and the page goes on', await p.seen('#gr-home'))
+    # Under the settings it can be thrown away.
+    await p.click('[data-on-click="gr:settings"]')
+    await p.press('Tidigare kopior')
+    await p.press('Ta bort det')
+    await c.soon(p, 'nothing is left of it', 'localStorage.getItem(GR_SAFE.ASIDE)', None)
+
+    # Whoever has begun anew all the same is not asked again and again.
+    q = await c.page()
+    await q.load()
+    await q.ev("localStorage.setItem(GR_STORE.KEY, 'x'), 1")
+    await q.reload()
+    await q.when(there('#gr-hello-kept'))
+    c.has('without a copy there is the file', await q.text('#gr-hello-kept'), 'Har ni sparat en fil går den att läsa in. Spara gärna det skadade till en fil också, innan ni börjar om.')
+    await q.type('#gr-who-0', 'Mamma')
+    await q.press('Börja odla')
+    await q.when(there('#gr-home'))
+    await q.reload()
+    c.ok('the new garden is there', [await q.all('all.family[0].name'), await q.seen('#gr-home')], ['Mamma', True])
+
+
+@part
+async def remind(c):
+    """Now and then a word about saving a file, where all of it is in this browser alone."""
+    days = lambda n: eaten(' | '.join(f'2026-12-{d:02}: m1 gurka' for d in range(24 - n, 24)))   # noqa: E731
+    shown = there('#gr-remind')
+    for what, state, want in (('two weeks of notes', family('Mamma', 'Elsa', days=days(14)), True), ('not before that', family('Mamma', 'Elsa', days=days(13)), False),
+                              ('not when a file was saved lately', family('Mamma', 'Elsa', days=days(20), saved='2026-10-27'), False), ('but when that was long ago', family('Mamma', 'Elsa', days=days(20), saved='2026-10-26'), True)):
+        p = await c.page()
+        await p.load(state)
+        c.ok(what, await p.js(shown), want)
+    c.has('it says why', await p.text('#gr-remind'), 'Spara en fil ibland.', f"försvinner om {'telefonen' if await thumb(p) else 'datorn'} går sönder eller webbläsaren rensas")
+    await p.press('Inte nu')
+    await c.soon(p, 'not now', shown, False)
+    await p.reload()
+    c.ok('nor the next time', await p.js(shown), False)
+    for day, want in (('2027-02-22', False), ('2027-02-23', True)):
+        await p.ev(f"__day('{day}T12:00:00'), window.dispatchEvent(new Event('focus')), 1")
+        await c.soon(p, f'it is asked again after two months: {day}', shown, want)
+    c.ok('one word about it is remembered, and no more', await p.all("all.seen.filter(s => s.startsWith('spara:'))"), ['spara:2026-12-25'])
+    d = await c.page(1180, 760, touch=False)
+    await d.load(family('Mamma', days=days(14)))
+    c.has('to one alone, at a computer', await d.text('#gr-remind'), 'Allt du har skrivit upp', 'om datorn går sönder')
+    await d.press('Spara till fil', '#gr-remind button')
+    await c.soon(d, 'saved, and that is that', f'[{shown}, GR.inspect().all.saved]', [False, TODAY])
+
+
+@part
+async def table(c):
+    """What was eaten, for a spreadsheet."""
+    p = await c.page(1180, 760, touch=False)
+    await p.load(family('Mamma', 'Elsa', days=eaten(f'{YESTERDAY}: m1 gurka; m2 blabar tomat')))
+    await p.click('[data-on-click="gr:settings"]')
+    await p.press('Spara som tabell')
+    await p.when('__said.saved.length + __said.shared.length')
+    c.ok('a file with the day in its name', await p.js('[...__said.saved, ...__said.shared[0] || []].map(s => s[0])'), ['gronsakslandet-2026-12-25.csv'])
+    if c.browser.kind not in ('WebKit', 'Firefox'):
+        c.ok('a line for each', (await p.ev("fetch(__said.saved[0][1]).then(r => r.arrayBuffer()).then(b => new TextDecoder('utf-8', { ignoreBOM: true }).decode(b))")).split('\r\n'), ['\ufeffDatum;Vecka;Vem;Sort;Slag;Färg', f'{YESTERDAY};52;Mamma;Gurka;Grönsaker;Grönt', f'{YESTERDAY};52;Elsa;Blåbär;Bär;Blått och lila', f'{YESTERDAY};52;Elsa;Tomat;Grönsaker;Rött', ''])
+    c.ok('it is no file to come back with, and is not taken for one', await p.all('all.saved'), '')
+
+
+@part
+async def trial(c):
+    """Somebody else's garden, to look at before one has a garden of one's own."""
+    p = await c.page()
+    await p.load()
+    await p.type('#gr-who-1', 'Tove')
+    await p.press('Titta på ett exempel')
+    await p.when(there('#gr-home'))
+    c.ok('a garden with four in it', await p.js(texts('.gr-plank b')), ['Elsa', 'Nils', 'Mamma', 'Morfar'])
+    c.ok('that says what it is', [await p.text('#gr-trial'), await p.seen('#gr-trial')], ['Det här är ett exempel. Prova gärna: inget sparas. Börja med ert eget', True])
+    c.ok('and shows what the first press is', await p.seen('.gr-firsttip'))
+    await p.veg('blabar')
+    await p.when("__said.toasts.some(t => t.startsWith('Hela regnbågen!'))", 'the rainbow is whole with one press')
+    await gone(p)
+    await p.when(is_open('new'), 'and something comes to the garden')
+    c.has('what that is', await p.text('#gr-new'), 'Nytt i landet', 'Växthuset')
+    await p.press('Titta i landet')
+    c.ok('nothing of it is kept', await p.js('[localStorage.getItem(GR_STORE.KEY), localStorage.getItem("gronsaker.left")]'), [None, None])
+    for t in ('Veckan', 'Fröpåsar', 'Lek'):
+        await tab(p, t)
+        c.ok(f'what it is is said there as well: {t}', await p.seen('#gr-trial'))
+    await p.click('[data-on-click="gr:settings"]')
+    c.ok('the settings have what there is to try', await p.js(texts('#gr-settings h3')), ['Familjen', 'Allergi? Välj vad som ska vara med', 'Ljud och bild'])
+    c.ok('and lead to no more than that', await p.js(texts('.gr-parts button')), ['Familjen', 'Allergi', 'Ljud och bild'])
+    await p.click('[aria-label="Ta bort Morfar"]')
+    await p.when(is_open('ask'))
+    c.ok('nothing is said of a copy', 'kopia' in await p.text('#gr-ask'), False)
+    await answer(p, 'Ta bort')
+    await p.press('Ångra', '.gr-toast-act')
+    await c.soon(p, 'Ångra is there to be tried', '[GR.inspect().all.family.length, document.querySelectorAll("#gr-settings .gr-member").length]', [4, 4])
+    await p.press('Börja med ert eget', '#gr-settings button')
+    await p.when(there('#gr-hello'))
+    c.ok('one begins where one was, with what one had written', [await p.ev("document.getElementById('gr-who-1').value"), await p.js(there('#gr-trial'))], ['Tove', False])
+    c.ok('and nothing is written down for having looked', await p.js('localStorage.getItem(GR_STORE.KEY)'), None)
+    await p.press('Titta på ett exempel')
+    await p.when(there('#gr-home'))
+    await p.ev("GR.app.press('gurka'), document.querySelector('#gr-trial button').click(), 1")
+    await p.when(there('#gr-hello'))
+    await p.ev('new Promise(r => setTimeout(r, 2500))')
+    c.ok('nor when somebody leaves it while what they noted is still on its way', await p.js('localStorage.getItem(GR_STORE.KEY)'), None)
+    await p.press('Börja odla')
+    await p.when(there('#gr-home'))
+    c.ok('with a garden of one\'s own', await p.all('[all.family.map(m => m.name), all.days, all.wish, all.dishes]'), [['Tove'], {}, [], []])
+    c.ok('that is kept', await p.js(f'{STORED}.family.map(m => m.name)'), ['Tove'])
+    if await p.ev('GR_SAFE.able()'):
+        c.ok('no copy was made of the example', await p.ev(COPIES), '[]')
+
+    # All of them taken out of it: then it is over.
+    q = await c.page(1180, 760, touch=False)
+    await q.load()
+    await q.press('Titta på ett exempel')
+    await q.click('[data-on-click="gr:settings"]')
+    for who in ('Elsa', 'Nils', 'Mamma', 'Morfar'):
+        await q.click(f'[aria-label="Ta bort {who}"]')
+        await answer(q, 'Ta bort')
+    await q.when(there('#gr-hello'))
+    c.ok('nothing is left to undo, and no box is open', [await q.js(there('.gr-toast-act')), await q.count('dialog[open]')], [False, 0])
+    # Another window has begun meanwhile: that garden is the one that is there afterwards.
+    await q.press('Titta på ett exempel')
+    await q.when(there('#gr-home'))
+    await q.ev("(a => { a.family = [{ id: 'm1', name: 'Farmor', animal: 'uggla', goal: 5 }]; localStorage.setItem(GR_STORE.KEY, JSON.stringify(a)); window.dispatchEvent(new Event('storage')); })(GR_STORE.fresh()), 1")
+    await q.veg('gurka')
+    await q.when("GR.inspect().all.days['%s']" % TODAY)
+    c.ok('what is noted in the example does not go there', await q.js(f'{STORED}.days'), {})
+    await q.press('Börja med ert eget', '#gr-trial button')
+    await c.soon(q, 'one\'s own garden is there', 'GR.inspect().all.family.map(m => m.name)', ['Farmor'])
+    c.ok('and the example is gone', [await q.js(there('#gr-trial')), await q.js(there('#gr-home'))], [False, True])
+
+
+@part
+async def oops(c):
+    """A page that has not come whole, that cannot start, or in which something goes wrong, says so; and there is a way on."""
+    # A site of its own, where what is in `wrong` is not as it should be: gone, empty, or cut short.
+    wrong = {}
+
+    class Shelf(serve.Handler):
+        def do_GET(self):
+            how = next((w for name, w in wrong.items() if name in self.path.partition('?')[0]), None)
+            if how is None:
+                super().do_GET()
+            elif how == 'gone':
+                self.send_error(404)
+            else:
+                with open(os.path.join(ROOT, self.path.partition('?')[0][1:]), 'rb') as f:
+                    body = f.read()[:5000] if how == 'cut' else b''
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/css' if '.css' in self.path else 'text/javascript; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        def end_headers(self):
+            self.send_header('Cache-Control', 'no-store')        # (Safari may take what it still has in its memory, without asking: then nothing is gone)
+            super().end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = serve.Server(('127.0.0.1', 0), functools.partial(Shelf, directory=ROOT))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    origin = f'http://127.0.0.1:{server.server_address[1]}'
+    c.expected = ['Failed to load resource', 'script failed to load', 'link failed to load', 'is not defined', 'SyntaxError', 'Cannot read', 'Cannot destructure', "Can't find variable", 'undefined is not', 'on purpose', 'KVOT', 'No handler', 'null is not', 'Script error']      # (the last is all that Safari tells of what a test has thrown)
+    said, up = "document.getElementById('gr-oops').textContent.replace(/\\s+/g, ' ').trim()", there('#gr-oops')
+    button = lambda t: f"[...document.querySelectorAll('#gr-oops button')].find(b => b.textContent === {json.dumps(t)}).click(), 1"   # noqa: E731
+    state = family('Mamma', 'Elsa', days=eaten(f'{YESTERDAY}: m1 gurka'))
+    try:
+        for name, how in (('gronsaker-play.js', 'gone'), ('gronsaker-art-fruit.js', 'empty'), ('gronsaker/js/gronsaker.js', 'cut'), ('gronsaker.css', 'gone'), ('kvot-actions.js', 'gone'), ('gronsaker-dom.js', 'gone')):
+            wrong.clear()
+            p = await c.page()
+            await p.call('Page.navigate', {'url': origin + '/gronsaker.html'})
+            await p.ready()
+            await p.ev("(s => { localStorage.setItem('gronsaker.v1', JSON.stringify(Object.assign(GR_STORE.fresh(), s))); return 1; })(%s)" % json.dumps(state))
+            wrong[name] = how
+            await p.ev('window.__old = 1')
+            await p.call('Page.navigate', {'url': origin + '/gronsaker.html?again'})
+            await p.when(f'typeof __old === "undefined" && document.readyState === "complete" && {up}', f'without {name} the page says so')
+            c.has(f'without {name}', await p.ev(said), 'Hela sidan kom inte fram. Kanske var nätet svagt. Det som är uppskrivet här finns kvar.', 'Försök igen')
+            c.ok(f'and there is nothing to press that would do nothing: {name}', await p.js("[...document.querySelectorAll('#gr button')].filter(e => e.getClientRects().length && !e.matches('.theme-toggle, .kvot-fullwin *')).map(e => e.outerHTML.slice(0, 90))"), [])
+            await p.ev('window.__old = 1')
+            c.ok(f'and nothing of what is kept is touched: {name}', await p.js("[JSON.parse(localStorage.getItem('gronsaker.v1')).family.length, localStorage.getItem('gronsaker.skadad')]"), [2, None])
+            await p.ev(button('Försök igen'))
+            if how == 'gone':
+                await p.when(f"{said}.includes('Det går inte att nå hela sidan just nu.')", 'it says when it does not help')
+                wrong.clear()
+                # Somebody presses, or the network comes back.
+                await p.ev(button('Försök igen') if name != 'gronsaker.css' else "window.dispatchEvent(new Event('online')), 1")
+            else:
+                await p.when(f'typeof __old === "undefined" && document.readyState === "complete" && {up}', 'nor does it help here')
+                wrong.clear()
+                await p.ev(button('Försök igen'))
+            await p.when("typeof GR !== 'undefined' && document.querySelectorAll('.gr-bed').length === 2", f'the page is there again after {name}', grows=driver.FILES)
+            c.ok(f'and the line is not: {name}', await p.js(up), False)
+            await p.close()
+            c.pages.remove(p)
+            c.ok('no box of the browser\'s own', p.boxes, 0)
+
+        # One of its files lies broken among the copies for a kitchen without a connection: then it is the copy that is made anew.
+        if c.browser.kind not in ('WebKit', 'Firefox'):
+            wrong.clear()
+            p = await c.page()
+            await p.call('Network.setCacheDisabled', {'cacheDisabled': False})       # (a tab that is told to keep nothing asks for everything anew)
+            await p.call('Page.navigate', {'url': origin + '/gronsaker.html'})
+            await p.ready()
+            await p.when("caches.open('gronsaker-v1').then(k => k.match(location.href)).then(r => !!r && !!navigator.serviceWorker.controller)", 'the page is kept', grows=KEPT)
+            spoil = "caches.open('gronsaker-v1').then(async k => { const at = (await k.keys()).map(r => r.url).find(u => u.includes('gronsaker-day.js')); await k.put(at, new Response('(function () { const', { headers: { 'Content-Type': 'text/javascript' } })); return 1; })"
+            await p.ev(spoil)
+            await p.ev('window.__old = 1')
+            await p.call('Page.reload')
+            await p.when(f'typeof __old === "undefined" && document.readyState === "complete" && {up}', 'one that has been kept broken is found out')
+            await p.ev('window.__old = 1')
+            await p.ev(button('Försök igen'))
+            await p.when(f'typeof __old === "undefined" && document.readyState === "complete" && {there("#gr-hello")}', 'and the page is there when somebody tries again', grows=driver.FILES)
+            c.ok('it is kept whole now', await p.ev("caches.open('gronsaker-v1').then(async k => (await (await k.match((await k.keys()).find(r => r.url.includes('gronsaker-day.js')))).text()).includes('GR_DAY'))"), True)
+
+        # What it can do without: the family's other phones, and the site's own header.
+        for name in ('family.js', 'site.js'):
+            wrong.clear()
+            wrong[name] = 'gone'
+            p = await c.page()
+            await p.call('Page.navigate', {'url': origin + '/gronsaker.html'})
+            await p.ready()
+            c.ok(f'without {name} it begins', [await p.js(up), await p.js(there('#gr-hello'))], [False, True])
+        wrong.clear()
+
+        # Something goes wrong while the page is used.
+        p = await c.page()
+        await p.load(state)
+        await p.ev("GR_WEEK.refresh = () => { throw new Error('on purpose'); }, 1")
+        await p.click('#gr-tab-week')
+        await p.when(up)
+        c.has('it is said, in Swedish', await p.ev(said), 'Något gick fel. Det som är uppskrivet är sparat. Gör sidan inte som den ska, ladda om den.', 'Ladda om sidan', 'Stäng')
+        c.ok('and the site\'s own line in English is not seen', await p.js(there('#failureBanner')), False)
+        await p.click('#gr-oops button', text='Stäng')
+        await c.soon(p, 'and can be shut', up, False)
+        await p.click('#gr-tab-packets')
+        await p.click('#gr-tab-week')
+        await p.when("document.getElementById('gr-tab-week').getAttribute('aria-selected') === 'true'")
+        c.ok('once is enough', await p.js(up), False)
+        # With a box open it comes in that, where it can be pressed.
+        q = await c.page()
+        await q.load(state)
+        await q.click('[data-on-click="gr:help"]')
+        await q.ev("setTimeout(() => { throw new Error('on purpose'); }, 0), 1")
+        await q.when(up)
+        c.ok('it lies in the box', await q.ev("document.getElementById('gr-oops').parentElement.id"), 'gr-help')
+        await q.press('Stäng', '#gr-oops button')
+        await c.soon(q, 'and is shut there', up, False)
+
+        # The page cannot start.
+        r = await c.page()
+        await r.load(state)
+        await r.call('Page.addScriptToEvaluateOnNewDocument', {'source': "(d => { let x; Object.defineProperty(window, 'GR_SCENE', { configurable: true, get: () => x, set(v) { x = v; const was = v.refresh; v.refresh = (...a) => { if ((localStorage.getItem('gronsaker.v1') || '').includes('gurka')) throw new Error('on purpose'); return was(...a); }; } }); })()"})
+        await r.ev('window.__old = 1')
+        await r.call('Page.reload')
+        await r.when(f'typeof __old === "undefined" && document.readyState === "complete" && {up}', 'it says that it could not start')
+        c.has('the first time one is to try again', await r.ev(said), 'Sidan kunde inte starta. Prova att ladda om den. Det som är uppskrivet här finns kvar.')
+        c.ok('with one button', await r.js(texts('#gr-oops button')), ['Ladda om sidan'])
+        await r.ev('window.__old = 1')
+        await r.ev(button('Ladda om sidan'))
+        await r.when(f'typeof __old === "undefined" && document.readyState === "complete" && {up}', 'and again')
+        c.has('the second time there is another way', await r.ev(said), 'Det händer igen. Spara det som är uppskrivet till en fil, och lägg sedan undan det')
+        c.ok('the file', await r.js(texts('#gr-oops button')), ['Ladda om sidan', 'Spara det till fil', 'Lägg undan det'])
+        await r.ev(button('Spara det till fil'))
+        await r.when('__said.saved.length')
+        if c.browser.kind not in ('WebKit', 'Firefox'):
+            text = await r.ev("fetch(__said.saved[0][1]).then(x => x.text())")
+            c.ok('which the page can read in', await r.js(f"(x => [x.error || null, x.all && x.all.family.map(m => m.name)])(GR_STORE.fromFile({json.dumps(text)}))"), [None, ['Mamma', 'Elsa']])
+        await r.ev('window.__old = 1')
+        await r.ev(button('Lägg undan det'))
+        await r.when(f'typeof __old === "undefined" && document.readyState === "complete" && {there("#gr-hello-kept")}', 'then it begins anew, with a way back')
+        c.ok('and what was kept is put aside', await r.ev("JSON.parse(localStorage.getItem('gronsaker.skadad')).family.length"), 2)
+        c.ok('nothing more to say', await r.js(up), False)
+
+        # A browser that is too old for it.
+        s = await c.page()
+        await s.call('Page.addScriptToEvaluateOnNewDocument', {'source': 'delete Object.hasOwn;'})
+        await s.call('Page.navigate', {'url': driver.URL})
+        await s.when(f'document.readyState === "complete" && {up}', 'an old browser is told')
+        c.has('what to do', await s.ev(said), 'Webbläsaren är för gammal för Grönsakslandet. Uppdatera den, eller öppna sidan på en annan telefon eller dator.')
+    finally:
+        server.shutdown()
+
+
+@part
+async def app(c):
+    """On the home screen: what it is called there and looks like, what a long press on it offers, and the button that lays it there."""
+    p = await c.page()
+    await p.load(family('Mamma', 'Elsa', days=eaten(f'{YESTERDAY}: m1 gurka; m2 tomat')))
+    said = await p.js("""fetch(document.querySelector('link[rel="manifest"]').href).then(async r => { const at = r.url, m = await r.json(), to = u => new URL(u, at).href, size = src => new Promise(done => { const i = new Image(); i.onload = () => done(`${i.naturalWidth}x${i.naturalHeight}`); i.onerror = () => done('gone'); i.src = to(src); });
+      const icons = [...m.icons, ...m.shortcuts.flatMap(s => s.icons)]; window.__app = { name: [m.name, m.short_name, m.lang, m.display], start: to(m.start_url) === location.href, id: to(m.id) === location.href, within: location.href.startsWith(to(m.scope)), wrong: (await Promise.all(icons.map(async i => [i.src, i.sizes, await size(i.src)]))).filter(i => i[1] !== i[2]), short: m.shortcuts.map(s => [s.name, new URL(to(s.url)).hash]), paper: [m.background_color, m.theme_color] }; }), 1""") and None
+    await p.when('!!window.__app')
+    said = await p.js('__app')
+    c.ok('it is called what the page is', said['name'], ['Grönsakslandet', 'Grönsaker', 'sv', 'standalone'])
+    c.ok('it begins at the page, and is the page', [said['start'], said['id'], said['within']], [True, True, True])
+    c.ok('each of its icons is there, as large as it is said to be', said['wrong'], [])
+    if c.browser.kind not in ('WebKit', 'Firefox'):
+        got = await p.call('Page.getAppManifest')
+        c.ok('the browser finds nothing wrong with it', got.get('errors'), [])
+        odd = [e['errorId'] for e in (await p.call('Page.getInstallabilityErrors'))['installabilityErrors']]
+        c.ok('and could install it', [e for e in odd if e != 'in-incognito'], [])
+
+    # What is around the page has the colour of its paper.
+    edge, paper = "document.querySelector('meta[name=\"theme-color\"]').content", "getComputedStyle(document.documentElement).getPropertyValue('--gr-paper').trim()"
+    c.ok('light', await p.js(f'[{edge}, {paper}]'), ['#fbf6e8', '#fbf6e8'])
+    c.ok('as the app has it while it begins', said['paper'], ['#fbf6e8', '#fbf6e8'])
+    await p.click('.gr-top .theme-toggle')
+    await c.soon(p, 'dark, with the page', f'[{edge}, {paper}]', ['#151a14', '#151a14'])
+    # (A page that begins in the dark has it before anything is drawn.)
+    q = await c.page()
+    await q.dark()
+    await q.call('Page.addScriptToEvaluateOnNewDocument', {'source': "new MutationObserver(() => { const m = document.querySelector('meta[name=\"theme-color\"]'); if (document.body && !('__edge' in window)) window.__edge = m && m.content; }).observe(document, { childList: true, subtree: true });"})
+    await q.load()
+    c.ok('before there is a page', await q.ev('window.__edge'), '#151a14')
+
+    # A long press on the icon: each is an address.
+    c.ok('what it offers', said['short'], [['Veckan', '#veckan'], ['Fröpåsar', '#fropasar'], ['Lek', '#lek']])
+    q = await c.page()
+    await q.load(family('Mamma', 'Elsa', days=eaten(f'{YESTERDAY}: m1 gurka; m2 tomat')))
+    for name, at, tab_ in (('Veckan', '#veckan', 'week'), ('Fröpåsar', '#fropasar', 'packets'), ('Lek', '#lek', 'play')):
+        await q.load(at=f'?before-{tab_}{at}-')     # (another address first, and each of them a new page: Safari's engine tells of nothing when only the end changes)
+        await q.ev('window.__old = 1')
+        await q.call('Page.navigate', {'url': f'{driver.URL}?{tab_}{at}'})
+        await q.when('typeof __old === "undefined"')
+        await q.ready()
+        c.ok(f'{name} is what is open', await q.js('[GR.inspect().tab, location.hash]'), [tab_, ''])
+    await q.click('[data-on-click="gr:help"]')
+    await q.when(is_open('help'))
+    await q.ev("location.hash = '#veckan', 1")
+    await c.soon(q, 'where the page is open it goes there, from a box too', "[GR.inspect().tab, location.hash, document.querySelectorAll('dialog[open]').length]", ['week', '', 0])
+    await q.ev("location.hash = '#nagotannat', 1")
+    await q.when("location.hash === '#nagotannat'")
+    c.ok('of any other address it knows nothing', await q.js('[GR.inspect().tab, location.hash]'), ['week', '#nagotannat'])
+    r = await c.page()
+    await r.load(at='#lek')
+    c.ok('with no garden it is the first page', [await r.js(there('#gr-hello')), await r.ev('location.hash')], [True, ''])
+
+    # The button that lays it there is seen when the browser can do it, and only then.
+    button = "[...document.querySelectorAll('[data-install]')].filter(e => !e.hidden).length"
+    offer = """(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = async () => { window.__asked = (window.__asked || 0) + 1; if (window.__no) throw new DOMException('not now', 'NotAllowedError'); }; e.userChoice = Promise.resolve({ outcome: 'dismissed' }); dispatchEvent(e); return e.defaultPrevented; })()"""
+    lay, laid = ('Lägg på hemskärmen', 'Grönsakslandet ligger på hemskärmen.') if await thumb(p) else ('Installera som app', 'Grönsakslandet är installerat.')
+    c.ok('no button before', await p.js(button), 0)
+    c.ok('the browser\'s own line is not shown', await p.js(offer), True)
+    await p.click('[data-on-click="gr:help"]')
+    await p.ev("[...document.querySelectorAll('#gr-help .gr-fold')].find(f => f.textContent.includes('På telefonen')).open = true, 1")
+    await p.ev('window.__no = true')
+    await p.press(lay, '#gr-help button')
+    await p.when('window.__asked === 1')
+    c.ok('one that could not ask just then is there still', await p.js(button), 1)
+    await shut(p, 'help')
+    await p.ev('window.__no = false, 1')
+    await p.click('[data-on-click="gr:settings"]')
+    await p.press(lay, '#gr-settings button')
+    await c.soon(p, 'the browser asks, and the button goes', f'[window.__asked, {button}]', [2, 0])
+    await p.ev(offer)
+    await p.when(f'{button} === 2', 'another time it is there again')
+    await p.ev("dispatchEvent(new Event('appinstalled')), 1")
+    await c.soon(p, 'when it is done, that is said', f"[__said.toasts.slice(-1)[0], {button}]", [laid, 0])
+
+
 @part
 async def windows(c):
     """The same page in two windows: what is noted in one is there in the other."""
@@ -2298,6 +3381,29 @@ async def windows(c):
     c.ok('a name that is half written stays', await p.js('document.activeElement.value'), 'Elsa M')
     await p.key('Tab')
     await c.soon(p, 'and is kept', kept, [['gurka', 'morot', 'majs'], [['Mamma', 5], ['Elsa M', 6]], {}])
+    # After Enter the field has the focus still, at a computer, but nobody is writing in it any longer.
+    elsewhere = lambda change: p.ev("document.getElementById('other').contentWindow.eval(%s)" % json.dumps('GR.app.change(() => { const { all } = GR.app; %s; }, { anew: true }), 1' % change))
+    drawn = "[[...document.querySelectorAll('#gr-settings .gr-member')].map(r => [r.querySelector('input').value, r.querySelector('.gr-goal b').textContent]), document.activeElement.id, document.activeElement.selectionStart]"
+    await p.type('.gr-member:last-child input', 'Elsa Maria')
+    await elsewhere('all.family[0].goal = 8')
+    await p.when('GR.app.all.family[0].goal === 8', 'it is known here')
+    c.ok('while a name is written the settings wait', await p.js(drawn), [[['Mamma', '5'], ['Elsa Maria', '6']], 'gr-set-m2', 10])
+    await p.key('Enter')
+    await c.soon(p, 'with Enter they show what has come, and the cursor stands where it stood', drawn, [[['Mamma', '8'], ['Elsa Maria', '6']], 'gr-set-m2', 10])
+    await elsewhere("all.family[0].goal = 5; all.family.push({ id: 'm3', name: 'Bo', animal: 'uggla', goal: 4 }, { id: 'm4', name: 'Kim', animal: 'groda', goal: 3 })")
+    await c.soon(p, 'and so they do with what comes after it', drawn, [[['Mamma', '5'], ['Elsa Maria', '6'], ['Bo', '4'], ['Kim', '3']], 'gr-set-m2', 10])
+    await p.call('Input.insertText', {'text': 'nn'})
+    await elsewhere('all.family[0].goal = 7')
+    await p.when('GR.app.all.family[0].goal === 7', 'that is known here, too')
+    c.ok('but not when more is being written', await p.js(drawn), [[['Mamma', '5'], ['Elsa Mariann', '6'], ['Bo', '4'], ['Kim', '3']], 'gr-set-m2', 12])
+    await p.type('#gr-set-m3', 'Bosse')
+    await c.soon(p, 'what was left like that is kept', "GR.app.all.family.map(m => m.name)", ['Mamma', 'Elsa Mariann', 'Bo', 'Kim'])
+    await elsewhere("all.family[0].goal = 5; all.family[1].name = 'Elsa M'; all.family.splice(2, 1)")
+    await p.when('GR.app.all.family.length === 3', 'whoever it was has gone')
+    await p.key('Enter')
+    await c.soon(p, 'a name for somebody who has gone is nobody\'s, and the cursor is not in the name of somebody else', "[%s[0], document.activeElement.tagName, GR.app.all.family.map(m => m.name)]" % drawn, [[['Mamma', '5'], ['Elsa M', '6'], ['Kim', '3']], 'BUTTON', ['Mamma', 'Elsa M', 'Kim']])
+    await elsewhere('all.family.pop()')
+    await c.soon(p, 'and the settings follow on', "document.querySelectorAll('#gr-settings .gr-member').length", 2)
     await p.ev("(document.getElementById('gr-settings').close(), GR.app.packet('tomat'), 1)")
     await p.ev(there_too % 'tomat')
     await c.soon(p, 'a packet that is open tells what stands there now', "document.querySelector('.gr-grown p').textContent", '1 dag. 3 dagar till med tomat, så gror det.')
@@ -2408,6 +3514,11 @@ async def one_size(c, w, h):
         c.ok(f'{at}, {name}: the page bar is by itself', await head(p), [])
         if phone:
             c.ok(f'{at}, {name}: the tabs are within reach', await p.js(FITS % json.dumps('.gr-tabs button')), [])
+        for view in ('Månad', 'År', 'Vecka') if name == 'Veckan' else ():
+            await p.press(view, '.gr-views button')
+            await p.when(f"document.querySelector('.gr-views [aria-checked=true]').textContent === '{view}'")
+            c.ok(f'{at}, {view}: nothing goes out at the side', await sideways(p), [])
+            c.ok(f'{at}, {view}: no words are cut', await p.js(CUT), [])
     await tab(p, 'Landet')
     c.ok(f'{at}: every name is whole on its bed', await p.js(PLANKS), [])
     await p.ev("(GR.app.change(() => { GR.app.all.here = ['m3', 'm5', 'm7']; }), 1)")
@@ -2436,7 +3547,7 @@ async def one_size(c, w, h):
     if SHOTS_TOO:
         await p.shot(f'size-{w}x{h}-written.png')
     await p.ev("document.querySelector('.gr-clear').click(), 1")
-    for box, how in (('settings', "document.querySelector('[data-on-click=\"gr:settings\"]').click()"), ('help', "document.querySelector('[data-on-click=\"gr:help\"]').click()"), ('packet', "GR_PACKETS.packet('jordartskocka')"), ('sheet', "document.querySelector('.gr-chips[aria-label=\"Rätter\"] button').click()"), ('game', 'GR_PLAY.wheel()'), ('new', "GR_BOXES.newThing('vaxthus')")):
+    for box, how in (('settings', "document.querySelector('[data-on-click=\"gr:settings\"]').click()"), ('help', "document.querySelector('[data-on-click=\"gr:help\"]').click()"), ('packet', "GR_PACKETS.packet('jordartskocka')"), ('sheet', "document.querySelector('.gr-chips[aria-label=\"Rätter\"] button').click()"), ('sheet', 'GR_PAPER.choose()'), ('sheet', 'GR_YEAR.choose()'), ('game', 'GR_PLAY.wheel()'), ('new', "GR_BOXES.newThing('vaxthus')")):
         await p.when('GR_DOM.settled()')
         await p.ev(f'{how}, 1')
         await p.when(is_open(box), f'{at}: {box}')
@@ -2565,6 +3676,10 @@ async def readable(c, dark):
     for name in ('Veckan', 'Fröpåsar', 'Lek', 'Landet'):
         await tab(p, name)
         await look(name)
+        for view in ('Månad', 'År', 'Vecka') if name == 'Veckan' else ():
+            await p.press(view, '.gr-views button')
+            await p.when(f"document.querySelector('.gr-views [aria-checked=true]').textContent === '{view}'")
+            await look(view)
     await p.click('.gr-bed', 1)
     await p.veg('spenat', '.gr-shelf')
     await p.when(there('#gr-given'))
@@ -2573,7 +3688,7 @@ async def readable(c, dark):
     await p.when(there('.gr-preview'))
     await look('what was read')
     await p.click('.gr-clear')
-    for box, how in (('settings', "document.querySelector('[data-on-click=\"gr:settings\"]').click()"), ('help', "document.querySelector('[data-on-click=\"gr:help\"]').click()"), ('animals', "(GR_BOXES.settings(), document.querySelector('#gr-settings .gr-member-animal').click())"), ('packet', "GR_PACKETS.packet('gurka')"), ('sheet', "document.querySelector('.gr-tile-add').click()"), ('new', "GR_BOXES.newThing('tomte')"), ('game', 'GR_PLAY.guess()')):
+    for box, how in (('settings', "document.querySelector('[data-on-click=\"gr:settings\"]').click()"), ('help', "document.querySelector('[data-on-click=\"gr:help\"]').click()"), ('animals', "(GR_BOXES.settings(), document.querySelector('#gr-settings .gr-member-animal').click())"), ('packet', "GR_PACKETS.packet('gurka')"), ('sheet', "document.querySelector('.gr-tile-add').click()"), ('sheet', 'GR_PAPER.choose()'), ('sheet', 'GR_YEAR.choose()'), ('new', "GR_BOXES.newThing('tomte')"), ('game', 'GR_PLAY.guess()')):
         await p.when('GR_DOM.settled()')
         await p.ev(f'{how}, 1')
         await p.when(is_open(box))
@@ -2696,7 +3811,7 @@ async def focus(c):
     await then('and here only the other', ['gr-week', 'Veckan innan'])
     await then('a day in the chart: its tab', ['gr-tab-today', 'Landet'], '.gr-col:nth-child(3)')
     c.ok('it went there', await p.all('day'), '2026-12-23')
-    await p.click('.gr-day-name')
+    await today(p)
     await tab(p, 'Fröpåsar')
     for sel, name in (('[data-view=good]', 'Gott'), ('[data-view=all]', 'Alla'), ('[data-k=who-m2]', 'Elsa'), ('[data-k=who-null]', 'Hela familjen')):
         await then(f'{name} over the packets', ['gr-packets', name], sel)
@@ -2737,7 +3852,31 @@ async def focus(c):
     await then('and yet another can be', ['gr-settings-body', 'En till i familjen'])
     await then('somebody is to go: the way out first', ['gr-ask-foot', 'Avbryt'], '[aria-label="Ta bort Nils"]')
     await then('gone: whoever stands there now', lambda on: on[0] == 'gr-settings-body' and on[1].startswith('Mormor: '), '#gr-ask .gr-btn-harm')
+
+    # Enter in a field says that it is written: whoever has a keyboard stays there.
+    here = '[document.activeElement.id, document.activeElement.value]'
+    await p.type('#gr-set-m2', 'Elsa M')
+    await p.key('Enter')
+    await c.soon(p, 'a name is written: kept, and the keys are in it still', f"[...{here}, GR.inspect().all.family[1].name]", ['gr-set-m2', 'Elsa M', 'Elsa M'])
     await shut(p, 'settings')
+    await tab(p, 'Landet')
+    await p.click('[data-k="dish-tacos"]')
+    await p.type('#gr-sheet-more', 'zzz')
+    await c.soon(p, 'something more in a dish, that is no sort: that is said', "document.querySelector('#gr-sheet .gr-row[aria-live]').textContent", 'Ingen sort heter ”zzz”.')
+    await p.key('Enter')
+    await p.when('GR_DOM.settled()')
+    c.ok('and the keys are there still', await p.js(here), ['gr-sheet-more', 'zzz'])
+    await p.type('#gr-sheet-more', 'gurka')
+    await p.key('Enter')
+    await c.soon(p, 'one that is: it is in the dish, and the next can be written', f"[...{here}, document.querySelector('#gr-sheet [data-veg=gurka]').getAttribute('aria-pressed')]", ['gr-sheet-more', '', 'true'])
+    await shut(p, 'sheet')
+    q = await c.page(1180, 760, touch=False)
+    await q.load()
+    await q.type('#gr-who-0', 'Mamma')
+    await q.key('Enter')
+    await c.soon(q, 'on the first page: the next name', here, ['gr-who-1', ''])
+    await q.key('Enter')
+    await c.soon(q, 'and when there are no more of them: the button that begins', ON, ['gr-hello-go', 'Börja odla'])
 
     # Whatever has the focus is seen: clear of the bar of heads, and of the tabs at a phone's foot.
     q = await c.page(390, 664, touch=False)
@@ -2754,6 +3893,167 @@ async def focus(c):
     })(), 1""")
     await q.when('window.__rows')
     c.ok('through all the tiles, backwards and on: none is behind the bar', await q.js('__rows'), [True, True, []])
+
+
+@part
+async def nowhere(c):
+    """The keys are never left nowhere, nor on what is out of sight: after a box that came by itself, an undoing, a question, a name that is there already, and where one whole page gives way to another."""
+    on = "(e => e === document.body ? null : [e.id || e.classList[0], (e.getAttribute('aria-label') || e.textContent).replace(/\\u00AD/g, '').trim()])(document.activeElement)"
+    seen = "(([top, foot], r) => r.height > 0 && r.top >= top - 1 && r.bottom <= foot + 1)(GR_BARS.sight(), document.activeElement.getBoundingClientRect())"
+
+    async def press(p, sel, key='Enter', text=''):
+        await p.when(f"(e => !!e && (e.focus({{ preventScroll: true }}), document.activeElement === e))([...document.querySelectorAll({json.dumps(sel)})].find(e => e.getClientRects().length > 0 && !e.disabled && e.textContent.includes({json.dumps(text)})))", f'{sel} {text}')
+        await p.key(key)
+
+    async def goes(p, what, *want):
+        await c.soon(p, what, f'[{on}, {seen}]', [list(want), True])
+
+    # Before anybody has been anywhere on the page.
+    q = await c.page(1180, 700, touch=False)
+    await q.load(family('Mamma', 'Elsa', days=eaten('2026-12-23: m1 morot tomat gurka majs blomkal'), seen=['valj', 'sak']))
+    await q.when(is_open('new'), 'something new in the garden')
+    await shut(q, 'new')
+    await goes(q, 'the box about something new is shut: the tab that is open', 'gr-tab-today', 'Landet')
+
+    p = await c.page(1180, 700, touch=False)
+    await p.load(family('Mamma', 'Elsa', 'Nils', days=eaten('2026-12-16: m1 gurka | 2026-12-23: m1 morot tomat majs'), seen=['valj', 'sak'], cards={WEEK: CARD}))
+    await p.drawer('gront')
+    far = '.gr-shelf .gr-tile[data-veg=sparris]'
+    await press(p, far)
+    await goes(p, 'a tile far down', 'gr-tile', 'Sparris: alla har ätit')
+    await p.when(f"document.getElementById('gr-content').scrollTop > 1000 && {there('.gr-given-undo')}")
+    await p.ev("document.getElementById('gr-content').scrollTo({ top: 0 }), 1")
+    await p.when(f'!{seen}', 'it is out of sight')
+    await press(p, '.gr-given-undo')
+    await goes(p, 'undone from somewhere else on the page: the tile, and the page goes there', 'gr-tile', 'Sparris')
+    await press(p, far)
+    await gone(p)
+    await p.when(is_open('new'), 'something new here too')
+    await p.key('Enter')
+    await goes(p, 'Titta i landet: the garden, and not the tile far down', 'gr-day-name', 'I dag, fredag 25 december. Välj en annan dag')
+
+    # The same vegetable lies among the usual ones, high up on the page, and in the words about the rainbow.
+    await press(p, '.gr-tip .gr-chip')
+    await p.when(is_open('packet'))
+    name = await p.text('#gr-packet h2')
+    c.ok('there is a tile of the same name', await p.ev(f"[...document.querySelectorAll('.gr-usual .gr-tile')].some(t => t.getAttribute('aria-label') === {json.dumps(name)})"))
+    await press(p, '#gr-packet .gr-wish')
+    await p.when("GR.inspect().all.wish.length === 1", 'it is on the list')
+    await shut(p, 'packet')
+    await goes(p, 'the packet is shut: the words that it was opened from', 'gr-chip', name)
+
+    # Undone where there is no tile.
+    await tab(p, 'Fröpåsar')
+    await press(p, '[data-pack=purjolok]')
+    await press(p, '#gr-packet .gr-btn-go')
+    await press(p, '.gr-given-undo')
+    await goes(p, 'undone among the packets: its packet', 'gr-pack', 'Purjolök: inte smakat än')
+    await tab(p, 'Lek')
+    await press(p, '.gr-square[data-at="8"]')
+    await press(p, '#gr-packet .gr-btn-go')
+    await press(p, '.gr-given-undo')
+    await goes(p, 'and on a tab without them: the tab', 'gr-tab-play', 'Lek')
+
+    # What is there already has a name of its own.
+    await tab(p, 'Landet')
+    await p.type('#gr-find', 'zzz')
+    await press(p, '#gr-today .gr-found .gr-btn')
+    await p.when("document.activeElement.id === 'gr-own-field'")
+    await p.type('#gr-own-field', 'Gurka')
+    await p.key('Enter')
+    await p.when("__said.toasts.includes('Gurka finns redan.')")
+    await goes(p, 'a sort of their own that is there already: the field', 'gr-find', 'Sök en sort, eller skriv en hel mening')
+
+    # What has only been drawn anew does not move the page: somebody may be reading at another place.
+    await press(p, '.gr-got[data-got=sparris]', 'ArrowRight')
+    await p.ev("(window.__had = document.activeElement, document.getElementById('gr-content').scrollTo({ top: 0 }), 1)")
+    await p.when(f'!{seen}', 'what was eaten is out of sight')
+    await p.ev(f"(GR.app.change(() => GR_STORE.put(GR.app.all, '{TODAY}', 'm2', 'gurka')), 1)")
+    await p.when('document.activeElement !== __had', 'it is drawn anew')
+    await p.still()
+    c.ok('something is noted elsewhere: the keys are where they were, and the page as well', await p.js(f"[{on}, {seen}, document.getElementById('gr-content').scrollTop]"), [['gr-got', 'Sparris: Mamma, Elsa och Nils. Ändra'], False, 0])
+
+    # A question that a sentence brings, in a low window.
+    r = await c.page(1180, 460, touch=False)
+    await r.load(family('Mamma', 'Elsa', 'Nils'))
+    await r.type('#gr-find', 'Zlatan åt gurka')
+    await r.when(there('.gr-unknown button'))
+    await r.key('Enter')
+    await goes(r, 'who is that? The first answer, and the page goes there', 'gr-chip', 'Mamma')
+
+    # A phone's own keyboard is no such keys: with it Enter leaves no ring behind, on a tab that nobody has pressed.
+    f = await c.page()
+    await f.load(family('Mamma', 'Elsa'))
+    if await thumb(f):
+        await f.type('#gr-find', 'zzz')
+        await f.press('Lägg till ”zzz”')
+        await f.type('#gr-own-field', 'Gurka')
+        await f.key('Enter')
+        await f.when("__said.toasts.includes('Gurka finns redan.')")
+        await beside(f)
+        c.ok('on a phone nothing has the focus when the box is shut', await f.js(on), None)
+        # A tablet may have real ones. There the strip goes by itself though they are in it.
+        g = await c.page(820, 1100)
+        await g.load(family('Mamma', 'Elsa', cards={WEEK: CARD}))
+        await tab(g, 'Lek')
+        await press(g, '.gr-square[data-at="8"]')
+        await press(g, '#gr-packet .gr-btn-go')
+        await press(g, '.gr-given-undo', 'ArrowRight')
+        await g.when("document.getElementById('gr-given').hidden || (__late(), false)", 'the strip goes')
+        await c.soon(g, 'on a tablet with real keys, when the strip has gone: the tab', on, ['gr-tab-play', 'Lek'])
+
+    # From one whole page to another: what was pressed has gone with the page that it was on.
+    s = await c.page(1180, 760, touch=False)
+    await s.load()
+    keeps, tab_, top = await places(c, s), ('gr-tab-today', 'Landet'), ('gr-btn', 'Titta på ett exempel')
+    await press(s, '.gr-hello-look .gr-btn')
+    await goes(s, 'the example: the tab that is open', *tab_)
+    await press(s, '[data-on-click="gr:own"]')
+    await goes(s, 'and on to a garden of their own: the first name', 'gr-who-0', 'Vem är den första?')
+    await s.call('Input.insertText', {'text': 'Mamma'})
+    await press(s, '#gr-hello-go')
+    await goes(s, 'it begins: the tab', *tab_)
+
+    async def begin_anew():
+        await press(s, '[data-on-click="gr:settings"]')
+        await press(s, '#gr-settings .gr-btn', text='Börja om')
+        await press(s, '#gr-ask .gr-btn-harm')
+        await s.when(there('#gr-hello'))
+
+    await begin_anew()
+    await goes(s, 'all of it has gone: the first thing on the first page', *top)
+    await press(s, '.gr-toast-act')
+    await goes(s, 'Ångra: the tab', *tab_)
+    if keeps:
+        # The browser takes its time with the copies: what they were asked for goes when it answers. (On the prototype, as everywhere
+        # here: Safari's engine forgets what is hung on `caches` itself when it clears up its memory.)
+        hold = "(() => { const free = new Promise(r => { window.__free = r; }), of = CacheStorage.prototype; for (const what of ['open', 'delete']) { const real = of[what]; of[what] = function (...a) { return free.then(() => real.apply(this, a)); }; } return 1; })()"
+        await begin_anew()
+        await press(s, '#gr-hello-kept .gr-btn', text='Fler kopior')
+        await press(s, '#gr-sheet .gr-copy')
+        await s.when(there('#gr-sheet .gr-btn-go'))
+        await s.ev(hold)
+        await press(s, '#gr-sheet .gr-btn', text='Alla kopior')
+        await beside(s)
+        c.ok('nothing has come yet', await s.js(on), ['gr-btn', 'Alla kopior'])
+        await s.ev('__free(), 1')
+        await c.soon(s, 'all the copies, in the same box: the first thing in it', on, ['gr-iconbtn', 'Stäng'])
+        await s.ev(hold)
+        await press(s, '#gr-sheet .gr-btn', text='Ta bort kopiorna')
+        await press(s, '#gr-ask .gr-btn-harm')
+        await s.when(f"!{is_open('ask')}")
+        await beside(s)
+        c.ok('they are there still', await s.js(on), ['gr-btn', 'Fler kopior'])
+        await s.ev('__free(), 1')
+        await goes(s, 'the copies have gone, and the box that led to them: the first thing on the first page', *top)
+        await press(s, '.gr-hello-go .gr-btn', 'ArrowRight', 'Läs in en sparad fil')
+        await s.ev(GIVE % json.dumps(json.dumps({'kind': 'gronsakslandet', **family('Elsa', days=eaten(f'{YESTERDAY}: m1 gurka'))})))
+        await goes(s, 'a file has been read: the tab', *tab_)
+
+    t = await c.page(1180, 760, touch=False)
+    await t.load(family('Mamma', 'Elsa', days=eaten(' | '.join(f'2026-12-{d:02}: m1 gurka' for d in range(5, 25)))))
+    await press(t, '#gr-remind .gr-btn', text='Inte nu')
+    await goes(t, 'the word about a file has gone: the tab', *tab_)
 
 
 @part
@@ -2777,7 +4077,7 @@ async def told(c):
         await p.click('[aria-label="Dagen innan"]')
         await c.soon(p, 'the day', said, want)
         await beside(p, 900)
-    await p.click('.gr-day-name')
+    await today(p)
     await c.soon(p, 'and today', said, 'I dag, fredag 25 december')
     # What is found is told when the writing pauses, and not for every letter.
     await p.ev("(new MutationObserver(() => { window.__told = performance.now(); }).observe(document.getElementById('gr-say'), { childList: true }), document.getElementById('gr-find').addEventListener('input', () => { window.__wrote = performance.now(); }), 1)")
@@ -2827,7 +4127,7 @@ async def alone(c):
     await p.ev("(GR.app.change(() => { GR.app.all.family[0].goal = 1; }), GR.app.setDay('2026-12-23'), 1)")
     await p.veg('majs')
     await p.when("__said.toasts.includes('Målet är nått: en sort i förrgår!')", 'and of a goal of one')
-    await p.click('.gr-day-name')
+    await today(p)
     # Nowhere is one alone called ni, or told of us.
     we = "((document.querySelector('dialog[open]') || document.getElementById('gr-content')).innerText.match(/(?<![\\p{L}])(ni|er|era|ert|ens|oss|vår|våra|vårt|familjens|tillsammans)(?![\\p{L}])/giu) || [])"
     for name in ('Landet', 'Veckan', 'Fröpåsar', 'Lek'):
@@ -3049,6 +4349,32 @@ async def small(c):
     await tab(p, 'Veckan')
     await tab(p, 'Landet')
     c.ok('and the word is not there when one comes back', [await p.ev("document.getElementById('gr-find').value"), await p.seen('.gr-found')], ['', False])
+
+    # Names of their own may be one long word, and the page is no wider for that.
+    q, word = await c.page(320, 568), 'x' * 24
+    await q.load(family('W' * 20, 'Maximiliana-Viktoria', days=eaten(f'{TODAY}: m1 eokra1 gurka; m2 eokra1 | {YESTERDAY}: m1 eokra1'), own=[{'id': 'eokra1', 'name': word, 'colour': 'gron', 'kind': 'gront'}],
+                        dishes=[{'id': 'r1', 'name': word, 'veg': ['eokra1', 'gurka']}], wish=['eokra1'], cards={WEEK: CARD}))
+    wide = "[...document.querySelectorAll('html, #gr-content, dialog[open], dialog[open] .gr-dialog-body')].filter(e => e.clientWidth && e.scrollWidth > e.clientWidth + 1).map(e => [e.id || e.className || e.tagName, e.scrollWidth, e.clientWidth])"
+    await q.drawer('gront')
+    c.ok('a long word: the day', await q.js(wide), [])
+    for name, id in (('Veckan', 'week'), ('Fröpåsar', 'packets'), ('Lek', 'play'), ('Landet', 'today')):
+        await q.ev(f"GR.app.show('{id}'), 1")
+        await q.when('GR_DOM.settled()')
+        c.ok(f'a long word: {name}', await q.js(wide), [])
+    for what, how, id in (('the packet', "GR.app.packet('eokra1')", 'packet'), ('the settings', 'GR.app.settings()', 'settings'), ('the dish', "document.querySelector('[data-k=dish-r1]').click()", 'sheet')):
+        await q.ev(f'{how}, 1')
+        await q.when(is_open(id))
+        c.ok(f'a long word: {what}', await q.js(wide), [])
+        await q.ev(f"document.getElementById('gr-{id}').close(), 1")
+        await q.when('GR_DOM.settled()')
+    for what, sel in (('somebody', '.gr-member-drop'), ('a sort', '.gr-ownlist .gr-btn')):
+        await q.ev('GR.app.settings(), 1')
+        await q.when(is_open('settings'))
+        await q.click(sel)
+        await q.when(is_open('ask'))
+        c.ok(f'a long word: shall {what} go?', await q.js(wide), [])
+        await answer(q, 'Avbryt')
+        await shut(q, 'settings')
     # Squares that are filled one by one are of no interest to whoever has not seen the card.
     q = await c.page()
     await q.load(family('Mamma', 'Elsa', cards={WEEK: ['v:gurka', 'v:tomat'] + ['v:svartrot'] * 14}, days=eaten('2026-12-01: m1 gurka tomat; m2 gurka tomat')))
@@ -3211,7 +4537,7 @@ async def offline(c):
     # (Of the page's own files alone: a stamp is a day, and what the site shares may be of the same one.)
     old, new = re.search(r'gronsaker-veg\.js(\?v=\w+)', html)[1], '?v=20990101'
     scripts = len(re.findall(r'gronsaker/js/[\w-]+\.js' + re.escape(old), html))
-    newer = re.sub(r'(gronsaker/(?:js|css)/[\w-]+\.(?:js|css))' + re.escape(old), rf'\g<1>{new}', html).replace('<title>Grönsakslandet', '<title>Nya Grönsakslandet')
+    newer = re.sub(r'(gronsaker/(?:(?:js|css)/)?[\w-]+\.(?:js|css|webmanifest))' + re.escape(old), rf'\g<1>{new}', html).replace('<title>Grönsakslandet', '<title>Nya Grönsakslandet')
 
     class Kitchen(serve.Handler):
         def do_GET(self):
@@ -3243,7 +4569,8 @@ async def offline(c):
                 self.wfile.write(body)
 
         def end_headers(self):
-            self.send_header('Cache-Control', 'no-store')
+            # (The site lets the browser keep all of it for a while. A picture that comes out of there says nothing of the network.)
+            self.send_header('Cache-Control', 'max-age=600' if self.path.startswith('/resources/') and '?' not in self.path else 'no-store')
             super().end_headers()
 
         def log_message(self, *a):
@@ -3300,8 +4627,12 @@ async def offline(c):
         c.ok('with what was noted', await p.js(ate('m1', 'm2')), [['gurka']] * 2)
         # A network that takes the order and says nothing.
         site.gone, site.silent = False, True
-        c.ok('a silent network: the copy comes when it has been waited for', await go(), lambda s: 3.9 < s < 12)
-        c.ok('and the next time at once', await go(), lambda s: s < 3.5)
+        # (Counted by the browser, from when the worker has woken to when it answers: the page takes its own time on a busy computer.)
+        after = "(n => Math.round(n.responseStart - n.workerStart))(performance.getEntriesByType('navigation')[0])"
+        await go()
+        c.ok('a silent network: the copy comes when it has been waited for', await p.ev(after), lambda ms: ms > 3900)
+        await go()
+        c.ok('and the next time at once', await p.ev(after), lambda ms: 0 <= ms < 3500)
     finally:
         over.set()
         server.shutdown()

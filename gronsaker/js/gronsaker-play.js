@@ -70,7 +70,7 @@
         return h('button', { type: 'button', class: 'gr-square' + (x.by ? ' is-done' : '') + (lit.has(i) ? ' is-line' : ''), 'data-at': i, 'aria-label': `${x.text}: ${x.by ? 'klart' + (did ? ' med ' + did.name.toLowerCase() : '') : 'inte än'}`, on: { click: e => { if (!stray(e)) square(i); } } },
           h('span', { class: 'gr-sign', 'aria-hidden': 'true' }, did ? P.vegImg(did, { happy: all.set.faces }) : sign(x.key)), h('span', { class: 'gr-square-text', text: shown(x) }), x.by ? h('span', { class: 'gr-square-tick' }, icon('check')) : null);
       })),
-      h('p', { class: 'gr-dim', text: say }));
+      h('p', { class: 'gr-dim', text: say }), h('div', { class: 'gr-row' }, button({ icon: 'print', label: 'Skriv ut brickan', small: true, act: () => root.GR_PAPER.print.bingo() })));
   }
 
   /** The drawers that this family has in its game, in words: "grönsaker, frukt, bär och frön". The last may have an "och" of its own, and gets a comma. */
@@ -256,5 +256,5 @@
     renew($('play'), [bingo(), offers].filter(Boolean));
   }
 
-  root.GR_PLAY = { build: a => { app = a; }, refresh, wheel, guess, piece };
+  root.GR_PLAY = { build: a => { app = a; }, refresh, wheel, guess, piece, sign, shown };
 })(window);

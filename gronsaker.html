@@ -13,8 +13,13 @@
   <meta property="og:title" content="Grönsakslandet — kvot ab">
   <meta property="og:description" content="Grönsaker, frukt, bär, nötter och frön: tryck på det familjen har ätit, så växer det i landet.">
   <meta property="og:url" content="https://kvotab.se/gronsaker.html">
-  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://kvotab.se/gronsaker/images/gronsaker-share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Grönsakslandet: en kanin, en räv, en uggla och en björn tittar upp ur var sin odlingslåda med grönsaker, frukt och bär, under en hel regnbåge.">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- What a phone has around the page is of the page's own paper. It is dark with the dark theme: here at once, and later by gronsaker.js. -->
+  <meta name="theme-color" content="#fbf6e8">
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -22,13 +27,14 @@
         var t = localStorage.getItem('kvot-theme');
         if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', t);
+        if (t === 'dark') document.querySelector('meta[name="theme-color"]').content = '#151a14';
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./gronsaker/css/gronsaker.css?v=20261226b">
+  <link rel="stylesheet" href="./gronsaker/css/gronsaker.css?v=20261227">
   <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        gronsaker-icon.svg). The 32 px PNG comes first, for a browser that
@@ -39,9 +45,24 @@
   <link rel="icon" href="./resources/images/gronsaker-icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./resources/images/gronsaker-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Grönsaker">
-  <!-- Opened from there it has no bars of the browser's around it. -->
+  <!-- As an app: its name, its icons and what a long press on it offers. Opened from there it has no bars of the browser's around it. -->
+  <link rel="manifest" href="./gronsaker/gronsaker.webmanifest?v=20261227">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <style>
+    /* What says that something is wrong (gr-oops, at the end): it is styled here, for the page's own styles may be what has not come. */
+    #gr-oops { position: fixed; z-index: 70; left: 0; right: 0; top: 76px; box-sizing: border-box; width: 92%; max-width: 480px; margin: 0 auto; padding: 16px 18px 18px; border: 2px solid #b23a30; border-radius: 20px; background: #fffdf5; color: #2c3527; font: 17px/1.45 "IBM Plex Sans", system-ui, sans-serif; box-shadow: 0 10px 34px rgba(20, 26, 12, .34); }
+    #gr-oops[hidden], #gr-oops button[hidden] { display: none; }
+    #gr-oops p { margin: 0 0 12px; }
+    #gr-oops button { min-height: 44px; margin: 4px 6px 0 0; padding: 0 17px; border: 2px solid #8b8468; border-radius: 22px; background: #fffdf5; color: #2c3527; font: inherit; font-weight: 600; cursor: pointer; }
+    #gr-oops button:first-child { border-color: #2f7d4a; background: #2f7d4a; color: #fff; }
+    #gr-oops button:disabled { opacity: .55; }
+    #gr-oops button:focus-visible { outline: 3px solid #1f6fb5; outline-offset: 2px; }
+    /* The site's own line about a fault is in English. Here gr-oops says it. */
+    #failureBanner { display: none !important; }
+    /* A page that has not started has nothing to press but what is in that box. */
+    .gr-still :is(#gr-hello, #gr-home, .gr-top-end [data-on-click^="gr:"]) { display: none !important; }
+  </style>
 </head>
 <body class="gr-body">
 <header></header>
@@ -87,6 +108,13 @@
     </div>
     <!-- On a phone that the garden has come to from the family's others. -->
     <div class="gr-guest" id="gr-guest" role="group" aria-label="Den här telefonen" hidden></div>
+    <!-- Now and then, where all that has been noted is in this browser alone. -->
+    <div class="gr-guest" id="gr-remind" role="group" aria-label="Spara en fil" hidden></div>
+    <!-- For as long as somebody looks at the example. -->
+    <div class="gr-guest gr-trial" id="gr-trial" role="group" aria-label="Exempel" hidden>
+      <p><b>Det här är ett exempel.</b> Prova gärna: inget sparas.</p>
+      <button type="button" class="gr-btn gr-btn-small gr-btn-go" data-on-click="gr:own">Börja med ert eget</button>
+    </div>
 
     <div class="gr-panel gr-today" id="gr-today" role="tabpanel" aria-labelledby="gr-tab-today">
       <section class="gr-scene" id="gr-scene" aria-label="Familjens land"></section>
@@ -152,7 +180,7 @@
       <li><b>Bara en av er?</b> Tryck på djuret först. Eller tryck på sorten och ändra sedan i den mörka raden som kommer upp: huvudena där visar vem som fick den.</li>
       <li><b>Skriv eller säg en hel mening.</b> ”Elsa åt morot och gurka, pappa åt broccoli.” Mikrofonen finns på telefonens tangentbord. Ni får se hur det uppfattades innan det skrivs upp. Vilka ”barnen” är och vem ”jag” är frågar sidan en gång.</li>
       <li><b>En hel rätt.</b> Välj tacos, soppa eller sallad. Första gången är det vanligaste valt, sedan det ni hade i rätten förra gången. Tryck bort det som inte var med och tryck på det som saknas. En egen rätt sparar ni med <i>Spara som rätt</i>, vid dagens sorter.</li>
-      <li><b>En annan dag.</b> Pilen uppe i himlen går bakåt. Eller skriv dagen: ”Elsa åt ärtor i går.” En dag slutar klockan fyra på natten.</li>
+      <li><b>En annan dag.</b> Tryck på dagens namn uppe i himlen och välj i kalendern, eller gå en dag i taget med pilarna. Det går också att skriva dagen: ”Elsa åt ärtor i går.” En dag slutar klockan fyra på natten.</li>
     </ul>
     <h3>Vad som växer</h3>
     <ul>
@@ -162,7 +190,26 @@
       <li><b>Fröpåsarna</b> är 135, och så era egna. Första gången ni smakar en sort får ni fröet. När ni har ätit sorten 4 dagar gror det, efter 10 är det en planta och efter 25 är den färdig att skörda.</li>
       <li><b>Bingobrickan</b> under <i>Lek</i> är ny varje måndag och fylls av sig själv.</li>
     </ul>
+    <h3>Se tillbaka, leta och skriva ut</h3>
+    <ul>
+      <li><b>En vecka, en månad eller ett år</b> visas under <i>Veckan</i>. Ju grönare en dag är i kalendern, desto fler sorter åt ni. Tryck på dagen för att gå dit.</li>
+      <li><b>En viss sort</b> söker ni upp under <i>Fröpåsar</i>. <i>I säsong</i> visar det som skördas i Sverige just nu, eller finns från svenskt lager. Det som får en stjärna på sin påse hamnar under <i>Vill prova</i>.</li>
+      <li><b>Till kylskåpsdörren</b> kan ni skriva ut en vecka med regnbågar att måla, bingobrickan och en inköpslista. Tryck på <i>Papper till kylskåpet</i> under <i>Veckan</i>.</li>
+    </ul>
     <p>En tugga räcker. Inget försvinner om ni hoppar över en dag, och ingen jämförs med någon annan.</p>
+    <details class="gr-fold"><summary><h3>Frågor och svar</h3><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></summary>
+      <div>
+        <p><b>Vi tryckte fel. Hur tar vi bort det?</b> Tryck på sorten en gång till, eller på <i>Ångra</i> i den mörka raden. Gäller det en annan dag, välj den dagen först.</p>
+        <p><b>Kan det vi har skrivit upp försvinna?</b> Ja, om telefonen går sönder eller webbläsarens data rensas. Safari kan dessutom rensa en sida som ingen har öppnat på en vecka; på hemskärmen ligger det säkrare. Tryck därför på <i>Spara till fil</i> då och då, under <i>Familjen och inställningar</i>.<span data-family-if hidden> Delar ni landet mellan flera telefoner finns allt på var och en av dem.</span></p>
+        <p><b>Vi tog bort något som skulle vara kvar.</b> Tryck på <i>Ångra</i> i raden som säger att det är borta. Har den hunnit försvinna finns sidans egna kopior: <i>Tidigare kopior</i>, under <i>Familjen och inställningar</i>.</p>
+        <p><b>Hur byter vi telefon?</b> <i>Spara till fil</i> på den gamla, och <i>Läs in fil</i> på den nya.<span data-family-if hidden> Eller välj <i>Dela med familjen</i>, så finns landet på båda.</span></p>
+        <p><b>En sort finns inte med.</b> Skriv den i fältet i <i>Landet</i>, så går den att lägga till. Då får den en egen fröpåse.</p>
+        <p><b>Varför finns inte potatis?</b> Livsmedelsverket räknar den inte till frukt och grönt. Därför får den inget eget frö här.</p>
+        <p><b>Varför hörs inget?</b> Ljudet är av från början. Tryck på högtalaren uppe till höger, och se efter att telefonen inte står på ljudlöst.</p>
+        <p><b>Kostar det något?</b> Nej. Här finns ingen reklam, inget att köpa och inget konto att skaffa.</p>
+        <p><b>Sidan gör inte som den ska.</b> Ladda om den. Det ni har skrivit upp ligger kvar. Händer det igen, skriv till oss.</p>
+      </div>
+    </details>
     <details class="gr-fold"><summary><h3>För vuxna</h3><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></summary>
       <div>
         <p><b>Sorter, inte mängd.</b> Sidan räknar sorter, för olika sorter ger olika näring. Mängden får ni tänka på själva: Livsmedelsverket råder vuxna och barn över tio år att äta <a href="https://www.livsmedelsverket.se/matvanor-halsa--miljo/kostrad/kostrad-vuxna/gronsaker-frukt-och-bar/" target="_blank" rel="noopener">minst 500 gram grönsaker, frukt och bär om dagen</a> och barn mellan fyra och tio år <a href="https://www.livsmedelsverket.se/matvanor-halsa--miljo/kostrad/barn-och-ungdomar/barn-2-17-ar/" target="_blank" rel="noopener">ungefär 400 gram</a>. Juice, potatis, svamp, bönor, ärter och linser ingår inte i de 500 grammen, men bönor, ärter och linser är bra att äta ofta. För nötter finns ett eget råd: vuxna får gärna äta <a href="https://www.livsmedelsverket.se/matvanor-halsa--miljo/kostrad/kostrad-vuxna/notter-och-fron/" target="_blank" rel="noopener">två till tre matskedar osaltade nötter om dagen</a>. För barn anger Livsmedelsverket ingen mängd.</p>
@@ -195,7 +242,8 @@
     <details class="gr-fold"><summary><h3>På telefonen</h3><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></summary>
       <div>
         <ul>
-          <li>Lägg sidan på hemskärmen, så fyller den hela skärmen. På en iPhone: tryck på Dela och välj <i>Lägg till på hemskärmen</i>, som ibland ligger under <i>Visa mer</i>. På en Androidtelefon finns det i webbläsarens meny.</li>
+          <li>Lägg sidan på hemskärmen, så fyller den hela skärmen. På en iPhone: tryck på Dela och välj <i>Lägg till på hemskärmen</i>, som ibland ligger under <i>Visa mer</i>. På en Androidtelefon finns det i webbläsarens meny.
+            <div class="gr-row" data-install hidden><button type="button" class="gr-btn gr-btn-small" data-on-click="gr:install"></button></div></li>
           <li>På en iPhone har sidan på hemskärmen ett eget minne, och där ligger det ni sparar säkrare. Har ni redan börjat i Safari, spara en fil där och läs in den i sidan på hemskärmen.</li>
           <li>När sidan har varit öppen en gång fungerar den också utan nät.</li>
         </ul>
@@ -216,7 +264,14 @@
     </details>
     <details class="gr-fold"><summary><h3>Det som sparas</h3><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></summary>
       <div>
-        <p>Familjen, dagarna och allt annat sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om ni inte väljer att dela det mellan era telefoner</span>. Talar ni in något är det telefonens egen diktering som lyssnar, och den kan ibland skicka talet till <a href="https://www.apple.com/legal/privacy/data/sv/ask-siri-dictation/" target="_blank" rel="noopener">Apple</a> eller <a href="https://support.google.com/gboard/answer/9058584?hl=sv&amp;co=GENIE.Platform%3DAndroid" target="_blank" rel="noopener">Google</a>. Använd <i>Spara till fil</i> under <i>Familjen och inställningar</i> när ni byter telefon, eller när två av er vill lägga ihop det ni har skrivit upp var för sig.</p>
+        <p>Familjen, dagarna och allt annat sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om ni inte väljer att dela det mellan era telefoner</span>. Talar ni in något är det telefonens egen diktering som lyssnar, och den kan ibland skicka talet till <a href="https://www.apple.com/legal/privacy/data/sv/ask-siri-dictation/" target="_blank" rel="noopener">Apple</a> eller <a href="https://support.google.com/gboard/answer/9058584?hl=sv&amp;co=GENIE.Platform%3DAndroid" target="_blank" rel="noopener">Google</a>.</p>
+        <p>Det här finns under <i>Familjen och inställningar</i>:</p>
+        <ul>
+          <li><b>Spara till fil</b> tar med allt. Filen läser ni in på en ny telefon, eller när två av er vill lägga ihop det ni har skrivit upp var för sig.</li>
+          <li><b>Tidigare kopior</b> tar sidan själv, varje dag som den öppnas och innan något större tas bort. Den sparar de sju senaste dagarna och sedan en i veckan, två månader bakåt. De ligger i samma webbläsare, så de hjälper mot misstag men inte mot en borttappad telefon.</li>
+          <li><b>Spara som tabell</b> ger en fil till Excel eller Numbers, med en rad för varje dag, person och sort.</li>
+        </ul>
+        <p>Vad hela webbplatsen gör med uppgifter står på sidan <a href="./privacy.html" target="_blank" rel="noopener">Privacy</a>, på engelska.</p>
       </div>
     </details>
     <details class="gr-fold"><summary><h3>Källor</h3><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></summary>
@@ -224,6 +279,7 @@
         <p>Det som står på fröpåsarna är hämtat från bland andra Livsmedelsverket, Jordbruksverket, universitet i flera länder, Svenska Akademiens ordbok, Store norske leksikon, Wikipedia och Guinness rekordbok. Månaderna är de som de flesta svenska säsongsguider och odlare anger. Vädret flyttar dem några veckor, och i norr kommer allt lite senare. Teckningarna är gjorda för den här sidan.</p>
       </div>
     </details>
+    <p class="gr-dim gr-write">Är något fel, eller saknar ni något? <a href="mailto:pa@kvotab.se" id="gr-mail">Skriv till oss</a>.<span id="gr-version"></span></p>
   </div>
 </dialog>
 
@@ -231,46 +287,125 @@
 
 <footer></footer>
 <noscript><p class="gr-noscript">Grönsakslandet behöver JavaScript.</p></noscript>
+<!-- When something that the page is made of has not come, or something goes wrong in it. -->
+<div id="gr-oops" role="alert" hidden>
+  <p><b id="gr-oops-title"></b> <span id="gr-oops-text"></span></p>
+  <div><button type="button" id="gr-oops-go"></button><button type="button" id="gr-oops-file">Spara det till fil</button><button type="button" id="gr-oops-aside">Lägg undan det</button><button type="button" id="gr-oops-no">Stäng</button></div>
+</div>
 <script src="./resources/js/kvot-errors.js?v=20260921"></script>
 <script src="./resources/js/kvot-safe.js?v=20260911"></script>
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
-<script src="./gronsaker/js/gronsaker-veg.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-facts.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-text.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-store.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-game.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-brush.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-art.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-art-fruit.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-animals.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-garden.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-dom.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-pictures.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-sound.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-scene.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-day.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-bars.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-week.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-packets.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-play.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker-boxes.js?v=20261226b"></script>
-<script src="./gronsaker/js/gronsaker.js?v=20261226b"></script>
+<script src="./gronsaker/js/gronsaker-veg.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-facts.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-text.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-store.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-safe.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-game.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-example.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-brush.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-art.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-art-fruit.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-animals.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-garden.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-dom.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-pictures.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-sound.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-scene.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-day.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-bars.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-week.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-year.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-packets.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-play.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-paper.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-boxes.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker-keep.js?v=20261227"></script>
+<script src="./gronsaker/js/gronsaker.js?v=20261227"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
 <script src="./family/js/family-merge.js?v=20261225"></script>
 <script src="./family/js/family-lock.js?v=20261225"></script>
 <script src="./family/js/family-sync.js?v=20261225"></script>
 <script src="./family/js/family-words.js?v=20261225"></script>
 <script src="./family/js/family.js?v=20261225"></script>
-<script src="./gronsaker/js/gronsaker-family.js?v=20261226b"></script>
+<script src="./gronsaker/js/gronsaker-family.js?v=20261227"></script>
 <script>
-  KVOT.renderHeader('Grönsakslandet');
-  KVOT.renderNav('gronsaker.html');
-  KVOT.renderFooter();
-  KVOT.initMap('kvotmap');
-  GR.init();
-  if (typeof GR_FAMILY !== 'undefined') GR_FAMILY.init();
+  // The page is started here, when all that it is made of has come. If it has not, and when something goes wrong later,
+  // that is said in gr-oops: otherwise the page would stand there empty, or stop answering without a word.
+  // (An old browser that can read nothing else of the page can read this.)
+  (function () {
+    var KEY = 'gronsaker.v1', PARTS = 'VEG FACTS TEXT STORE SAFE GAME EXAMPLE BRUSH ART ANIMALS GARDEN DOM PICS SOUND SCENE DAY BARS WEEK YEAR PACKETS PLAY PAPER BOXES KEEP'.split(' ');
+    var by = function (id) { return document.getElementById('gr-oops' + id); }, started = false, told = false, act = null, still = function (on) { document.documentElement.classList.toggle('gr-still', on); };
+    function kept() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+    /** o: what there is a button for: go, what the first one says and does; file, aside and no. */
+    function tell(title, text, o) {
+      var over = document.elementFromPoint(innerWidth / 2, innerHeight / 2), open = over && over.closest && over.closest('dialog[open]');
+      by('-title').textContent = title; by('-text').textContent = text; by('-go').textContent = o.go[0]; act = o.go[1]; by('-go').disabled = false;
+      by('-file').hidden = !o.file; by('-aside').hidden = !o.aside; by('-no').hidden = !o.no;
+      // (What is behind a box that is open can be neither seen nor pressed.)
+      (open || document.body).appendChild(by('')); by('').hidden = false;
+      if (open) open.addEventListener('close', function () { document.body.appendChild(by('')); }, { once: true });
+    }
+    var reload = function () { location.reload(); }, safe = function () { return kept() ? ' Det som är uppskrivet här finns kvar.' : ''; };
+    /** All the parts once more from where they lie: one that came broken may be kept by the browser, and a page that is only loaded again gets the same one. */
+    function again() {
+      var parts = [].slice.call(document.querySelectorAll('script[src], link[rel="stylesheet"]'));
+      by('-go').disabled = true;
+      Promise.all(parts.map(function (e) { return fetch(e.src || e.href, { cache: 'reload' }).then(function (r) { if (!r.ok) throw new Error(e.src || e.href); return r.blob(); }); }))
+        .then(reload, function () { tell('Det går inte att nå hela sidan just nu.', 'Den försöker igen av sig själv när nätet är tillbaka.' + safe(), { go: ['Försök igen', again] }); });
+    }
+    addEventListener('online', function () { if (!started && !by('').hidden) again(); });
+    function whole() {
+      var css = getComputedStyle(document.documentElement);
+      return PARTS.every(function (p) { return !!window['GR_' + p]; }) && GR_VEG.VEG.every(function (v) { return !!GR_ART[v.id]; }) && typeof GR !== 'undefined' && typeof registerActions === 'function' && typeof reportFailure === 'function' && !!css.getPropertyValue('--gr-paper') && !!css.getPropertyValue('--font-sans');
+    }
+    by('-no').onclick = function () { by('').hidden = true; };
+    by('-go').onclick = function () { act(); };
+    /** As a file that the page can read in again, or somebody who is asked for help. */
+    by('-file').onclick = function () {
+      var a = document.createElement('a'), text = kept();
+      a.href = URL.createObjectURL(new Blob([text.charAt(0) === '{' && text.length > 2 ? '{"kind":"gronsakslandet",' + text.slice(1) : text], { type: 'application/json' })); a.download = 'gronsakslandet.json';
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    // The first page then offers a copy of it (GR_KEEP.rescue).
+    by('-aside').onclick = function () { try { localStorage.setItem('gronsaker.skadad', kept()); localStorage.removeItem(KEY); sessionStorage.removeItem('gronsaker.fel'); } catch (e) { /* then it is where it was */ } reload(); };
+
+    still(true);
+    if (!Object.hasOwn || !('showModal' in document.createElement('dialog'))) {
+      tell('Webbläsaren är för gammal för Grönsakslandet.', 'Uppdatera den, eller öppna sidan på en annan telefon eller dator.' + safe(), { go: ['Ladda om sidan', reload] });
+      return;
+    }
+    if (!whole()) {
+      tell('Hela sidan kom inte fram.', 'Kanske var nätet svagt.' + safe(), { go: ['Försök igen', again] });
+      return;
+    }
+    // Whatever reports a fault that somebody waits for (kvot-errors.js) tells it here, and once is enough.
+    window.showFailureBanner = function () {
+      if (told) return;
+      told = true;
+      tell('Något gick fel.', (GR.app.refused ? '' : 'Det som är uppskrivet är sparat. ') + 'Gör sidan inte som den ska, ladda om den.', { go: ['Ladda om sidan', reload], no: true });
+    };
+    try {
+      KVOT.renderHeader('Grönsakslandet');
+      KVOT.renderNav('gronsaker.html');
+      KVOT.renderFooter();
+      KVOT.initMap('kvotmap');
+    } catch (e) { reportFailure('gronsaker: the site\'s header and footer', e); }
+    try {
+      still(false);
+      GR.init(); started = true;
+      try { sessionStorage.removeItem('gronsaker.fel'); } catch (e) { /* nothing is kept there */ }
+    } catch (e) {
+      // The second time in a row it is not chance, but perhaps something in what is kept.
+      var twice = false;
+      try { twice = !!sessionStorage.getItem('gronsaker.fel'); sessionStorage.setItem('gronsaker.fel', '1'); } catch (x) { /* then it is always the first time */ }
+      still(true); reportFailure('gronsaker: beginning', e); told = true;
+      tell('Sidan kunde inte starta.', twice && kept() ? 'Det händer igen. Spara det som är uppskrivet till en fil, och lägg sedan undan det: då börjar sidan om, och finns det en kopia går den att hämta tillbaka.' : 'Prova att ladda om den.' + safe(), { go: ['Ladda om sidan', reload], file: twice && kept(), aside: twice && kept() });
+      return;
+    }
+    if (typeof GR_FAMILY !== 'undefined') GR_FAMILY.init();
+  })();
 </script>
 </body>
 </html>

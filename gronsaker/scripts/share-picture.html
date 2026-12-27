@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- The picture that a link to the page is shown with (images/gronsaker-share.png): gen-share-picture.py photographs this
+     page at 1200 x 630. It is the garden itself, in summer: the page's own animals, vegetables and things, set out by hand,
+     with a whole rainbow behind them. -->
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <title>The page's share picture</title>
+  <meta name="robots" content="noindex">
+  <link rel="stylesheet" href="../../resources/css/kvot.css">
+  <style>
+    html, body { margin: 0; }
+    body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: linear-gradient(#84c9ef, #ddf2fb 62%); color: #22301c; font-family: ui-rounded, "SF Pro Rounded", 'IBM Plex Sans', sans-serif; text-align: center; }
+    body > * { position: absolute; }
+    .bow, .land { inset: 0; width: 1200px; height: 630px; }
+    h1 { top: 152px; left: 0; right: 0; margin: 0; font-size: 90px; font-weight: 800; line-height: 1; letter-spacing: -0.015em; }
+    p { top: 252px; left: 0; right: 0; margin: 0; font-size: 36px; font-weight: 600; }
+    .thing { height: auto; }
+    .cloud { fill: #fff; overflow: visible; }
+    .beds { left: 34px; right: 34px; bottom: 20px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .bed { position: relative; padding-top: 88%; }
+    .bed > * { position: absolute; }
+    .head { left: 19%; bottom: 74px; width: 62%; }
+    .head svg { display: block; width: 100%; overflow: visible; }
+    .a-shut, .a-open, .a-won { display: none; }
+    .soil { left: 2.5%; right: 2.5%; bottom: 48px; height: 66px; border-radius: 12px 12px 0 0; background: #5f3d2a; box-shadow: inset 0 9px 0 #a8733f, inset 0 17px 0 #4c2f20; }
+    .plant { height: auto; }
+    #not-yet { inset: 0; z-index: 9; background: #f0f; }
+    .plank { left: 0; right: 0; bottom: 0; height: 58px; border-radius: 11px; background: #d9a067; box-shadow: inset -5px -8px 0 #b57d47; color: #33210f; font-size: 33px; font-weight: 700; line-height: 51px; }
+  </style>
+</head>
+<body>
+  <svg class="bow" viewBox="0 0 1200 630" fill="none" stroke-width="29"></svg>
+  <svg class="cloud" viewBox="0 0 100 40" style="left: 34px; top: 66px; width: 170px"><path d="M16 38a13 13 0 0 1-1-26 19 19 0 0 1 35-5 15 15 0 0 1 25 7 12 12 0 0 1 9 24z"/></svg>
+  <svg class="cloud" viewBox="0 0 100 40" style="left: 1024px; top: 46px; width: 140px"><path d="M16 38a13 13 0 0 1-1-26 19 19 0 0 1 35-5 15 15 0 0 1 25 7 12 12 0 0 1 9 24z"/></svg>
+  <svg class="land" viewBox="0 0 1200 630"><path fill="#a3d27d" d="M0 392C160 330 330 344 520 384S900 416 1200 326V630H0Z"/><path fill="#86c263" d="M0 446C240 396 480 456 730 428S1060 396 1200 432V630H0Z"/><path fill="#72b352" d="M0 506C300 486 560 522 830 502S1120 490 1200 504V630H0Z"/></svg>
+  <h1>Grönsakslandet</h1>
+  <p>Hur många sorter äter ni i dag?</p>
+  <div class="beds"></div>
+  <!-- until everything has come: a picture of this is not taken for one of the garden -->
+  <div id="not-yet"></div>
+  <script src="../js/gronsaker-veg.js"></script>
+  <script src="../js/gronsaker-brush.js"></script>
+  <script src="../js/gronsaker-art.js"></script>
+  <script src="../js/gronsaker-art-fruit.js"></script>
+  <script src="../js/gronsaker-animals.js"></script>
+  <script src="../js/gronsaker-garden.js"></script>
+  <script src="../js/gronsaker-dom.js"></script>
+  <script src="../js/gronsaker-pictures.js"></script>
+  <script>
+    const P = GR_PICS, { h } = GR_DOM, beds = document.querySelector('.beds');
+    document.querySelector('.bow').innerHTML = ['#e4453a', '#fdb92f', '#4fa63f', '#8f4fa3', '#fffaf0'].map((c, i) => `<path stroke="${c}" d="M${-46 + i * 28} 566A${646 - i * 28} ${548 - i * 28} 0 0 1 ${1246 - i * 28} 566"/>`).join('');
+    // the middle and the foot of each on the hills, and how wide it is
+    for (const [id, x, y, w] of [['vaderkvarn', 318, 392, 104], ['fagelskramma', 604, 420, 92], ['solrosor', 884, 412, 92]]) beds.before(P.img(P.thing(id), 'thing'), ' '), Object.assign(beds.previousElementSibling.style, { left: x - w / 2 + 'px', top: y - w + 'px', width: w + 'px' });
+    // in each bed the ones behind come first: middle and foot in hundredths of its width, and size
+    const AT = [[13, 23, 29], [87, 23, 29], [50, 4, 27], [17, 3, 36], [83, 3, 36]];
+    for (const [name, animal, ids] of [['Elsa', 'kanin', ['majs', 'paron', 'jordgubbar', 'tomat', 'broccoli']], ['Nils', 'rav', ['banan', 'gronsallad', 'blabar', 'gurka', 'morot']], ['Mamma', 'uggla', ['rodbeta', 'apple', 'citron', 'arter', 'hallon']], ['Morfar', 'bjorn', ['blomkal', 'vindruvor', 'rodpaprika', 'hasselnotter', 'pumpa']]]) {
+      beds.append(h('div', { class: 'bed' }, h('div', { class: 'head', html: P.alive(animal) }), h('div', { class: 'soil' }),
+        ids.map((id, i) => { const img = P.vegImg(GR_VEG.BY[id], { happy: true, cls: 'plant' }), [x, y, s] = AT[i]; img.style.cssText = `left:${x - s / 2}%;bottom:${y + 16}%;width:${s}%`; return img; }), h('div', { class: 'plank', text: name })));
+    }
+    Promise.all([...document.images].map(i => i.decode())).then(() => document.fonts.ready).then(() => { document.getElementById('not-yet').remove(); });
+  </script>
+</body>
+</html>

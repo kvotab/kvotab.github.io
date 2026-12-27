@@ -1,0 +1,24 @@
+{
+  "name": "Grönsakslandet",
+  "short_name": "Grönsaker",
+  "description": "Hur många sorters grönsaker, frukter, bär, nötter och frön äter familjen? Tryck på det ni har ätit, så växer det i landet.",
+  "id": "/gronsaker.html",
+  "start_url": "../gronsaker.html",
+  "scope": "../gronsaker",
+  "display": "standalone",
+  "background_color": "#fbf6e8",
+  "theme_color": "#fbf6e8",
+  "lang": "sv",
+  "categories": ["food", "kids", "education"],
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "icons": [
+    { "src": "../resources/images/gronsaker-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../resources/images/gronsaker-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../resources/images/gronsaker-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Veckan", "url": "../gronsaker.html#veckan", "icons": [{ "src": "../resources/images/gronsaker-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Fröpåsar", "url": "../gronsaker.html#fropasar", "icons": [{ "src": "../resources/images/gronsaker-icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Lek", "url": "../gronsaker.html#lek", "icons": [{ "src": "../resources/images/gronsaker-icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ]
+}

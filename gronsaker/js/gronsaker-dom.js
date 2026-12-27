@@ -7,13 +7,18 @@
      ask          a question with two answers, in a <dialog>: a browser's own
                   box may be shown blank when the page fills the screen
      open, shut   the dialogs
-     aim, lost    gives a button the focus, for whoever uses the keys; and
-                  whether they have lost it
+     aim, lost    gives a button the focus, for whoever uses the keys, and
+                  brings it into sight; and whether they have lost it
+     astray       looks a moment later whether they have, and finds them a place
      ready        gives it to a field, where there is a real keyboard
+     wrote        somebody is done with a field, by Enter
+     writing      the field that somebody is writing in, if there is one
      thumb        is it a finger that presses?
      renew        new contents for a box, where whoever uses the keys finds the
                   focus again and a row that has been moved along stays there
      say          tells whoever does not see the screen what has changed
+     toast        a line that says that something was done, with a button in it
+                  when it can be undone
      swapped      says that buttons have come where others were, so that a
                   press that was aimed at the old ones presses nothing
      bared        says that what lay over the vegetables has gone, for the same
@@ -75,6 +80,10 @@
     guess: svg('<circle cx="12" cy="12" r="9"/><path d="M9.3 9.3a2.8 2.8 0 0 1 5.4.9c0 1.9-2.7 2.3-2.7 4.1"/><path d="M12 17.3v.2"/>'),
     dish: svg('<path d="M3 12.5h18a9 8 0 0 1-18 0z"/><path d="M8.5 9c-1-1.2 1-2 0-3.5M12.5 9c-1-1.2 1-2 0-3.5M16.5 9c-1-1.2 1-2 0-3.5"/>'),
     person: svg('<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>'),
+    clock: svg('<path d="M4.6 12a7.6 7.6 0 1 0 2.3-5.4"/><path d="M4 3.8v4.7h4.7"/><path d="M12.2 8v4.3l3 1.8"/>'),
+    table: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/>'),
+    print: svg('<path d="M7 8.5V4h10v4.5"/><path d="M7 16.5H5.5A2 2 0 0 1 3.5 14.5v-4a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H17"/><path d="M7 13.5h10V20H7z"/>'),
+    home: svg('<path d="M4 11.5L12 4.5l8 7"/><path d="M6 10v9.5h12V10"/><path d="M10 19.5v-5h4v5"/>'),
   };
   const icon = name => { const s = h('span', { class: 'gr-icon', 'aria-hidden': 'true' }); s.innerHTML = ICON[name] || ''; return s; };
 
@@ -154,21 +163,36 @@
     Whoever uses the keys wants to see where the focus has gone. After a press
     nobody asks, but Safari draws the ring all the same, round whatever a
     script or a box that opens gives the focus to: then the box has it itself.
+    The letters of a phone's own keyboard are not the keys that are meant: it
+    comes up for a field that somebody has pressed, and it has no Tab.
   */
   let keys = false;
-  document.addEventListener('keydown', () => { keys = true; typed = performance.now(); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Tab' || e.target.tagName !== 'INPUT' || !thumb()) keys = true; typed = performance.now(); }, true);
   const thumb = () => matchMedia('(pointer: coarse)').matches;
   /** A field that is to be written in next. Not on a phone, where it brings up a keyboard over the rest. */
   const ready = field => { if (!thumb()) field.focus({ preventScroll: true }); };
-  const aim = e => { if (!keys || !e) return; if (e.tagName === 'INPUT') ready(e); else e.focus({ preventScroll: true }); };
+  /** still: it has only been drawn anew. Then the page does not go there if it is out of sight, for they may be reading further down. */
+  const aim = (e, still = false) => { if (!keys || !e) return; if (e.tagName === 'INPUT') ready(e); else e.focus({ preventScroll: true }); if (!still && e === document.activeElement) e.scrollIntoView({ block: 'nearest' }); };
+  /** Somebody is done with a field, by Enter, and goes on to what comes next. If that is nothing they stay where they are, but on a phone the keyboard goes away. */
+  const wrote = (field, next = null) => { ended = field.id; if (thumb()) field.blur(); aim(next); };
+  let ended = '';                      // the id of the field in which Enter was the last thing that was done
+  for (const what of ['keydown', 'pointerdown', 'input']) document.addEventListener(what, () => { ended = ''; }, true);
+  /** The field that somebody is writing in: it is left alone. With Enter that is over, though the field may still have the focus. */
+  const writing = () => { const on = document.activeElement; return on && on.tagName === 'INPUT' && !(on.id && on.id === ended) ? on : null; };
   /** Is what had the focus gone, or not to be seen any longer? */
   const lost = () => { const on = document.activeElement; return !on || on === document.body || !on.getClientRects().length; };
   /** What the keys can reach in a box. */
   const within = box => [...box.querySelectorAll('button, input, a[href]')].filter(e => !e.disabled && e.tabIndex >= 0 && e.getClientRects().length);
-  /** The one of them that has come in the place of a button that was there before: of the same name, or with the same data-k, or the same words. */
+  /**
+   * The one of them that has come in the place of what was there before: with the same id, if it had one, or of the same
+   * name, or with the same data-k, or the same words. One of its own kind comes first: a vegetable may lie on the page as a
+   * tile and stand in a line of words as well.
+   */
   function heir(old, list) {
-    const name = old.getAttribute('aria-label'), k = old.dataset.k, text = old.textContent.trim();
-    return (name && list.find(e => e.getAttribute('aria-label') === name)) || (k && list.find(e => e.dataset.k === k)) || (text && list.find(e => e.textContent.trim() === text)) || null;
+    if (old.id) return list.find(e => e.id === old.id) || null;
+    const name = old.getAttribute('aria-label'), k = old.dataset.k, text = old.textContent.trim(), kind = old.classList[0];
+    const among = some => (name && some.find(e => e.getAttribute('aria-label') === name)) || (k && some.find(e => e.dataset.k === k)) || (text && some.find(e => e.textContent.trim() === text)) || null;
+    return among(list.filter(e => e.classList[0] === kind)) || among(list);
   }
   /** What is chosen in a row that is longer than its place shall be seen in it. */
   function inSight(row) {
@@ -180,21 +204,34 @@
   /**
    * New contents for a box. Whoever uses the keys and had the focus in it finds
    * it again on what has come in place of the old, or else on the one that
-   * stands where it stood. A row with a data-row has been moved along by hand
-   * and stays where it was.
+   * stands where it stood, or nearest before it: never in another field, where
+   * the next that is written would be about somebody else. A row with a data-row
+   * has been moved along by hand and stays where it was.
    */
   function renew(box, kids) {
-    const on = document.activeElement, mine = keys && on !== box && box.contains(on), at = mine ? within(box).indexOf(on) : 0;
+    const on = document.activeElement, mine = keys && on !== box && box.contains(on), at = mine ? within(box).indexOf(on) + 1 : 0, caret = mine ? [on.selectionStart, on.selectionEnd] : [];
     const rows = new Map([...box.querySelectorAll('[data-row]')].map(r => [r.dataset.row, r.scrollLeft]));
     box.replaceChildren(...kids);
     for (const r of box.querySelectorAll('[data-row]')) { r.scrollLeft = rows.get(r.dataset.row) || 0; inSight(r); }
     if (!mine) return;
-    const now = within(box);
-    aim(heir(on, now) || now[Math.max(0, Math.min(at, now.length - 1))]);
+    const now = within(box), same = heir(on, now);
+    aim(same || [...now.slice(0, at || 1).reverse(), ...now.slice(at || 1)].find(e => e.tagName !== 'INPUT'), true);
+    if (same && typeof caret[0] === 'number') same.setSelectionRange(...caret);
   }
   const say = text => { $('say').textContent = text; };
   let boxes = [];                      // as they were opened, the last one on top
   const topBox = () => { boxes = boxes.filter(d => d.open); return boxes[boxes.length - 1]; };
+  /*
+    What was pressed by the keys may be gone when all of it is done: a line that has been answered, or the whole first page.
+    Where no part of the page says what they go on from, it is from where one begins: the first thing in the box that is
+    open, the tab that is open, or the first thing on the first page. Every press by the keys is followed by this look; what
+    goes later than that, when the browser has given an answer, asks for one of its own.
+  */
+  let had = null;                      // what had the focus last
+  document.addEventListener('focusin', e => { had = e.target; }, true);
+  const start = () => { const d = topBox(), tab = document.querySelector('.gr-tabs [aria-selected="true"]'); return d ? within(d)[0] : tab && tab.getClientRects().length ? tab : within($('hello'))[0]; };
+  const astray = () => { setTimeout(() => { if (lost() && had && (had.disabled || !had.getClientRects().length)) aim(start()); }, 60); };
+  document.addEventListener('click', e => { if (!e.detail) astray(); }, true);
   function showBox(d) {
     if (d.open) return;
     const from = document.activeElement, home = from && from.parentElement && from.parentElement.closest('[id]');
@@ -202,7 +239,7 @@
     d.addEventListener('close', () => bared(), { once: true });
     if (!keys) { d.tabIndex = -1; d.focus({ preventScroll: true }); }
     // When it is shut the browser gives the focus back to what had it; if that has been drawn anew meanwhile, to nothing.
-    if (home) d.addEventListener('close', () => { if (lost()) aim(heir(from, within(home))); }, { once: true });
+    d.addEventListener('close', () => { if (home && lost()) aim(heir(from, within(home))); astray(); }, { once: true });
   }
 
   // ── Dialogs ──────────────────────────────────────────────────────────────
@@ -211,7 +248,7 @@
   function open(id, onclose) {
     const d = typeof id === 'string' ? $(id) : id;
     showBox(d);
-    swapped();
+    swapped(); astray();
     const body = d.querySelector('.gr-dialog-body');
     if (body) body.scrollTop = 0;
     if (onclose) d.addEventListener('close', onclose, { once: true });
@@ -219,9 +256,11 @@
   }
   const shut = id => { const d = typeof id === 'string' ? $(id) : id; if (d && d.open) d.close(); };
 
-  /** Resolves to true for the button that does it, false for the other and for Esc. o.harm: what it does cannot be undone. */
+  let unheard = null;                  // ends the question that is in the box
+  /** Resolves to true for the button that does it, false for the other, for Esc, and when another question takes its place. o.harm: what it does cannot be undone. */
   function ask(o) {
     const d = $('ask');
+    if (unheard) unheard();
     if (d.open) d.close();
     $('ask-title').textContent = o.title;
     $('ask-text').textContent = o.text || '';
@@ -231,7 +270,10 @@
       let said = false;
       const say = v => { said = v; d.close(); };
       foot.replaceChildren(...[o.no === null ? null : button({ label: o.no || 'Avbryt', quiet: true, act: () => say(false) }), button({ label: o.yes || 'Ja', go: true, cls: o.harm ? 'gr-btn-harm' : '', act: () => say(true) })].filter(Boolean));
-      d.addEventListener('close', () => done(said), { once: true });
+      const end = () => { unheard = null; d.removeEventListener('close', heard); done(said); };
+      // (The browser tells of a box that was shut a little later. If there is another question in it by then, that one has not ended.)
+      const heard = () => { if (!d.open) end(); };
+      unheard = end; d.addEventListener('close', heard);
       showBox(d); swapped();
       aim(o.harm ? foot.firstElementChild : foot.lastElementChild);
     });
@@ -243,15 +285,23 @@
    * pressed: it takes that press, which was not meant for what lies under it.
    * It lies on top of a box that is open, and is told from there: what is
    * behind a box is neither seen nor heard.
+   *
+   * o: { label, act }, a button in it. Then it stays for ten seconds, and for
+   * as long as somebody points at it or has gone there by the keys. Gives what
+   * takes the line away, if it is still the one that is shown.
    */
-  function toast(text, picture = null) {
+  function toast(text, picture = null, o = null) {
     const t = $('toast'), home = $('sky'), on = topBox();
     if (on) { on.append(t); on.addEventListener('close', () => { if (t.parentNode === on) home.after(t); }, { once: true }); } else if (t.previousElementSibling !== home) home.after(t);
     // A press that was on its way when it came is for what lies under it: it takes none until somebody can have seen it.
-    if (t.hidden) { t.classList.add('is-new'); clearTimeout(fresh); fresh = setTimeout(() => t.classList.remove('is-new'), 450); }
-    t.replaceChildren(...[picture, h('span', { text })].filter(Boolean)); t.hidden = false;
-    clearTimeout(gone); gone = setTimeout(() => { t.hidden = true; }, 3600);
-    t.onclick = () => { const { top, bottom } = t.getBoundingClientRect(); clearTimeout(gone); t.hidden = true; bared({ top, bottom }); };
+    if (t.hidden || o) { t.classList.add('is-new'); clearTimeout(fresh); fresh = setTimeout(() => t.classList.remove('is-new'), 450); }
+    const line = h('span', { text }), shutIt = () => { const { top, bottom } = t.getBoundingClientRect(); clearTimeout(gone); t.hidden = true; bared({ top, bottom }); };
+    t.replaceChildren(...[picture, line, o ? h('button', { type: 'button', class: 'gr-toast-act', text: o.label, on: { click: e => { e.stopPropagation(); shutIt(); o.act(); } } }) : null].filter(Boolean));
+    t.classList.toggle('has-act', !!o); t.hidden = false;
+    const end = () => { if (o && t.matches(':hover, :focus-within')) gone = setTimeout(end, 2000); else t.hidden = true; };
+    clearTimeout(gone); gone = setTimeout(end, o ? 10000 : 3600);
+    t.onclick = shutIt;
+    return () => { if (line.parentNode === t && !t.hidden) { clearTimeout(gone); t.hidden = true; } };
   }
 
   /**
@@ -288,5 +338,5 @@
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => still.matches;
 
-  root.GR_DOM = { $, h, icon, ICON, button, seg, ask, open, shut, aim, ready, thumb, lost, renew, say, toast, keepFile, shareText, swapped, settled, stray, bared, slides, through, idle, held, struck, names, count, calm };
+  root.GR_DOM = { $, h, icon, ICON, button, seg, ask, open, shut, aim, ready, wrote, writing, thumb, lost, astray, renew, say, toast, keepFile, shareText, swapped, settled, stray, bared, slides, through, idle, held, struck, names, count, calm };
 })(window);

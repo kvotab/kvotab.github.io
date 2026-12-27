@@ -1298,7 +1298,7 @@
     return end ? end[1] : hit ? hit[1] : null;
   }
 
-  const api = { IDLE, FOOD, MIXED, KIN, fold, find, sure, read, noteFor, kindOf, dictionary, wordsOf, caller };
+  const api = { IDLE, FOOD, MIXED, KIN, fold, find, like, sure, read, noteFor, kindOf, dictionary, wordsOf, caller };
   if (node) module.exports = api;
   root.GR_TEXT = api;
 })(typeof window !== 'undefined' ? window : globalThis);

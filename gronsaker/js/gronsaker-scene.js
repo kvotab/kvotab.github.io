@@ -262,16 +262,16 @@
     const go = by => e => { if (e.detail > 1 && by > 0 && app.day === app.today()) return; app.setDay(S.plus(app.day, by)); };
     if (!el.day.children.length) {
       el.day.append(h('button', { type: 'button', class: 'gr-day-step', 'aria-label': 'Dagen innan', on: { click: go(-1) } }, icon('back')),
-        h('button', { type: 'button', class: 'gr-day-name', on: { click: () => app.setDay(app.today()) } }, h('b'), h('span')),
+        h('button', { type: 'button', class: 'gr-day-name', 'aria-haspopup': 'dialog', on: { click: e => { if (!stray(e)) root.GR_YEAR.choose(); } } }, h('b', {}, h('span'), icon('down')), h('span')),
         h('button', { type: 'button', class: 'gr-day-step', 'aria-label': 'Dagen efter', on: { click: go(1) } }, icon('next')));
     }
     const [prev, mid, next] = el.day.children, on = document.activeElement;
     prev.disabled = old; next.disabled = app.day >= today;
     if (on === next && next.disabled) aim(prev); else if (on === prev && old) aim(next);
-    mid.firstChild.textContent = n.name || n.date.split(' ')[0].replace(/^./, c => c.toUpperCase());
+    mid.firstChild.firstChild.textContent = n.name || n.date.split(' ')[0].replace(/^./, c => c.toUpperCase());
     mid.lastChild.textContent = n.name ? n.short : n.short.split(' ').slice(1).join(' ');
     mid.classList.toggle('is-past', app.day !== today);
-    mid.setAttribute('aria-label', app.day === today ? `I dag, ${n.date}` : `${n.name ? n.name + ', ' : ''}${n.date}. Tryck för att gå till i dag`);
+    mid.setAttribute('aria-label', `${n.name ? n.name + ', ' : ''}${n.date}. Välj en annan dag`);
   }
 
   // ── The things ───────────────────────────────────────────────────────────
@@ -402,5 +402,5 @@
     if (!id && !green && !calm()) again(el.bow, 'is-cheering', 1800);
   }
 
-  root.GR_SCENE = { build, refresh, feed, cheer, point, burst, dayName, dayWhen, DAYS, MONTHS, light, season, look: () => ({ beds: beds.size, things: [...shown], light: $('scene').dataset.light, season: $('scene').dataset.season }) };
+  root.GR_SCENE = { build, refresh, feed, cheer, point, burst, dayName, dayWhen, DAYS, MONTHS, SHORT, SHORTMONTH, light, season, look: () => ({ beds: beds.size, things: [...shown], light: $('scene').dataset.light, season: $('scene').dataset.season }) };
 })(window);

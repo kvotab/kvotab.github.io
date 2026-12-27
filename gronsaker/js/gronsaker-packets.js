@@ -18,14 +18,18 @@
 
    Nobody has to like anything. What one can think of a sort is "inte än",
    "okej" or "gott", and there is no word for never.
+
+   A name that is written shows the packets of that name, and nothing else. The
+   field for it is the same one for as long as the page is open: what stands
+   round it is drawn anew, and a phone's keyboard stays up meanwhile.
    ========================================================================== */
 (function (root) {
   'use strict';
 
-  const { $, h, icon, button, open, shut, aim, lost, renew, toast, shareText, names, stray, swapped } = root.GR_DOM;
+  const { $, h, icon, button, open, shut, aim, lost, renew, say, thumb, toast, shareText, names, stray, swapped } = root.GR_DOM;
   const P = root.GR_PICS, S = root.GR_STORE, G = root.GR_GAME, V = root.GR_VEG, F = root.GR_FACTS, T = root.GR_TEXT, { MONTHS } = root.GR_SCENE;
 
-  let app, who = null, view = 'all', kind = null;   // whose packets, null for the family's; which of them, and of which kind
+  let app, parts, who = null, view = 'all', kind = null;   // whose packets, null for the family's; which of them, and of which kind
   const veg = id => S.veg(app.all, id);
   const alone = () => app.all.family.length === 1;
   const days = n => `${n} ${n === 1 ? 'dag' : 'dagar'}`;
@@ -34,17 +38,18 @@
 
   // ── All of them ──────────────────────────────────────────────────────────
 
-  const VIEWS = [['all', 'Alla'], ['had', 'Har smakat'], ['left', 'Kvar'], ['good', 'Gott'], ['wish', 'Vill prova']];
+  const VIEWS = [['all', 'Alla'], ['had', 'Har smakat'], ['left', 'Kvar'], ['season', 'I säsong'], ['good', 'Gott'], ['wish', 'Vill prova']];
   const NONE = {
     had: () => `Här kommer påsarna att ligga när ${app.you('ni', 'du')} har smakat.`,
     left: () => 'Inga kvar. Alla påsar är öppnade!',
+    season: () => 'Inget av det skördas i Sverige den här månaden.',
     good: () => 'Öppna en påse och tryck på det gladaste ansiktet, så samlas favoriterna här.',
     wish: () => `Tryck på stjärnan på en påse, eller snurra på Smakhjulet. Det ${app.you('ni', 'du')} vill prova hamnar här.`,
   };
 
   function pack(v, p) {
     const n = p ? G.level(p.days) : 0, wish = app.all.wish.includes(v.id);
-    return h('button', { type: 'button', class: 'gr-pack' + (n ? '' : ' is-none'), 'data-c': v.colour, 'data-pack': v.id, 'data-k': v.id, 'aria-label': `${v.name}: ${n ? `${G.LEVELS[n - 1].name.toLowerCase()}, ${days(p.days)}` : 'inte smakat än'}${wish ? ', vill prova' : ''}`, on: { click: e => { if (!stray(e)) packet(v.id); } } },
+    return h('button', { type: 'button', class: 'gr-pack' + (n ? '' : ' is-none'), 'data-c': v.colour, 'data-pack': v.id, 'data-k': v.id, 'aria-label': `${v.name}: ${n ? `${G.LEVELS[n - 1].name.toLowerCase()}, ${days(p.days)}` : 'inte smakat än'}${wish ? ', vill prova' : ''}`, on: { click: e => { if (stray(e)) return; if (thumb()) parts.field.blur(); packet(v.id); } } },
       P.vegImg(v, { happy: n > 0 && app.all.set.faces }), h('span', { class: 'gr-pack-name', text: v.shown }),
       h('span', { class: 'gr-steps', 'aria-hidden': 'true' }, G.LEVELS.map((l, i) => h('i', { class: i < n ? 'is-on' : null }))),
       wish ? h('span', { class: 'gr-pack-wish' }, icon('star')) : null);
@@ -58,27 +63,83 @@
     const there = v => S.isOn(all, v) || ever.has(v.id), counts = v => G.offers(all, v) || had.has(v.id), counted = V.VEG.filter(counts), known = list => list.filter(v => had.has(v.id)).length;
     const kinds = V.KINDS.map(k => ({ k: G.kind(all, k.id), list: counted.filter(v => v.kind === k.id) })).filter(x => x.list.length);
     if (!kinds.some(x => x.k.id === kind)) kind = null;
-    const some = who ? [who] : all.family.map(x => x.id);
-    const ok = { all: () => true, had: v => had.has(v.id), left: v => counts(v) && !had.has(v.id), good: v => some.some(x => likes(v.id, x)), wish: v => all.wish.includes(v.id) }[view];
+    const some = who ? [who] : all.family.map(x => x.id), month = Number(app.today().slice(5, 7));
+    const ok = { all: () => true, had: v => had.has(v.id), left: v => counts(v) && !had.has(v.id), season: v => G.inSeason(v.id, month), good: v => some.some(x => likes(v.id, x)), wish: v => all.wish.includes(v.id) }[view];
     const groups = [...V.GROUPS.map(g => [g.name, V.VEG.filter(v => v.group === g.id)]), ['Egna', all.own.map(o => veg(o.id))]].map(([name, list]) => [name, list.filter(v => there(v) && (!kind || v.kind === kind))])
       .map(([name, list]) => [name, list.filter(ok), known(list), list.filter(counts).length]).filter(g => g[1].length);
     const person = (id, name, animal) => h('button', { type: 'button', class: 'gr-person', style: animal ? `--c:${P.animal(animal).colour}` : '--c:var(--gr-green)', 'data-k': 'who-' + id, 'aria-pressed': String(who === id), on: { click: () => { who = id; refresh(); } } }, animal ? P.headImg(animal) : null, h('span', { text: name }));
     const row = alone() ? null : h('div', { class: 'gr-chips gr-packwho', 'data-row': 'packwho', role: 'group', 'aria-label': 'Vems påsar?' }, person(null, 'Hela familjen'), all.family.map(x => person(x.id, x.name, x.animal)));
-    renew($('packets'), [
+    renew(parts.top, [
       h('section', { class: 'gr-card gr-packhead' },
         h('p', { class: 'gr-packsum' }, h('b', { text: String(known(counted)) }), h('span', { text: `av ${counted.length} fröpåsar${m ? ` för ${m.name}` : ''}` })),
         kinds.length > 1 ? h('div', { class: 'gr-packkinds', role: 'group', 'aria-label': 'Vilka påsar?' }, kinds.map(({ k, list }) => {
           const n = known(list);
-          return h('button', { type: 'button', class: 'gr-packkind', 'data-kind': k.id, 'data-k': 'kind-' + k.id, 'aria-pressed': String(kind === k.id), 'aria-label': `${k.whole}: ${n} av ${list.length}`, on: { click: () => { kind = kind === k.id ? null : k.id; refresh(); } } },
+          return h('button', { type: 'button', class: 'gr-packkind', 'data-kind': k.id, 'data-k': 'kind-' + k.id, 'aria-pressed': String(kind === k.id), 'aria-label': `${k.whole}: ${n} av ${list.length}`, on: { click: () => { kind = kind === k.id ? null : k.id; if (!tidy()) refresh(); } } },
             P.vegImg(V.BY[k.pics[0]]), h('span', { text: k.name }), h('i', { class: 'gr-meter is-green' }, h('i', { style: `width:${(n / list.length * 100).toFixed(1)}%` })), h('small', { text: `${n} av ${list.length}` }));
         })) : h('div', { class: 'gr-meter is-green', 'aria-hidden': 'true' }, h('i', { style: `width:${(known(counted) / counted.length * 100).toFixed(1)}%` })),
         h('p', { class: 'gr-dim', text: `En ny sort ger en ny påse. Sorten växer för varje dag ${app.you('ni', 'du')} äter den: frö, grodd, planta, skörd.` })),
       row,
+    ].filter(Boolean));
+    renew(parts.rest, [
       h('div', { class: 'gr-chips', 'data-row': 'packviews', role: 'group', 'aria-label': 'Visa' }, VIEWS.map(([id, name]) => h('button', { type: 'button', class: 'gr-chip', 'data-view': id, 'data-k': 'view-' + id, 'aria-pressed': String(view === id), on: { click: () => { view = id; refresh(); } } }, name))),
-      view === 'wish' && groups.length ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Dela som inköpslista', small: true, act: shopping })) : null,
+      view === 'wish' && groups.length ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Dela som inköpslista', small: true, act: shopping }), button({ icon: 'print', label: 'Skriv ut listan', small: true, act: () => root.GR_PAPER.print.buy() })) : null,
+      view === 'season' && groups.length ? h('p', { class: 'gr-dim', text: `Skördas i Sverige i ${MONTHS[month - 1]}, eller finns från svenskt lager.` }) : null,
       ...groups.map(([name, list, n, of]) => h('section', { class: 'gr-group' }, h('h3', {}, name, view === 'all' && of ? h('small', { text: ` ${n} av ${of}` }) : null), h('div', { class: 'gr-packs' }, list.map(v => pack(v, had.get(v.id)))))),
       groups.length ? null : h('p', { class: 'gr-dim gr-none', text: NONE[view]() }),
     ].filter(Boolean));
+    seek();
+  }
+
+  // ── Looking for one ──────────────────────────────────────────────────────
+
+  /** What there is of that name: { list: those with a packet, note: what to say of it }. */
+  function results(text) {
+    const { all } = app, own = root.GR_DAY, word = text.trim(), said = T.noteFor(text);
+    if (said && said.first) return { list: [], note: [own.remark(said, '')] };
+    const ids = T.find(text, all.own), near = ids.length ? ids : T.like(text, all.own), ever = G.packets(all), list = near.map(veg).filter(v => S.isOn(all, v) || ever.has(v.id)), out = near.map(veg).find(v => !list.includes(v));
+    const line = t => h('p', { class: 'gr-dim', text: t }), short = T.wordsOf(word).length < 3 && word.length <= 24;
+    const note = said ? [own.remark(said)] : !near.length ? [line(`Ingen fröpåse heter ”${word}”.`), short ? h('div', { class: 'gr-row' }, button({ icon: 'plus', label: `Lägg till ”${word}”`, small: true, act: () => own.ownSheet(word, name => { parts.field.value = name; seek(); }) })) : null]
+      : !list.length ? [line(`${out.name} har ingen fröpåse här: ${app.you('ni', 'du')} har valt bort ${shutOff(out) ? shutOff(out).name.toLowerCase() : 'den'}.`)] : !ids.length ? [line(`Ingen fröpåse heter ”${word}”. ${list.length > 1 ? 'Kanske någon av de här?' : 'Kanske den här?'}`)] : [];
+    return { list, note: note.filter(Boolean) };
+  }
+  let telling = 0;
+  /** What the field says, as things are now. */
+  function seek() {
+    const text = parts.field.value, on = !!text.trim();
+    clearTimeout(telling);
+    parts.clear.hidden = !text; parts.rest.hidden = on; parts.found.hidden = !on;
+    if (!on) { parts.found.replaceChildren(); return; }
+    const had = G.packets(app.all, who), { list, note } = results(text);
+    renew(parts.found, [...note, list.length ? h('div', { class: 'gr-packs' }, list.map(v => pack(v, had.get(v.id)))) : null].filter(Boolean));
+  }
+  function typed() {
+    if (kind) { kind = null; refresh(); } else seek();
+    // Told when the writing has paused, and not for every letter.
+    if (parts.field.value.trim()) telling = setTimeout(() => { const all = [...parts.found.querySelectorAll('.gr-pack')].map(b => veg(b.dataset.pack).name.toLowerCase()); say(all.length ? `${all.length} ${all.length === 1 ? 'fröpåse' : 'fröpåsar'}: ${names(all.slice(0, 4))}` : parts.found.textContent); }, 900);
+  }
+  /** Enter is for the one that is meant, when that is clear; on a phone the keyboard makes room for them all. */
+  function enter(e) {
+    if (e.key === 'Escape' && parts.field.value) { e.preventDefault(); tidy(); return; }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    const all = [...parts.found.querySelectorAll('.gr-pack')], sure = T.sure(parts.field.value, app.all.own), one = all.length === 1 ? all[0] : all.find(b => b.dataset.pack === sure);
+    if (one) one.click(); else if (thumb()) parts.field.blur();
+  }
+  /** Empties the field. Was there anything in it? */
+  function tidy() {
+    if (!parts.field.value) return false;
+    parts.field.value = '';
+    refresh();
+    return true;
+  }
+  function build(a) {
+    app = a;
+    // (While somebody writes on a phone the field stands at the top, and what is found stands under it.)
+    const field = h('input', { type: 'text', id: 'gr-seek', 'aria-label': 'Sök bland fröpåsarna', placeholder: 'Sök bland fröpåsarna', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search', on: { input: typed, keydown: enter, focus: () => { if (thumb()) row.scrollIntoView({ block: 'start' }); } } });
+    const clear = h('button', { type: 'button', class: 'gr-clear', 'aria-label': 'Töm fältet', hidden: true, on: { click: () => { tidy(); field.focus(); } } }, icon('cross')), row = h('div', { class: 'gr-field' }, icon('look'), field, clear), part = () => h('div', { class: 'gr-packpart' });
+    parts = { field, clear, top: part(), rest: part(), found: part() };
+    parts.found.classList.add('gr-packfound'); parts.found.hidden = true;
+    $('packets').replaceChildren(parts.top, row, parts.rest, parts.found);
   }
 
   /** (Nobody is sent to buy what somebody is allergic to, whenever it was wished for.) */
@@ -203,5 +264,5 @@
   /** Another state has come while a packet is open: it tells what stands there now. */
   function taken() { const d = $('packet'); if (!d.open) return; if (veg(d.dataset.of)) { again(); swapped(); } else shut(d); }
 
-  root.GR_PACKETS = { build: a => { app = a; }, refresh, packet, taken, spell };
+  root.GR_PACKETS = { build, refresh, packet, taken, spell, tidy };
 })(window);

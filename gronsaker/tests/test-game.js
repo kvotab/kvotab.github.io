@@ -334,6 +334,39 @@ const eat = (a, day, who, ids) => { for (const w of who.split(' ')) for (const i
   same('nothing for one that goes', tell(() => S.put(a, DAY, 'el', 'hallon', false)), []);
 }
 
+// ── A month and a year ──────────────────────────────────────────────────────
+{
+  const a = family(), sorts = list => [...list].sort();
+  eat(a, '2026-11-30', 'el', 'gurka majs'); eat(a, '2026-12-01', 'ma', 'gurka tomat'); eat(a, '2026-12-01', 'el', 'gurka'); eat(a, '2026-12-24', 'el', 'gurka rodlok'); eat(a, '2026-12-31', 'pa', 'mandel'); eat(a, '2027-01-01', 'pa', 'mandel citron');
+  const m = G.month(a, '2026-12-15');
+  same('a month has its days and what was eaten on them', [m.key, m.days.length, m.days.filter(d => d.set.size).map(d => d.key), sorts(m.set)], ['2026-12', 31, ['2026-12-01', '2026-12-24', '2026-12-31'], ['gurka', 'mandel', 'rodlok', 'tomat']]);
+  same('held against the one before it, also over the turn of a year', [m.before, G.month(a, '2027-01-05').before, G.month(a, '2026-11-05').before], [2, 4, 0]);
+  same('what was had for the first time', [sorts(m.fresh), G.month(a, '2026-11-05').fresh.length], [['mandel', 'rodlok', 'tomat'], 2]);
+  same('and what was had on the most days, of two the one that is better known', [m.oftest.slice(0, 2), G.month(a, '2027-02-01').oftest], [[['gurka', 2], ['tomat', 1]], []]);
+  same('each of them has their own', m.each.map(e => [e.id, sorts(e.set)]), [['ma', ['gurka', 'tomat']], ['pa', ['mandel']], ['el', ['gurka', 'rodlok']]]);
+  const y = G.year(a, 2026);
+  same('a year has twelve months with all their days', [y.year, y.months.length, y.months.reduce((n, x) => n + x.days.length, 0)], [2026, 12, 365]);
+  same('and how many sorts there were on each', y.months.flatMap(x => x.days).filter(([, n]) => n), [['2026-11-30', 2], ['2026-12-01', 2], ['2026-12-24', 2], ['2026-12-31', 1]]);
+  same('how many in all, and in each month', [y.set.size, y.months.map(x => x.set.size)], [5, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 4]]);
+  same('held against the year before', [G.year(a, 2027).before, G.year(a, 2026).before, G.year(a, 2027).set.size], [5, 0, 2]);
+  same('a year without anything', [G.year(a, 2030).set.size, G.year(a, 2030).months.length, G.year(a, 2030).days.length], [0, 12, 1]);
+}
+{
+  // Whatever has been noted: the parts add up to the whole, and a week is as it was when it was counted alone.
+  const a = family(), rnd = G.chance(11);
+  for (let d = '2026-09-10'; d <= '2027-02-10'; d = S.plus(d, 1)) if (rnd() < .8) for (const m of a.family) for (let i = 0; i < 4; i++) S.put(a, d, m.id, G.pick(V.VEG, rnd).id);
+  for (const d of ['2026-09-20', '2026-12-31', '2027-01-01', '2027-02-05']) {
+    const m = G.month(a, d), days = m.days.map(x => G.together(a, x.key)), all = new Set(days.flatMap(s => [...s]));
+    same('a month is its days', [m.set.size, m.rainbows, m.clovers.length, m.oftest.length], [all.size, m.days.filter(x => G.day(a, x.key).rainbow).length, m.days.filter(x => G.clover(G.day(a, x.key).kinds)).length, all.size]);
+    ok('the most first', m.oftest.every(([id, n], i) => n === days.filter(s => s.has(id)).length && (!i || m.oftest[i - 1][1] >= n)));
+    same('and the kinds are all of it', m.kinds.reduce((n, [, k]) => n + k, 0), all.size);
+    const y = G.year(a, m.year), at = y.months[m.month - 1];
+    same('the year says the same of it', [at.key, at.set.size, at.days.map(([, n]) => n)], [m.key, m.set.size, m.days.map(x => x.set.size)]);
+    const w = G.week(a, d);
+    same('a week is the same days, whichever way one looks at it', w.days.map(x => x.set.size), S.week(d).days.map(x => G.together(a, x).size));
+  }
+}
+
 // ── Guess what it is ────────────────────────────────────────────────────────
 for (let n = 0; n < 400; n++) {
   const q = G.quiz(family(), G.chance(n));

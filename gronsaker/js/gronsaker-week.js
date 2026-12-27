@@ -3,7 +3,9 @@
 
    A wheelbarrow with all the week has given, a chart whose bars are the sorts
    themselves, one square for each of a day, and what each in the family has
-   had. The whole of it can be sent on as a picture.
+   had. The whole of it can be sent on as a picture. The month and the year
+   are shown in the same place (gronsaker-year.js), and all three are of the
+   day that somebody has gone back to.
 
    A week is set beside the one before it only when that is a pleasure: with
    more sorts than then. Nobody is set beside anybody else: the family stands
@@ -14,10 +16,10 @@
 (function (root) {
   'use strict';
 
-  const { $, h, icon, button, shut, toast, keepFile, names, stray, renew, say } = root.GR_DOM;
+  const { $, h, icon, button, seg, shut, toast, keepFile, names, stray, renew, say, swapped, aim, lost } = root.GR_DOM;
   const P = root.GR_PICS, S = root.GR_STORE, G = root.GR_GAME, V = root.GR_VEG, { DAYS, MONTHS } = root.GR_SCENE;
 
-  let app, at = null;                  // a day of the week that is shown; null for this week
+  let app, view = 'week', at = null;   // week, month or year; and a day of the one that is shown, null for the one we are in
   const veg = id => S.veg(app.all, id);
   const sorts = n => `${n} ${n === 1 ? 'sort' : 'sorter'}`;
 
@@ -116,53 +118,81 @@
     ]);
   }
   const onDays = n => `${n} ${n === 1 ? 'dag' : 'dagar'}`;
-  /** Gives what a week says in a line, for whoever does not see it change. */
+  /**
+   * What some days have given: a barrow with all of it, how many sorts, and what else there is to be glad of. than: what they
+   * are held against; began: whether the family had noted anything before them; rows: how many the week's card has.
+   */
+  function hero(w, { than, began, rows = 0 }) {
+    const n = w.set.size, more = n - w.before;
+    return h('div', { class: 'gr-weekhero' }, barrow([...w.set]), h('div', { class: 'gr-weeksum' }, h('p', { class: 'gr-big' }, h('b', { text: String(n) }), h('span', { text: n === 1 ? 'sort' : 'olika sorter' })),
+      h('ul', { class: 'gr-facts' }, kindRow(w), [
+        w.before && more > 0 ? [icon('sprout'), `${more} fler än ${than}`] : null,
+        w.fresh.length && began ? [icon('star'), `${w.fresh.length} ${w.fresh.length === 1 ? 'ny' : 'nya'} för ${app.you('er', 'dig')}`] : null,
+        w.rainbows ? [h('span', { class: 'gr-minibow', html: bow }), `${w.rainbows} ${w.rainbows === 1 ? 'regnbåge' : 'regnbågar'}`] : [h('span', { class: 'gr-bowdots is-small', 'aria-hidden': 'true' }, V.COLOURS.map(c => h('i', { 'data-c': c.id, class: w.colours.includes(c.id) ? 'is-on' : null }))), w.colours.length === V.COLOURS.length ? 'alla fem färgerna' : `${w.colours.length} av 5 färger`],
+        ...[[4, 'fyrklöver'], [3, 'treklöver']].map(([k, name]) => [k, name, w.clovers.filter(c => c === k).length]).map(([k, name, days]) => (days ? [h('span', { class: 'gr-clover', html: P.clover(Array(k).fill(true)) }), `${days} ${name}`] : null)),
+        rows ? [icon('play'), `${rows} ${rows === 1 ? 'bingorad' : 'bingorader'}`] : null,
+      ].filter(Boolean).map(l => h('li', {}, ...l)))));
+  }
+
+  const VIEWS = [['week', 'Vecka'], ['month', 'Månad'], ['year', 'År']];
+  /** Another of the three, or another day in it, that the keys may have come to. */
+  function go(to, day = at, focus = null) {
+    const same = to === view;
+    view = to; at = day;
+    say(refresh());
+    if (!same) { swapped(); $('content').scrollTop = 0; }
+    if (focus) aim($('week').querySelector(`[data-day="${focus}"]`));
+  }
+  /** Gives what is shown in a line, for whoever does not see it change. */
   function refresh() {
+    const first = Object.keys(app.all.days).sort()[0], some = !!first, Y = root.GR_YEAR;
+    if (!some) view = 'week';
+    // Out of a year or a month nobody comes to a week before they began.
+    if (some && at && at < first) at = first;
+    const shows = view === 'month' ? Y.month(at, (d, focus) => go('month', d, focus)) : view === 'year' ? Y.year(at, d => go('year', d), d => { go('month', d); if (lost()) aim($('week').querySelector('[data-day][tabindex="0"]')); }) : week();
+    at = shows.day;
+    $('week').dataset.view = view;
+    renew($('week'), [some ? h('div', { class: 'gr-views' }, seg('Visa', VIEWS, view, v => { if (v !== view) go(v); })) : null, ...shows.kids].filter(Boolean));
+    return shows.text;
+  }
+  function week() {
     const { all } = app, today = app.today(), now = S.week(today), day = at && at < now.days[0] ? at : today, w = G.week(all, day), mine = w.key === now.key;
-    if (mine) at = null;
     const keys = w.days.map(d => d.key), first = Object.keys(all.days).sort()[0] || today, oldest = S.monday(first), n = w.set.size;
-    const ids = [...w.set], go = by => () => { at = S.plus(keys[0], by * 7); say(refresh()); };
-    const step = (by, off, text) => h('button', { type: 'button', class: 'gr-iconbtn', 'data-k': 'step', disabled: off, 'aria-label': text, on: { click: go(by) } }, icon(by < 0 ? 'back' : 'next'));
-    const more = n - w.before, rows = G.card(all, w.key).rows.length, began = first < keys[0];
-    renew($('week'), [
+    const step = (by, off, text) => h('button', { type: 'button', class: 'gr-iconbtn', 'data-k': 'step', disabled: off, 'aria-label': text, on: { click: () => go('week', S.plus(keys[0], by * 7)) } }, icon(by < 0 ? 'back' : 'next'));
+    const rows = G.card(all, w.key).rows.length, began = first < keys[0];
+    const kids = [
       h('section', { class: 'gr-card gr-weekcard' + (n ? '' : ' is-alone') },
         h('div', { class: 'gr-weeknav' }, step(-1, keys[0] <= oldest, 'Veckan innan'), h('div', {}, h('h2', { text: mine ? 'Den här veckan' : `Vecka ${w.week}` }), h('span', { text: range(keys) })), step(1, mine, 'Veckan efter')),
-        n ? h('div', { class: 'gr-weekhero' }, barrow(ids), h('div', { class: 'gr-weeksum' }, h('p', { class: 'gr-big' }, h('b', { text: String(n) }), h('span', { text: n === 1 ? 'sort' : 'olika sorter' })),
-          h('ul', { class: 'gr-facts' }, kindRow(w), [
-            w.before && more > 0 ? [icon('sprout'), `${more} fler än veckan innan`] : null,
-            w.fresh.length && began ? [icon('star'), `${w.fresh.length} ${w.fresh.length === 1 ? 'ny' : 'nya'} för ${app.you('er', 'dig')}`] : null,
-            w.rainbows ? [h('span', { class: 'gr-minibow', html: bow }), `${w.rainbows} ${w.rainbows === 1 ? 'regnbåge' : 'regnbågar'}`] : [h('span', { class: 'gr-bowdots is-small', 'aria-hidden': 'true' }, V.COLOURS.map(c => h('i', { 'data-c': c.id, class: w.colours.includes(c.id) ? 'is-on' : null }))), w.colours.length === V.COLOURS.length ? 'alla fem färgerna' : `${w.colours.length} av 5 färger`],
-            ...[[4, 'fyrklöver'], [3, 'treklöver']].map(([k, name]) => [k, name, w.clovers.filter(c => c === k).length]).map(([k, name, days]) => (days ? [h('span', { class: 'gr-clover', html: P.clover(Array(k).fill(true)) }), `${days} ${name}`] : null)),
-            rows ? [icon('play'), `${rows} ${rows === 1 ? 'bingorad' : 'bingorader'}`] : null,
-          ].filter(Boolean).map(l => h('li', {}, ...l)))))
+        n ? hero(w, { than: 'veckan innan', began, rows })
           : h('div', { class: 'gr-weekhero is-empty' }, barrow([]), h('p', { class: 'gr-dim', text: mine ? 'Skottkärran är tom än så länge. Det som skrivs upp i Landet hamnar här.' : 'Inget uppskrivet den veckan.' }))),
-      n ? h('section', { class: 'gr-card gr-chartcard' }, h('h2', { text: 'Dag för dag' }), chart(w), h('p', { class: 'gr-dim', text: 'En ruta för varje sort. Tryck på en dag för att gå dit.' })) : null,
+      n ? h('section', { class: 'gr-card gr-chartcard' }, h('h2', { text: 'Dag för dag' }), chart(w), h('p', { class: 'gr-dim' }, 'En ruta för varje sort.', h('span', { class: 'gr-press', text: ' Tryck på en dag för att gå dit.' }))) : null,
       n && all.family.length > 1 ? h('section', { class: 'gr-card' }, h('h2', { text: 'Var och en' }), h('ul', { class: 'gr-each' }, w.each.map((e, i) => {
         const m = all.family[i], text = word(e, began), inner = [P.headImg(m.animal), h('span', { class: 'gr-each-name' }, h('b', { text: m.name }), text ? h('span', { text }) : null)];
         if (!e.set.size) return h('li', {}, h('div', { class: 'gr-each-row' }, inner));
         return h('li', {}, h('button', { type: 'button', class: 'gr-each-row', 'data-k': 'each-' + m.id, 'aria-label': `${m.name}: ${[text, names(inOrder([...e.set]).map(low))].filter(Boolean).join('. ')}`, on: { click: ev => { if (!stray(ev)) person(w, m.id, began); } } }, inner, icon('next'), pictures(inOrder([...e.set]))));
       }))) : null,
       n && all.family.length === 1 ? h('section', { class: 'gr-card' }, h('h2', { text: 'Din vecka' }), ...[word(w.each[0], began)].filter(Boolean).map(t => h('p', { text: t + '.' })), goals(w, 0), pictures(inOrder([...w.set]))) : null,
-      n ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Spara veckan som bild', act: (e, b) => share(w, b) })) : null,
-    ].filter(Boolean));
-    return `${mine ? 'Den här veckan' : 'Vecka ' + w.week}, ${range(keys)}: ${n ? sorts(n) : 'inget uppskrivet'}`;
+      n || mine ? h('div', { class: 'gr-row' }, n ? button({ icon: 'share', label: 'Spara veckan som bild', act: (e, b) => share(w, b, `vecka ${w.week}, ${range(keys)}`, `gronsaker-vecka-${w.week}.png`) }) : null, mine ? button({ icon: 'print', label: 'Papper till kylskåpet', act: () => root.GR_PAPER.choose() }) : null) : null,
+    ];
+    return { kids, day: mine ? null : keys[0], text: `${mine ? 'Den här veckan' : 'Vecka ' + w.week}, ${range(keys)}: ${n ? sorts(n) : 'inget uppskrivet'}` };
   }
 
   // ── As a picture ─────────────────────────────────────────────────────────
 
   const FONT = 'ui-rounded, "SF Pro Rounded", "IBM Plex Sans", sans-serif';
   let waits = null;                    // a picture that is done and waits for a press: { of, blob }
-  async function share(w, b) {
-    const of = JSON.stringify([w.key, [...w.set], app.all.family.map(m => m.animal), app.all.set.faces]), again = !!waits && waits.of === of;
+  /** w: a week, a month or a year; line: what stands under the number; file: what the picture is called. */
+  async function share(w, b, line, file) {
+    const of = JSON.stringify([line, [...w.set], app.all.family.map(m => m.animal), app.all.set.faces]), again = !!waits && waits.of === of;
     b.disabled = true;
     try {
-      const blob = again ? waits.blob : await picture(w), kept = await keepFile(blob, `gronsaker-vecka-${w.week}.png`, !again);
+      const blob = again ? waits.blob : await picture(w, line), kept = await keepFile(blob, file, !again);
       waits = kept === null ? { of, blob } : null;
       if (kept === null) toast('Bilden är klar. Tryck en gång till.'); else if (kept && !matchMedia('(pointer: coarse)').matches) toast('Bilden är sparad.');
     } catch (e) { toast('Det gick inte att göra bilden.'); } finally { b.disabled = false; }
   }
   /** 1080 by 1350: the shape that messages and albums show whole. Animals, but no names. */
-  async function picture(w) {
+  async function picture(w, line) {
     const X = 1080, Y = 1350, c = document.createElement('canvas'), g = c.getContext('2d'), { all } = app, ids = [...w.set], list = heap(ids.length), happy = all.set.faces;
     c.width = X; c.height = Y;
     try { await Promise.all([document.fonts.load('700 60px "IBM Plex Sans"'), document.fonts.load('500 40px "IBM Plex Sans"')]); } catch (e) { /* another face, then */ }
@@ -184,12 +214,12 @@
     const n = String(ids.length), end = ids.length === 1 ? 'sort' : 'olika sorter';
     g.font = `800 170px ${FONT}`; g.fillText(n, X / 2, 190);
     g.font = `700 60px ${FONT}`; g.fillText(end, X / 2, 262);
-    g.font = `500 38px ${FONT}`; g.fillText(`vecka ${w.week}, ${range(w.days.map(d => d.key))}`, X / 2, 318);
+    g.font = `500 38px ${FONT}`; g.fillText(line, X / 2, 318);
     const s = Math.min(130, 900 / heads.length), x0 = X / 2 - heads.length * s / 2;
     heads.forEach((im, i) => g.drawImage(im, x0 + i * s + 4, 1168, s - 8, s - 8));
     g.font = `500 28px ${FONT}`; g.fillStyle = '#2c4420'; g.fillText('Grönsakslandet, kvotab.se', X / 2, 1330);
     return new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error('no picture'))), 'image/png'));
   }
 
-  root.GR_WEEK = { build: a => { app = a; }, refresh, picture, heap, range };
+  root.GR_WEEK = { build: a => { app = a; }, refresh, hero, share, picture, heap, range };
 })(window);

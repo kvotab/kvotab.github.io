@@ -247,4 +247,69 @@ const family = () => { const a = S.fresh(); a.family = [{ id: 'ma', name: 'Mamma
   same('what both have made of their own is all there', [both.own.length, both.dishes.length, both.wish.length], [S.MOST.own * 2, S.MOST.dishes * 2, S.MOST.own * 2]);
   same('and stays there', S.sound(JSON.parse(JSON.stringify(both))), both);
 }
+
+// ── A text that cannot be read ──────────────────────────────────────────────
+{
+  const a = family(), text = JSON.stringify(a), broken = t => S.read(t).broken;
+  same('what was kept is read', S.read(text), { all: a, broken: false });
+  same('nothing at all, and a garden that has been emptied, are not broken', [null, undefined, '', JSON.stringify(S.fresh()), JSON.stringify(S.emptied({ ...a, mark: 'k1' }))].map(broken), Array(5).fill(false));
+  same('a mark goes with an emptied one', S.read(JSON.stringify(S.emptied({ ...a, mark: 'k1' }))).all.mark, 'k1');
+  same('a text that was cut short is, and so is another kind of text', [text.slice(0, -1), text.slice(0, 40), '{', 'x', '\u0000', '[]', '5', 'null', '"text"', 'true'].map(broken), Array(10).fill(true));
+  same('and so are days without anybody who had them', [{ days: { '2026-12-25': { ma: ['gurka'] } } }, { family: [{ id: 'X' }], days: {} }, { family: 'x', days: 'y' }].map(x => broken(JSON.stringify(x))), [true, true, false]);
+  same('nothing of it is taken for a garden', S.read(text.slice(0, -1)).all, S.fresh());
+  const keep = { getItem: () => text }, none = { getItem() { throw new Error('no'); } };
+  same('load() is the same without a word about it', [S.load(keep), S.load(none), S.load({ getItem: () => text.slice(0, 50) })], [a, S.fresh(), S.fresh()]);
+}
+
+// ── A month ─────────────────────────────────────────────────────────────────
+{
+  same('a month by the calendar', [S.month('2026-12-25').key, S.month('2026-12-25').days.length, S.month('2026-12-25').days[0], S.month('2026-12-25').days[30]], ['2026-12', 31, '2026-12-01', '2026-12-31']);
+  same('the shortest ones', ['2027-02-10', '2028-02-10', '2026-11-30'].map(d => S.month(d).days.length), [28, 29, 30]);
+  let n = 0;
+  for (let y = 2026; y < 2031; y++) for (let m = 1; m <= 12; m++) { const x = S.month(`${y}-${String(m).padStart(2, '0')}-01`); n += x.days.length; ok('its days are days, one after another, and all of that month', x.year === y && x.month === m && x.days.every((d, i) => S.isDay(d) && d.startsWith(x.key + '-') && (!i || S.plus(x.days[i - 1], 1) === d))); }
+  same('five years of them are all their days', n, 5 * 365 + 1);
+}
+
+// ── An earlier copy ─────────────────────────────────────────────────────────
+{
+  const then = family(), D = '2026-12-20', E = '2026-12-21';
+  S.put(then, D, 'el', 'gurka'); S.put(then, D, 'pa', 'morot');
+  Object.assign(then, { mark: 'old', saved: '2026-11-01', here: ['pa'], calls: { barnen: ['el'], jag: ['pa'] }, wish: ['fankal'], seen: ['valj'] });
+  const now = JSON.parse(JSON.stringify(then));
+  S.drop(now, 'pa'); S.put(now, E, 'el', 'tomat'); Object.assign(now, { mark: 'new', saved: '2026-12-01', here: ['el'], calls: { barnen: ['ma', 'el'] }, wish: ['fankal', 'chili'], seen: ['valj', 'lek'], set: { sound: true, faces: false } });
+
+  const back = S.back(now, then);
+  same('the family, the days and the wishes are as they were', [back.family, back.days, back.wish], [then.family, then.days, then.wish]);
+  same('what is this phone\'s own is as it is now', [back.set, back.saved, back.seen, back.here], [now.set, '2026-12-01', ['valj', 'lek'], []]);
+  same('and so is the mark, by which the other phones know it', [back.mark, S.back({ ...now, mark: undefined }, then).mark, 'mark' in S.back(S.fresh(), then)], ['new', undefined, false]);
+  same('who is meant by a word is as it was then', back.calls, { barnen: ['el'], jag: ['pa'] });
+  same('where nobody is left the choices come with it too', S.back(S.emptied(now), { ...then, set: { sound: true, faces: true, who: 'pa' } }).set, { sound: true, faces: true, who: 'pa' });
+  same('and whom one mostly notes for goes, when they are not in it', S.back({ ...now, set: { sound: false, faces: true, who: 'nn' } }, then).set, { sound: false, faces: true });
+  same('neither of the two is touched', [now.family.length, now.mark, then.mark, then.here], [2, 'new', 'old', ['pa']]);
+  same('and the page keeps it as it is', S.sound(JSON.parse(JSON.stringify(back))), back);
+
+  same('what the copy has that is not here', S.beyond(then, now), { who: ['Pappa'], days: 1 });
+  same('and what is here that the copy has not', S.beyond(now, then), { who: [], days: 1 });
+  same('two that are the same have nothing for each other', [S.beyond(then, JSON.parse(JSON.stringify(then))), S.beyond(S.fresh(), then)], [{ who: [], days: 0 }, { who: [], days: 0 }]);
+  const other = S.fresh(); other.family = [{ id: 'zz', name: 'elsa', animal: 'rav', goal: 5 }]; other.own = [{ id: 'eaa', name: 'Tång', colour: 'gron', kind: 'gront' }];
+  S.put(other, D, 'zz', 'gurka'); S.put(other, E, 'zz', 'eaa');
+  const mine = JSON.parse(JSON.stringify(then)); mine.own = [{ id: 'ebb', name: 'tång', colour: 'gron', kind: 'gront' }]; S.put(mine, E, 'el', 'ebb');
+  same('somebody of the same name is the same, and so is a sort of their own', S.beyond(other, mine), { who: [], days: 0 });
+  same('whether it is somebody else\'s day is not said twice', S.beyond(mine, other), { who: ['Mamma', 'Pappa'], days: 1 });
+}
+
+// ── A table ─────────────────────────────────────────────────────────────────
+{
+  const a = family();
+  a.own = [{ id: 'eaa', name: 'Mors "tång"; torkad', colour: 'gron', kind: 'gront' }, { id: 'ebb', name: '=1+1', colour: 'vit', kind: 'notter' }];
+  a.family[1].name = '-Pappa';
+  for (const [d, m, ids] of [['2027-01-01', 'el', 'blabar linfron'], ['2026-12-25', 'pa', 'gurka ebb'], ['2026-12-25', 'ma', 'eaa mandel sort9']]) for (const id of ids.split(' ')) S.put(a, d, m, id);
+  const text = S.toTable(a), rows = text.slice(1).split('\r\n');
+  same('it begins with the mark by which Excel knows its letters, and ends with a line', [text.charCodeAt(0), rows.pop()], [0xFEFF, '']);
+  same('a line for each day, person and sort, in order', rows, ['Datum;Vecka;Vem;Sort;Slag;Färg',
+    '2026-12-25;52;Mamma;"Mors ""tång""; torkad";Grönsaker;Grönt', '2026-12-25;52;Mamma;Mandel;Nötter;Vitt och brunt',
+    "2026-12-25;52;'-Pappa;Gurka;Grönsaker;Grönt", "2026-12-25;52;'-Pappa;'=1+1;Nötter och frön;Vitt och brunt",
+    '2027-01-01;53;Elsa;Blåbär;Bär;Blått och lila', '2027-01-01;53;Elsa;Linfrön;Frön;Vitt och brunt']);
+  same('without anything noted there is only the head of it', S.toTable(S.fresh()).slice(1), 'Datum;Vecka;Vem;Sort;Slag;Färg\r\n');
+}
 console.log(`ok: ${checks} checks`);

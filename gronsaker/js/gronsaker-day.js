@@ -14,7 +14,7 @@
 (function (root) {
   'use strict';
 
-  const { $, h, icon, button, open, shut, aim, ready, renew, thumb, idle, struck, toast, stray, through, bared, swapped, slides, names, count, say, calm } = root.GR_DOM;
+  const { $, h, icon, button, open, shut, aim, lost, ready, wrote, renew, thumb, idle, struck, toast, stray, through, bared, swapped, slides, names, count, say, calm } = root.GR_DOM;
   const P = root.GR_PICS, S = root.GR_STORE, G = root.GR_GAME, T = root.GR_TEXT, V = root.GR_VEG, F = root.GR_FACTS, Scene = root.GR_SCENE;
 
   let app, parts = {}, tiles = new Set();
@@ -282,6 +282,9 @@
     return box(u.ask, row, h('div', { class: 'gr-row' }, done, pass('Hoppa över')));
   }
 
+  /** Is it a name that was written, or a whole text? */
+  const brief = word => T.wordsOf(word).length < 3 && word.length <= 24;
+  const noSuch = word => h('p', { class: 'gr-dim', text: brief(word) ? `Ingen sort heter ”${word}”.` : 'Här står ingen sort som sidan känner igen.' });
   /** The vegetables that begin with what was typed. */
   function results(text) {
     const { all } = app, word = text.trim(), words = T.wordsOf(word), ids = T.find(text, all.own), note = T.noteFor(text) || (!ids.length && words.map(T.noteFor).find(Boolean)) || null, out = [];
@@ -289,8 +292,8 @@
     if (note) out.push(remark(note));
     if (ids.length) out.push(h('div', { class: 'gr-grid' }, ids.slice(0, 24).map(id => live(veg(id)))));
     // A name has a word or two: a longer text is not offered to become one.
-    const short = words.length < 3 && word.length <= 24;
-    if (!note && (!ids.length || (word.length > 2 && !T.dictionary(all.own).has(T.fold(word))))) out.push(h('div', { class: 'gr-row' }, ids.length ? null : h('p', { class: 'gr-dim', text: short ? `Ingen sort heter ”${word}”.` : 'Här står ingen sort som sidan känner igen.' }), short ? button({ icon: 'plus', label: `Lägg till ”${word}”`, small: true, act: () => ownSheet(word) }) : null));
+    const short = brief(word);
+    if (!note && (!ids.length || (word.length > 2 && !T.dictionary(all.own).has(T.fold(word))))) out.push(h('div', { class: 'gr-row' }, ids.length ? null : noSuch(word), short ? button({ icon: 'plus', label: `Lägg till ”${word}”`, small: true, act: () => ownSheet(word) }) : null));
     return out;
   }
 
@@ -302,15 +305,15 @@
     if (go) { go.click(); return; }
     // Nothing to note: there is a question to answer, all of it stands there already, or there is more to write.
     if (parts.found.querySelector('.gr-preview')) {
-      if (left) { parts.field.blur(); aim(parts.found.querySelector('.gr-unknown button')); }
+      if (left) wrote(parts.field, parts.found.querySelector('.gr-unknown button'));
       else if (parts.found.querySelector('.gr-read')) { toast('Det är redan uppskrivet.'); clean(); }
       return;
     }
     const first = parts.found.querySelector('.gr-tile');
-    if (!first || parts.found.hidden) { if (!parts.field.value.trim()) { parts.field.blur(); lower(); } return; }
+    if (!first || parts.found.hidden) { if (!parts.field.value.trim()) { wrote(parts.field); lower(); } return; }
     // Given, never taken back: whoever writes a name and presses Enter means that it was eaten. When it is not clear which one, they press it themselves.
     const id = T.sure(parts.field.value, app.all.own);
-    if (!id) { parts.field.blur(); aim(first); return; }
+    if (!id) { wrote(parts.field, first); return; }
     if (S.here(app.all).every(m => S.has(app.all, app.day, m, id))) toast(`${veg(id).name} finns redan med.`); else app.press(id, (parts.found.querySelector(`[data-veg="${id}"]`) || first).querySelector('.gr-tile-pic').getBoundingClientRect());
     clean();
   }
@@ -374,17 +377,18 @@
     // (A sort of their own may have been taken away in another window.)
     const mark = () => { for (const t of [...grid.children]) { if (!veg(t.dataset.veg)) { ticked.delete(t.dataset.veg); t.remove(); continue; } const on = ticked.has(t.dataset.veg); t.classList.toggle('is-on', on); t.setAttribute('aria-pressed', String(on)); t.setAttribute('aria-label', veg(t.dataset.veg).name); } say(); };
     list.forEach(id => add(id, ticked.has(id)));
-    const hits = h('div', { class: 'gr-row' }), more = h('input', { type: 'text', class: 'gr-input', id: 'gr-sheet-more', placeholder: 'Något mer?', 'aria-label': 'Något mer i rätten?', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'done' });
+    const hits = h('div', { class: 'gr-row', 'aria-live': 'polite' }), more = h('input', { type: 'text', class: 'gr-input', id: 'gr-sheet-more', maxlength: 40, placeholder: 'Något mer?', 'aria-label': 'Något mer i rätten?', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'done' });
     const look = () => {
-      hits.replaceChildren(...(more.value.trim().length < 2 ? [] : T.find(more.value, app.all.own).slice(0, 5).map(id => h('button', { type: 'button', class: 'gr-chip', on: { click: () => { add(id, true); more.value = ''; look(); more.focus(); } } }, P.vegImg(veg(id)), veg(id).name))));
+      const word = more.value.trim(), ids = word.length < 2 ? [] : T.find(word, app.all.own).slice(0, 5);
+      hits.replaceChildren(...(word.length > 1 && !ids.length ? [noSuch(word)] : ids.map(id => h('button', { type: 'button', class: 'gr-chip', on: { click: () => { add(id, true); more.value = ''; look(); more.focus(); } } }, P.vegImg(veg(id)), veg(id).name))));
       // Not under what lies at the lower edge of the box, which is high up over a phone's keyboard.
       if (hits.firstChild) hits.scrollIntoView({ block: 'nearest' });
     };
     more.addEventListener('input', look);
-    more.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const b = hits.querySelector('button'); if (b) b.click(); else more.blur(); } });
+    more.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const b = hits.querySelector('button'); if (b) b.click(); else wrote(more); } });
     mark();
     app.sheet(d.name, [h('p', { class: 'gr-dim', text: 'Vad var det i? Tryck för att lägga till eller ta bort. En tugga räknas.' }), whoRow(who, w => { who = app.all.family.map(m => m.id).filter(id => w.includes(id)); say(); }), grid, more, hits,
-      h('div', { class: 'gr-dialog-foot' }, mine ? button({ icon: 'trash', label: 'Ta bort rätten', quiet: true, act: async () => { shut('sheet'); if (await root.GR_DOM.ask({ title: `Ta bort ${d.name}?`, text: `Det som redan är uppskrivet står kvar.${app.also()}`, yes: 'Ta bort', harm: true })) { app.change(() => { app.all.dishes = app.all.dishes.filter(x => x.id !== d.id); delete app.all.dished[d.id]; }); dishes(); } } }) : null, go)]);
+      h('div', { class: 'gr-dialog-foot' }, mine ? button({ icon: 'trash', label: 'Ta bort rätten', quiet: true, act: async () => { shut('sheet'); if (await root.GR_DOM.ask({ title: `Ta bort ${d.name}?`, text: `Det som redan är uppskrivet står kvar.${app.also()}`, yes: 'Ta bort', harm: true })) { app.away(() => app.change(() => { app.all.dishes = app.all.dishes.filter(x => x.id !== d.id); delete app.all.dished[d.id]; }), { said: `${d.name} togs bort.` }); dishes(); } } }) : null, go)]);
   }
 
   /** What was eaten that day, saved under a name for another time. */
@@ -441,8 +445,12 @@
       if (go.disabled) return;
       const v = S.own(name.value, colour, kind), had = T.dictionary(app.all.own).get(T.fold(v.name));
       shut('sheet'); if (!into) clean();
-      if (had) { toast(`${veg(had).name} finns redan.`); if (into) into(veg(had).name); return; }
-      if (app.all.own.length >= S.MOST.own) { toast('Det får inte plats fler egna sorter.'); return; }
+      if (had || app.all.own.length >= S.MOST.own) {
+        toast(had ? `${veg(had).name} finns redan.` : 'Det får inte plats fler egna sorter.');
+        if (had && into) into(veg(had).name);
+        if (lost()) aim(parts.field);
+        return;
+      }
       app.change(() => app.all.own.push(v), { anew: true });
       if (into) { into(v.name); return; }
       app.press(v.id, null);
@@ -607,5 +615,5 @@
     parts.hint.textContent = 'Tryck på det ni har ätit. Gäller det bara en av er? Tryck på djuret först.';
   }
 
-  root.GR_DAY = { build, refresh, picture, tile, typed, clean, tidy, ownSheet, whoRow, toWhom, nameOf, focus: () => { parts.field.focus(); }, busy: () => !!(parts.field && parts.field.value && !spent) };
+  root.GR_DAY = { build, refresh, picture, tile, typed, clean, tidy, remark, ownSheet, whoRow, toWhom, nameOf, focus: () => { parts.field.focus(); }, busy: () => !!(parts.field && parts.field.value && !spent) };
 })(window);

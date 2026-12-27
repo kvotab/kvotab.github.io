@@ -98,8 +98,13 @@ def has(kept, more=''):
     return f"localStorage.getItem('gronsaker.v1') || localStorage.setItem('gronsaker.v1', {json.dumps(json.dumps(kept))});{more}"
 
 
-# The strip with Ångra goes after seven seconds; here it stays, however slow the computer is.
-STAYS = "(later => { window.setTimeout = (f, ms, ...a) => later(f, ms === 7000 ? 1e9 : ms, ...a); })(window.setTimeout.bind(window));"
+# The strip with Ångra goes after seven seconds, and the line with one after ten; here they stay, however slow the computer is.
+STAYS = "(later => { window.setTimeout = (f, ms, ...a) => later(f, ms === 7000 || ms === 10000 ? 1e9 : ms, ...a); })(window.setTimeout.bind(window));"
+# The last of what is asked before something goes that no press brings back.
+COPY = ' Sidan sparar en kopia först, ifall ni ångrar er.'
+# All that is in a garden, by the names: it has other ids on each phone.
+WHOLE = """(all => { const who = id => all.family.find(m => m.id === id).name, sort = id => GR_STORE.veg(all, id).name;
+  return [...all.family.map(m => m.name), ...all.dishes.map(d => `${d.name}: ${d.veg.map(sort).sort()}`), ...Object.entries(all.days).flatMap(([d, x]) => Object.entries(x).flatMap(([w, l]) => l.map(id => `${d} ${who(w)} ${sort(id)}`)))].sort(); })(GR.inspect().all)"""
 
 
 def lacking(name):
@@ -205,9 +210,14 @@ async def now(*tabs):
         await t.now()
 
 
+async def in_hand(t):
+    """To this phone it is never two minutes since somebody touched it, however long a computer with too much to do keeps the test waiting: until it is left alone."""
+    await t.ev('(idle => { window.__idle = idle; GR_DOM.idle = () => Math.min(idle(), 119000); })(window.__idle || GR_DOM.idle); 1')
+
+
 async def left_alone(t):
     """Nobody has touched this phone for two minutes."""
-    await t.ev('(now => { performance.now = () => now() + 120000; })(performance.now.bind(performance)); 1')
+    await t.ev('(now => { performance.now = () => now() + 120000; if (window.__idle) GR_DOM.idle = window.__idle; })(performance.now.bind(performance)); 1')
 
 
 async def make(t, who='Mamma'):
@@ -283,10 +293,10 @@ async def main():
             ok('where there is a server, too', 'och skickas ingenstans om ni inte väljer att dela det mellan era telefoner. Talar' in about[1] and 'Flera telefoner' in about[1], about[1][-900:])
             for t in (a, b):
                 ok('the settings say that all of it is here', 'Allt ligger bara i den här webbläsaren.' in await t.ev(says('#gr-settings-body')))
-                await drop(t, 'Nils', 'Allt som Nils har ätit försvinner också, och kan inte hämtas tillbaka.', 'Avbryt')
-                await drop(t, 'Lotusrot', 'Den försvinner också från dagarna då ni har ätit den.', 'Avbryt')
+                await drop(t, 'Nils', 'Allt som Nils har ätit försvinner också.' + COPY, 'Avbryt')
+                await drop(t, 'Lotusrot', 'Den försvinner också från dagarna då ni har ätit den.' + COPY, 'Avbryt')
                 await press(t, 'Börja om')
-                await answer(t, 'Avbryt', 'Familjen, alla dagar och allt som står i landet försvinner. Spara en fil först, ifall ni ångrar er.')
+                await answer(t, 'Avbryt', 'Familjen, alla dagar och allt som står i landet försvinner.' + COPY)
                 same('nobody is asked whom a press is for', [await t.js(GUEST), await t.ev("document.querySelectorAll('#gr-mostly').length")], [NOBODY, 0])
                 await close(t)
                 await veg(t, 'gurka')
@@ -300,7 +310,7 @@ async def main():
                 same('and what is kept is as it always was', await t.js(f'Object.keys({KEPT}).sort()'), await t.js('Object.keys(GR_STORE.fresh()).sort()'))
             await settings(b)
             await press(b, 'Börja om')
-            await answer(b, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner. Spara en fil först, ifall ni ångrar er.')
+            await answer(b, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner.' + COPY)
             await soon(b, 'a garden that is on no other phone has not been emptied on them', WAY, ELSEWHERE)
             await clean(a, b, *first)
             for name in ('family-sync.js', 'family.js', 'gronsaker-family.js'):
@@ -311,7 +321,7 @@ async def main():
                 await veg(d, 'gurka')
                 await soon(d, f'{name} does not come: the page goes on without it', ATE, ate(Mamma='gurka', Elsa='gurka', Nils='gurka'))
                 await settings(d)
-                await drop(d, 'Nils', 'Allt som Nils har ätit försvinner också, och kan inte hämtas tillbaka.')
+                await drop(d, 'Nils', 'Allt som Nils har ätit försvinner också.' + COPY)
                 await soon(d, 'and so do the settings', BEDS, ['Mamma', 'Elsa'])
                 same('and nothing is said of that', [await d.ev(seen('.failure-banner')), [e for e in d.errors if 'resource-load' not in e]], [False, []])
                 server.shutdown()
@@ -396,8 +406,10 @@ async def main():
             order = "(({ all, day }) => all.days[day][all.family.find(m => m.name === 'Elsa').id])(GR.inspect())"
             await only(a, 'Elsa')
             await only(b, 'Elsa')
+            await b.offline()            # (or a slow computer lets one hear of the other before it has noted anything)
             await veg(a, 'gurka', 'morot')
             await veg(b, 'gurka', 'majs')
+            await b.offline(False)
             await now(a, b, a)
             for t in (a, b):
                 await soon(t, 'all of it is there, and the cucumber once', ATE, ate(Mamma='', Pappa='', Elsa='gurka majs morot'))
@@ -467,7 +479,8 @@ async def main():
         @part
         async def hands():
             """What comes while somebody is in the middle of something waits, and is there when they are done."""
-            a, b, _ = await two(family('Mamma', 'Pappa', 'Elsa', 'Nils', days=WEEKS))
+            a, b, link = await two(family('Mamma', 'Pappa', 'Elsa', 'Nils', days=WEEKS))
+            await in_hand(b)
             unknown = "[...document.querySelectorAll('.gr-unknown')].map(e => [e.querySelector('p').textContent, [...e.querySelectorAll('button')].map(b => b.textContent.trim())])"
             who = ['Mamma', 'Pappa', 'Elsa', 'Nils']
             # A sentence.
@@ -475,7 +488,7 @@ async def main():
             await b.type(text, '#gr-find')
             await soon(b, 'two in it are not known here', unknown, [['Vem är ”farfar”?', [*who, 'Någon annan']], ['Ingen i familjen heter ”Johan”. Vem menar du?', [*who, 'Någon annan']]])
             await add(a, 'Farfar')
-            await drop(a, 'Nils', 'Allt som Nils har ätit försvinner också. Det gäller på familjens alla enheter.')
+            await drop(a, 'Nils', 'Allt som Nils har ätit försvinner också. Det gäller på familjens alla enheter.' + COPY)
             await close(a)
             await now(a)
             await b.now()
@@ -484,6 +497,7 @@ async def main():
             await now(b)
             await soon(b, 'when it has been left lying the garden follows', NAMES, ['Mamma', 'Pappa', 'Elsa', 'Farfar'])
             same('what was written stands there, and is read anew', [await b.ev(FIELD), await b.js(READ)], [text, ['MorotElsa', 'BroccoliFarfar']])
+            await in_hand(b)
             same('and is asked about with those who are there now', await b.js(unknown), [['Ingen i familjen heter ”Johan”. Vem menar du?', ['Mamma', 'Pappa', 'Elsa', 'Farfar', 'Någon annan']]])
             await press(b, 'Någon annan', '.gr-unknown button')
             await press(b, 'Skriv upp 2 sorter')
@@ -533,7 +547,24 @@ async def main():
             await soon(b, 'and it presses what lies under it', "(({ all, day }) => all.family.map(m => GR_STORE.has(all, day, m.id, 'tomat')))(GR.inspect())", [True] * 5)
             await now(b)
             await soon(b, 'then it comes', NAMES, ['Mamma', 'Pappa', 'Elsa-Ma', 'Farfar', 'Mormor', 'Bo'])
-            await clean(a, b)
+            # At a computer a field has the focus still after Enter, but nobody is writing in it any longer.
+            d = await phone(w=1180, h=760, touch=False)
+            await join(d, link)
+            await in_hand(d)
+            await settings(d)
+            await d.type('Elsa', '#gr-settings .gr-member:nth-child(3) input')
+            await settings(a)
+            await drop(a, 'Bo', 'Allt som Bo har ätit försvinner också. Det gäller på familjens alla enheter.' + COPY)
+            await close(a)
+            await now(a)
+            await d.now()
+            same('a name at a computer: nothing changes under it', await d.js(NAMES), ['Mamma', 'Pappa', 'Elsa-Ma', 'Farfar', 'Mormor', 'Bo'])
+            await d.key('Enter')
+            await now(d, a)
+            for t in (a, d):
+                await soon(t, 'with Enter both are there', NAMES, ['Mamma', 'Pappa', 'Elsa', 'Farfar', 'Mormor'])
+            await soon(d, 'and in the settings, where the cursor has stayed', "[[...document.querySelectorAll('#gr-settings .gr-member input')].map(e => e.value), document.activeElement.value]", [['Mamma', 'Pappa', 'Elsa', 'Farfar', 'Mormor'], 'Elsa'])
+            await clean(a, b, d)
 
         @part
         async def still():
@@ -671,8 +702,8 @@ async def main():
             all_devices = ' Det gäller på familjens alla enheter.'
             theirs = "(all => [all.family.map(m => m.name), all.own.map(o => o.name), all.dishes.map(d => d.name)])(GR.inspect().all)"
             await settings(a)
-            await drop(a, 'Nils', 'Allt som Nils har ätit försvinner också.' + all_devices)
-            await drop(a, 'Lotusrot', 'Den försvinner också från dagarna då ni har ätit den.' + all_devices)
+            await drop(a, 'Nils', 'Allt som Nils har ätit försvinner också.' + all_devices + COPY)
+            await drop(a, 'Lotusrot', 'Den försvinner också från dagarna då ni har ätit den.' + all_devices + COPY)
             await close(a)
             await press(a, 'Fredagswok', '.gr-chips button')
             await press(a, 'Ta bort rätten', '#gr-sheet button')
@@ -682,7 +713,7 @@ async def main():
             await soon(b, 'a person, a sort and a dish that were taken away are gone', theirs, [['Mamma', 'Pappa', 'Elsa'], [], []])
             same('and nothing is left of them in the days', await b.js(f"(d => Object.values(d).flat().sort())(GR.inspect().all.days['{day(-1)}'])"), ['gurka', 'tomat'])
             await settings(a)
-            await drop(a, 'Elsa', 'Allt som Elsa har ätit försvinner också.' + all_devices)
+            await drop(a, 'Elsa', 'Allt som Elsa har ätit försvinner också.' + all_devices + COPY)
             await close(a)
             await only(b, 'Elsa')
             await veg(b, 'morot')
@@ -694,7 +725,7 @@ async def main():
             await settings(b)
             await b.type('Elsa-Ma', '#gr-settings .gr-member:nth-child(3) input')
             await settings(a)
-            await drop(a, 'Elsa', 'Allt som Elsa har ätit försvinner också.' + all_devices)
+            await drop(a, 'Elsa', 'Allt som Elsa har ätit försvinner också.' + all_devices + COPY)
             await add(a, 'Olle')
             await now(a)
             await left_alone(b)
@@ -703,7 +734,7 @@ async def main():
             await b.key('Enter')
             await soon(b, 'the name is given to nobody else, and the settings show who is there', f"[{NAMES}, [...document.querySelectorAll('#gr-settings .gr-member input')].map(e => e.value)]", [['Mamma', 'Pappa', 'Olle']] * 2)
             await press(a, 'Börja om')
-            await answer(a, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner.' + all_devices + ' Spara en fil först, ifall ni ångrar er.')
+            await answer(a, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner.' + all_devices + COPY)
             await a.when(seen('#gr-hello'))
             await now(a, b)
             await b.when(seen('#gr-hello'), 'to begin anew is to do so on all phones')
@@ -719,9 +750,7 @@ async def main():
         @part
         async def emptied():
             """The garden is emptied on one phone, and so on all of them, on the very day that they began to share it. Then there are no settings to look in: the first page says how to get it back."""
-            # What is in it, by the names.
-            whole = """(all => { const who = id => all.family.find(m => m.id === id).name, sort = id => GR_STORE.veg(all, id).name;
-              return [...all.family.map(m => m.name), ...all.dishes.map(d => `${d.name}: ${d.veg.map(sort).sort()}`), ...Object.entries(all.days).flatMap(([d, x]) => Object.entries(x).flatMap(([w, l]) => l.map(id => `${d} ${who(w)} ${sort(id)}`)))].sort(); })(GR.inspect().all)"""
+            whole = WHOLE
             async with Home() as h:
                 async def one(kept=''):
                     return await h.device(PAGE, before=STAYS + kept, calm=.4, **PHONE)
@@ -732,7 +761,7 @@ async def main():
                 was = await a.js(whole)
                 await settings(a)
                 await press(a, 'Börja om')
-                await answer(a, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner. Det gäller på familjens alla enheter. Spara en fil först, ifall ni ångrar er.')
+                await answer(a, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner. Det gäller på familjens alla enheter.' + COPY)
                 await now(a, b)
                 gone = ['Landet har tömts på alla telefoner. Var det ett misstag? I en vecka går det att hämta tillbaka.', 'Hämta tillbaka landet']
                 for t in (a, b):
@@ -758,6 +787,66 @@ async def main():
                 await now(d)
                 await soon(d, 'and comes back by itself', whole, was)
                 await clean(a, b, d)
+
+        @part
+        async def regret():
+            """Ångra, and the page's own copies, where the garden is on several phones: what was taken away comes back on all of them, whole and once."""
+            line, enheter = '.gr-toast-act', ' Det gäller på familjens alla enheter.'
+            a, b, _ = await two(family('Mamma', 'Pappa', 'Elsa', 'Nils', days=WEEKS, own=[OWN], taste={'m3': {'gurka': 3}}))
+            was, order = await a.js(WHOLE), ['Mamma', 'Pappa', 'Elsa', 'Nils']
+
+            async def away(name='Elsa'):
+                await settings(a)
+                await drop(a, name, f'Allt som {name} har ätit försvinner också.' + enheter + COPY)
+            await away()
+            await soon(a, 'she is gone', NAMES, ['Mamma', 'Pappa', 'Nils'])
+            await press(a, 'Ångra', line)
+            await soon(a, 'Ångra at once: all of it is there again', WHOLE, was)
+            await now(a, b)
+            await soon(b, 'and the other phone has all of it', WHOLE, was)
+            # The other phone has heard of it, and noted something meanwhile.
+            await away()
+            await now(a, b)
+            await soon(b, 'she is gone there too', NAMES, ['Mamma', 'Pappa', 'Nils'])
+            await veg(b, 'gurka')
+            await now(b, a)
+            await soon(a, 'what is noted there meanwhile has come', ATE, ate(Mamma='gurka', Pappa='gurka', Nils='gurka'))
+            await press(a, 'Ångra', line)
+            await now(a, b)
+            more = sorted(was + [f'{day()} {who} Gurka' for who in ('Mamma', 'Pappa', 'Nils')])
+            for t in (a, b):
+                await soon(t, 'Ångra after that: she is back on both with all her days, once, and nothing of the other phone\'s is lost', WHOLE, more)
+                same('with what she thinks of the cucumber', await t.js("(all => all.taste[all.family.find(m => m.name === 'Elsa').id])(GR.inspect().all)"), {'gurka': 3})
+            ok('each has a bed, on both', sorted(await a.js(BEDS)) == sorted(await b.js(BEDS)) == sorted(order), [await a.js(BEDS), await b.js(BEDS)])
+            # From a copy, when the line has gone.
+            await away('Nils')
+            await now(a, b)
+            await a.ev("GR_DOM.toast('annat'); 1")
+            await press(a, 'Tidigare kopior')
+            await a.when(is_open('sheet'))
+            await a.click('#gr-sheet .gr-copy')
+            says_it = await a.when("(t => t.startsWith('Innan Nils togs bort') && t)(document.getElementById('gr-sheet-body').textContent)")
+            ok('the copy says what it would bring, and that it is for the others too', 'så kommer det här tillbaka: Nils och det som är uppskrivet på' in says_it and 'Inget försvinner. Det kommer till de andra telefonerna också.' in says_it, says_it)
+            same('it does not offer to take the place of what all of them have', await a.js("[...document.querySelectorAll('#gr-sheet-body .gr-choice button')].map(e => e.textContent.trim())"), ['Lägg ihop'])
+            await press(a, 'Lägg ihop', '#gr-sheet button')
+            await now(a, b)
+            for t in (a, b):
+                await soon(t, 'then he is back on both', WHOLE, more)
+            # All of it, and the others have heard of that.
+            await settings(a)
+            await press(a, 'Börja om')
+            await answer(a, 'Ta bort allt', 'Familjen, alla dagar och allt som står i landet försvinner.' + enheter + COPY)
+            await now(a, b)
+            await b.when(seen('#gr-hello'), 'it is empty there too')
+            same('of the copies nothing is said on the first page: the phones have it', await a.ev("document.getElementById('gr-hello-kept').hidden"), True)
+            await press(a, 'Ångra', line)
+            await now(a, b)
+            for t in (a, b):
+                await soon(t, 'Ångra after a garden was emptied: all of it is back on both', WHOLE, more)
+            await veg(a, 'morot')
+            await now(a, b, a)
+            await soon(b, 'and they go on together', WHOLE, await a.js(WHOLE))
+            await clean(a, b)
 
         @part
         async def first():
@@ -975,9 +1064,9 @@ async def main():
             await now(b, a)
             same('it is that phone\'s own', [await a.js('GR.inspect().all.set'), await a.js(HERE_NOW)], [{'sound': False, 'faces': True}, []])
             await settings(b)
-            await drop(b, 'Pappa', 'Allt som Pappa har ätit försvinner också. Det gäller på familjens alla enheter.')
+            await drop(b, 'Pappa', 'Allt som Pappa har ätit försvinner också. Det gäller på familjens alla enheter.' + COPY)
             await soon(b, 'when that one has left it is everybody again', chips, [['Alla', True], ['Mamma', False], ['Elsa', False]])
-            await drop(b, 'Elsa', 'Allt som Elsa har ätit försvinner också. Det gäller på familjens alla enheter.')
+            await drop(b, 'Elsa', 'Allt som Elsa har ätit försvinner också. Det gäller på familjens alla enheter.' + COPY)
             await soon(b, 'and one alone never sees it', chips, [])
             await clean(a, b)
 
@@ -1044,6 +1133,44 @@ async def main():
                 await b.ev("document.querySelector('#gr-help details[data-family-if]').scrollIntoView({ block: 'start' }); 1")
                 await b.shot(f'readable-{tone}-help.png')
                 await clean(a, b)
+
+        @part
+        async def example():
+            """The example is nobody's: nothing that is tried in it goes to the others, and when their garden comes it is over."""
+            a, b, _ = await two(family('Mamma', 'Elsa', days=WEEKS, own=[OWN]), mostly=None)
+            await now(b, a)
+            was, shown, four = await a.js(WHOLE), f"[GR.app.trial, {seen('#gr-trial')}, {seen('#gr-hello')}, {seen('#gr-home')} ? {BEDS} : []]", ['Elsa', 'Nils', 'Mamma', 'Morfar']
+
+            async def look():
+                """On a phone that is in the family, by another of the games, and has not heard from the others yet."""
+                await b.offline()
+                await b.ev("localStorage.removeItem('gronsaker.v1'); dispatchEvent(new Event('focus')); 1")
+                await b.when(seen('#gr-hello'))
+                await press(b, 'Titta på ett exempel')
+                await soon(b, 'the example is there', shown, [True, True, False, four])
+                await veg(b, 'gurka')
+                same('and nothing of it is kept', await b.js("(all => [all.family, all.days])(JSON.parse(localStorage.getItem('gronsaker.v1')) || GR_STORE.fresh())"), [[], {}])
+            await look()
+            await b.offline(False)
+            await now(b)
+            await soon(b, 'their garden comes, and the example is over', shown, [False, False, False, ['Mamma', 'Elsa']])
+            await now(b, a)
+            for t in (a, b):
+                same('with nothing of the example in it', await t.js(WHOLE), was)
+            await look()
+            await settings(a)
+            for who, you in (('Mamma', 'ni ångrar er'), ('Elsa', 'du ångrar dig')):
+                await drop(a, who, f'Allt som {who} har ätit försvinner också. Det gäller på familjens alla enheter. Sidan sparar en kopia först, ifall {you}.')
+            await now(a)
+            await b.offline(False)
+            await now(b)
+            await soon(b, 'nobody is left in theirs, and what there is has come', f'{KEPT}.own.map(o => o.name)', ['Lotusrot'])
+            same('the example goes on', await b.js(shown), [True, True, False, four])
+            await press(b, 'Börja med ert eget')
+            await soon(b, 'until it is left', shown, [False, False, True, []])
+            await now(b, a)
+            same('and theirs is as empty as it was', [await t.js(f'[{NAMES}, Object.keys(GR.inspect().all.days), GR.inspect().all.own.map(o => o.name)]') for t in (a, b)], [[[], [], ['Lotusrot']]] * 2)
+            await clean(a, b)
 
         @part
         async def kitchen():

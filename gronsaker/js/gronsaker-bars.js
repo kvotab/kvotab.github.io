@@ -54,8 +54,8 @@
   function hide() {
     const bar = $('given'), had = bar.contains(document.activeElement), one = now && now.ids.length === 1 && now.ids[0];
     clearTimeout(timer); clearTimeout(coming); coming = 0; now = under = null; bar.hidden = true; bar.classList.remove('is-going');
-    // Whoever undid something by the keys goes on from the vegetable, or from the field.
-    if (had) aim((one && [...$('today').querySelectorAll('.gr-tile')].find(t => t.dataset.veg === one && t.getClientRects().length)) || $('find'));
+    // Whoever undid something by the keys goes on from the vegetable, or its packet, where there is one on the tab that is open; else from the field, or from the tab.
+    if (had) aim((one && [...$(app.tab).querySelectorAll('.gr-tile, .gr-pack')].find(t => (t.dataset.veg || t.dataset.pack) === one && t.getClientRects().length)) || $(app.tab === 'today' ? 'find' : 'tab-' + app.tab));
   }
 
   const BAR = 56;                      // so high is the bar of heads

@@ -15,8 +15,8 @@ twelve, unless it asks for another. Its clock runs FAST times as fast as the
 one on the wall, and can be made to stand still (__hold in the page), so that
 what the page shows only for a moment is there for as long as the test needs.
 
-Sharing and saving are stand-ins: what was given to them is in the page's
-__said. No sound is ever made: the page's AudioContext writes down what it was
+Sharing, saving and printing are stand-ins: what was given to them is in the
+page's __said. No sound is ever made: the page's AudioContext writes down what it was
 asked to play.
 
 It drives Safari's engine as well, with pylab/tests/webkit.py listening where
@@ -45,13 +45,14 @@ FILES = "performance.getEntriesByType('resource').length"      # how many of a p
 
 STAND_INS = r"""
 (() => {
-  const said = window.__said = { shared: [], copied: [], saved: [], sounds: 0, toasts: [] };
+  const said = window.__said = { shared: [], copied: [], saved: [], printed: [], sounds: 0, toasts: [] };
   document.addEventListener('DOMContentLoaded', () => { const e = document.getElementById('gr-toast'); if (e) new MutationObserver(() => { if (!e.hidden && e.textContent) said.toasts.push(e.textContent); }).observe(e, { childList: true, characterData: true, subtree: true }); });
   try {
     Object.defineProperty(Navigator.prototype, 'share', { value: async o => { said.shared.push(o.files ? o.files.map(f => [f.name, f.type, f.size]) : [o.text]); }, configurable: true, writable: true });
     Object.defineProperty(Navigator.prototype, 'canShare', { value: () => true, configurable: true, writable: true });
     Object.defineProperty(Clipboard.prototype, 'writeText', { value: async t => { said.copied.push([t]); }, configurable: true, writable: true });
   } catch (e) { /* as it is */ }
+  window.print = () => { said.printed.push([...document.querySelectorAll('#gr-paper h2')].map(e => e.textContent)); };
   const click = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () { if (this.download) { said.saved.push([this.download, this.href]); return; } click.call(this); };
 
@@ -104,7 +105,8 @@ STAND_INS = r"""
 """
 
 KEYS = {'Enter': ('Enter', 13, '\r'), 'Escape': ('Escape', 27, None), 'Tab': ('Tab', 9, None), ' ': ('Space', 32, ' '),
-        'ArrowLeft': ('ArrowLeft', 37, None), 'ArrowUp': ('ArrowUp', 38, None), 'ArrowRight': ('ArrowRight', 39, None), 'ArrowDown': ('ArrowDown', 40, None), 'Backspace': ('Backspace', 8, None)}
+        'ArrowLeft': ('ArrowLeft', 37, None), 'ArrowUp': ('ArrowUp', 38, None), 'ArrowRight': ('ArrowRight', 39, None), 'ArrowDown': ('ArrowDown', 40, None), 'Backspace': ('Backspace', 8, None),
+        'Home': ('Home', 36, None), 'End': ('End', 35, None), 'PageUp': ('PageUp', 33, None), 'PageDown': ('PageDown', 34, None)}
 
 
 class Browser:
@@ -161,11 +163,12 @@ class Browser:
             raise RuntimeError(f"{method}: {r['error'].get('message')}")
         return r.get('result', {})
 
-    async def page(self, w=390, h=664, touch=True, scale=1, now=NOW, **more):
-        ctx = (await self.call('Target.createBrowserContext'))['browserContextId']
-        tid = (await self.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': ctx, 'width': 1280, 'height': 860}))['targetId']
+    async def page(self, w=390, h=664, touch=True, scale=1, now=NOW, beside=None, **more):
+        """A page in a browser of its own, where nothing has been kept; or another window beside one that is there."""
+        ctx = beside.ctx if beside else (await self.call('Target.createBrowserContext'))['browserContextId']
+        tid = (await self.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': ctx, **({} if beside else {'width': 1280, 'height': 860})}))['targetId']
         sid = (await self.call('Target.attachToTarget', {'targetId': tid, 'flatten': True}))['sessionId']
-        p = Page(self, ctx, tid, sid)
+        p = Page(self, ctx, tid, sid, own=beside is None)
         self.pages[sid] = p
         for d in ('Page', 'Runtime', 'Log', 'Network'):
             await p.call(f'{d}.enable')
@@ -184,8 +187,8 @@ class Browser:
 
 
 class Page:
-    def __init__(self, browser, ctx, tid, sid):
-        self.browser, self.ctx, self.tid, self.sid = browser, ctx, tid, sid
+    def __init__(self, browser, ctx, tid, sid, own=True):
+        self.browser, self.ctx, self.tid, self.sid, self.own = browser, ctx, tid, sid, own
         self.errors = []
         self.boxes = 0
         self.touch = True
@@ -210,7 +213,8 @@ class Page:
     async def close(self):
         self.browser.pages.pop(self.sid, None)
         await self.browser.call('Target.closeTarget', {'targetId': self.tid})      # (the stand-in for Safari's engine keeps it open otherwise)
-        await self.browser.call('Target.disposeBrowserContext', {'browserContextId': self.ctx})
+        if self.own:
+            await self.browser.call('Target.disposeBrowserContext', {'browserContextId': self.ctx})
 
     # ── the window ───────────────────────────────────────────────────────
 
@@ -309,8 +313,8 @@ class Page:
           const e = like[{index}], calm = () => GR_DOM.settled() && !GR_BARS.young() && !GR_BARS.due() && !__gliding();
           if (!e || e.disabled || e.getAttribute('aria-disabled') === 'true' || !calm()) return null;
           const box = () => {{ const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }};
-          // (A line that has just come lets a press through at first, and takes it a moment later: it is waited for.)
-          const line = at => {{ const t = document.getElementById('gr-toast'), r = t.getBoundingClientRect(); return !t.hidden && t !== e && at[0] >= r.left && at[0] <= r.right && at[1] >= r.top && at[1] <= r.bottom; }};
+          // (A line that has just come lets a press through at first, and takes it a moment later: it is waited for. One on the page lies under a box.)
+          const line = at => {{ const t = document.getElementById('gr-toast'), r = t.getBoundingClientRect(); return !t.hidden && !t.contains(e) && (!e.closest('dialog[open]') || !!t.closest('dialog[open]')) && at[0] >= r.left && at[0] <= r.right && at[1] >= r.top && at[1] <= r.bottom; }};
           const reached = at => {{ const on = document.elementFromPoint(at[0], at[1]); return !!on && (on === e || e.contains(on)) && !line(at); }};
           if (!reached(box())) e.scrollIntoView({{ block: 'center', inline: 'center' }});
           // (A box that has been shut says so a moment later: two frames, and it is asked again.)

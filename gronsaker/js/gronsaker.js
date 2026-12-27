@@ -16,6 +16,7 @@
      gronsaker-facts   when each is in season, and what is told of it
      gronsaker-text    the reader of words, lists and sentences
      gronsaker-store   what is remembered
+     gronsaker-safe    copies of it, for when something has gone by mistake
      gronsaker-game    what comes of it: rainbow, clover, drops, packets, card,
                        week
      gronsaker-brush, -art, -art-fruit, -animals, -garden, -pictures   what is
@@ -24,7 +25,12 @@
      gronsaker-day     the day, where things are noted
      gronsaker-bars    who the next press is for, and what the last one did
      gronsaker-week, -packets, -play   the other tabs
+     gronsaker-year    a month and a year, and the calendar that a day is
+                       chosen in
+     gronsaker-paper   what goes on the door of the refrigerator
      gronsaker-boxes   the first time, the family, settings, the things
+     gronsaker-keep    to a file and from one, a table, the copies
+     gronsaker-example somebody else's garden, to look at before one has any
      gronsaker-sound   what is heard, for whoever wants to
      gronsaker-family  the same garden on several phones; it comes in by link
    ========================================================================== */
@@ -32,11 +38,11 @@ const GR = (function () {
   'use strict';
 
   const { $, h, open, shut, toast, names, count, say, aim, lost, bared } = GR_DOM;
-  const S = GR_STORE, G = GR_GAME, P = GR_PICS, Scene = GR_SCENE, Day = GR_DAY, Bars = GR_BARS, Boxes = GR_BOXES, Sound = GR_SOUND;
+  const S = GR_STORE, G = GR_GAME, P = GR_PICS, Safe = GR_SAFE, Scene = GR_SCENE, Day = GR_DAY, Bars = GR_BARS, Boxes = GR_BOXES, Keep = GR_KEEP, Sound = GR_SOUND;
   const TABS = ['today', 'week', 'packets', 'play'], PANEL = { week: GR_WEEK, packets: GR_PACKETS, play: GR_PLAY };
   const ANIMALS = P.ANIMALS.map(a => a.id);
 
-  let all = S.fresh(), day = S.today(), tab = 'today', stands = null, told = true, refused = false, noted = false;
+  let all = S.fresh(), day = S.today(), tab = 'today', stands = null, told = true, refused = false, noted = false, trial = false;
 
   // ── Kept ─────────────────────────────────────────────────────────────────
 
@@ -44,22 +50,34 @@ const GR = (function () {
   // A browser that has been told to keep nothing may not even let one ask.
   const STORAGE = (() => { try { return window.localStorage; } catch (e) { return null; } })();
   const stored = () => { try { return STORAGE.getItem(S.KEY); } catch (e) { return null; } };
-  let known = null;                    // the text that this page read or wrote last
+  let known = null, broken = false;    // the text that this page read or wrote last, and whether it could not be read
 
-  function load() { known = stored(); return S.load(STORAGE, ANIMALS); }
+  /** What the browser has. A text that cannot be read is put aside as it is: whatever is noted next would be written over it. */
+  function load() {
+    known = stored();
+    const kept = S.read(known, ANIMALS);
+    broken = kept.broken;
+    if (broken) Safe.aside.put(STORAGE, known, S.KEY);
+    return kept.all;
+  }
   /**
    * The same page in another window may have written something down since. This
    * one is told of it, but not at once, and on a phone a page that nobody sees
    * is asleep: before anything is changed here it goes on from what is there.
    * (What the browser had no room for is only here, and is not to be lost.)
+   * What is there but cannot be read takes no good garden's place: this page
+   * writes down again what it has.
    */
   function catchUp() {
-    const late = stored() !== known, more = refused && all;
-    if (late) take(more ? S.merge(load(), more) : load(), { keep: more });
-    return late;
+    if (trial || stored() === known) return false;
+    const more = refused && all, next = load();
+    if (broken && all.family.length) { save(); return false; }
+    take(more ? S.merge(next, more) : next, { keep: more });
+    return true;
   }
   /** When the browser will keep nothing, a line says so for as long as it is so: whoever goes on noting in the belief that it is kept loses the day. */
   function save() {
+    if (trial) return;
     refused = !S.save(STORAGE, all);
     if (!refused) known = stored();
     $('refused').hidden = !refused;
@@ -67,11 +85,44 @@ const GR = (function () {
   }
   /** Changes something that nobody has eaten: a name, a wish, a choice. */
   function change(fn, o = {}) {
+    forget();
     const late = catchUp(), aims = () => all.family.map(m => S.goal(all, m)).join(), was = aims();
     fn(); save();
     // Whoever is at their goal because it has been moved did not get there by the next press, which may be about somebody else.
     if (stands && aims() !== was) stands.done = G.goals(all, day).filter(g => g.done).map(g => g.id);
     if (late) follow(); else if (!o.quiet) refresh(o);
+  }
+
+  /*
+    Some things no press brings back: somebody in the family goes, or a sort of
+    their own, or all of it, or a file or an earlier copy is laid in. The page
+    keeps a copy of how it was before (gronsaker-safe.js), and the line that
+    says that it was done has an Ångra, until something else is changed here.
+    What has come from the family's other phones meanwhile is not to be undone:
+    then what went is laid together with it.
+  */
+  let undoing = null;                  // takes that line away
+  const forget = () => { if (undoing) undoing(); undoing = null; };
+  /** All that is the family's, to be held against how it is a while later. */
+  const ours = () => JSON.stringify([all.family, all.days, all.own, all.dishes, all.dished, all.taste, all.wish, all.off, all.per]);
+  /** fn changes it, by change() or take(). o: { said, the line; why, what the copy is called, if there is to be one; adds: nothing went, something came }. */
+  function away(fn, o) {
+    catchUp();
+    const was = JSON.stringify(all), there = trial, copy = o.why && all.family.length && !trial ? Safe.before(was, o.why) : null;
+    fn();
+    if (trial !== there) return;       // (the last of them was taken out of the example, and with that it is over)
+    Bars.hide();                       // the strip lies where the line will: there is one Ångra, for what was done last
+    if (copy) copy.then(() => { Keep.rescue(); Boxes.copied(); });
+    // (What has been added to a garden that several phones have is with the others already.)
+    if (o.adds && app.shared()) { toast(o.said); return; }
+    const is = ours();
+    undoing = toast(o.said, null, { label: 'Ångra', act: () => {
+      undoing = null; catchUp();
+      const then = S.read(was, ANIMALS).all;
+      take(o.adds || ours() === is ? S.back(all, then) : S.merge(all, then), { keep: true });
+      Sound.play('back'); say('Ångrat');
+      if (lost()) aim($('tab-' + tab));
+    } });
   }
 
   // ── What was eaten ───────────────────────────────────────────────────────
@@ -92,7 +143,7 @@ const GR = (function () {
    *   o.silent   without the strip
    */
   function note(list, o = {}) {
-    catchUp();
+    forget(); catchUp();
     if (!stands) tell();               // before the very first one nobody has looked how things stand
     const on = o.day || day, open = on === day;
     // (Somebody, or a sort of their own, may have been taken away in another window.)
@@ -150,7 +201,7 @@ const GR = (function () {
    * first page: the garden comes in place of what has been begun there.
    */
   function hands() {
-    const still = GR_DOM.idle(), on = document.activeElement;
+    const still = GR_DOM.idle(), on = GR_DOM.writing();
     return still < 1500 || (still < 120000 && all.family.length > 0 && (GR_DOM.held() || (tab === 'today' && Day.busy()) || !!document.querySelector('#gr-game[open], #gr-animals[open], #gr-ask[open], #gr-sheet[open] .gr-btn-go') || (!!on && on.matches('#gr-settings input'))));
   }
 
@@ -218,6 +269,7 @@ const GR = (function () {
    * that is open: then it is said, and the garden is left alone.
    */
   function tell(fresh = [], far = null) {
+    if (!all.family.length) { stands = null; coming = []; return; }       // no garden: nothing stands in it, and nothing is to be remembered of it
     const on = far ? far.day : day, was = far ? far.was : stands, is = G.stands(all, on);
     if (far) stands = stands && G.stands(all, day); else stands = is;
     coming = untold(is.things);
@@ -280,7 +332,7 @@ const GR = (function () {
     everybody; the next press on another head then means that one alone.
   */
   const AWAY = 30 * 60000, LEFT = 'gronsaker.left';
-  const leave = () => { try { STORAGE.setItem(LEFT, String(Date.now())); } catch (e) { /* then it begins afresh the next time */ } };
+  const leave = () => { if (trial) return; try { STORAGE.setItem(LEFT, String(Date.now())); } catch (e) { /* then it begins afresh the next time */ } };
   const lately = at => { const ms = Date.now() - at; return ms >= 0 && ms < AWAY; };
   const usual = () => (all.family.length > 1 && all.family.some(m => m.id === all.set.who) ? [all.set.who] : []);
   function afresh() { noted = true; if (all.here.join() !== usual().join()) { all.here = usual(); save(); } }
@@ -293,10 +345,26 @@ const GR = (function () {
     const up = slept > 0, now = S.today(), old = seenDay, still = now === old && !(up && !lately(slept) && !busy());
     catchUp();
     slept = 0; seenDay = now;
+    if (now !== old) Keep.morning(known);
     if (still) { if (tab === 'today' && all.family.length) Scene.refresh(); return; }
     afresh(); Day.tidy();
     // Another day that somebody is looking at as the clock passes four stays; but whoever takes up the phone in the morning means today. (Another day may be another week, with a card of its own.)
     if (day !== now && (day === old || up)) setDay(now); else refresh();
+  }
+
+  /*
+    A long press on the app's icon offers three of the tabs, and each of them
+    is an address that ends in #veckan, #fropasar or #lek. Where the page is
+    open already the phone tells it of the address, or only of its end.
+  */
+  const SHORT = { '#veckan': 'week', '#fropasar': 'packets', '#lek': 'play' };
+  function sent(url) {
+    const t = SHORT[new URL(url, location.href).hash];
+    if (!t) return;
+    if (SHORT[location.hash]) history.replaceState(history.state, '', location.pathname + location.search);
+    if (!all.family.length) return;
+    for (const d of document.querySelectorAll('.gr-dialog[open]')) d.close();
+    if (t === tab) $('content').scrollTop = 0; else show(t);
   }
 
   // ── The page as a whole ──────────────────────────────────────────────────
@@ -314,9 +382,10 @@ const GR = (function () {
   /** o.anew: another day, another family or another state; o.wait: when what is new shall come up. */
   function refresh(o = {}) {
     const hello = !all.family.length;
+    if (hello && trial) { example(false); return; }        // (they have all been taken out of it)
     // (A garden that was here a moment ago has been emptied, on this phone or on another: the first page says how to get it back. One that the browser has thrown away has no mark either, and comes back by itself.)
     if (hello && !$('home').hidden && app.shared() && all.mark && !all.seen.includes('tomt')) { all.seen.push('tomt'); save(); }
-    $('hello').hidden = !hello; $('home').hidden = hello;
+    $('hello').hidden = !hello; $('home').hidden = hello; $('trial').hidden = !trial;
     document.documentElement.classList.toggle('gr-first', hello);
     document.documentElement.classList.toggle('gr-nofaces', !all.set.faces);
     Boxes.soundButton();
@@ -330,7 +399,7 @@ const GR = (function () {
   function show(t) {
     if (!TABS.includes(t)) return;
     const same = t === tab;
-    tab = t; Bars.hide(); Day.tidy();
+    tab = t; Bars.hide(); Day.tidy(); if (!same) GR_PACKETS.tidy();
     if (t === 'play' && all.family.length && !all.seen.includes('lek')) change(() => { all.seen.push('lek'); }, { quiet: true });
     refresh({ anew: !same && t === 'today' });
     if (same) $('content').scrollTo({ top: 0, behavior: GR_DOM.calm() ? 'auto' : 'smooth' }); else $('content').scrollTop = 0;
@@ -343,6 +412,7 @@ const GR = (function () {
    * open goes on from the new one. next: the state, or what makes it of the one that the browser has now.
    */
   function take(next, o = {}) {
+    if (!o.link) forget();
     if (typeof next === 'function') { catchUp(); next = next(all); }
     if (back) for (const c of back.was) { const on = S.has(next, back.day, c.who, c.id); if (on !== S.has(all, back.day, c.who, c.id)) c.on = on; }
     const lie = () => [...document.querySelectorAll('.gr-usual [data-veg]')].map(t => t.dataset.veg).join(), was = lie();
@@ -353,6 +423,19 @@ const GR = (function () {
     if (lie() !== was) bared();
   }
   function follow() { refresh({ anew: true }); Boxes.taken(); GR_PACKETS.taken(); }
+
+  /**
+   * An example to look at before one has a garden of one's own (gronsaker-example.js). Everything can be tried in it, and
+   * nothing of it is kept: until it is over the page neither reads nor writes what the browser has.
+   */
+  function example(on) {
+    forget();
+    trial = on; all = on ? GR_EXAMPLE.make(S.today()) : load();
+    day = S.today(); tab = 'today'; stands = null; told = false; noted = true; coming = []; back = null;
+    Day.tidy(); Bars.hide(); bared();
+    refresh({ anew: true }); tell();
+    $('content').scrollTop = 0;
+  }
   /** What one looks at of the day stays where it is, though something over it has another height than before. */
   function steady(draw) {
     const box = $('content'), top = box.getBoundingClientRect().top, on = tab === 'today' && box.scrollTop > 0 && [...$('add').querySelectorAll('.gr-askrow, .gr-usual, .gr-chest, .gr-shelf, .gr-chips, .gr-card')].find(e => e.getBoundingClientRect().bottom > top), at = on && on.getBoundingClientRect().top;
@@ -364,46 +447,56 @@ const GR = (function () {
     The way in for the family's other phones (gronsaker-family.js). store() is
     what the browser has now, whichever window wrote it. On a phone that had no
     garden before the one of the others came, it is asked once who uses it
-    (GR_BOXES.guest).
+    (GR_BOXES.guest). The example is nobody's: while somebody looks at it the
+    others meet what the browser has, and when they have a garden it is over.
   */
   const link = {
-    store() { catchUp(); return all; },
-    stamp(mark) { catchUp(); all.mark = mark; save(); },
-    take(next) { if (!all.family.length && next.family.length && !next.seen.includes('gast')) next.seen.push('gast'); take(next, { keep: true }); },
+    store() { if (trial) return S.read(stored(), ANIMALS).all; catchUp(); return all; },
+    stamp(mark) { if (trial) { S.save(STORAGE, { ...link.store(), mark }); return; } catchUp(); all.mark = mark; save(); },
+    take(next) {
+      if (trial) { if (!next.family.length) { S.save(STORAGE, next); return; } example(false); }
+      if (!all.family.length && next.family.length && !next.seen.includes('gast')) next.seen.push('gast');
+      take(next, { keep: true, link: true });
+    },
     busy: hands,
   };
   /** The family link, or what is the same as none where it has not come (family/js/family.js). */
   const NONE = { changed() {}, refresh() {}, open() {}, on: () => false, also: () => '', me: () => '' };
 
   const app = {
-    get all() { return all; }, get day() { return day; }, get tab() { return tab; }, get refused() { return refused; },
+    get all() { return all; }, get day() { return day; }, get tab() { return tab; }, get refused() { return refused; }, get trial() { return trial; },
     /** The page says ni to a family and du to one who is alone. */
     you: (ni, du) => (all.family.length === 1 ? du : ni),
-    today: () => S.today(), change, note, press, turn, select, selectAll, mostly, setDay, show, take, showGiven,
+    today: () => S.today(), change, away, note, press, turn, select, selectAll, mostly, setDay, show, take, showGiven, example,
+    /** What the browser had kept and nobody could read, as it was. */
+    damaged: { get: () => Safe.aside.get(STORAGE), drop: () => Safe.aside.drop(STORAGE) },
     get phones() { return typeof KVOT_FAMILY === 'undefined' ? NONE : KVOT_FAMILY; },
     /** Is the garden on other phones too? What a question about something that goes has to add then. */
-    shared: () => app.phones.on(GAME), also: () => app.phones.also(GAME),
+    shared: () => !trial && app.phones.on(GAME), also: () => (trial ? '' : app.phones.also(GAME)),
     things: () => Boxes.things(), settings: at => Boxes.settings(at), packet: (id, o) => PANEL.packets.packet(id, o),
     sheet(title, kids) { $('sheet-title').textContent = title; $('sheet-body').replaceChildren(...kids.filter(Boolean)); return open('sheet'); },
   };
 
   function init() {
     all = load();
+    const begun = known;
     // A page that a phone has thrown out meanwhile goes on where it was, for a while.
     let left = 0;
     try { left = Number(STORAGE.getItem(LEFT)); } catch (e) { /* it was never here */ }
     if (!all.days[day] || !lately(left)) afresh();
     for (const [t, i] of [['today', 'sprout'], ['week', 'week'], ['packets', 'packet'], ['play', 'play']]) $('tab-' + t).firstElementChild.innerHTML = GR_DOM.ICON[i];
-    for (const m of [Scene, Day, Bars, Boxes, GR_WEEK, GR_PACKETS, GR_PLAY, Sound]) m.build(app);
+    for (const m of [Scene, Day, Bars, Boxes, Keep, GR_WEEK, GR_YEAR, GR_PACKETS, GR_PLAY, GR_PAPER, Sound]) m.build(app);
     registerActions({
       'gr:tab': (e, el) => show(el.dataset.tab),
       'gr:tabkey': e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const t = TABS[(TABS.indexOf(tab) + d + TABS.length) % TABS.length]; show(t); $('tab-' + t).focus(); },
-      'gr:help': () => open('help'),
+      'gr:help': () => Boxes.help(),
       'gr:settings': () => Boxes.settings(),
       'gr:sound': () => Boxes.turnSound(),
-      'gr:keep': () => Boxes.toFile(),
+      'gr:keep': () => Keep.toFile(),
+      'gr:own': () => { example(false); Boxes.toNames(); },
+      'gr:install': () => Boxes.install(),
       'gr:close': (e, el) => shut(el.closest('dialog')),
-      'gr:file': (e, el) => Boxes.fromFile(el),
+      'gr:file': (e, el) => Keep.fromFile(el),
     });
     for (const d of document.querySelectorAll('.gr-dialog')) {
       // A press beside the box shuts it, but not one that began inside it.
@@ -416,12 +509,18 @@ const GR = (function () {
     document.addEventListener('visibilitychange', woken); window.addEventListener('pageshow', woken); window.addEventListener('focus', woken); window.addEventListener('pagehide', leave);
     setInterval(woken, 60000);
     window.addEventListener('storage', catchUp);
+    window.addEventListener('hashchange', () => sent(location.href));
+    if ('launchQueue' in window) launchQueue.setConsumer(p => { if (p.targetURL) sent(p.targetURL); });
+    // What a phone has around the page is of the same paper, light or dark.
+    const edge = document.querySelector('meta[name="theme-color"]'), paper = () => { edge.content = getComputedStyle(document.documentElement).getPropertyValue('--gr-paper').trim(); };
+    new MutationObserver(paper).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); paper();
     let wide = window.innerWidth >= 640;
     window.addEventListener('resize', () => { const w = window.innerWidth >= 640; if (w === wide) return; wide = w; refresh(); });
-    refresh({ anew: true });
-    if (all.family.length) tell();
+    refresh({ anew: true }); tell();
+    Keep.morning(begun);
+    sent(location.href);
     Boxes.offline();
   }
 
-  return { init, take, busy, app, link, inspect: () => ({ all, day, tab, stands, coming, scene: Scene.look() }) };
+  return { init, take, busy, app, link, inspect: () => ({ all, day, tab, stands, coming, trial, scene: Scene.look() }) };
 })();

@@ -28,15 +28,24 @@ What has been noted gives drops of water, and they water forth fifteen things
 for the garden. Every sort has a seed packet that grows with the times it
 is eaten and has something to tell. There is a bingo card for each week, a wheel
 that says what to taste next, a guessing game, and a wheelbarrow with all that
-the week has given, which can be sent on as a picture.
+the week has given, which can be sent on as a picture. The month and the year have
+a calendar, greener the more sorts a day had, and another day is chosen in the same
+one. The packets can be searched, and show what is in season. For the door of the
+refrigerator there are three papers to print: a week of rainbows to colour, the
+bingo card, and a list for the shop.
+
+Whoever comes for the first time can look at an example, a garden that a family has
+had for some weeks, and press everything in it. Nothing of that is kept.
 
 Nobody is compared with anybody, and nothing is lost by a day when nothing is
 noted. Nothing is said of weight, calories or what is unhealthy.
 
 What is noted is kept in the browser. It can be saved to a file and read back, on
-another phone for instance. A family can have the garden on all their phones
-([`family/`](../family/README.md)), so that each of them can note on their own;
-nothing else is sent anywhere.
+another phone for instance, and as a table for a spreadsheet. The page keeps copies
+of it by itself, one a day and one before anything greater is taken away, and what
+was taken away by mistake comes back with *Ångra*. A family can have the garden on
+all their phones ([`family/`](../family/README.md)), so that each of them can note
+on their own; nothing else is sent anywhere.
 
 **Page:** [`gronsaker.html`](../gronsaker.html) · **On the web:** <https://kvotab.se/gronsaker.html>
 
@@ -71,7 +80,7 @@ the site's shared `resources/` and `vendors/`, with the pages at the top of the
 repository but not the history (drop `--depth 1` to have it). Serve it as above.
 The other pages come along, but each needs its own folder.
 
-In Safari's engine `tests/test-ui.py` and `tests/test-family-ui.py` are run by a
+In Safari's engine `tests/test-ui.py`, `tests/test-random.py` and `tests/test-family-ui.py` are run by a
 program of PyLAB's tests. For it, add that folder:
 
 ```sh
@@ -85,8 +94,10 @@ git sparse-checkout add pylab
 | `js/gronsaker-veg.js` | the hundred and thirty-eight sorts: name, kind, group, colour, and the words they are found by; the dishes |
 | `js/gronsaker-facts.js` | when each is harvested in Sweden, and what its seed packet tells |
 | `js/gronsaker-text.js` | the reader of words, lists and sentences |
-| `js/gronsaker-store.js` | what is remembered, and the file |
-| `js/gronsaker-game.js` | what comes of it: rainbow, clover, drops, packets, bingo card, week, what to propose |
+| `js/gronsaker-store.js` | what is remembered, the file, and the table |
+| `js/gronsaker-safe.js` | the copies the page keeps by itself, and which of them stay |
+| `js/gronsaker-game.js` | what comes of it: rainbow, clover, drops, packets, bingo card, week, month and year, what to propose |
+| `js/gronsaker-example.js` | somebody else's garden, to look at before one has any |
 | `js/gronsaker-brush.js` | what every picture is painted with: the colours, and a few ways to give a shape its light |
 | `js/gronsaker-art.js` | the vegetables, painted |
 | `js/gronsaker-art-fruit.js` | fruit, berries, nuts and seeds, painted |
@@ -98,13 +109,18 @@ git sparse-checkout add pylab
 | `js/gronsaker-day.js` | *Landet*, the day, where things are noted: the field, the tiles, the drawers, the dishes |
 | `js/gronsaker-bars.js` | the strip that says who the next press is for, and the one that says what the last press did |
 | `js/gronsaker-week.js` | *Veckan*: the wheelbarrow, the chart, and the picture that is sent on |
-| `js/gronsaker-packets.js` | *Fröpåsar*: the packets and what is on them |
+| `js/gronsaker-year.js` | the month and the year, also under *Veckan*, and the calendar that a day is chosen in |
+| `js/gronsaker-packets.js` | *Fröpåsar*: the packets and what is on them, and the search among them |
 | `js/gronsaker-play.js` | *Lek*: the bingo, the wheel, the guessing game |
+| `js/gronsaker-paper.js` | the papers for the refrigerator. (What the browser prints of the page itself is in the style sheet) |
 | `js/gronsaker-boxes.js` | the first time, the family, the settings, the things in the garden; what is asked on a phone that the garden has come to from another |
+| `js/gronsaker-keep.js` | to a file and from one, the table, the copies, and the word about saving a file |
 | `js/gronsaker-sound.js` | what is heard, for whoever turns it on |
 | `js/gronsaker-family.js` | what a family's phones share of all this, and how what two of them have is put together |
 | `js/gronsaker.js` | the page: the state, and the only way to change it |
-| `css/gronsaker.css` | the layout |
+| `css/gronsaker.css` | the layout, on the screen and on paper |
+| `gronsaker.webmanifest` | what a phone needs to have the page as an app: its name, its colours, its icons |
+| `images/`, `scripts/` | the picture that is shown where somebody shares the page's address, and what makes it |
 | `tests/` | the tests |
 | `SOURCES.md` | where the facts, the advice and the seasons come from |
 
@@ -159,6 +175,18 @@ it is stored, so what is taken back is taken back everywhere.
 
 The rules are in `js/gronsaker-game.js`.
 
+## When something is wrong
+
+- **The page has not come whole**, or cannot start: a short script at the end of
+  `gronsaker.html`, with styles of its own, says so and offers to fetch all of it
+  again. It names every part of the page (`PARTS`): a new script has to be added
+  there too.
+- **What the browser has kept cannot be read**: it is put aside as it is, before
+  anything is written over it, and can be saved to a file. The first page offers
+  the latest copy.
+- **Something goes wrong while the page is used**: one line, once, that says that
+  what was noted is kept.
+
 ## Tests
 
 ```sh
@@ -166,10 +194,13 @@ node gronsaker/tests/test-veg.js         # the sorts, the dishes, what is told o
 node gronsaker/tests/test-text.js        # the field that takes a word, a list or a sentence
 node gronsaker/tests/test-sentences.js   # 1,369 everyday sentences, and how many are read rightly
 node gronsaker/tests/test-store.js       # what is remembered
+node gronsaker/tests/test-safe.js        # which copies stay, and that they can be read
 node gronsaker/tests/test-game.js        # what the days add up to
+node gronsaker/tests/test-example.js     # the example, whatever day it is
 node gronsaker/tests/test-art.js         # the drawings
 node gronsaker/tests/test-family.js      # what a family's phones share, and how it is put together
 python3 gronsaker/tests/test-ui.py       # the page; needs a server and a headless Chrome
+python3 gronsaker/tests/test-random.py   # the page under somebody who does things at random; the same server and Chrome
 python3 gronsaker/tests/test-family-ui.py   # a family's phones; starts what it needs
 ```
 

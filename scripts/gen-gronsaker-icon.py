@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Emit the icon of Grönsakslandet (gronsaker.html): resources/images/gronsaker-icon.svg,
-and from it gronsaker-icon-32.png (the fallback) and gronsaker-icon-180.png (the
-touch icon, which a phone puts on its home screen).
+and from it gronsaker-icon-32.png (the fallback), gronsaker-icon-180.png (the
+touch icon, which an iPhone or an iPad puts on its home screen) and the icons of
+the installed app that gronsaker/gronsaker.webmanifest names: 192 and 512
+pixels, and one of 512 whose drawing stays inside the circle that Android may
+cut out of it.
 
-    python3 scripts/gen-gronsaker-icon.py            # the SVG and the two PNGs
+    python3 scripts/gen-gronsaker-icon.py            # the SVG and the PNGs
     python3 scripts/gen-gronsaker-icon.py --svg-only
 
 The drawing is a sprout with its first two leaves, in the kvot mark's isometric
@@ -21,6 +24,8 @@ import kvot_icon as K
 OUT = K.ROOT / 'resources/images/gronsaker-icon.svg'
 PNG32 = K.ROOT / 'resources/images/gronsaker-icon-32.png'
 PNG180 = K.ROOT / 'resources/images/gronsaker-icon-180.png'
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('gronsaker-icon-192.png', 192, 0.76), ('gronsaker-icon-512.png', 512, 0.76), ('gronsaker-icon-maskable-512.png', 512, 0.6))
 
 # The inputs, in world units: the drawing is scaled to the square afterwards.
 STEM = 8            # the stem, a square post, across
@@ -81,6 +86,16 @@ def main():
     # Each tone in at least half the share measured when the icon was drawn.
     K.write(OUT, PNG32, PNG180, K.svg(placed, 'Grönsakslandet', COMMENT, (('the stem', 3), ('the leaves', len(placed) - 3))),
             {K.TOP: 0.062, K.RIGHT: 0.032}, {K.TOP: 0.045, K.RIGHT: 0.025, K.LEFT: 0.026})
+    if '--svg-only' in sys.argv[1:]:
+        return
+    for name, size, share in APP:
+        png, drawn = K.ROOT / 'resources/images' / name, round(size * share)
+        K.rasterise(f'<!doctype html><body style="margin:0;background:{K.TOUCH_PLATE}">'
+                    f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = K.looks_drawn(png, size, {K.TOP: 0.027, K.RIGHT: 0.015, K.LEFT: 0.015})
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(K.ROOT)}')
 
 
 if __name__ == '__main__':

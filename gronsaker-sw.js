@@ -17,7 +17,9 @@
    Its files have their version in their address (?v=), and what lies at such
    an address never changes: the copy kept is as good as the network's and
    answers at once. One that is not kept is waited for, however long it takes:
-   an earlier version of it stands in only when the connection has gone.
+   an earlier version of it stands in only when the connection has gone. And a
+   page that has not come whole asks for its files anew, past the copies: one
+   of them may have been kept broken.
 
    A page and its files belong together. A page that has come from the network
    is put beside the copy kept, as the next one, and takes its place when all
@@ -70,7 +72,7 @@ function answer(got, key) {
     const heard = () => { clearTimeout(early); clearTimeout(late); };
     got.then(({ res }) => {
       heard();
-      slowAt = -Infinity;
+      if (key === PAGE) slowAt = -Infinity;      // (a picture may come out of what the browser itself has kept, and says nothing of the network)
       if (res.status >= 500) kept(key).then(resolve, () => resolve(res));
       else resolve(res);
     }, err => {
@@ -82,12 +84,17 @@ function answer(got, key) {
 
 /* A file whose address tells its version. */
 async function lasting(e, req) {
-  const copy = any => kept(req.url, any).catch(() => null), hit = await copy(false);
+  const anew = req.cache === 'reload', copy = any => kept(req.url, any).catch(() => null), hit = anew ? null : await copy(false);
   if (hit) return hit;
   let res = null, err = null;
   try { res = await fetch(req); } catch (x) { err = x; }
-  if (res && whole(res)) { e.waitUntil(keep(req.url, res.clone()).catch(() => null)); return res; }
-  const other = !res || res.status >= 500 ? await copy(true) : null;
+  if (res && whole(res)) {
+    const put = keep(req.url, res.clone()).catch(() => null);
+    // (Whoever asked for it anew loads the page again as soon as it has come, and then it has to lie here.)
+    if (anew) await put; else e.waitUntil(put);
+    return res;
+  }
+  const other = !anew && (!res || res.status >= 500) ? await copy(true) : null;
   if (other) return other;
   if (res) return res;
   throw err;
