@@ -392,6 +392,10 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   const programs = P.parseDocument(body('Excel 2019', 'It was made (Excel 2019, 2021).'));
   check('a program is put aside with every year after it, and a cell of a table with where it stands', [seen(programs), programs.aside.map((x) => [x.why, x.para, x.text, x.start, x.end])],
     [[], [['name', 0, 'Excel 2019', 0, 10], ['name', 1, 'Excel 2019', 13, 23], ['name', 1, '2021', 25, 29]]]);
+  // "[–]" and "[-]" are the unit of what has none: no number is in them.
+  const units = P.parseDocument(body('Porosity [–] and sorption [ - , - ] in cell [3].', 'As shown [1] and [2].'));
+  check('brackets with no number in them, beside some that cite', units.refs.map((r) => r.label), ['[3]', '[1]', '[2]']);
+  check('... and nothing but such', P.parseDocument(body('Porosity [–].', 'Sorption [-].')).refs.length, 0);
   const three = ['References', '[1] Smith J, 2020. A title.', '[2] Jones A, 2019. A title.', '[3] Brown P, 2018. A title.'];
   const far = P.parseDocument(body('As shown [3], [16] and [17].', ...three));
   check('a number a little past the list is a citation without an entry, one far past it is none', [seen(far), aside(far)],
@@ -487,6 +491,10 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
     ['Appendix', 0], ['Its own [1].'], ['References', 1], ['[1] Berg K, 2017. A title.'], ['[2] Holm L, 2016. A title.'], ['[3] Lind M, 2015. A title.']]));
   check('a number means what it means in the list it is under', numbers.refs.map((r) => [r.label, r.entry.para]), [['[1]', 2], ['[2]', 3], ['[3]', 4], ['[1] (list 2)', 8]]);
   check('... so there are two decisions for it', numbers.refs[0].key === numbers.refs[3].key, false);
+  const ranges = at([['Dense [1], wet [2, 3] and old [1–3].', null], ['References', 0], ['[1] Smith J, 2020. A title.'], ['[2] Jones A, 2019. A title.'], ['[3] Brown P, 2018. A title.']]);
+  const without = P.parseDocument(ranges, { aside: new Set(['#2']) });
+  check('a number that the user says is no citation takes its brackets with it, each put aside under that number', [without.refs.map((r) => r.label), without.aside.map((x) => [x.text, x.why, P.refKey(x.ref)])],
+    [['[1]'], [['[2, 3]', 'user', '#2'], ['[1–3]', 'user', '#2']]]);
   check('what no citation points to in the list of an appendix is uncited too', P.uncitedEntries(two).map((e) => e.authors[0]), ['Alfab', 'Alfac', 'Alfad', 'Alfae', 'Betac']);
   const theirs = (skb) => at([['Main (SKB 2011; Smith 2020).', null], ['References', 0], ['SKB, 2011. Long-term safety for the final repository. SKB TR-11-01, Svensk Kärnbränslehantering AB.'], ['Smith J, 2020. A title of one work.'], ['Brown P, 2018. Groundwater flow.'],
     ['Appendix', 0], ['Its own (SKB 2011; Smith 2020).'], ['References', 1], [skb], ['Smith J, 2020. A title of one work.'], ['Lind M, 2015. A third title.']]);
@@ -520,6 +528,14 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   const appendix = P.parseDocument(at([['Intro (Alfaa 2010).'], ['References', 0], ...works(4, 'Alfa'), ...Array.from({ length: 45 }, (_, k) => [`A paragraph of the appendix, number ${'abcdefghij'[k % 10]}, without a heading.`]), ['It cites (Alfab 2011).']]));
   check('what follows the last entry at length is no part of the list', [spans(appendix), appendix.refs.length], [[[1, 6, 4]], 2]);
   const long = 'Gosling S, Müller Schmied H, ' + Array.from({ length: 40 }, (_, k) => `Author${'abcdefghijklmnopqrst'[k % 20]}${'xy'[k >> 5]} A`).join(', ') + ', 2019. A title.';
+  check('initials in front of the names in a numbered list, and the year last', [
+    entry('5. J. Smith, A. B. Jones, Copper in 1995 and later. Science 12, 45–56 (2020).'), entry('[6] J.-P. Smith and A. van der Berg, “Copper,” J. Nucl. Mater., vol. 12, pp. 45–56, Mar. 2020.'),
+    entry('8. Ch. Smith, A.B. Jones, C. Berg, et al., Copper, J. Nucl. Mater. 12 (2020) 45–56.')],
+  [[5, ['Smith', 'Jones'], '2020'], [6, ['Smith', 'van der Berg'], '2020'], [8, ['Smith', 'Jones', 'Berg'], '2020']]);
+  check('... with "et al." and the year after the journal, whatever years are in the title and among the pages', [
+    entry('2. Smith J, Jones AB, et al. Copper in 1995 and later. J Nucl Mater. 2020;18(4):1901-1910.'), entry('3. Smith J, Jones AB. Copper in 1995. J Nucl Mater 2020 Mar 3. Available from: https://a.se/2021')],
+  [[2, ['Smith', 'Jones'], '2020'], [3, ['Smith', 'Jones'], '2020']]);
+  check('... which is no list of names without its number', entry('J. Smith, A. B. Jones, Copper. Science 12, 45–56 (2020).'), null);
   check('an entry of forty authors', P.readEntry(long).authors.length, 42);
   check('initials with full stops and a hyphen, and a particle with a capital', [entry('Omberg, L.-G., & Norden, S. (2011). A title.'), entry('La Pointe P R, 1995. A title of it.')],
     [[null, ['Omberg', 'Norden'], '2011'], [null, ['La Pointe'], '1995']]);

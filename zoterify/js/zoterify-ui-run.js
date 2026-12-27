@@ -8,9 +8,12 @@
      paras, shown, labels               the document's paragraphs: as read,
                                         as they are shown, "¶ 12"
      parsed                             what the parser found
+     style                              the way in which its numbers cite
      works      key -> { key, label, ref, at, result }: the first of its
                 places, all of them, and what the matcher made of it
      aside      key -> { key, label, why, at }: what was not read as a citation
+     apart      the citations in text boxes, headers and footers, which stay
+                text: { where, text, cites }
      uncited, notBold, kept, inventory  of the reference list, the names, the
                                         fields already there
      offer      decisions kept from before that are in use or can be
@@ -31,13 +34,11 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, LEVEL_NAMES, state, saveSettings, readControls, recodeOptions, setStatus, setProgress, tick, inTurn, plural, counts,
+    $, LEVEL_NAMES, NUMBER_STYLES, state, saveSettings, readControls, recodeOptions, setStatus, setProgress, tick, inTurn, plural, counts,
     // zoterify-ui-review.js
     renderAll,
-    // zoterify-ui-views.js
-    noteOpened,
-    // zoterify-ui-files.js
-    renderKept,
+    // zoterify-ui-kept.js
+    keepDecisions, keptDocuments, takeWaiting,
   } = ui;
 
   /** "¶ 12", "footnote", "endnote" for every paragraph. */
@@ -49,9 +50,18 @@
   /* ---------------------------------------------------------------------
      The text read, and each work matched
      --------------------------------------------------------------------- */
+  /** The decisions that say what is a citation: with others than those it was read with, the text is read again. */
+  const saidOfText = () => JSON.stringify([state.book.keysRead('aside'), state.book.keysRead('cited')]);
+
   function* reading(run) {
     const { book } = state;
-    const parsed = ZFParse.parseDocument(run.paras, { names: run.names, aside: new Set(book.keysRead('aside')), cited: new Set(book.keysRead('cited')) });
+    run.readWith = saidOfText();
+    const parsed = ZFParse.parseDocument(run.paras, {
+      names: run.names, aside: new Set(book.keysRead('aside')), cited: new Set(book.keysRead('cited')),
+      // What was found out the first time stays: a decision about one citation does not change what the others are.
+      numbers: run.style || run.options.numbers, coded: run.kept.length > 0,
+    });
+    run.style = parsed.style;
     const works = new Map();
     parsed.refs.forEach((ref, i) => {
       const w = works.get(ref.key);
@@ -75,47 +85,45 @@
     // How many places cite each abbreviated name without its being in bold.
     const notBold = new Map();
     for (const r of parsed.refs) if (r.at && r.bold === false) notBold.set(r.key, (notBold.get(r.key) || 0) + 1);
-    // The Zotero citations left as they are: not read again, but cited.
-    const alsoCited = run.kept.flatMap((e) => e.items.map((it) => [it.surname, it.year])).filter(([s]) => s);
-    Object.assign(run, { parsed, works, aside, notBold, uncited: ZFParse.uncitedEntries(parsed, alsoCited) });
+    // The Zotero citations left as they are, and what stands in text boxes, headers and footers: not converted, but cited.
+    const apart = citedApart(run, parsed);
+    const alsoCited = [...run.kept.flatMap((e) => e.items.map((it) => [it.surname, it.year])), ...apart.flatMap((a) => a.cites)].filter(([s]) => s);
+    Object.assign(run, { parsed, works, aside, notBold, apart, uncited: ZFParse.uncitedEntries(parsed, alsoCited) });
+  }
+
+  /** The citations in text boxes, headers and footers. Of numbers those in square brackets, where the text cites so. */
+  function citedApart({ boxes, names, style }, parsed) {
+    const found = ZFParse.parseDocument(boxes.map((b) => ({ text: b.text })), { names, numbers: 'none' }).groups
+      .map((g) => ({ box: g.para, at: g.start, text: g.text, cites: g.refs.map((ref) => [ref.authors[0], ref.yearKey]) }));
+    const numbered = new Map(style === 'square' ? parsed.lists.flatMap((l) => l.entries).filter((e) => Number.isInteger(e.num)).map((e) => [e.num, e]) : []);
+    if (numbered.size) {
+      boxes.forEach((b, box) => {
+        for (const m of b.text.matchAll(/\[(\d{1,3}(?:\s?[,;–-]\s?\d{1,3})*)\]/gu)) {
+          const entries = m[1].split(/\D+/u).map((n) => numbered.get(Number(n)));
+          if (entries.every(Boolean)) found.push({ box, at: m.index, text: m[0], cites: entries.map((e) => [e.authors[0], e.yearKey]) });
+        }
+      });
+    }
+    return found.sort((a, b) => a.box - b.box || a.at - b.at).map(({ box, text, cites }) => ({ where: boxes[box].where, text, cites }));
   }
 
   /** The text read again after a decision about what is a citation. */
   function readAgainWith() {
-    noteOpened();
     for (const step of reading(state.run)) void step;
   }
 
   /* ---------------------------------------------------------------------
      Decisions kept
      --------------------------------------------------------------------- */
-  let bookOf = null;             // the document state.book is about: { name, example }
-  const thisVisit = new Map();   // name -> { name, when, entries }: also what the browser does not keep
-
-  /** The decisions as they are now, kept for the document's next analysis. */
-  function keepDecisions() {
-    if (!bookOf) return;
-    const { name, example } = bookOf;
-    const entries = state.book.entries();
-    thisVisit.set(name, { name, when: Date.now(), entries });
-    if (state.settings.keep && !example) ZFKeep.keep(name, entries).then(renderKept);
-  }
-
-  async function keptDocuments() {
-    const stored = state.settings.keep ? await ZFKeep.documents() : [];
-    return [...thisVisit.values(), ...stored.filter((d) => !thisVisit.has(d.name))].filter((d) => d.entries.length);
-  }
-
   /** The decisions for the document just read: those there are, when they
       are its own; else those kept for it, or another's to offer. */
   async function findDecisions(run) {
-    if (bookOf) return;
+    if (state.bookOf) return;
     const results = new Map([...run.works.values()].map((w) => [w.key, w.result]));
     const found = ZFChoices.forDocument(await keptDocuments(), state.doc.name, results, run.aside, run.byUri);
     state.book = ZFChoices.createBook(found && found.same ? found.entries : []);
-    bookOf = { name: state.doc.name, example: state.doc.example };
+    state.bookOf = { name: state.doc.name, example: state.doc.example };
     run.offer = found;
-    if (state.book.keysRead('aside').length || state.book.keysRead('cited').length) for (const step of reading(run)) void step;
   }
 
   function takeOffer() {
@@ -153,8 +161,10 @@
         recode: recodeOptions(),
         level: LEVEL_NAMES[state.settings.level],
         yearTolerance: state.settings.yearTolerance,
+        numbers: state.settings.numbers,
         scope: ZFZotero.scopeFromValue(scope.value),
       };
+      const preferred = state.db.info.libraries.find((l) => l.name === $('zfPrefer').value);
       setStatus('Reading the document…');
       setProgress(0.02);
       await tick();
@@ -169,11 +179,14 @@
       const library = scope.value ? ZFZotero.readItems(state.db.sqldb, state.db.info, options.scope) : state.db.items;
       const run = {
         options, library, inventory,
-        matcher: ZFMatch.createMatcher(library, { level: options.level, yearTolerance: options.yearTolerance, all: true, byTitle: true }),
+        matcher: ZFMatch.createMatcher(library, {
+          level: options.level, yearTolerance: options.yearTolerance, all: true, byTitle: true, prefer: preferred ? preferred.libraryID : null,
+        }),
         matched: new Map(),
         byUri: new Map(library.map((it) => [it.uri, it])),
         names: ZFParse.readNameList(state.settings.names).names,
         paras: analysed.paras,
+        boxes: ZFDocx.elsewhere(pkg, { recode: options.recode }),
         shown: analysed.models.map((m) => m.shown),
         labels: locationLabels(analysed.models),
         kept: options.recode.zotero ? [] : inventory.existingZotero,
@@ -184,7 +197,7 @@
         libraryNames: new Map(state.db.info.libraries.map((l) => [l.libraryID, l.name])),
         offer: null,
       };
-      if (bookOf && bookOf.name !== state.doc.name) { state.book = ZFChoices.createBook(); bookOf = null; }
+      if (state.bookOf && state.bookOf.name !== state.doc.name) { state.book = ZFChoices.createBook(); state.bookOf = null; }
       for (const { done, of } of reading(run)) {
         setStatus(`Matching ${plural(of, 'reference')} against ${plural(library.length, 'item')}…`);
         setProgress(0.2 + 0.8 * (of ? done / of : 1));
@@ -192,21 +205,22 @@
       }
       ZFMatch.prepareSearch(library);
       await findDecisions(run);
-      noteOpened();
+      if (run.readWith !== saidOfText()) for (const step of reading(run)) void step; // (by the decisions found, or made while it was at work)
       state.run = run;
-      state.report = null;
+      state.saved = null;
       state.changed = '';
       state.group = first ? '' : state.group;
       run.ms = performance.now() - t0;
+      const took = state.waiting ? ` ${takeWaiting()}` : '';
       const c = counts();
       const left = c.review + c.missing;
-      const took = `(${(run.ms / 1000).toFixed(1)} s)`;
-      if (!run.works.size) setStatus(`No plain-text citation was found in the document ${took}.`, 'warn');
+      const time = run.ms >= 1000 ? ` (${(run.ms / 1000).toFixed(1)} s)` : '';
+      if (!run.works.size) setStatus(`No plain-text citation was found in the document${time}.${nothingFound(run)}`, 'warn');
       else {
         setStatus(`${plural(run.works.size, 'reference')} in ${plural(run.parsed.groups.length, 'citation')}: ${c.resolved} resolved, ${c.review} to decide, ${c.missing} not found`
-          + `${c.left ? `, ${c.left} left as text` : ''} ${took}. ${left ? 'Work through “To review”, then save.' : 'Save the document.'}`, left ? 'warn' : 'ok');
+          + `${c.left ? `, ${c.left} left as text` : ''}${time}. ${left ? 'Work through “To review”, then save.' : 'Save the document.'}${took}`, left ? 'warn' : 'ok');
       }
-      ui.showTab(first || state.tab === 'help' ? 'review' : state.tab);
+      ui.showTab(first || state.tab === 'help' || state.tab === 'saved' ? 'review' : state.tab);
     } catch (e) {
       state.run = null;
       setStatus(`The analysis failed: ${e.message}`, 'error');
@@ -217,6 +231,29 @@
     }
   });
 
+  /** What may be the reason that a document has no citation to convert, as a sentence after that. */
+  function nothingFound(run) {
+    if (run.kept.length) return ` The ${plural(run.kept.length, 'Zotero citation')} in it ${run.kept.length === 1 ? 'is' : 'are'} left as ${run.kept.length === 1 ? 'it is' : 'they are'}.`;
+    if (run.apart.length) return ` In its text boxes, headers and footers there ${run.apart.length === 1 ? 'is one' : `are ${run.apart.length}`}, which this page does not convert.`;
+    return '';
+  }
+
+  /** Under the setting Numbered citations: the way in which the document's numbers cite, and another in which they may. */
+  function renderNumbers() {
+    const { run } = state;
+    const box = $('zfNumbersFound');
+    const said = [];
+    if (run) {
+      const n = run.parsed.refs.filter((ref) => ref.num !== null).length;
+      if (n) said.push(`This document cites with ${NUMBER_STYLES[run.style]}: ${plural(n, 'reference')}.`);
+      for (const [style, entries] of Object.entries(run.parsed.besides)) {
+        if (entries > 1) said.push(`${n ? 'Besides, the' : 'The'} numbers of ${plural(entries, 'entry', 'entries')} of the reference list stand in the text as ${NUMBER_STYLES[style]}. If they are citations, choose that.`);
+      }
+    }
+    box.textContent = said.join(' ');
+    box.hidden = !said.length;
+  }
+
   registerActions({
     'zf:analyse': () => analyse(),
     'zf:takeOffer': () => takeOffer(),
@@ -226,6 +263,6 @@
 
   // What the files after this one use of it, and those before it.
   Object.assign(ui, {
-    analyse, keepDecisions, readAgainWith,
+    analyse, readAgainWith, renderNumbers,
   });
 }(ZFUi));

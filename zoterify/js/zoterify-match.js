@@ -49,7 +49,11 @@
    another first name or another year. A citation that several entries of the
    list fit equally well (ref.entries) is linked only where all of them lead
    to one item by its title or number: otherwise what each leads to is
-   offered.
+   offered. And an entry cited by number that was not read to its authors
+   and its year is known by its title, with a creator's name and the year.
+
+   A work that is in several libraries is as many items that fit equally
+   well. With the option prefer, one library's goes before the others'.
 
    The thresholds are calibrated on 500 citations whose true items are
    known, from Word documents already coded with Zotero (see
@@ -131,7 +135,8 @@
   /**
    * options: level ('lenient', 'balanced', 'strict'), yearTolerance (0, 1 or
    * 2 years), all (every item that fits is among the candidates, not only
-   * the first few) and byTitle (see above).
+   * the first few), byTitle (see above) and prefer (the libraryId of the
+   * library whose record of a work is taken where several have it).
    */
   function createMatcher(library, options = {}) {
     const level = LEVELS[options.level] || LEVELS.balanced;
@@ -425,6 +430,25 @@
       return Object.assign(nothing(ref), { near: result.candidates });
     }
 
+    /** A citation by number whose entry was not read to its authors and
+        year, "World Health Organization. Guidelines ... 2017.": the item
+        whose title stands there word for word, with a creator's name and
+        the year. Of a title in another's the longer is meant. */
+    function byWholeTitle(ref) {
+      const { entry } = ref;
+      if (!options.byTitle || ref.num === null || !entry || (entry.authors.length && entry.yearKey)) return null;
+      const text = ` ${fold(entry.text)} `;
+      const hits = itemsTitled(entry).map((s) => ({ s, title: fold(s.item.title) }))
+        .filter(({ s, title }) => s.named && s.item.year && text.includes(` ${s.item.year} `) && text.includes(` ${title} `))
+        .sort((a, b) => b.title.length - a.title.length);
+      if (!hits.length) return null;
+      const alone = hits.slice(1).every(({ title }) => title !== hits[0].title && hits[0].title.includes(title));
+      return {
+        ref, status: alone ? 'matched' : 'ambiguous', item: hits[0].s.item, confidence: 1, entryConfirmed: alone, fit: 1,
+        candidates: first(hits, 6).map(({ s }) => ({ item: s.item, confidence: 1, entryConfirmed: true })),
+      };
+    }
+
     /** A citation that several entries fit: what each leads to is offered. */
     function bySeveral(ref) {
       const each = ref.entries.map((entry) => match(Object.assign({}, ref, { entry, entries: null })));
@@ -466,17 +490,20 @@
       return nothing(ref, `No item in the library has ${what}, which your list gives for “${ref.abbrev}”.`);
     }
 
-    /** `result`, saying so when the choice is between records of one work. */
+    /** `result`, where the choice is between records of one work: that of
+        the library that goes first is taken, or else it is said. */
     function noted(result) {
-      if (result.status === 'ambiguous' && !result.note && oneWork(result.candidates.map((c) => c.item))) result.note = 'One work, which the library has more than once.';
-      return result;
+      if (result.status !== 'ambiguous' || result.note || !oneWork(result.candidates.map((c) => c.item))) return result;
+      const own = result.candidates.filter((c) => c.item.libraryId === options.prefer);
+      if (own.length !== 1) return Object.assign(result, { note: 'One work, which the library has more than once.' });
+      return Object.assign(result, { status: 'matched', item: own[0].item, preferred: true, candidates: [own[0], ...result.candidates.filter((c) => c !== own[0])] });
     }
 
     function match(ref) {
       if (ref.target) return noted(byTarget(ref));
       if (options.byTitle && ref.entries) return bySeveral(ref);
-      const numbered = byNumber(ref);
-      if (numbered) return noted(numbered);
+      const said = byNumber(ref) || byWholeTitle(ref);
+      if (said) return noted(said);
       const e = ref.entry || {};
       const own = ref.report || ref.designation;
       const listed = e.report || e.designation;

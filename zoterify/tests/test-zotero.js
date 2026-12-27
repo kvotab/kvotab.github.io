@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 /* zoterify-zotero.js: reading zotero.sqlite, and replaying its -wal file.
 
-   Runs the module under Node with sql.js, the same WebAssembly SQLite the
-   page loads from cdnjs (the .wasm files are byte-identical). Install it
-   beside this file once:
+   Runs the module under Node with sql.js, the WebAssembly SQLite, from the
+   files the page itself loads (vendors/js):
 
-       cd zoterify/tests && npm install --no-save sql.js@1.14.2
-       node test-zotero.js
+       node zoterify/tests/test-zotero.js
 
    Checks: the WAL replay against a database copied while a transaction
    was in its -wal file (and against a torn, a foreign and an empty -wal
@@ -21,14 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const Z = require('../js/zoterify-zotero.js');
-
-let initSqlJs = null;
-try {
-  initSqlJs = require(path.join(__dirname, 'node_modules', 'sql.js'));
-} catch (e) {
-  console.log('sql.js is not installed here: cd zoterify/tests && npm install --no-save sql.js@1.14.2');
-  process.exitCode = 2;
-}
+const initSqlJs = require('../../vendors/js/sql.js-1.14.2/sql-wasm.min.js');
 
 const F = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name));
 let checks = 0;
@@ -43,7 +34,7 @@ function check(label, got, want) {
   if (a !== b) failures.push(`${label}\n     got  ${a}\n     want ${b}`);
 }
 
-if (initSqlJs) (async () => {
+(async () => {
   const SQL = await initSqlJs();
   const open = (db, wal) => {
     const prep = Z.prepareDatabase(db, wal);

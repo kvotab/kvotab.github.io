@@ -23,9 +23,11 @@ const { checkUiFiles, words } = require('../../resources/tests/ui-files.js');
   either a mistake -- something moved to another file and not taken from ui
   -- or new, and then added here.
 */
-const LANGUAGE = words('Array Boolean Date Error Infinity JSON Map Math Number Object Promise Set String Uint8Array undefined');
-const BROWSER = words('Blob File ResizeObserver URL document fetch localStorage navigator performance setTimeout window');
+const LANGUAGE = words('Array Boolean Date Error Infinity JSON Map Math Number Object Promise Set String Uint8Array parseFloat undefined');
+const BROWSER = words('Blob BroadcastChannel File Intl Option ResizeObserver TextDecoder URL clearTimeout document localStorage location navigator performance requestAnimationFrame setTimeout window');
 const OTHER_SCRIPTS = [
+  ['resources/js/kvot-fullwin.js', 'KvotFullWindow'],
+  ['resources/js/kvot-icons.js', 'KVOT_ICONS'],
   ['resources/js/kvot-actions.js', 'registerActions'],
   ['resources/js/kvot-errors.js', 'reportFailure'],
   ['resources/js/kvot-info.js', 'KvotInfo'],
@@ -34,14 +36,17 @@ const OTHER_SCRIPTS = [
   ['resources/js/kvot-safe.js', 'kvotFileTooLarge'],
   ['resources/js/kvot-safe.js', 'kvotFormatBytes'],
   ['resources/js/kvot-safe.js', 'KVOT_FILE_SIZE_LIMITS'],
+  ['zoterify/js/zoterify-file.js', 'ZFFile'],
+  ['zoterify/js/zoterify-numbers.js', 'ZFNumbers'],
   ['zoterify/js/zoterify-parse.js', 'ZFParse'],
   ['zoterify/js/zoterify-match.js', 'ZFMatch'],
   ['zoterify/js/zoterify-zotero.js', 'ZFZotero'],
   ['zoterify/js/zoterify-docx.js', 'ZFDocx'],
+  ['zoterify/js/zoterify-check.js', 'ZFCheck'],
   ['zoterify/js/zoterify-entry.js', 'ZFEntry'],
   ['zoterify/js/zoterify-choices.js', 'ZFChoices'],
   ['zoterify/js/zoterify-keep.js', 'ZFKeep'],
-  ['/jszip.min.js', 'JSZip'],
+  ['vendors/js/jszip-3.10.1.min.js', 'JSZip'],
 ];
 
 checkUiFiles({
@@ -50,6 +55,7 @@ checkUiFiles({
   dir: 'zoterify/js',
   shared: 'ZFUi',
   action: 'zf',
+  actionStrings: true, // most buttons are made in the script, by a few functions given the action
   language: LANGUAGE,
   browser: BROWSER,
   otherScripts: OTHER_SCRIPTS,

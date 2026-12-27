@@ -7,13 +7,18 @@
    ========================================================================== */
 
 .zf {
+  --zf-came: 1; /* (zoterify.html looks for this one, which nothing else sets, to know that the stylesheet came) */
+  --zf-side-width: 340px;
   display: grid;
-  grid-template-columns: var(--zf-side-width, 340px) 8px minmax(0, 1fr);
+  grid-template-columns: var(--zf-side-width) 8px minmax(0, 1fr);
+  position: relative;
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
   font-size: 13px;
 }
+.zf button, .zf input, .zf select, .zf textarea { font-family: inherit; }
+.zf sup { font-size: 0.75em; line-height: 0; }
 /* What the page hides stays hidden whatever display its class gives it: the
    browser's own [hidden] rule gives way to any display set here. */
 .zf [hidden] { display: none !important; }
@@ -51,7 +56,8 @@
 .zf-resize:focus-visible { outline: none; }
 @media (pointer: coarse) { .zf-resize::before { content: ''; position: absolute; inset: 48px -8px 0; } } /* room for a finger, under the row of tabs */
 
-/* ---- a folding section -------------------------------------------------- */
+/* ---- a folding section --------------------------------------------------
+   Folded, its line says how it stands: what is open, what is chosen. */
 .zf-sec { margin: 0 0 4px; }
 .zf-sec > summary {
   margin: 10px 0 6px;
@@ -75,6 +81,9 @@
   color: var(--text-muted);
 }
 .zf-sec[open] > summary::before { transform: rotate(90deg); }
+.zf-sec > summary:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; border-radius: 3px; }
+.zf-sec-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 11.5px var(--font-sans); color: var(--text-muted); }
+.zf-sec[open] > summary > .zf-sec-state { display: none; }
 .zf-about { margin: 0 0 8px; font-size: 11px; line-height: 1.5; color: var(--text-muted); }
 .zf-about code { font-size: 10.5px; }
 
@@ -97,6 +106,8 @@
 .zf-names b { color: var(--text-primary); font-weight: 600; }
 .zf-names .zf-names-problem { color: var(--text-primary); border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; }
 .zf-names-add { margin: 0 0 8px; font-size: 11px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.zf-names-add p { margin: 0 0 4px; }
+.zf-kept-warn, .zf-stale { display: block; padding-left: 6px; border-left: 3px solid var(--color-kvot-bright); color: var(--text-primary); }
 .zf-check { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 6px; cursor: pointer; line-height: 1.35; }
 .zf-check input { margin-top: 2px; flex: 0 0 auto; }
 
@@ -115,7 +126,7 @@
 /* ---- the (i): at the right-hand end of a heading, a label or a checkbox --
    The button and its panel are kvot-info.css; these are the lines it sits
    on. A checkbox line keeps the (i) level with its first line of text. */
-.zf-sec > summary .zf-sec-title { flex: 1 1 auto; min-width: 0; }
+.zf-sec > summary .zf-sec-title { flex: 1 0 auto; max-width: 100%; }
 .zf-label-line { margin: 0 0 2px; }
 .zf-label-line label { margin: 0; }
 .zf-check-line { align-items: flex-start; margin: 0 0 6px; }
@@ -135,7 +146,25 @@
 /* With a file open its box comes first, and the way to another is a line. */
 .zf-sec.has-file .zf-drop { padding: 4px 8px; border-color: transparent; text-align: left; }
 .zf-sec.has-file .zf-drop > span:first-child { color: var(--text-muted); }
-.zf.dragging .zf-drop { border-color: var(--color-kvot-accent); background: var(--bg-secondary); color: var(--text-primary); }
+/* Files over the page: they may be let go of anywhere on it. (The sign lies over everything, and nothing is dropped on it.) */
+.zf.dragging::after {
+  content: 'Drop it here, anywhere: a Word document, the Zotero folder, or a file of decisions';
+  position: absolute;
+  inset: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 24px;
+  border: 2px dashed var(--color-kvot-accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-primary) 95%, transparent);
+  color: var(--text-primary);
+  font: 600 1rem/1.5 var(--font-sans);
+  text-align: center;
+  pointer-events: none;
+}
 
 .zf-file {
   padding: 6px 8px;
@@ -166,6 +195,9 @@
   z-index: 15;
   box-sizing: border-box;
   max-width: 22rem;
+  max-height: calc(100dvh - var(--header-height) - var(--footer-height) - 160px); /* (what is over the buttons, in a low window) */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -202,7 +234,9 @@
 .zf-btn.secondary { background: var(--bg-primary); color: var(--text-primary); border-color: var(--border-color); }
 .zf-btn.small { padding: 3px 8px; font-size: 11px; font-weight: 400; }
 .zf-btn.tiny { padding: 1px 7px; font-size: 11px; font-weight: 400; border-radius: 4px; }
-.zf-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.zf-btn:disabled, .zf-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.zf-btn:hover:not(:disabled, [aria-disabled="true"], .secondary) { background: var(--accent-fill-hover); }
+.zf-btn.secondary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bg-secondary); }
 .zf-btn:focus-visible, .zf-link:focus-visible, .zf-chip:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
 /* A button that reads as a link: a place to go to, a list to unfold. */
 .zf-link {
@@ -239,6 +273,14 @@
 .zf-status.ok { border-color: var(--accent-success); }
 .zf-status.error { border-color: var(--color-kvot-accent); color: var(--text-primary); }
 .zf-status.warn { border-color: var(--color-kvot-bright); color: var(--text-primary); }
+.zf-status .zf-btn { margin: 4px 0 0; }
+
+/* The site's footer has a button for its map, which this page does not have (it would come from elsewhere). */
+footer [data-on-click="kvot:toggleMap"] { display: none; }
+@media (max-width: 560px) { /* (the address is gone as well: one bar after the name, not two) */
+  footer .footer-name { font-size: 0; }
+  footer .footer-name::before { content: "kvot ab "; font-size: 12px; }
+}
 
 /* ---- the work area ------------------------------------------------------ */
 .zf-main {
@@ -353,11 +395,14 @@
 .zf-bar-main:not([hidden]) ~ .zf-spacer { display: none; } /* the bar takes the room itself */
 .zf-empty { margin: 0; padding: 24px 14px 40px; color: var(--text-muted); font-size: 12px; line-height: 1.6; max-width: 46rem; }
 .zf-scroll .zf-empty { padding-left: 0; }
+.zf-empty p { margin: 0 0 10px; }
+.zf-empty:focus { outline: none; }
 
 /* The filters over a table. */
 .zf-filters { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12px; color: var(--text-secondary); }
 .zf-filters input, .zf-filters select { padding: 3px 6px; border: 1px solid var(--input-border); border-radius: 4px; font-size: 12px; max-width: 100%; }
 .zf-filters input { width: 17rem; }
+.zf-looked { font-size: 11.5px; }
 
 /* ---- how far the review has come ------------------------------------------ */
 .zf-summary { max-width: 44rem; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
@@ -387,6 +432,8 @@
 
 .zf-undo { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; color: var(--text-secondary); }
 .zf-undo > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 18rem; }
+/* (its place is kept: Undo would move from under the hand that presses it) */
+.zf-undo [data-on-click="zf:redo"][aria-disabled="true"]:not(:focus) { visibility: hidden; }
 .zf-offer {
   flex: 0 0 auto;
   display: flex;
@@ -404,6 +451,18 @@
 }
 
 /* ---- the start of a visit --------------------------------------------------- */
+.zf-start { padding-top: 4px; }
+.zf-welcome { max-width: 40rem; }
+.zf-welcome h2 { margin: 0 0 6px; font: 600 1.35rem/1.3 var(--font-sans); color: var(--text-primary); }
+.zf-welcome p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
+/* A line of a document before and after, as Word shows a tracked change. */
+.zf-picture { margin: 12px 0 14px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); }
+.zf-picture > div { display: grid; grid-template-columns: 6.6rem minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 8px 14px; }
+.zf-picture > div + div { border-top: 1px solid var(--border-color); }
+.zf-picture span { font-size: 11.5px; color: var(--text-muted); }
+.zf-picture p { color: var(--text-primary); }
+.zf-picture del { color: var(--accent-text); }
+.zf-picture ins { color: var(--accent-success); text-underline-offset: 2px; }
 .zf-steps { list-style: none; counter-reset: step; margin: 8px 0 14px; padding: 0; max-width: 40rem; }
 .zf-steps li { counter-increment: step; display: grid; grid-template-columns: 2.1rem minmax(0, 1fr); gap: 0 10px; padding: 12px 0; border-top: 1px solid var(--border-color); }
 .zf-steps li:first-child { border-top: 0; }
@@ -432,6 +491,9 @@
 /* ---- a citation to review ----------------------------------------------- */
 .zf-group-title { margin: 14px 0 6px; font: 700 0.95rem var(--font-sans); color: var(--text-primary); }
 .zf-group-title:first-child { margin-top: 2px; }
+.zf-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; max-width: 64rem; margin: 16px 0 6px; }
+.zf-group-head:first-child { margin-top: 2px; }
+.zf-group-head .zf-group-title { flex: 1 1 auto; margin: 0; }
 .zf-group-title small { font: 400 11px var(--font-sans); color: var(--text-muted); margin-left: 6px; }
 .zf-item {
   margin: 0 0 8px;
@@ -528,15 +590,16 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
 .zf-text .zf-group-title { margin-left: 14px; }
 .zf-uncited { padding: 0 5px; border-radius: 3px; background: var(--bg-secondary); color: var(--text-muted); font-size: 10.5px; white-space: nowrap; }
 .zf-m { border-bottom: 2px solid transparent; border-radius: 2px 2px 0 0; }
-.zf-text .zf-m { cursor: pointer; }
+.zf-p .zf-m { cursor: pointer; }
 .zf-m.ok { border-bottom-color: var(--accent-success); }
 .zf-m.sug { border-bottom-color: var(--color-kvot-bright); background: color-mix(in srgb, var(--color-kvot-bright) 24%, transparent); }
 .zf-m.none { border-bottom-color: var(--color-kvot-accent); background: color-mix(in srgb, var(--color-kvot-accent) 13%, transparent); }
 .zf-m.stays { border-bottom: 2px dashed var(--text-muted); }
 .zf-m.aside { border-bottom: 2px dotted var(--input-border); }
-.zf-text .zf-m:hover, .zf-m.open { background: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
+.zf-p .zf-m:hover, .zf-m.open { background: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
 .zf-m:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
 .zf-here { max-width: 52rem; padding: 4px 14px 8px 5.2rem; box-sizing: border-box; }
+.zf-here .zf-chips { margin-bottom: 5px; }
 .zf-here .zf-item { margin: 0; background: var(--bg-surface); content-visibility: visible; }
 
 /* ---- tables ------------------------------------------------------------- */
@@ -557,6 +620,17 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
   z-index: 1;
   white-space: nowrap;
 }
+/* A heading that sorts: a press, and the arrow says which way. */
+.zf-sort { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.zf-sort::after { content: '▴'; margin-left: 4px; opacity: 0; }
+.zf-sort:hover::after { opacity: 0.5; }
+.zf-table th[aria-sort] .zf-sort::after { opacity: 1; color: var(--accent-text); }
+.zf-table th[aria-sort="descending"] .zf-sort::after { content: '▾'; }
+.zf-sort:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 2px; border-radius: 2px; }
+.zf-look { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.zf-look input { width: 15px; height: 15px; margin: 1px 0 0; cursor: inherit; }
+.zf-look span { display: none; } /* (said by the heading, but on a phone) */
+.zf-same { display: block; margin: 5px 0 1px; padding-left: 6px; border-left: 3px solid var(--color-kvot-bright); font-size: 11px; line-height: 1.45; color: var(--text-primary); overflow-wrap: anywhere; }
 .zf-table tbody tr:nth-child(even) { background: var(--table-stripe); }
 .zf-table td.nowrap { white-space: nowrap; }
 .zf-table td.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
@@ -567,20 +641,69 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
 .zf-status-tag.none { color: var(--accent-text); }
 .zf-status-tag.stays { color: var(--text-muted); }
 
-.zf-report {
-  margin: 0 0 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-left: 4px solid var(--accent-success);
-  border-radius: 6px;
-  background: var(--bg-surface);
-  font-size: 12px;
-  line-height: 1.55;
-  max-width: 64rem;
+/* ---- saved -------------------------------------------------------------- */
+.zf-saved { padding-top: 0; }
+.zf-saved > * { max-width: 52rem; }
+.zf-saved-head { padding: 12px 16px 14px; border: 1px solid var(--border-color); border-left: 4px solid var(--accent-success); border-radius: 6px; background: var(--bg-surface); }
+.zf-saved-head.warn { border-left-color: var(--color-kvot-bright); }
+.zf-saved-head.error { border-left-color: var(--color-kvot-accent); }
+.zf-saved h2 { margin: 0 0 6px; font: 700 1.1rem/1.35 var(--font-sans); color: var(--text-primary); overflow-wrap: anywhere; }
+.zf-saved h3 { margin: 22px 0 6px; font: 700 0.95rem var(--font-sans); color: var(--text-primary); }
+.zf-saved h3 small { margin-left: 6px; font: 400 11px var(--font-sans); color: var(--text-muted); }
+.zf-saved p, .zf-saved li { font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); overflow-wrap: anywhere; }
+.zf-saved p { margin: 0 0 6px; }
+.zf-saved b { color: var(--text-primary); font-weight: 600; }
+.zf-saved ul, .zf-saved ol { list-style: none; margin: 0; padding: 0; }
+.zf-stale .zf-btn { margin-left: 4px; }
+/* The steps in Word, numbered as those of the start are. */
+.zf-now { counter-reset: step; }
+.zf-now li { counter-increment: step; position: relative; padding: 5px 0 5px 34px; }
+.zf-now li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--input-border);
+  border-radius: 50%;
+  color: var(--text-secondary);
+  font: 600 11px var(--font-sans);
 }
-.zf-report.warn { border-left-color: var(--color-kvot-bright); }
-.zf-report ul { margin: 4px 0 0; padding-left: 18px; }
-.zf-report h4 { margin: 0 0 4px; font: 700 0.95rem var(--font-sans); color: var(--text-primary); }
+/* A place left as text: the citation, where it stands, and why. */
+.zf-left li { display: grid; grid-template-columns: minmax(0, 17rem) 4.6rem minmax(0, 1fr); gap: 2px 12px; align-items: baseline; padding: 5px 0; border-top: 1px solid var(--table-border); }
+.zf-left li:first-child { border-top: 0; }
+.zf-left li > button { justify-self: start; }
+.zf-left li.more { display: block; color: var(--text-muted); }
+.zf-checked li { position: relative; padding: 2px 0 2px 22px; }
+.zf-checked li::before { content: '✓'; position: absolute; left: 2px; color: var(--accent-success); font-weight: 700; }
+
+/* ---- the page's own boxes ----------------------------------------------- */
+.zf-dialog { box-sizing: border-box; width: min(34rem, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-primary); color: var(--text-primary); font: 13px/1.5 var(--font-sans); box-shadow: 0 18px 50px var(--shadow-color); }
+.zf-dialog[open] { display: flex; flex-direction: column; }
+.zf-dialog::backdrop { background: var(--overlay-bg); }
+.zf-dialog-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 12px 8px 18px; }
+.zf-dialog-head h2 { flex: 0 1 auto; min-width: 0; margin: 0 auto 0 0; font: 700 1.05rem var(--font-sans); }
+.zf-dialog > p { flex: none; margin: 0; padding: 0 18px 10px; font-size: 12px; color: var(--text-secondary); }
+.zf-dialog-close { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); font-size: 15px; line-height: 1; cursor: pointer; }
+.zf-dialog-close:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.zf-dialog-close:focus-visible { outline: 2px solid var(--color-kvot-bright); outline-offset: 1px; }
+.zf-dialog-foot { display: flex; flex: none; align-items: center; gap: 8px; padding: 10px 18px 14px; border-top: 1px solid var(--border-color); }
+.zf-kept-list { flex: 1 1 auto; min-height: 3rem; overflow-y: auto; padding: 0 18px; }
+.zf-kept-list ul { list-style: none; margin: 0; padding: 0; }
+.zf-kept-list li { display: flex; align-items: center; gap: 12px; padding: 7px 0; border-top: 1px solid var(--border-color); }
+.zf-kept-list li > div { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.zf-kept-list b { display: block; font-weight: 600; }
+.zf-kept-list span { font-size: 11.5px; color: var(--text-muted); }
+.zf-kept-list li.gone b { font-weight: 400; color: var(--text-muted); text-decoration: line-through; }
+.zf-kept-list li > button { flex: none; min-width: 5rem; }
+.zf-report-box { width: min(1100px, calc(100vw - 24px)); height: calc(100dvh - 32px); }
+/* The report is a page of paper in either theme. */
+.zf-report-view { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--border-color); border-radius: 0 0 9px 9px; background: #fff; }
 
 /* ---- reference list ----------------------------------------------------- */
 .zf-refs h3 { margin: 14px 0 6px; font: 700 1rem var(--font-sans); color: var(--text-primary); }
@@ -605,6 +728,10 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
 .zf-help h3 { margin: 22px 0 6px; font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
 .zf-help p { margin: 0 0 10px; }
 .zf-help li { margin: 0 0 4px; }
+.zf-help dl { margin: 0 0 10px; }
+.zf-help dt { margin: 10px 0 2px; font-weight: 600; color: var(--text-primary); }
+.zf-help dd { margin: 0; }
+.zf-help .zf-version { margin: 26px 0 0; font-size: 11px; color: var(--text-muted); }
 .zf-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.92em; overflow-wrap: anywhere; }
 
 /* ---- narrow screens ----------------------------------------------------- */
@@ -633,6 +760,16 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
   .zf-p { padding-left: 14px; }
   .zf-p::before { position: static; display: block; }
   .zf-here { padding-left: 14px; }
+  .zf-menu { max-height: 60dvh; }
+  .zf-sec { scroll-margin-bottom: 9rem; } /* (over the buttons at the foot) */
+  .zf-left li { grid-template-columns: minmax(0, 1fr) auto; }
+  .zf-picture > div { grid-template-columns: minmax(0, 1fr); }
+  .zf-report-box { width: 100vw; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  /* its title and the ×, and the buttons under them */
+  .zf-report-box .zf-dialog-head { flex-wrap: wrap; padding: 6px 8px 8px 14px; }
+  .zf-report-box .zf-dialog-head h2 { flex: 1 1 calc(100% - 50px); }
+  .zf-report-box .zf-dialog-head .zf-btn { order: 1; }
+  .zf-report-box .zf-spacer { display: none; }
   /* under 16px a tap on a field makes an iPhone zoom the page */
   .zf-search input, .zf-filters input, .zf-filters select, .zf-row input, .zf-row select, .zf-row textarea { font-size: 16px; }
 }
@@ -646,6 +783,8 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
   .zf-table td br { display: none; }
   .zf-table td br + .zf-link { margin-left: 10px; }
   .zf-table td:has(.zf-itemline) { flex: 1 0 100%; }
+  .zf-table td.look { order: 1; align-self: center; }
+  .zf-look span { display: inline; font-size: 12px; color: var(--text-secondary); }
 }
 
 /* ---- a finger in place of a pointer ------------------------------------- */
@@ -657,5 +796,45 @@ td .zf-entry { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(-
   .zf-cands { gap: 6px; }
   .zf-item-head { row-gap: 6px; }
   .zf-quiet { gap: 6px; }
-  .zf-check input { width: 18px; height: 18px; }
+  .zf-check input, .zf-look input { width: 18px; height: 18px; }
+  .zf-look { min-height: 30px; }
+  .zf-sort { padding: 4px 0; }
+  .zf-dialog-close { width: 36px; height: 36px; }
+}
+
+/* ---- on paper: the tab in view, whole, dark on white ---------------------- */
+@media print {
+  body > :is(header, footer, .nav-toggle, #menu), .zf-side, .zf-resize, .zf-tabbar, .zf-toolbar .kvot-info-slot, .zf-undo, .zf-search, .zf-none, .zf-help-list { display: none !important; }
+  /* What is there to be pressed, and the filters that leave nothing out. */
+  .zf-main .zf-btn, .zf-tozotero, .zf-filters input:placeholder-shown, .zf-filters label:has(option:first-child:checked) { display: none !important; }
+  .zf-filters select { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; }
+  .zf-toolbar { padding-left: 0; padding-right: 0; }
+  /* Of which document it is (zoterify-ui-export.js says it). */
+  .zf-main[data-paper]:not([data-paper=""])::before { content: attr(data-paper); display: block; margin: 0 0 6px; font: 700 15px var(--font-sans); color: var(--text-primary); overflow-wrap: anywhere; }
+  html, body, .content, .zf, .zf-main, .zf-pane, .zf-scroll, .zf-help-text { position: static; display: block; height: auto; max-height: none; margin: 0; padding: 0; overflow: visible; }
+  .zf {
+    --bg-primary: #ffffff;
+    --bg-secondary: #ffffff;
+    --bg-surface: #ffffff;
+    --table-stripe: #ffffff;
+    --text-primary: #161b22;
+    --text-secondary: #454e59;
+    --text-muted: #5d6773;
+    --border-color: #dbe0e6;
+    --table-border: #dbe0e6;
+    --accent-success: #4f7034;
+    --accent-text: #9b3f2f;
+    --link-color: #161b22;
+    background: #ffffff;
+  }
+  .zf-item, .zf-p { content-visibility: visible; } /* (Safari leaves out what it has not drawn yet) */
+  .zf-item, .zf-table tr, .zf-left li, .zf-p, .zf-now li, .zf-checked li { break-inside: avoid; }
+  /* The report is what is printed while it is open. */
+  .zf:has(> .zf-report-box[open]) > :not(.zf-report-box), .zf-dialog:not(.zf-report-box), .zf-dialog::backdrop, .zf-report-box .zf-dialog-head { display: none !important; }
+  .zf-report-box[open] { position: absolute; inset: 0; display: block; width: 100%; height: auto; max-height: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+  .zf-report-view { display: block; border: 0; border-radius: 0; }
+  .zf-table th { position: static; }
+  /* A button in a heading is not drawn where the heading stands again on the next sheet: its words are. */
+  .zf-table th .zf-sort { display: none; }
+  .zf-table th[data-words]::before { content: attr(data-words); }
 }

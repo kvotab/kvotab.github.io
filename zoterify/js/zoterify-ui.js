@@ -2,7 +2,8 @@
    ZOTERIFY.HTML, THE PAGE: THE TABS, THE PANEL, AND THE PAGE STARTED
 
    The last of the page's files (zoterify-ui-core.js lists them): the row of
-   tabs, the settings column's folding sections and its width, and the start.
+   tabs, the keys that work everywhere, the settings column's folding
+   sections and its width, and the start.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -10,13 +11,19 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, TABS, state, saveSettings, loadSettings, writeControls, stand, workOf,
+    $, TABS, UNFOLDED, state, saveSettings, loadSettings, writeControls, version, stand, workOf,
+    // zoterify-ui-out.js
+    download,
+    // zoterify-ui-cards.js
+    cardHtml,
     // zoterify-ui-review.js
-    renderAll,
+    renderAll, undo,
     // zoterify-ui-views.js
     renderTab,
     // zoterify-ui-files.js
     addFiles, initFiles,
+    // zoterify-ui-kept.js
+    initKept,
     // zoterify-ui-run.js
     analyse,
     // zoterify-ui-save.js
@@ -47,8 +54,8 @@
   function tabSeen() {
     const l = tabRow.getBoundingClientRect();
     const r = $(`zfTab-${state.tab}`).getBoundingClientRect();
-    if (r.left < l.left + TAB_EDGE) tabRow.scrollLeft -= l.left + TAB_EDGE - r.left;
-    else if (r.right > l.right - TAB_EDGE) tabRow.scrollLeft += r.right - (l.right - TAB_EDGE);
+    if (r.left < l.left + TAB_EDGE) tabRow.scrollLeft -= Math.ceil(l.left + TAB_EDGE - r.left);
+    else if (r.right > l.right - TAB_EDGE) tabRow.scrollLeft += Math.ceil(r.right - (l.right - TAB_EDGE));
     tabEnds();
   }
 
@@ -78,11 +85,45 @@
   }
 
   function tabKey(ev) {
-    const at = TABS.indexOf(state.tab);
-    const to = { ArrowRight: at + 1, ArrowLeft: at - 1 + TABS.length, Home: 0, End: TABS.length - 1 }[ev.key];
+    const tabs = TABS.filter((t) => !$(`zfTab-${t}`).hidden);
+    const at = tabs.indexOf(state.tab);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1 + tabs.length, Home: 0, End: tabs.length - 1 }[ev.key];
     if (to === undefined || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     ev.preventDefault();
-    showTab(TABS[to % TABS.length], true);
+    showTab(tabs[to % tabs.length], true);
+  }
+
+  /** A place in the Help, with the keyboard on it. */
+  function helpTo(id) {
+    const to = document.getElementById(id);
+    showTab('help');
+    to.scrollIntoView({ block: 'start' });
+    to.tabIndex = -1;
+    to.focus({ preventScroll: true });
+  }
+
+  /* ---------------------------------------------------------------------
+     The keys that work everywhere, with Ctrl, or Cmd on a Mac: Enter
+     analyses, S saves, Z takes a decision back and Shift-Z makes it again
+     --------------------------------------------------------------------- */
+  const WRITES = 'input:not([type="checkbox"]):not([type="range"]), textarea';
+
+  function pageKey(ev) {
+    if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.isComposing || document.querySelector('dialog[open]')) return;
+    const key = ev.key.toLowerCase();
+    const field = document.activeElement && document.activeElement.matches(WRITES) ? document.activeElement : null;
+    if ((key === 'z' && !(field && field.value)) || (key === 'y' && !ev.metaKey && !field)) { // (in a box with words in it the key is the box's own)
+      ev.preventDefault();
+      undo(key === 'y' || ev.shiftKey);
+      return;
+    }
+    const button = { s: $('zfSave'), enter: $('zfAnalyse') }[key];
+    if (!button || ev.shiftKey) return;
+    ev.preventDefault();
+    // What is typed in a box counts from when the box is left: it is left, and come back to.
+    if (field) field.blur();
+    if (!button.disabled) button.click();
+    if (field && field.isConnected) field.focus({ preventScroll: true });
   }
 
   /* ---------------------------------------------------------------------
@@ -136,39 +177,53 @@
     });
   }
 
+  /** Folded and unfolded as the user left them; only what is not as at first is kept. One unfolded at the foot of the
+      column comes up, so that what is in it is seen. */
   function initSections() {
-    document.querySelectorAll('details.zf-sec').forEach((sec) => {
-      if (Object.prototype.hasOwnProperty.call(state.settings.sections, sec.id)) sec.open = !!state.settings.sections[sec.id];
-      sec.addEventListener('toggle', () => { state.settings.sections[sec.id] = sec.open; saveSettings(); });
-    });
+    const own = state.settings.sections;
+    for (const sec of document.querySelectorAll('details.zf-sec')) {
+      const usual = UNFOLDED.has(sec.id);
+      sec.open = own[sec.id] === undefined ? usual : own[sec.id];
+      sec.addEventListener('toggle', () => {
+        if (sec.open === usual) delete own[sec.id]; else own[sec.id] = sec.open;
+        saveSettings();
+      });
+      sec.querySelector('summary').addEventListener('click', () => { if (!sec.open) requestAnimationFrame(() => sec.scrollIntoView({ block: 'nearest' })); });
+    }
   }
 
   registerActions({
-    'zf:tab': (ev, el) => showTab(el.dataset.tab),
+    'zf:tab': (ev, el) => showTab(el.dataset.tab, el.role !== 'tab'), // (a button in one tab that leads to another)
     'zf:tabKey': (ev) => tabKey(ev),
     'zf:tabsOn': (ev, el) => tabRow.scrollBy({ left: Number(el.dataset.by) * Math.max(120, Math.round(tabRow.clientWidth * 0.7)), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }),
-    'zf:helpTo': (ev, el) => {
-      ev.preventDefault();
-      const to = document.getElementById(el.getAttribute('href').slice(1));
-      to.scrollIntoView({ block: 'start' });
-      to.tabIndex = -1;
-      to.focus({ preventScroll: true });
-    },
+    'zf:helpTo': (ev, el) => { ev.preventDefault(); helpTo(el.getAttribute('href').slice(1)); },
   });
 
   /* ---------------------------------------------------------------------
      Start
+
+     A part of the page that comes empty is no error of its tag. What is not used at once, and so not missed at once, is
+     asked for here: the script at the head of the page hears of it, and says that the page is not whole.
      --------------------------------------------------------------------- */
+  const GIVEN = [typeof KvotFullWindow, typeof reportFailure, typeof KVOT_ICONS, typeof JSZip, typeof ZFFile, typeof ZFNumbers, typeof ZFMatch, typeof ZFDocx,
+    typeof ZFCheck, typeof ZFEntry, typeof ZFKeep, typeof download, typeof cardHtml, typeof save, typeof TOPICS];
+  if (GIVEN.includes('undefined')) throw new Error('A part of the page came empty.');
+
   loadSettings();
   writeControls();
   initSideResize();
   initSections();
   initFiles();
+  initKept();
   initTabs();
   showTab(state.tab);
   renderAll();
+  document.addEventListener('keydown', pageKey);
+  $('zfVersion').textContent = version();
   started = true;
   KvotInfo.setup({ topics: TOPICS, onMore: () => showTab('help') });
+  // A link to a place in the Help: zoterify.html#help-names.
+  if (/^#help-[a-z]+(?:-[a-z]+)*$/u.test(location.hash) && document.getElementById(location.hash.slice(1))) helpTo(location.hash.slice(1));
 
   // A window on the page for the browser test.
   window.ZFPage = Object.freeze({

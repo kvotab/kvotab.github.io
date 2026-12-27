@@ -33,8 +33,12 @@
        displays, keeps the non-breaking hyphen as U+2011;
      - the number Word gives a paragraph of a numbered list, which is
        nowhere in the text, is counted as Word counts it (readNumbering),
-       so that "[12]" finds its entry in a reference list numbered so.
-   Text boxes, which live inside a paragraph's runs, are not read.
+       so that "[12]" finds its entry in a reference list numbered so;
+     - which text is raised is said beside it, since that is all that tells
+       a number that cites from one that does not.
+   Text boxes, which live inside a paragraph's runs, and headers and footers
+   are not converted: Zotero keeps no citations there. What they say is read
+   by itself (elsewhere), so that the page can tell which citations stay.
 
    A replacement is refused, with the reason, when it would have to cut
    through something Word would not survive or the author would not want
@@ -50,6 +54,9 @@
    range marks around its runs and a comment reference after them, with
    the comment in word/comments.xml. The text itself is not touched, and,
    as in Word, a comment is not a tracked change.
+
+   What was written is read back before it leaves the page, and held to all
+   of this: zoterify-check.js, which edits() tells where to look.
 
    Needs JSZip, DOMParser and XMLSerializer: the browser, or the page under
    headless Chrome for zoterify/tests/test-ui.py.
@@ -98,10 +105,11 @@
     'lastRenderedPageBreak', 'fldChar', 'instrText', 'delText', 'delInstrText', 'pgNum',
     'dayShort', 'monthShort', 'yearShort', 'dayLong', 'monthLong', 'yearLong']);
 
-  const isW = (el, local) => el && el.nodeType === 1 && el.namespaceURI === W && (!local || el.localName === local);
-  const kids = (el) => Array.from(el.childNodes).filter((n) => n.nodeType === 1);
+  const isW = (el, local) => el && el.nodeType === 1 && (!local || el.localName === local) && el.namespaceURI === W;
+  // Asked of every element of a document, a million times in a long one: from sibling to sibling, which takes a third of the time that a list of the nodes does.
+  const kids = (el) => { const all = []; for (let c = el.firstElementChild; c; c = c.nextElementSibling) all.push(c); return all; };
   /** The first w:`local` child of `el`; nothing when `el` is nothing. */
-  const childW = (el, local) => el && kids(el).find((c) => isW(c, local));
+  const childW = (el, local) => { let c = el && el.firstElementChild; while (c && !isW(c, local)) c = c.nextElementSibling; return c || undefined; };
   /** A property such as w:b or w:trackRevisions: on unless its w:val says off. */
   const onOff = (el) => !['0', 'false', 'off'].includes(el.getAttributeNS(W, 'val'));
 
@@ -225,6 +233,8 @@
       }
     }
     pkg.nextId = maxId + 1;
+    pkg.since = pkg.nextId;
+    pkg.pieces = new Set();
     return pkg;
   }
 
@@ -400,8 +410,8 @@
   }
 
   /* ---------------------------------------------------------------------
-     Styles: a paragraph's outline level and a run's bold, from its own
-     properties, else its style's, following w:basedOn.
+     Styles: a paragraph's outline level and whether a run is bold or
+     raised, from its own properties, else its style's, following w:basedOn.
 
      Outline levels: which paragraphs are headings, and of what level (0 for
      Heading 1). From the paragraph's own w:outlineLvl, else its style's; a
@@ -414,6 +424,8 @@
      the style levels; here a style that sets it simply sets it, which is
      right unless styles are stacked against each other. The parser uses
      this to tell an abbreviated name in bold from the same words in prose.
+
+     Raised: w:vertAlign, found the same way.
 
      The list a paragraph is in: its own w:numPr, else its style's.
      --------------------------------------------------------------------- */
@@ -429,9 +441,11 @@
     const styles = new Map(); // "type:styleId" -> what the style sets itself
     let paraDefault = null;
     let docBold = false;
+    // What run properties say themselves of each: true, false, or undefined.
+    const boldIn = (rPr) => { const b = childW(rPr, 'b'); return b ? onOff(b) : undefined; };
+    const raisedIn = (rPr) => { const v = childW(rPr, 'vertAlign'); return v ? wVal(v) === 'superscript' : undefined; };
     if (part) {
-      const b = childW(childW(childW(part.doc.getElementsByTagNameNS(W, 'docDefaults')[0], 'rPrDefault'), 'rPr'), 'b');
-      docBold = b ? onOff(b) : false;
+      docBold = !!boldIn(childW(childW(part.doc.getElementsByTagNameNS(W, 'docDefaults')[0], 'rPrDefault'), 'rPr'));
       for (const st of part.doc.getElementsByTagNameNS(W, 'style')) {
         const type = st.getAttributeNS(W, 'type');
         const id = st.getAttributeNS(W, 'styleId');
@@ -439,12 +453,12 @@
         if (id === null) continue; // nothing can name it
         const lvl = childW(childW(st, 'pPr'), 'outlineLvl');
         const name = childW(st, 'name');
-        const bold = childW(childW(st, 'rPr'), 'b');
         const based = childW(st, 'basedOn');
         styles.set(`${type}:${id}`, {
           outline: lvl ? Number(lvl.getAttributeNS(W, 'val')) : null,
           name: name ? name.getAttributeNS(W, 'val') : '',
-          bold: bold ? onOff(bold) : null,
+          bold: boldIn(childW(st, 'rPr')),
+          raised: raisedIn(childW(st, 'rPr')),
           list: listIn(childW(childW(st, 'pPr'), 'numPr')),
           basedOn: based ? based.getAttributeNS(W, 'val') : null,
         });
@@ -463,11 +477,22 @@
       const heading = /^heading\s*([1-9])$/i.exec(st.name);
       return heading ? Number(heading[1]) - 1 : undefined;
     };
-    const ownBold = (st) => (st.bold !== null ? st.bold : undefined);
     const styleOf = (pPr) => {
       const ps = childW(pPr, 'pStyle');
       return ps ? ps.getAttributeNS(W, 'val') : paraDefault;
     };
+    /** What run `r` of paragraph `p` is: as it says itself, else as its
+        character style does, else its paragraph's style, else `usual`. */
+    function ofRun(r, p, own, ofStyle, usual) {
+      const rPr = childW(r, 'rPr');
+      const said = own(rPr);
+      if (said !== undefined) return said;
+      const rs = childW(rPr, 'rStyle');
+      const byChar = rs ? inherited('character', wVal(rs), ofStyle) : null;
+      if (byChar !== null) return byChar;
+      const byPara = inherited('paragraph', styleOf(childW(p, 'pPr')), ofStyle);
+      return byPara !== null ? byPara : usual;
+    }
     return {
       /** The outline level of paragraph `p`, null for body text. */
       level(p) {
@@ -479,17 +504,9 @@
         }
         return inherited('paragraph', styleOf(pPr), ownLevel);
       },
-      /** Whether the text of run `r` in paragraph `p` is bold. */
-      bold(r, p) {
-        const rPr = childW(r, 'rPr');
-        const own = childW(rPr, 'b');
-        if (own) return onOff(own);
-        const rs = childW(rPr, 'rStyle');
-        const byChar = rs ? inherited('character', rs.getAttributeNS(W, 'val'), ownBold) : null;
-        if (byChar !== null) return byChar;
-        const byPara = inherited('paragraph', styleOf(childW(p, 'pPr')), ownBold);
-        return byPara !== null ? byPara : docBold;
-      },
+      /** Whether the text of run `r` in paragraph `p` is bold, or raised. */
+      bold: (r, p) => ofRun(r, p, boldIn, (st) => st.bold, docBold),
+      raised: (r, p) => ofRun(r, p, raisedIn, (st) => st.raised, false),
       /** The list paragraph `p` is in, as { id, level }, or null. */
       list(p) {
         const pPr = childW(p, 'pPr');
@@ -551,11 +568,12 @@
    *
    * @param {Object} pkg
    * @param {{recode?: {endnote?: boolean, mendeley?: boolean, zotero?: boolean}}} options
-   * @returns {{paras: Array<{text: string, story: string, level: number|null, number: number|null, bold: Array, fixed: Array}>, models: Array, fields: Array}}
+   * @returns {{paras: Array<{text: string, story: string, level: number|null, number: number|null, cell: boolean, bold: Array, raised: Array, fixed: Array}>, models: Array, fields: Array}}
    *          number: the one Word gives a paragraph of a numbered list;
-   *          bold: where the text is bold; fixed: where it is the result of
-   *          a field that is not a citation to convert (a table of contents,
-   *          a cross-reference), as [start, end) ranges
+   *          cell: whether it stands in a table; bold, raised: where the
+   *          text is that; fixed: where it is the result of a field that is
+   *          not a citation to convert (a table of contents, a
+   *          cross-reference), as [start, end) ranges
    */
   function analyse(pkg, options = {}) {
     const paras = [];
@@ -577,12 +595,53 @@
         fields.push(...model.fields);
         paras.push({
           text: model.text, story: s.story, level: s.story === 'body' ? styles.level(p) : null, number: s.story === 'body' ? numberOf(p) : null,
+          cell: inCell(p),
           bold: rangesWhere(model, (rec) => styles.bold(rec.run, p)),
+          raised: rangesWhere(model, (rec) => styles.raised(rec.run, p)),
           fixed: rangesWhere(model, (rec) => rec.stack.some((e) => !e.field.recode)),
         });
       }
     }
     return { paras, models, fields };
+  }
+
+  function inCell(p) {
+    for (let e = p.parentNode; e && e.nodeType === 1; e = e.parentNode) if (isW(e, 'tc')) return true;
+    return false;
+  }
+
+  /**
+   * The text that is read and not converted: { where, text } for every
+   * paragraph of the text boxes ('text box'), the headers and the footers
+   * ('header', 'footer'). A text box is in the file twice, for Word of today
+   * and of before (mc:Fallback): it is read once. The headers of a document's
+   * parts often say the same: each text once.
+   */
+  function elsewhere(pkg, options = {}) {
+    const out = [];
+    const serial = { next: 1 };
+    const seen = new Set();
+    const take = (where, p) => {
+      const { text } = buildModel(p, [], options, serial);
+      if (!text.trim() || (where !== 'text box' && seen.has(text))) return;
+      seen.add(text);
+      out.push({ where, text });
+    };
+    for (const path of [pkg.mainPath, pkg.footnotesPath, pkg.endnotesPath]) {
+      const part = path && pkg.parts.get(path);
+      for (const box of part ? part.doc.getElementsByTagNameNS(W, 'txbxContent') : []) {
+        let old = false;
+        for (let e = box.parentNode; e && !old; e = e.parentNode) old = e.namespaceURI === MC && e.localName === 'Fallback';
+        if (!old) for (const p of collectParagraphs(box)) take('text box', p);
+      }
+    }
+    for (const where of ['header', 'footer']) {
+      for (const r of pkg.rels.filter((x) => relType(x, where) && !x.external)) {
+        const part = pkg.parts.get(resolveTarget(pkg.mainPath, r.target));
+        if (part) for (const p of collectParagraphs(part.doc.documentElement)) take(where, p);
+      }
+    }
+    return out;
   }
 
   /** What the document already holds, for the page to report. */
@@ -681,8 +740,11 @@
 
   function preserve(t) { t.setAttributeNS(XML_NS, 'xml:space', 'preserve'); }
 
-  /** A new w:id on `e`, a revision mark or a copy of one: ids must be unique. */
-  function freshId(pkg, e) { e.setAttributeNS(W, `${prefixIn(e.ownerDocument, W, 'w')}:id`, String(pkg.nextId++)); }
+  /** A new w:id on `e`, the other piece of a change that was cut in two: ids must be unique. */
+  function freshId(pkg, e) {
+    pkg.pieces.add(pkg.nextId);
+    e.setAttributeNS(W, `${prefixIn(e.ownerDocument, W, 'w')}:id`, String(pkg.nextId++));
+  }
 
   function revisionAttrs(pkg, rev) {
     return { id: String(pkg.nextId++), author: rev.author, date: rev.date };
@@ -857,8 +919,9 @@
    * @param {Array<{ref: Object, item: Object}>} members
    * @param {string} text   the text the field will show
    * @param {boolean} keep  whether Zotero is to keep that text
+   * @param {boolean} raised  whether it is shown raised, "text³"
    */
-  function citationInstruction(members, text, keep) {
+  function citationInstruction(members, text, keep, raised) {
     const seen = new Set();
     const citationItems = [];
     for (const { ref, item } of members) {
@@ -871,9 +934,10 @@
       if (ref.suppressAuthor) ci['suppress-author'] = true;
       citationItems.push(ci);
     }
+    const formatted = raised ? `\\super ${text}\\nosupersub{}` : text; // Zotero keeps it as RTF
     const properties = keep
-      ? { formattedCitation: text, plainCitation: text, dontUpdate: true, noteIndex: 0 }
-      : { formattedCitation: text, plainCitation: text, noteIndex: 0 };
+      ? { formattedCitation: formatted, plainCitation: text, dontUpdate: true, noteIndex: 0 }
+      : { formattedCitation: formatted, plainCitation: text, noteIndex: 0 };
     const json = { citationID: randomId(), properties, citationItems, schema: CSL_SCHEMA };
     return ` ADDIN ZOTERO_ITEM CSL_CITATION ${JSON.stringify(json)} `;
   }
@@ -881,7 +945,8 @@
   /**
    * Replace [start, end) of a paragraph with a Zotero field. With
    * how.keep the field keeps the text as it stands, run by run, and Zotero
-   * is told to keep it; how.bold are ranges of it to make bold.
+   * is told to keep it; how.bold are ranges of it to make bold; how.raised
+   * says that its text is raised.
    *
    * @returns {{ok: true, deleted: string, inserted: string} | {ok: false, reason: string}}
    */
@@ -946,7 +1011,7 @@
     const ir = wEl(doc, 'r');
     const it = wEl(doc, 'instrText');
     preserve(it);
-    it.textContent = citationInstruction(members, display, !!how.keep);
+    it.textContent = citationInstruction(members, display, !!how.keep, !!how.raised);
     ir.appendChild(it);
     runs.push(ir);
     runs.push(fld('separate'));
@@ -1247,7 +1312,7 @@
       if (!reason) {
         const members = job.group.refs.map((ref, i) => ({ ref, item: job.group.items[i] }));
         const names = job.group.refs.filter((ref) => ref.abbrev);
-        const how = { keep: names.length > 0, bold: options.boldNames ? names.filter((ref) => ref.at).map((ref) => ref.at) : [] };
+        const how = { keep: names.length > 0, bold: options.boldNames ? names.filter((ref) => ref.at).map((ref) => ref.at) : [], raised: job.group.style === 'raised' };
         const res = replaceSpan(pkg, rebuild(analysed.models[job.model], opts), job.start, job.end, members, rev, opts, how);
         if (res.ok) { written.push({ group: job.group, deleted: res.deleted, inserted: res.inserted }); continue; }
         reason = res.reason;
@@ -1273,6 +1338,11 @@
     return result;
   }
 
+  /** What was changed in a package, for the check: the parts edited or
+      made; the first of the ids given to changes and comments; and those of
+      them that the pieces of a change that was there before were given. */
+  const edits = (pkg) => ({ parts: [...pkg.parts].filter(([, part]) => part.dirty).map(([path]) => path), since: pkg.since, pieces: pkg.pieces });
+
   /** The edited package as bytes. Parts that were not touched are copied. */
   async function save(pkg) {
     const serializer = new XMLSerializer();
@@ -1285,5 +1355,5 @@
     return pkg.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
-  return { open, analyse, inventory, writeCitations, save };
+  return { open, analyse, elsewhere, inventory, writeCitations, edits, save };
 }));

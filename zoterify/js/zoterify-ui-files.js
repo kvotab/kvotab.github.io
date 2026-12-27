@@ -6,11 +6,15 @@
    zotero.sqlite and, while Zotero runs, zotero.sqlite-wal: the folder can be
    opened or dropped as it is.
 
+   What a file is, its first bytes say (zoterify-file.js), and what cannot be
+   used is told with what to do about it. What is open stays open until the
+   file that takes its place has been read.
+
    Where the browser gives a page a handle to a file or a folder (Chrome and
    Edge), the page reads it again from there when asked -- the document after
    an edit in Word, the library after a work was added in Zotero -- and says
    when it has changed on the disk. The handle is kept for the next visit
-   (zoterify-keep.js) while the setting For the next visit is ticked.
+   (zoterify-ui-kept.js) while the setting For the next visit is ticked.
    Elsewhere a file is opened anew.
    ========================================================================== */
 (function (ui) {
@@ -19,7 +23,7 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, esc, state, readControls, saveSettings, recodeOptions, setStatus, setProgress, tick, inTurn, plural,
+    $, esc, state, settingChanged, recodeOptions, setStatus, setProgress, tick, whenLetGo, inTurn, plural, renderFolded,
     // zoterify-ui-review.js
     renderAll,
   } = ui;
@@ -31,57 +35,110 @@
   /* ---------------------------------------------------------------------
      Opening
      --------------------------------------------------------------------- */
-  /** Files as they come from a dialog or a drop; `handles` beside them,
-      where there are any; `example` when they are the example's. */
-  async function addFiles(files, handles = [], example = false) {
-    let db = null;
-    let wal = null;
-    let refused = ''; // what was said of a file that was not taken
-    for (const [k, f] of Array.from(files || []).entries()) {
-      const name = f.name.toLowerCase();
-      if (/\.(docx|docm)$/.test(name)) { if (!await openDoc(f, handles[k] || null, example)) refused = $('zfStatus').textContent; }
-      else if (/-wal$/.test(name)) wal = f;
-      else if (/\.(sqlite|sqlite3|db)$/.test(name)) db = f;
-      else if (/\.(doc|odt|rtf|pdf)$/.test(name)) refused = `${f.name}: only Word .docx documents can be read. Save it as .docx in Word first.`;
-      else refused = `${f.name} is neither a .docx document nor an SQLite database.`;
+  let refusal = null; // says once more what could not be done last
+  function sayFault(text, button) {
+    refusal = () => setStatus(text, 'error', button);
+    refusal();
+    return false;
+  }
+  /** A file that could not be used: said, and what was open stays. */
+  const refuse = (name, why, button) => sayFault(why.startsWith(name) ? why : `${name}: ${why}`, button);
+
+  /** Files opened one after the other. What was said of the first that could not be used is said again when
+      the others are open; whether all of them could be. */
+  async function inOrder(openings) {
+    let first = null;
+    for (const open of openings) {
+      refusal = null;
+      await open();
+      first = first || refusal;
     }
-    // The library's own word, that it is open, does not cover that.
-    const opened = db || wal ? await openLibrary(db, wal, null, example) : true;
-    if (refused && opened) setStatus(refused, 'error');
+    refusal = first;
+    if (first) first();
+    return !first;
   }
 
-  /** The bytes of a file, or null, which is said: one that has changed since
-      it was chosen, as Zotero's do while it runs, the browser does not read. */
-  async function bytesOf(file) {
-    try {
-      return await file.arrayBuffer();
-    } catch (e) {
-      setStatus(`${file.name} could not be read: it may have changed since it was chosen, or the browser may not be let read it. Open it again.`, 'error');
-      return null;
-    }
+  /** The first bytes of a file; none when it cannot be read, which is said when all of it is asked for. */
+  const headOf = async (file) => { try { return new Uint8Array(await file.slice(0, 1024).arrayBuffer()); } catch (e) { return new Uint8Array(0); } };
+
+  /** Files as they come from a dialog or a drop; `handles` beside them,
+      where there are any; `example` when they are the example's. They are
+      opened in the order they were given in, also when the first is one that
+      is kept online, and has to be fetched before a byte of it is read. */
+  let opening = 0; // how many times files were given that are not open yet
+  let given = Promise.resolve();
+  function addFiles(files, ...more) {
+    const all = Array.from(files || []); // (at once: what was dropped is not in its list when the event is over)
+    opening += 1;
+    const done = given.then(() => openAll(all, ...more)).finally(() => { opening -= 1; });
+    given = done.catch(() => {});
+    return done;
   }
+
+  async function openAll(files, handles = [], example = false) {
+    const found = { document: [], database: [], wal: [], beside: [], decisions: [] };
+    const refused = []; // [name, why] of those that were not taken
+    for (const [k, file] of files.entries()) {
+      setStatus(`Reading ${file.name}…`);
+      const role = ZFFile.roleOf(file.name, await headOf(file));
+      const one = { file, handle: handles[k] || null };
+      if (role) found[role].push(one);
+      else if (/\.json$/iu.test(file.name)) found.decisions.push(one);
+      else refused.push([file.name, ZFFile.refusal(file.name, await wholeOf(file))]);
+    }
+    // Of a folder's databases the library: Zotero's own name for it, before a backup of it. And the -wal file is the one that goes with it: with a backup none does.
+    const databases = found.database.map((d) => d.file).sort((a, b) => likeness(b.name) - likeness(a.name));
+    const [db] = databases;
+    const wals = found.wal.map((w) => w.file);
+    const wal = db && isBackup(db.name) ? null : (db && wals.find((w) => w.name === `${db.name}-wal`)) || (wals.length === 1 ? wals[0] : null);
+    const [doc, ...others] = found.document;
+    const all = await inOrder([
+      ...(doc ? [() => openDoc(doc.file, doc.handle, example)] : []),
+      ...(db || wal ? [() => openLibrary(db, wal, null, example)] : []),
+      ...found.decisions.map(({ file }) => async () => {
+        const bytes = await bytesOf(file);
+        return bytes ? ui.takeDecisions(file.name, new TextDecoder().decode(bytes)) : refuse(file.name, UNREAD);
+      }),
+    ]);
+    if (!doc && !db && !wal && found.beside.length) refused.push([found.beside[0].file.name, `It is a file that SQLite keeps for itself. Open ${DATABASE}, which is beside it, or the whole folder.`]);
+    if (!all) return;
+    if (refused.length) refuse(refused[0][0], `${refused[0][1]}${refused.length > 1 ? ` (${plural(refused.length - 1, 'other file')} could not be used either.)` : ''}`);
+    else if (others.length) setStatus(`${doc.file.name} is open. One document is worked on at a time: ${others.map((o) => o.file.name).join(', ')} ${others.length === 1 ? 'was' : 'were'} not opened.`, 'warn');
+  }
+  const isBackup = (name) => /\.bak$/iu.test(name);
+  const likeness = (name) => (name.toLowerCase() === DATABASE ? 2 : isBackup(name) ? 0 : 1);
+  /** What is said of a file that is larger than there is room for, or ''. */
+  const tooLarge = (file, most, advice = '') => (kvotFileTooLarge(file, most).tooLarge ? `It is ${kvotFormatBytes(file.size)}, over the ${kvotFormatBytes(most)} that this page can read.${advice}` : '');
+  /** All of a file that is not wanted, to say what it is; of a large one the beginning. */
+  const wholeOf = async (file) => { try { return new Uint8Array(await file.slice(0, 5e7).arrayBuffer()); } catch (e) { return new Uint8Array(0); } };
+
+  /** The bytes of a file, or null: one that has changed since it was
+      chosen, as Zotero's do while it runs, the browser does not read. */
+  const bytesOf = async (file) => { try { return await file.arrayBuffer(); } catch (e) { return null; } };
+  const UNREAD = 'It could not be read: it may have changed since it was chosen, be kept online and out of reach, or be one that the browser is not let read. Open it again.';
 
   const openDoc = (file, handle, example = false) => inTurn(async () => {
-    const size = kvotFileTooLarge(file);
-    if (size.tooLarge) { setStatus(size.reason, 'error'); return false; }
+    const large = tooLarge(file, KVOT_FILE_SIZE_LIMITS.document, ' Divide it in Word, and convert each part by itself.');
+    if (large) return refuse(file.name, large);
     setStatus(`Reading ${file.name}…`);
     const bytes = await bytesOf(file);
-    if (!bytes) return false;
-    let ok = true;
+    if (!bytes) return refuse(file.name, UNREAD);
+    const none = ZFFile.notADocument(file.name, new Uint8Array(bytes));
+    if (none) return refuse(file.name, none);
     try {
       const pkg = await ZFDocx.open(bytes, JSZip);
       const analysed = ZFDocx.analyse(pkg, { recode: recodeOptions() });
       state.doc = { name: file.name, bytes, inventory: ZFDocx.inventory(pkg, analysed), handle, stamp: stampOf(file), changed: false, example };
-      if (!example && state.db && state.db.example) closeLibrary();
-      if (state.settings.keep && handle) ZFKeep.keepFile('document', handle);
-      invalidate();
-      sayNext();
     } catch (e) {
-      ok = false;
-      setStatus(`${file.name}: ${e.message}`, 'error');
+      return refuse(file.name, e.message);
     }
+    if (!example && state.db && state.db.example) closeLibrary();
+    if (state.settings.keep && handle) ZFKeep.keepFile('document', handle);
+    ZFZotero.loadSqlJs().catch(() => {}); // what reads the library, on its way while the library is looked for; told of when it is needed
+    invalidate();
+    sayNext();
     renderFiles();
-    return ok;
+    return true;
   });
 
   /**
@@ -91,92 +148,119 @@
    * the two were read from.
    */
   const openLibrary = (dbFile, walFile, folder, example = false) => inTurn(async () => {
-    if (dbFile) {
-      const size = kvotFileTooLarge(dbFile, KVOT_FILE_SIZE_LIMITS.dataset);
-      if (size.tooLarge) { setStatus(size.reason, 'error'); return false; }
-    }
+    const name = (dbFile || walFile).name;
+    const large = dbFile ? tooLarge(dbFile, KVOT_FILE_SIZE_LIMITS.dataset) : '';
+    if (large) return refuse(name, large);
+    if (!dbFile && state.db && isBackup(state.db.name)) return refuse(name, `It is not of the backup that is open. Open ${DATABASE}, which is beside it, or the whole folder.`);
+    setStatus(`Reading ${name}…`);
     const walBytes = walFile && await bytesOf(walFile);
-    if (walFile && !walBytes) return false;
-    const bytes = dbFile && await bytesOf(dbFile);
-    if (dbFile && !bytes) return false;
+    if (walFile && !walBytes) return refuse(walFile.name, UNREAD);
     const wal = walFile ? { walName: walFile.name, walBytes: new Uint8Array(walBytes) } : null;
-    if (!dbFile && !state.db) {
+    if (!dbFile && (!state.db || state.db.example)) {
       state.pendingWal = wal;
-      setStatus(`${walFile.name} will be read with the database; now open zotero.sqlite.`);
+      setStatus(`${walFile.name} will be read with the database; now open ${DATABASE}.`);
       return true;
     }
+    const read = dbFile && await bytesOf(dbFile);
+    if (dbFile && !read) return refuse(name, UNREAD);
+    const bytes = read && new Uint8Array(read);
+    const none = bytes ? ZFFile.notADatabase(name, bytes) : '';
+    if (none) return refuse(name, none);
+
     const before = state.db;
-    const db = dbFile ? Object.assign({ name: dbFile.name, bytes: new Uint8Array(bytes), walName: '', walBytes: null, folder }, wal || state.pendingWal)
+    const db = dbFile ? Object.assign({ name: dbFile.name, bytes, walName: '', walBytes: null, folder, saved: dbFile.lastModified }, wal || (example || isBackup(name) ? null : state.pendingWal))
       : Object.assign({}, before, wal);
-    db.stamp = stampOf(dbFile, walFile);
-    db.changed = false;
-    db.example = example;
-    state.pendingWal = null;
-    if (before && before.sqldb) before.sqldb.close();
-    db.sqldb = null;
-    state.db = db;
+    Object.assign(db, { stamp: stampOf(dbFile, walFile), changed: false, example, sqldb: null });
     setStatus(`Opening ${db.name}…`);
     setProgress(0.1);
-    let ok = true;
+    let SQL;
     try {
-      const SQL = await ZFZotero.loadSqlJs();
+      SQL = await ZFZotero.loadSqlJs();
       setProgress(0.4);
       await tick();
-      Object.assign(db, ZFZotero.openDatabase(SQL, db.bytes, db.walBytes));
+      // Two libraries at once may be more than there is room for, so the one that is open goes first; if the new one cannot be read it is opened again.
+      if (before) before.sqldb.close();
+      openBytes(SQL, db);
       setProgress(0.7);
       await tick();
       db.items = ZFZotero.readItems(db.sqldb, db.info);
-      ZFZotero.fillScope($('zfScope'), db.info, db.items);
-      if (!example && state.doc && state.doc.example) state.doc = null;
-      if (state.settings.keep && folder) ZFKeep.keepFile('library', folder);
-      invalidate();
-      sayNext();
     } catch (e) {
-      ok = false;
-      if (db.sqldb) { try { db.sqldb.close(); } catch (e2) { /* already gone */ } }
-      db.sqldb = null;
-      ZFZotero.fillScope($('zfScope'), null);
-      setStatus(`${db.name}: ${e.message}`, 'error');
+      if (db.sqldb) db.sqldb.close();
+      setProgress(null);
+      if (SQL && before) { try { openBytes(SQL, before); } catch (e2) { state.db = null; fillLists(null); invalidate(); renderFiles(); } }
+      return refuse(db.name, ZFZotero.inWords(e).message, e.unfetched ? { action: 'zf:tryAgain', label: 'Try again' } : null);
     }
     setProgress(null);
+    state.pendingWal = null;
+    state.db = db;
+    fillLists(db, before);
+    if (!example && state.doc && state.doc.example) state.doc = null;
+    if (state.settings.keep && folder) ZFKeep.keepFile('library', folder);
+    invalidate();
+    sayNext();
     renderFiles();
     KvotInfo.refresh();
-    return ok;
-  });
+    return true;
+  }).then((ok) => { lastAsked = ok ? null : [dbFile, walFile, folder, example]; return ok; });
+  let lastAsked = null; // the library that was not opened, for Try again
+  /** A database opened from the bytes that are kept of it. */
+  const openBytes = (SQL, db) => Object.assign(db, ZFZotero.openDatabase(SQL, db.bytes, db.walBytes));
+
+  /** The lists made of a library's own names: where to look, and which goes first. What was chosen stays, when it is the same library. */
+  function fillLists(db, before) {
+    const scope = $('zfScope');
+    const had = scope.value;
+    ZFZotero.fillScope(scope, db && db.info, db && db.items);
+    const same = db && before && db.info.userId === before.info.userId && db.info.localUserKey === before.info.localUserKey;
+    if (same && [...scope.options].some((o) => o.value === had)) scope.value = had;
+    const libraries = db ? ZFZotero.citableLibraries(db.info).map((l) => l.name) : [];
+    const prefer = $('zfPrefer');
+    $('zfPreferRow').hidden = libraries.length < 2;
+    prefer.replaceChildren(new Option('Ask me', ''), ...libraries.map((n) => new Option(n, n)));
+    prefer.value = libraries.includes(state.settings.prefer) ? state.settings.prefer : '';
+  }
 
   function closeLibrary() {
     if (state.db.sqldb) state.db.sqldb.close();
     state.db = null;
-    ZFZotero.fillScope($('zfScope'), null);
+    fillLists(null);
   }
 
+  const noDatabase = (folder) => `there is no ${DATABASE} in the folder “${folder}”. In Zotero, Settings → Advanced → Files and Folders → Show Data Directory opens the folder it is in`;
   /** The two files of a Zotero folder, by its handle. */
   async function filesIn(folder) {
     const get = async (name) => {
       try { return await (await folder.getFileHandle(name)).getFile(); } catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
     };
     const db = await get(DATABASE);
-    if (!db) throw new Error(`there is no ${DATABASE} in the folder “${folder.name}”. Zotero → Settings → Advanced → Files and Folders shows the folder it is in`);
+    if (!db) throw new Error(noDatabase(folder.name));
     return [db, await get(`${DATABASE}-wal`)];
   }
 
+  /** The library in a folder. Zotero may write to the two files just as they are read: they are then read once more. */
   async function openFolder(folder) {
-    const [db, wal] = await filesIn(folder);
-    return openLibrary(db, wal, folder);
+    for (let left = 2; ; left--) {
+      const files = await filesIn(folder);
+      const ok = await openLibrary(...files, folder);
+      if (!left || (ok && stampOf(...await filesIn(folder)) === stampOf(...files))) return ok;
+      if (!ok && stampOf(...await filesIn(folder)) === stampOf(...files)) return ok;
+    }
   }
 
   /** New files: what was found is of the old ones. The decisions about a
       document are kept with it, and come back with its next analysis. */
   function invalidate() {
     state.run = null;
-    state.report = null;
+    state.saved = null;
     state.changed = '';
+    if (state.tab === 'saved') ui.showTab('review');
     renderAll();
   }
 
   function sayNext() {
-    const ready = state.doc && state.db && state.db.sqldb;
-    setStatus(ready ? 'Press Analyse.' : state.doc ? 'Now open your zotero.sqlite.' : 'Now open the Word document.', 'ok');
+    refusal = null;
+    const ready = state.doc && state.db;
+    setStatus(ready ? 'Press Analyse.' : state.doc ? 'Now open your Zotero library.' : 'Now open the Word document.', 'ok');
   }
 
   /* ---------------------------------------------------------------------
@@ -184,8 +268,9 @@
      --------------------------------------------------------------------- */
   const failed = (what) => (e) => {
     if (e && e.name === 'AbortError') return; // the dialog was closed
-    setStatus(`${what}: ${e && e.message ? e.message : e}.`, 'error');
+    sayFault(`${what}: ${e && e.message ? e.message : e}.`);
   };
+  const FOLDER = 'The folder could not be read';
 
   async function chooseDoc() {
     if (!canPick('showOpenFilePicker')) { $('zfDocFile').click(); return; }
@@ -196,7 +281,7 @@
       if (!e || e.name !== 'AbortError') $('zfDocFile').click(); // a browser that refuses it here
       return;
     }
-    await openDoc(await handle.getFile(), handle);
+    await addFiles([await handle.getFile()], [handle]);
   }
 
   async function chooseFolder() {
@@ -225,7 +310,7 @@
     } catch (e) {
       if (e && e.name === 'NotFoundError') {
         ZFKeep.keepFile(role, null);
-        delete remembered[role];
+        delete state.remembered[role];
         renderFiles();
         setStatus(`“${handle.name}” is not where it was. Open it from where it is.`, 'error');
         return;
@@ -242,29 +327,28 @@
     const may = async (handle) => handle && (typeof handle.queryPermission !== 'function' || await handle.queryPermission({ mode: 'read' }) === 'granted');
     try {
       if (doc && !doc.changed && await may(doc.handle)) doc.changed = stampOf(await doc.handle.getFile()) !== doc.stamp;
-      if (db && db.sqldb && !db.changed && await may(db.folder)) db.changed = stampOf(...await filesIn(db.folder)) !== db.stamp;
+      if (db && !db.changed && await may(db.folder)) db.changed = stampOf(...await filesIn(db.folder)) !== db.stamp;
     } catch (e) { return; } // moved or taken away: said when it is read again
-    if ((doc && doc.changed) || (db && db.changed)) renderFiles();
+    if ((doc && doc.changed) || (db && db.changed)) whenLetGo(renderFiles);
   }
 
   /* ---------------------------------------------------------------------
      What is open
      --------------------------------------------------------------------- */
-  // The files of the last visit the browser has handles to: { library, document }.
-  const remembered = {};
-
   const again = (role, label) => `<button type="button" class="zf-btn small secondary" data-on-click="zf:readAgain" data-role="${role}">${label}</button>`;
 
   function renderFiles() {
     renderDocInfo();
     renderDbInfo();
     renderStart();
-    renderKept();
+    renderFolded();
+    ui.renderKept();
   }
 
   function renderDocInfo() {
     const box = $('zfDocInfo');
     const d = state.doc;
+    const { remembered } = state;
     $('sec-doc').classList.toggle('has-file', !!d);
     $('zfDocOpen').textContent = d ? 'Another…' : 'Open…';
     $('zfDocLead').textContent = d ? 'Drop another here, or' : 'Drop a .docx here, or';
@@ -292,90 +376,55 @@
 
   function renderDbInfo() {
     const box = $('zfDbInfo');
-    const { db } = state;
-    const open = !!(db && db.sqldb);
+    const { db, remembered } = state;
     const folders = canPick('showDirectoryPicker');
-    $('sec-db').classList.toggle('has-file', open);
+    $('sec-db').classList.toggle('has-file', !!db);
     $('zfDbFolder').hidden = !folders;
-    $('zfDbFolder').textContent = open ? 'Another folder…' : 'Open the Zotero folder…';
-    $('zfDbLead').textContent = open ? 'Drop another here, or' : 'Drop the Zotero folder or its zotero.sqlite here, or';
-    $('zfDbOpen').textContent = folders ? (open ? 'Another file…' : 'Open the file…') : open ? 'Another…' : 'Open…';
-    $('zfDbAgain').innerHTML = !open && remembered.library ? again('library', `Open ${esc(remembered.library.name)} again`) : '';
+    $('zfDbFolder').textContent = db ? 'Another folder…' : 'Open the Zotero folder…';
+    $('zfDbLead').textContent = db ? 'Drop another here, or' : 'Drop the Zotero folder or its zotero.sqlite here, or';
+    $('zfDbOpen').textContent = folders ? (db ? 'Another file…' : 'Open the file…') : db ? 'Another…' : 'Open…';
+    $('zfDbAgain').innerHTML = !db && remembered.library ? again('library', `Open ${esc(remembered.library.name)} again`) : '';
     box.hidden = !db;
     if (!db) return;
     const lines = [`<div class="zf-file-name">${esc(db.name)}${db.walName ? ` + ${esc(db.walName)}` : ''}</div>`];
-    if (open && db.items) {
-      const libs = ZFZotero.citableLibraries(db.info);
-      lines.push(`<div class="zf-file-meta">${plural(db.items.length, 'citable item')} in ${esc(libs.map((l) => l.name).join(' and '))}.</div>`);
+    const libs = ZFZotero.citableLibraries(db.info);
+    lines.push(`<div class="zf-file-meta">${plural(db.items.length, 'citable item')} in ${esc(libs.map((l) => l.name).join(' and '))}.</div>`);
+    if (isBackup(db.name)) {
+      const of = db.saved ? ` of ${new Date(db.saved).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+      lines.push(`<div class="zf-file-warn">It is a backup${of} that Zotero keeps beside the library. What was added or changed since is not in it.</div>`);
+    } else {
       const wal = ZFZotero.walStatus(db);
       if (wal) lines.push(`<div class="${wal.warn ? 'zf-file-warn' : 'zf-file-meta'}">${esc(wal.text)}</div>`);
-      if (db.changed) lines.push('<div class="zf-file-warn">It has changed since it was read.</div>');
-      if (db.folder) lines.push(again('library', 'Read it again'));
     }
+    if (db.changed) lines.push('<div class="zf-file-warn">It has changed since it was read.</div>');
+    if (db.folder) lines.push(again('library', 'Read it again'));
     box.innerHTML = lines.join('');
   }
 
-  /** The start of a visit, in To review: the steps, with what is done of them. */
+  /** The start of a visit, in To review: what the page does, and the steps, with what is done of them. */
+  let start = ''; // the page a visit starts with, as it was drawn last: drawn anew when it says something else, for the keyboard may be on it
   function renderStart() {
-    const { doc, db } = state;
-    const open = !!(db && db.sqldb);
+    const { doc, db, remembered } = state;
     const step = (done, now, title, text, buttons) => `<li class="${done ? 'done' : now ? 'now' : ''}"><div><b>${title}</b><p>${text}</p>${buttons ? `<div class="zf-step-buttons">${buttons}</div>` : ''}</div></li>`;
     const button = (action, label, primary) => `<button type="button" class="zf-btn${primary ? '' : ' secondary'}" data-on-click="${action}">${label}</button>`;
     const role = (r, primary) => (remembered[r] ? `<button type="button" class="zf-btn${primary ? '' : ' secondary'}" data-on-click="zf:readAgain" data-role="${r}">Open ${esc(remembered[r].name)} again</button>` : '');
     const docButtons = doc ? '' : role('document', true) + button('zf:openDoc', 'Open the document…', !remembered.document);
     const folders = canPick('showDirectoryPicker');
-    const dbButtons = open ? '' : role('library', !!doc) + (folders ? button('zf:openFolder', 'Open the Zotero folder…', !!doc && !remembered.library) : '') + button('zf:openDb', folders ? 'Open the file…' : 'Open zotero.sqlite…', !!doc && !folders);
-    $('zfReviewEmpty').innerHTML = '<ol class="zf-steps">'
-      + step(!!doc, !doc, 'The Word document', doc ? `${esc(doc.name)} is open.` : 'The .docx whose citations are plain text. It is never changed: you get a copy.', docButtons)
-      + step(open, !!doc && !open, 'Your Zotero library', open ? `${plural(db.items.length, 'item')} in ${esc(db.name)}.` : `The folder with <b>zotero.sqlite</b> in it: <code>~/Zotero</code> on a Mac or Linux, <code>C:\\Users\\<i>you</i>\\Zotero</code> on Windows. Zotero may be running.${folders ? '' : ' Drop the folder on the page, or open zotero.sqlite and zotero.sqlite-wal from it.'}`, dbButtons)
-      + step(false, !!doc && open, 'Analyse', 'Every citation is looked up in the library. The ones that want a decision from you are then listed here, and Save writes the document.', doc && open ? button('zf:analyse', 'Analyse', true) : '')
+    const dbButtons = db ? '' : role('library', !!doc) + (folders ? button('zf:openFolder', 'Open the Zotero folder…', !!doc && !remembered.library) : '') + button('zf:openDb', folders ? 'Open the file…' : 'Open zotero.sqlite…', !!doc && !folders);
+    const html = '<div class="zf-welcome"><h2>Typed citations, made live in Zotero</h2>'
+      + '<p>The citations of a Word document that are only text are found, looked up in your Zotero library, and put back as Zotero’s own, each as a tracked change in a copy of the document.</p>'
+      + '<div class="zf-picture" role="img" aria-label="In the document: Smith &amp; Jones 2020 in parentheses, as text. In the copy: the text struck through, and beside it the citation from Zotero.">'
+      + '<div aria-hidden="true"><span>Your document</span><p>…swells when it takes up water (Smith &amp; Jones 2020, p. 4).</p></div>'
+      + '<div aria-hidden="true"><span>The copy</span><p>…swells when it takes up water <del>(Smith &amp; Jones 2020, p. 4)</del> <ins>(Smith and Jones, 2020, p. 4)</ins>.</p></div></div></div>'
+      + '<ol class="zf-steps">'
+      + step(!!doc, !doc, 'The Word document', doc ? `${esc(doc.name)} is open.` : 'The .docx whose citations are text. It is never changed: you get a copy.', docButtons)
+      + step(!!db, !!doc && !db, 'Your Zotero library', db ? `${plural(db.items.length, 'item')} in ${esc(db.name)}.` : `The folder with <b>zotero.sqlite</b> in it: <code>~/Zotero</code> on a Mac or Linux, <code>C:\\Users\\<i>you</i>\\Zotero</code> on Windows. Zotero may be running.${folders ? '' : ' Drop the folder on the page, or open zotero.sqlite and zotero.sqlite-wal from it.'}`, dbButtons)
+      + step(false, !!doc && !!db, 'Analyse', 'Every citation is looked up. The ones that want a decision from you are then listed here, and Save writes the copy.', doc && db ? button('zf:analyse', 'Analyse', true) : '')
       + '</ol>'
       + (doc || db ? '' : `<p class="zf-example">Or ${'<button type="button" class="zf-link" data-on-click="zf:example">try it with an example</button>'}: a short invented report and a library to go with it.</p>`)
-      + '<p class="zf-example">Both files can be dropped anywhere on the page. Nothing is uploaded: they are read in your browser.</p>';
-  }
-
-  /** Under For the next visit: what the browser keeps now. */
-  async function renderKept() {
-    const docs = state.settings.keep ? await ZFKeep.documents() : [];
-    const n = docs.reduce((k, d) => k + d.entries.length, 0);
-    const bits = [];
-    if (n) bits.push(`${plural(n, 'decision')} about ${plural(docs.length, 'document')}`);
-    for (const role of ['library', 'document']) {
-      const f = state.settings.keep ? await ZFKeep.file(role) : null;
-      if (f) bits.push(`the way to “${f.name}”`);
-    }
-    $('zfKeptInfo').innerHTML = bits.length ? `${esc(`Kept: ${bits.join('; ')}.`)} <button type="button" class="zf-btn tiny secondary" data-on-click="zf:forgetAll">Forget all</button>` : '';
-    $('zfKeptInfo').hidden = !bits.length;
-  }
-
-  async function forgetAll() {
-    await Promise.all([ZFKeep.forget(), ZFKeep.keepFile('library', null), ZFKeep.keepFile('document', null)]);
-    delete remembered.library;
-    delete remembered.document;
-    renderFiles();
-  }
-
-  /** The setting ticked or not: what is there now is kept from here on, or nothing. */
-  async function keepChanged() {
-    readControls();
-    saveSettings();
-    KvotInfo.refresh();
-    if (!state.settings.keep) { await forgetAll(); return; }
-    if (state.doc && state.doc.handle) ZFKeep.keepFile('document', state.doc.handle);
-    if (state.db && state.db.folder) ZFKeep.keepFile('library', state.db.folder);
-    ui.keepDecisions();
-    renderKept();
-  }
-
-  /** At the start: what the last visit left. */
-  async function recall() {
-    if (state.settings.keep) {
-      for (const role of ['library', 'document']) {
-        const f = await ZFKeep.file(role);
-        if (f) remembered[role] = f.handle;
-      }
-    }
-    renderFiles();
+      + '<p class="zf-example">The files can be dropped anywhere on the page. Nothing is uploaded: they are read in your browser.</p>';
+    if (html !== start) $('zfReviewEmpty').innerHTML = html;
+    start = html;
   }
 
   /* ---------------------------------------------------------------------
@@ -386,12 +435,10 @@
      next visit, and its items have no link to the user's Zotero.
      --------------------------------------------------------------------- */
   async function openExample() {
+    const { doc, db } = state;
     setStatus('Fetching the example…');
-    const files = await Promise.all([['example.docx', 'zoterify/example/example.docx'], ['example.sqlite', 'zoterify/example/example.sqlite']].map(async ([name, url]) => {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${name}: ${res.status}`);
-      return new File([await res.blob()], name);
-    }));
+    const files = await Promise.all(['example.docx', 'example.sqlite'].map(async (name) => new File([await ZFZotero.bytesAt(`zoterify/example/${name}`)], name)));
+    if (state.busy || opening || state.doc !== doc || state.db !== db) return; // (a file of the user's was opened while it came)
     await addFiles(files, [], true);
     await ui.analyse();
   }
@@ -406,34 +453,38 @@
       entry: typeof i.webkitGetAsEntry === 'function' ? i.webkitGetAsEntry() : null,
       handle: typeof i.getAsFileSystemHandle === 'function' ? i.getAsFileSystemHandle().catch(() => null) : null,
     }));
+    const openings = [];
     const files = [];
     const handles = [];
-    for (const part of parts) {
-      const handle = await part.handle;
-      if (handle && handle.kind === 'directory') { await openFolder(handle); continue; }
-      if (part.entry && part.entry.isDirectory) {
-        const get = (name) => new Promise((resolve) => { part.entry.getFile(name, {}, (f) => f.file(resolve, () => resolve(null)), () => resolve(null)); });
-        const [db, wal] = [await get(DATABASE), await get(`${DATABASE}-wal`)];
-        if (!db) throw new Error(`there is no ${DATABASE} in the folder “${part.entry.name}”`);
-        await openLibrary(db, wal, null);
-        continue;
-      }
-      if (part.file) { files.push(part.file); handles.push(handle); }
+    for (const { file, entry, handle: coming } of parts) {
+      const handle = await coming;
+      if (handle && handle.kind === 'directory') openings.push(() => openFolder(handle).catch(failed(FOLDER)));
+      else if (entry && entry.isDirectory) openings.push(() => openEntry(entry).catch(failed(FOLDER)));
+      else if (file) { files.push(file); handles.push(handle); }
     }
-    await addFiles(files, handles);
+    if (files.length) openings.push(() => addFiles(files, handles));
+    await inOrder(openings);
+  }
+  /** A folder dropped where the browser gives no handle to it: its two files are read once. */
+  async function openEntry(folder) {
+    const get = (name) => new Promise((resolve) => { folder.getFile(name, {}, (f) => f.file(resolve, () => resolve(null)), () => resolve(null)); });
+    const [db, wal] = [await get(DATABASE), await get(`${DATABASE}-wal`)];
+    if (!db) throw new Error(noDatabase(folder.name));
+    return openLibrary(db, wal, null);
   }
 
+  /** Files over the page: the browser says so a few times a second while they are, and not when they have gone. */
   function initDrop() {
     const root = $('zf');
-    let depth = 0;
-    root.addEventListener('dragenter', (ev) => { ev.preventDefault(); depth++; root.classList.add('dragging'); });
-    root.addEventListener('dragover', (ev) => { ev.preventDefault(); });
-    root.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) root.classList.remove('dragging'); });
+    let gone = 0;
+    const over = (on) => { clearTimeout(gone); root.classList.toggle('dragging', on); if (on) gone = setTimeout(() => over(false), 900); };
+    const ofFiles = (ev) => ev.dataTransfer && [...ev.dataTransfer.types].includes('Files'); // (words dragged into a box are the box's)
+    for (const type of ['dragenter', 'dragover']) root.addEventListener(type, (ev) => { if (ofFiles(ev)) { ev.preventDefault(); over(true); } });
     root.addEventListener('drop', (ev) => {
+      over(false);
+      if (!ofFiles(ev)) return;
       ev.preventDefault();
-      depth = 0;
-      root.classList.remove('dragging');
-      if (ev.dataTransfer) dropped(ev.dataTransfer).catch(failed('What was dropped could not be read'));
+      dropped(ev.dataTransfer).catch(failed('What was dropped could not be read'));
     });
   }
 
@@ -442,26 +493,25 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lookForChanges(); });
     window.addEventListener('focus', lookForChanges);
     renderFiles();
-    recall();
   }
 
   registerActions({
     'zf:openDoc': () => chooseDoc().catch(failed('The document could not be opened')),
     'zf:openDb': () => $('zfDbFile').click(),
-    'zf:openFolder': () => chooseFolder().catch(failed('The folder could not be read')),
-    'zf:filesChosen': async (ev, el) => { const files = Array.from(el.files || []); el.value = ''; await addFiles(files); },
+    'zf:openFolder': () => chooseFolder().catch(failed(FOLDER)),
+    'zf:filesChosen': (ev, el) => { const files = Array.from(el.files || []); el.value = ''; return addFiles(files).catch(failed('What was chosen could not be read')); },
+    'zf:tryAgain': () => { if (lastAsked) return openLibrary(...lastAsked); },
     'zf:readAgain': (ev, el) => {
       const { role } = el.dataset;
       const now = role === 'document' ? state.doc && state.doc.handle : state.db && state.db.folder;
-      return readAgain(role, now || remembered[role]);
+      return readAgain(role, now || state.remembered[role]);
     },
     'zf:example': () => openExample().catch(failed('The example could not be fetched')),
-    'zf:keepChanged': () => keepChanged(),
-    'zf:forgetAll': () => forgetAll(),
+    'zf:preferChanged': (ev, el) => { state.settings.prefer = el.value; settingChanged('setting'); },
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    addFiles, renderKept, initFiles,
+    addFiles, renderFiles, initFiles, refuse,
   });
 }(ZFUi));

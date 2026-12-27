@@ -9,7 +9,8 @@
 
    A decision takes its card off the list, and the next one comes under the
    keyboard; the others stay as they are, with what was typed and unfolded
-   in them. Every decision can be taken back, the last one first.
+   in them. Every decision can be taken back, the last one first, and made
+   again: the row with Undo and Redo is in each tab where one is made.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -17,7 +18,7 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, esc, state, setStatus, plural, updateButtons, renderNamesToAdd, stand, worksInOrder, counts,
+    $, esc, state, setStatus, plural, updateButtons, handOn, renderNamesToAdd, stand, worksInOrder, counts,
     // zoterify-ui-cards.js
     numberOf, keyOf, workAt, itemText, cardHtml, asideHtml, makeCard,
   } = ui;
@@ -71,7 +72,7 @@
     card.scrollIntoView({ block: 'nearest' });
   }
 
-  // A key whose card the keyboard is to follow, wherever a change puts it.
+  // A key whose card the keyboard is to follow, wherever a change puts it, as all is drawn again after that.
   let follow = null;
 
   function renderReview() {
@@ -86,7 +87,6 @@
     renderProgress();
     renderChips(byGroup);
     renderOffer();
-    renderUndo();
 
     const active = document.activeElement && document.activeElement.closest('.zf-item');
     const from = active && host.contains(active) ? { card: active, at: cardsIn(host).indexOf(active) } : null;
@@ -95,43 +95,46 @@
       if (state.group ? g.id !== state.group : g.apart) continue;
       const cards = byGroup.get(g.id);
       if (!cards.length) continue;
-      wanted.push({ id: `h-${g.id}`, html: `<h3 class="zf-group-title">${g.title}<small>${g.about}</small></h3>` });
+      const all = g.id === 'none' && cards.length > 1 ? `<button type="button" class="zf-btn tiny secondary" data-on-click="zf:leaveAll">Leave all ${cards.length.toLocaleString('en')} as text</button>` : '';
+      wanted.push({ id: `h-${g.id}`, html: `<div class="zf-group-head"><h3 class="zf-group-title">${g.title}<small>${g.about}</small></h3>${all}</div>` });
       for (const make of cards) wanted.push(make());
     }
-    if (!wanted.length) wanted.push({ id: 'done', html: `<p class="zf-empty" tabindex="-1">${nothingLeft()}</p>` });
+    if (!wanted.length) wanted.push({ id: 'done', html: `<div class="zf-empty" tabindex="-1">${nothingLeft()}</div>` });
     reconcile(host, wanted);
     const cards = cardsIn(host);
     if (cards.length && !cards.some((c) => c.tabIndex === 0)) cards[0].tabIndex = 0;
 
     const followed = follow !== null && host.querySelector(`.zf-item[data-work="${numberOf(follow)}"]`);
-    follow = null;
     if (followed) focusCard(followed);
     else if (from && !(from.card.isConnected && from.card.contains(document.activeElement))) {
       const next = cards[Math.min(from.at, cards.length - 1)];
-      if (next) focusCard(next); else host.firstElementChild.focus();
+      if (next) focusCard(next); // (with none left, handOn finds the line that says so)
     }
   }
 
   /** What the list says when it has no card: that all is done, or that no citation was found, and where to look then. */
   function nothingLeft() {
-    const { works, aside, kept, parsed } = state.run;
-    if (works.size) return 'Nothing left to go through: every reference is resolved, or left as text by you. Save the document.';
+    const { works, aside, kept, parsed, apart } = state.run;
+    if (works.size) return '<p>Nothing left to go through: every reference is resolved, or left as text by you. Save the document.</p><button type="button" class="zf-btn small secondary" data-on-click="zf:tab" data-tab="linked">Look the links over first</button>';
     const say = ['No plain-text citation was found in the document.'];
     const [is, it] = kept.length === 1 ? ['is left as it is', 'it'] : ['are left as they are', 'them'];
     if (kept.length) say.push(`${plural(kept.length, 'Zotero citation')} already in it ${is}: to match ${it} again, tick “Match Zotero citations again as well” under Citations that are already fields, and press Analyse again.`);
     if (aside.size) say.push('What has the form of a citation and was not read as one is under “Not citations”.');
     if (parsed.lists.length) say.push('The paragraphs of the reference list are not searched: the tab Reference list says where it begins and ends.');
-    return say.join(' ');
+    if (Object.values(parsed.besides).some((n) => n > 1)) say.push('Numbers of the reference list stand in the text in another way than was looked for: see Numbered citations, under Matching.');
+    if (apart.length) say.push(`${plural(apart.length, 'citation')} in text boxes, headers and footers ${apart.length === 1 ? 'was' : 'were'} found: this page reads those, and does not change them.`);
+    return `<p>${say.join(' ')}</p>`;
   }
 
   function renderProgress() {
     const c = counts();
     const all = state.run.works.size;
+    const apart = state.run.apart.length;
     $('zfSummary').hidden = !all;
     const left = c.review + c.missing;
     $('zfSummary').innerHTML = `<div class="zf-far"><b>${c.resolved.toLocaleString('en')}</b> of ${plural(all, 'reference')} resolved${c.left ? `, ${c.left.toLocaleString('en')} left as text` : ''}${left ? `, <b>${left.toLocaleString('en')}</b> to go through` : ''}</div>`
       + `<div class="zf-bar" aria-hidden="true"><span class="ok" style="width:${(100 * c.resolved) / (all || 1)}%"></span><span class="stays" style="width:${(100 * c.left) / (all || 1)}%"></span></div>`
-      + `<div class="zf-far-note">Saved now, ${c.converted.toLocaleString('en')} of the ${plural(c.citations, 'citation')} in the text ${c.converted === 1 ? 'becomes a Zotero citation' : 'become Zotero citations'}.</div>`;
+      + `<div class="zf-far-note">Saved now, ${c.converted.toLocaleString('en')} of the ${plural(c.citations, 'citation')} in the text ${c.converted === 1 ? 'becomes a Zotero citation' : 'become Zotero citations'}.${apart ? ` ${apart.toLocaleString('en')} more ${apart === 1 ? 'is' : 'are'} in text boxes, headers or footers, and ${apart === 1 ? 'stays' : 'stay'} text.` : ''}</div>`;
   }
 
   function renderChips(byGroup) {
@@ -149,13 +152,21 @@
   // The last step, in words, beside the button that takes it back.
   const DID = {
     chosen: 'linked', picked: 'linked', dismissed: 'none of the items', unlinked: 'unlinked', left: 'left as text', aside: 'not a citation',
-    cited: 'a citation', withdrawn: 'as it was', kept: 'taken over',
+    cited: 'a citation', withdrawn: 'as it was', kept: 'taken over', seen: 'looked over', unseen: 'to look over again',
   };
   function renderUndo() {
-    const last = state.book.last();
-    const box = $('zfUndo');
-    box.hidden = !last;
-    if (last) $('zfUndoWhat').textContent = `${last.label}: ${DID[last.how]}`;
+    const last = state.run && state.book.last();
+    const next = state.run && state.book.next();
+    for (const box of document.querySelectorAll('.zf-undo')) {
+      const [what, undoing, redoing] = box.children;
+      box.hidden = !last && !next;
+      what.textContent = last ? `${last.label}: ${DID[last.how]}` : '';
+      // A button that has the keyboard keeps it when there is nothing more to take back: disabled it would lose it. (Redo
+      // with nothing to make again is in view only as long as that: zoterify.css.)
+      for (const [b, step] of [[undoing, last], [redoing, next]]) b.setAttribute('aria-disabled', String(!step));
+      undoing.setAttribute('aria-label', last ? `Undo: ${last.label}, ${DID[last.how]}` : 'Undo');
+      redoing.setAttribute('aria-label', next ? `Redo: ${next.label}, ${DID[next.how]}` : 'Redo');
+    }
   }
 
   /** Decisions kept from before: that they are in use, or that they can be. */
@@ -180,8 +191,12 @@
     state.drawn.clear();
     ui.renderTabCounts();
     ui.renderTab();
+    follow = null; // (with another tab in view there is no card to go to: not when this one is come to either)
+    ui.renderNumbers();
+    renderUndo();
     renderNamesToAdd();
     updateButtons();
+    handOn();
   }
 
   /** What is left after a decision, on the status line. */
@@ -191,11 +206,11 @@
     setStatus(`${what} ${left ? `${left.toLocaleString('en')} to go through.` : 'Nothing left to go through: save the document.'}`, left ? 'warn' : 'ok');
   }
 
-  /** The decisions have changed: kept, and shown. */
-  function decided(what) {
+  /** The decisions have changed: kept, and shown. What was done is said, and how far one has come by it. */
+  function decided(what, far) {
     ui.keepDecisions();
     renderAll();
-    sayHowFar(what);
+    if (far) setStatus(`${what} ${far}`, 'ok'); else sayHowFar(what);
   }
 
   function decide(work, how, item) {
@@ -213,20 +228,29 @@
     decided(`${label}: ${DID[how]}.`);
   }
 
-  function undo() {
-    const step = state.book.undo();
+  /** The last step taken back, or the last one taken back made again: while there is an analysis for it to be seen in. */
+  function undo(again = false) {
+    const step = state.run && (again ? state.book.redo() : state.book.undo());
     if (!step) return;
-    [follow] = step.keys;
+    if (!again) [follow] = step.keys;
     if (step.ofText) ui.readAgainWith();
-    decided(`${step.label}: taken back.`);
+    decided(again ? `${step.label}: ${DID[step.how]}, again.` : `${step.label}: taken back.`);
+  }
+
+  /** All that was not found left as text. */
+  function leaveAll() {
+    const some = worksInOrder().filter((w) => GROUPS.find((g) => g.id === 'none').states.includes(stand(w).status));
+    state.book.decideAll(some.map((w) => ({ key: w.key, how: 'left', label: w.label, against: ZFChoices.urisOf(w.result) })), plural(some.length, 'reference'));
+    decided(`${plural(some.length, 'reference')} left as text.`);
   }
 
   const itemOf = (el) => state.run.byUri.get(el.dataset.uri);
 
   /* ---------------------------------------------------------------------
-     The keyboard in a list of cards
+     The keyboard in a card
      --------------------------------------------------------------------- */
-  function cardKey(ev) {
+  /** What a key does in a card; `go` takes the keyboard on from it, to the next (1) or the one before (-1). */
+  function cardKey(ev, go) {
     if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
     const card = ev.target.closest('.zf-item');
     if (!card) return;
@@ -244,10 +268,8 @@
       return;
     }
     if (step) {
-      const cards = cardsIn(card.closest('.zf-cardlist'));
-      const next = cards[cards.indexOf(card) + step];
       ev.preventDefault();
-      if (next) focusCard(next);
+      go(step, card);
       return;
     }
     const press = (selector, k = 0) => {
@@ -278,8 +300,14 @@
     },
     'zf:notCitation': (ev, el) => { const w = workAt(el); decideReading(w.key, w.label, 'aside'); },
     'zf:isCitation': (ev, el) => { const a = state.run.aside.get(keyOf(el)); decideReading(a.key, a.label, 'cited'); },
+    'zf:leaveAll': () => leaveAll(),
     'zf:undo': () => undo(),
-    'zf:cardKey': (ev) => cardKey(ev),
+    'zf:redo': () => undo(true),
+    'zf:cardKey': (ev) => cardKey(ev, (step, card) => {
+      const cards = cardsIn($('zfReview'));
+      const next = cards[cards.indexOf(card) + step];
+      if (next) focusCard(next);
+    }),
     'zf:group': (ev, el) => {
       state.group = el.dataset.group;
       renderReview();
@@ -289,6 +317,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    renderReview, renderAll, cardKey,
+    renderReview, renderAll, cardKey, decided, undo,
   });
 }(ZFUi));

@@ -219,8 +219,14 @@
       return { sqldb, walMode: prep.walMode, walFrames: prep.walFrames, walNote: prep.walNote, info: readInfo(sqldb) };
     } catch (e) {
       sqldb.close();
-      throw e;
+      throw inWords(e);
     }
+  }
+
+  /** What SQLite says of a file it cannot read, as what to do about it. */
+  function inWords(e) {
+    if (!/malformed|not a database|disk I\/O|corrupt/iu.test(e.message)) return e;
+    return new Error('The database is damaged, or was copied while Zotero was writing to it. Close Zotero and open the folder again. If it is refused then too, open the backup beside it, zotero.sqlite.bak, and let Zotero check the database: Settings → Advanced → Files and Folders → Check Database Integrity.');
   }
 
   /**
@@ -247,39 +253,73 @@
   /* ---------------------------------------------------------------------
      sql.js, loaded on first use
 
-     From cdnjs, pinned and checked against its integrity hashes. Shared by
-     zoterify.html and skbref.html, which both read zotero.sqlite.
+     From this site's own copy (vendors/js), by its address from the pages
+     at the top: zoterify.html and skbref.html, which both read
+     zotero.sqlite. Nothing tells of a connection that goes silent, so each
+     of its two files gets a while to come and is then given up.
+
+     A page opened from the disk may load a script beside it and fetch
+     nothing: there the second file comes from cdnjs, and is checked to be
+     the same.
      --------------------------------------------------------------------- */
 
   const SQLJS = {
-    js: 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.14.2/sql-wasm.min.js',
-    jsIntegrity: 'sha384-ua6rbgEfbwIWlrG1MxSagm4g3MI0VYpCkQQCjt6CtFL345h8/3ttwVWpyKiRzt/9',
-    wasm: 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.14.2/sql-wasm.wasm',
-    wasmIntegrity: 'sha384-x0YkuPkDHnKTZcB1JO4eb6j5+eU36aka+jBA6tOKTFaTz98b9V7fPT0QgZ9qyQW2',
+    js: './vendors/js/sql.js-1.14.2/sql-wasm.min.js',
+    wasm: './vendors/js/sql.js-1.14.2/sql-wasm.wasm',
+    wasmElsewhere: 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.14.2/sql-wasm.wasm',
+    integrity: 'sha384-x0YkuPkDHnKTZcB1JO4eb6j5+eU36aka+jBA6tOKTFaTz98b9V7fPT0QgZ9qyQW2',
   };
+  const SILENCE = 30000; // ms without anything coming
 
-  function loadScript(src, integrity) {
+  function loadScript(src) {
     return new Promise((resolve, reject) => {
       const s = document.createElement('script');
+      const end = (settle, value) => { clearTimeout(late); settle(value); };
+      const failed = (what) => { s.remove(); end(reject, new Error(what)); };
+      const late = setTimeout(() => failed('it did not answer'), SILENCE);
       s.src = src;
-      s.integrity = integrity;
-      s.crossOrigin = 'anonymous';
-      s.onload = resolve;
-      s.onerror = () => reject(new Error(`${src} could not be loaded`));
+      s.onload = () => end(resolve);
+      s.onerror = () => failed('it could not be fetched');
       document.head.appendChild(s);
     });
   }
 
+  /** The bytes at `url`, given up when nothing of them has come for a while. (With `integrity`, for what is not of this site, the
+      browser hands on nothing before all of it has come.) */
+  async function bytesAt(url, integrity = '') {
+    const stop = new AbortController();
+    let late = 0;
+    const alive = () => { clearTimeout(late); late = setTimeout(() => stop.abort(), SILENCE); };
+    alive();
+    try {
+      const res = await fetch(url, { signal: stop.signal, integrity, credentials: 'omit' });
+      if (!res.ok) throw new Error(`the server said ${res.status}`);
+      const parts = [];
+      for (const reader = res.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        alive();
+        parts.push(value);
+      }
+      return new Uint8Array(await new Blob(parts).arrayBuffer());
+    } catch (e) {
+      throw stop.signal.aborted ? new Error('it stopped coming') : e;
+    }
+  }
+
   let sqlPromise = null;
-  /** The sql.js module, loaded once per page. A failed load is not cached. */
+  /** The sql.js module, loaded once per page. A failed load is not cached,
+      and its error is marked `unfetched`: it says nothing of the database. */
   function loadSqlJs() {
     if (!sqlPromise) {
       sqlPromise = (async () => {
-        if (typeof initSqlJs !== 'function') await loadScript(SQLJS.js, SQLJS.jsIntegrity);
-        const res = await fetch(SQLJS.wasm, { integrity: SQLJS.wasmIntegrity, mode: 'cors', credentials: 'omit' });
-        if (!res.ok) throw new Error(`the SQLite library could not be fetched (HTTP ${res.status})`);
-        return initSqlJs({ wasmBinary: await res.arrayBuffer() }); // eslint-disable-line no-undef
-      })().catch((e) => { sqlPromise = null; throw e; });
+        if (typeof initSqlJs !== 'function') await loadScript(SQLJS.js);
+        const wasmBinary = await (location.protocol === 'file:' ? bytesAt(SQLJS.wasmElsewhere, SQLJS.integrity) : bytesAt(SQLJS.wasm));
+        return initSqlJs({ wasmBinary }); // eslint-disable-line no-undef
+      })().catch((e) => {
+        sqlPromise = null;
+        throw Object.assign(new Error(`The part of this page that reads databases could not be loaded (${e.message}). Look to your connection, and open the library again.`), { unfetched: true });
+      });
     }
     return sqlPromise;
   }
@@ -666,7 +706,7 @@
   }
 
   return {
-    loadSqlJs, openDatabase, readItems, citableLibraries, fillScope, scopeFromValue, walStatus, itemFromApi,
+    bytesAt, loadSqlJs, openDatabase, readItems, inWords, citableLibraries, fillScope, scopeFromValue, walStatus, itemFromApi,
     readCitationField,
     // the steps of openDatabase, and the URI of an item, for the tests
     applyWal, prepareDatabase, readInfo, uriBase,

@@ -32,7 +32,10 @@ as they do for a visitor.
 
 site.js's COUNT_SITE, the site's code at GoatCounter, is replaced with one of
 the test's own on the way to the page, so the checks are the same whether the
-tree has a code yet or not; the last line says which.
+tree has a code yet or not; the last line says which. A page whose security
+rule says where it may send things names that code too, and there it is
+replaced as well: one that names another than site.js does is not counted, and
+fails.
 
     python3 resources/tests/site/test-chrome-visit-count.py
 
@@ -135,6 +138,10 @@ def local_file(path):
         if n != 1:
             raise RuntimeError('site.js: expected one COUNT_SITE line, found %d' % n)
         body = text.encode('utf-8')
+    elif full.endswith('.html'):
+        own = COUNT_SITE_RE.search(read('resources/js/site.js')).group(2)
+        if own:
+            body = body.replace(b'https://%s.goatcounter.com' % own.encode(), COUNT_ORIGIN.encode())
     ctype = mimetypes.guess_type(full)[0] or 'application/octet-stream'
     if ctype.startswith('text/') or ctype in ('application/javascript', 'application/json'):
         ctype += '; charset=utf-8'

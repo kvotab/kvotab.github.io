@@ -5,32 +5,34 @@ citations, as tracked changes in the document itself.
 
 | file | what it checks | needs |
 | --- | --- | --- |
+| `test-file.js` | what a file is by its first bytes, whatever its name: the two the page wants, Zotero's backups and what SQLite keeps beside a database, and what is said of an older Word file, one with a password, a web page saved under the name of a document, one cut short and a dozen others; the directory of a zip file, also with fields of 64 bits | Node |
+| `test-numbers.js` | raised numbers and numbers in round brackets: which are citations and which a power, a unit, an isotope, a count, an equation or the mark of a note; how a list entry's number may be written; and whole documents, for which the way they cite is found out | Node |
 | `test-parse.js` | the citation finder on 156 paragraphs written out by hand -- parenthetical, narrative, numbered, nested and bare citations, years and locators, the words kept around references, what is not a citation, and SKB's forms: report numbers, designations ("SSMFS 2008:37"), initials after a name -- with what of them is put aside and why: a date in figures, a program with its year, a word of the sentence, a year still to come, a number the list has nothing near; the surnames that are words as well ("He et al. 2019"), and what the user says is a citation or is none; then reference-list entries with their report numbers, abbreviated names, headings, and whole documents with SKB's two-part list; the user's list of abbreviated names -- how each line is read, and a listed name found in running text in bold or written as listed, not in a heading, a field's result or another citation, nor alone on its line; and an entry's number where Word gives it and the text does not have it, the entries nothing cites, and those nearest to a reference that has none | Node |
 | `test-match.js` | Jaro–Winkler against Winkler's published values; the matcher on a small library: folding, co-authors and "et al.", acronyms, year tolerance, the reference list settling a choice, numbered and undated references, the three strictness levels; on a second, SKB library: report numbers and designations in items' numbers and titles, a number no item has, another regulation of the same year, an entry's number settling "SKB 2011", abbreviated names, initials; names from the user's list by report number (SKB's alone when the list says so), designation, item key or URI, author and year, or title words; and, as the page asks for it, the title in the reference list: an item by the right name and year with another title is offered and not linked, the title under another name or year is found, and of several entries that a citation fits each is offered | Node |
 | `test-entry.js` | an entry of a reference list taken apart -- 27 of them, reports, articles, books, chapters, meeting papers, laws and web pages, in the forms real lists have -- and the CSL-JSON made of them for Zotero to import | Node |
 | `test-choices.js` | a decision: what it means when the library is another one, when it no longer holds, the way back from it one step at a time, and which of those kept are used for a document, offered for it, or neither | Node |
-| `test-ui-files.js` | the page script's nine files against the rules they share (`../../resources/tests/ui-files.js`): what each takes and gives, that every action in the markup is registered, that nothing is left unused | Node |
-| `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes; opening a database as both pages do (`openDatabase`, which closes an SQLite file that is not Zotero's), what the box under it says about the `-wal` (`walStatus`), the citable libraries and the values of the scope list; the items a Zotero citation field names, as both pages read them (`readCitationField`) | Node, `sql.js` |
-| `test-ui.py` | the page in Chrome, in fourteen parts (below) | Python `websockets`, Chrome |
+| `test-ui-files.js` | the page script's twelve files against the rules they share (`../../resources/tests/ui-files.js`): what each takes and gives, that every action in the markup is registered, that nothing is left unused | Node |
+| `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes; opening a database as both pages do (`openDatabase`, which closes an SQLite file that is not Zotero's), what the box under it says about the `-wal` (`walStatus`), the citable libraries and the values of the scope list; the items a Zotero citation field names, as both pages read them (`readCitationField`) | Node |
+| `test-ui.py` | the page in Chrome, in sixteen parts (below) | Python `websockets`, Chrome |
+| `test-copy.py` | the copy it saves, and what else it gives out and takes back, in sixteen parts (below) | the same |
+| `test-random.py` | the page under a visitor who does things at random (below) | the same |
 
-    node zoterify/tests/test-parse.js
-    node zoterify/tests/test-match.js
-    node zoterify/tests/test-entry.js
-    node zoterify/tests/test-choices.js
-    node zoterify/tests/test-ui-files.js
-    (cd zoterify/tests && npm install --no-save sql.js@1.14.2 && node test-zotero.js)
+    for t in file numbers parse match entry choices zotero ui-files; do node zoterify/tests/test-$t.js; done
     python3 zoterify/tests/test-ui.py                # all of it, or
     python3 zoterify/tests/test-ui.py review keep    # the parts named
+    python3 zoterify/tests/test-copy.py
+    python3 zoterify/tests/test-random.py            # four visitors, or those numbered
 
-`test-ui.py` wants a server at the repository root and a headless Chrome, as
-in `../../rb/tests/README.md`; `ZF_PORT` and `ZF_CDP` choose other ports, and
+The last three want a server at the repository root and a
+headless Chrome, as in `../../rb/tests/README.md`; `ZF_PORT` and `ZF_CDP` choose other ports, and
 `ZF_KEEP=path` keeps the saved document for a look in Word. Start that Chrome
 with `--disable-renderer-backgrounding`,
 `--disable-backgrounding-occluded-windows` and
 `--disable-background-timer-throttling`: without them it gives a tab that is
 not in front next to nothing of a busy machine, and a file that opens in half a
 second takes half a minute. Each test exits non-zero on a failure.
-`build-fixtures.py` rebuilds `fixtures/`.
+`build-fixtures.py` rebuilds `fixtures/`; `asking.py` holds what they ask of
+the page and do to it.
 
 ## The parts of test-ui.py
 
@@ -45,7 +47,8 @@ copies and its file dialogs are stand-ins: the dialogs answer with files of the
 page's own private folder, whose handles are as real to the page as any; the
 file fields and the drops are given real files and folders. A link to Zotero is
 noted and not followed. After every part: no error of the page's, nothing on
-the console, and no box of the browser's own.
+the console, no box of the browser's own, and nothing asked of any address but
+the server's.
 
 | part | what it checks |
 | --- | --- |
@@ -55,18 +58,85 @@ the console, and no box of the browser's own.
 | `names` | the list of abbreviated names as it is typed, used and written, and that its names are not said to be missing in the reference list; the names of a document's own list, offered and added; and a file that is no database, which resets the scope list, the analysis before it still there to be seen and saved |
 | `review` | the groups and their chips, every key, where the keyboard goes after a decision, each decision and the way back from it, what is said to be no citation, and that a card is left alone when another is decided |
 | `long` | a card with seventy items: five of them, then all; a search with more hits than are shown; an item with another title than the entry's, offered or folded away |
-| `document` | the text with a mark for each reference, the card under its paragraph, the keyboard, the way from mark to mark, and the place in the text kept when the document is read again |
+| `document` | the text with a mark for every place a reference stands, the card under its paragraph, the keyboard, the way from mark to mark, and the place in the text kept when the document is read again; the numbers of a range, "[1–3]", which share a mark, each with its card, and a bracket put aside by one of them and taken back |
 | `tables` | what each link rests on, the filters, all the places of a reference, unlinking, and the reference list's own page |
 | `keep` | the decisions through another analysis, over a reload, through the analysis of another document that failed, offered for another document, when an item is gone and when one has come, and forgotten |
-| `files` | the two fields, the dialogs, files and folders dropped, a `-wal` file before its database; a file changed on the disk noticed and read again; one opened while another is analysed or saved, which waits for its turn; one written to after it was chosen, which the browser does not read; the way to both kept for the next visit |
-| `exports` | the menu under Export by mouse and by keys; the table; the works not found as a file for Zotero, as DOIs and as text; a browser that lets no page copy |
+| `files` | the two fields, the dialogs, files and folders dropped, a `-wal` file before its database; a file changed on the disk noticed and read again; one opened while another is analysed or saved, which waits for its turn; one that is kept online only and has to be fetched before a byte of it is read, for which those opened after it wait; one written to after it was chosen, which the browser does not read; a button pressed just as the page would draw it anew; the way to both kept for the next visit |
+| `library` | what a Zotero folder has in it beside the library: a backup, which is read and said to be one, a `-wal` file, which is of one database alone and never of the example's, the journal; a library too large; one that Zotero writes to while it is read |
+| `exports` | the menu under Export by mouse and by keys; the table; the works not found as a file for Zotero, as DOIs and as text; an entry without a title; a browser that lets no page copy |
 | `settings` | what is kept of the settings and what is not taken; the panel's width by drag, by keys and back, and how it gives way in a narrow window and comes back in a wide one; the tabs as one stop of the Tab key; the Help's contents |
 | `numbers` | a reference list whose numbers Word makes and the text does not have |
+| `keys` | something has the keyboard, whatever becomes of what had it: a button that goes by its own press or is shut while the page is at work, a list drawn anew, a box closed, a menu whose analysis is gone |
 | `looks` | nothing wider than the window and no control on another at 1400, 1000, 850, 700, 390 and 320 px, asked once the tab is drawn (a card off the screen has no layout of its own until then); no text under a contrast of 4.5 in either theme; on a phone, fields that do not make it zoom and buttons a finger can hit; the row of tabs where it does not fit; the full window |
 
-`docx_read.py` takes a `.docx` apart for them -- its text with a revision
+## The parts of test-copy.py
+
+| part | what it checks |
+| --- | --- |
+| `check` | `zoterify-check.js`, which reads a copy again before it is saved: copies with a fault put into them -- a part gone or changed by one letter, a word or a space changed, a run in bold that was not, another's change accepted, a link that leads elsewhere, a table made wider, a citation of another work or with other words, two changes with one id, a comment without its place -- each found and said for what it is; and files that are unusual and sound, which pass |
+| `held` | a copy that does not pass its check: not saved, said why, nothing left in a place chosen for it, and given when it is asked for all the same; a check that breaks down counts as a fault |
+| `saved` | the tab Saved: what was done, what is to be done in Word now, what stayed text and why; when the copy is no longer what one would get; Save again; a document with macros |
+| `place` | *Save the document as…*: written there, never over the document itself, nor over one with the same in it; a place that cannot be written to; nothing to write |
+| `numbers` | raised numbers and numbers in round brackets found out, shown, written and chosen by hand; two kinds of numbers in one document |
+| `apart` | citations in text boxes, headers and footers: told of everywhere, not converted, and their boxes untouched |
+| `looked` | the links looked over, one by one and many at once, sorted and filtered; two references that go to one item |
+| `again` | Undo and Redo, several at once, *Leave all as text*, and the keys that work everywhere, also with the keyboard in a box |
+| `kept` | what the browser keeps: listed, forgotten, put back; the setting taken off here or in another window; a browser that keeps nothing; the question when the page is left with decisions that are nowhere else |
+| `storage` | a storage of the browser's that gives no answer, is full, or has been shut by the browser: the analysis does not wait for it, the page says so, and what was decided meanwhile is kept when it answers again; the page left in the middle of a write, and a decision that was on its way as the page was closed |
+| `decisions` | the decisions as a file: opened before an analysis and after one, for another document, with odd things in it, and what is no such file |
+| `prefer` | a work that is in two libraries, and the setting for which goes first |
+| `given` | the Excel workbook and the report, cell by cell; words that begin as a formula; the report printed by its button and by the browser's keys |
+| `paper` | each tab and the report as they are printed; the report on a phone, where a row is a paragraph and it is opened by itself to be printed |
+| `parts` | nothing can be sent to anybody else; without any one of the page's parts, or with an empty one, the page says that something is wanting; an address into the Help |
+| `later` | what is fetched when it is wanted, and comes late or not at all: the reader of the library, on a slow connection and on one that goes silent; the example, when a file has been opened meanwhile; the writer of workbooks |
+
+## The visitor of test-random.py
+
+It opens files, decides about references, types, chooses, saves and goes from
+tab to tab as the dice fall, often before the page is done with the last thing:
+the orders that nobody thinks of. Now and then the bytes of a file come late.
+Each visitor has 25 seconds (`ZF_SECONDS`), and a number, the seed; every
+third is on a phone. After every step:
+
+- no script error, and no "NaN", "undefined" or "[object" among the words;
+- the page comes to rest, and the numbers on its tabs are those of the
+  references;
+- what is in view is what it would be if it were drawn anew;
+- something has the keyboard;
+- nothing is taken away from under a button between down and up.
+
+At the end a copy passes its check, and the settings and the decisions come back
+when the page is loaded again. A fault is printed with the ten steps before it.
+It is worth a run after any change to how the page's files work together: what
+goes wrong there is mostly between two things that are each right by themselves,
+such as a decision made while a copy is written.
+
+`docx_read.py` takes a `.docx` apart for these tests -- its text with a revision
 accepted or rejected, the Zotero fields and their JSON, the comments and what
 they cover -- and makes small ones.
+
+## In other browsers
+
+The browser tests speak to whatever answers on `ZF_CDP`.
+
+- **Firefox**, by `../../pylab/tests/firefox.py`, which stands in for Chrome's
+  debugging port: all parts but `parts` and `later`, for which it has no way to
+  keep a file of the page's from coming. What a browser without a file dialog
+  of its own for a page, or without handles to what is dropped, cannot do is
+  not asked of it.
+- **Safari's engine** without a window, by `../../pylab/tests/webkit.py`. It asks
+  the page by `eval`, which the page's policy refuses, so it has to be given a
+  copy of `zoterify.html` with `'unsafe-eval'` among its `script-src`
+  (`ZF_PAGE`). `looks` wants its scroll bars as a phone has them, which is what
+  the stand-in gives unless it is told otherwise. `parts` and `later` cannot run
+  there either. The engine does not let a page keep the way to a file for the
+  next visit, and the stand-in cannot answer that one stays on a page: `files`,
+  `place` and `kept` leave out there what wants it. Safari has neither the
+  dialogs nor the drops that give a page such a way. A button pressed with the
+  mouse does not get the keyboard in Safari: a check of where the keyboard goes
+  presses with `enter`. Only this engine keeps a page that is left by a link
+  together with what it was writing, and has every other page wait for that: a
+  change to `zoterify-keep.js` is not tried before `storage` has run here.
 
 ## What test-ui.py asserts about the saved document
 
@@ -205,6 +275,37 @@ references) and the same library:
   they do there; at 1400, 850 and 390 px nothing is wider than the window and
   no control lies on another. Safari itself, with its dialogs and downloads,
   was not tried, and neither was Firefox.
+
+On 2026-12-27, when the page came to read its copy again before it saves it,
+to take raised numbers and numbers in round brackets for citations, and to read
+text boxes, headers and footers:
+
+- **The same links.** The page before and after, side by side on 25 documents
+  (4,682 references) and the same library: every reference is found at the same
+  place and stands as it did, linked to the same item or to none. A document
+  that the page before could not analyse, for a bracket with no number in it, is
+  read. The two reports of known citations give 741, 8, 7, one and one, as
+  `skbref.html` calls the matcher 724, 26, 7 and none, all as before. None of
+  these documents cites by raised numbers: for those there are only the made-up
+  ones of `test-numbers.js`.
+- **The copy.** 25 documents of 2 to 60 MB, 4,338 citations of 1,243 works, of
+  which 3,076 were written: each copy passed the page's own check; `docx_read.py`,
+  which shares nothing with the page, read every paragraph of the text and the
+  notes the same with the page's changes rejected and with them accepted; and
+  the schemas of ISO/IEC 29500 (transitional), with ids, relationships, content
+  types and the marks of comments looked at beside them, find nothing in any
+  copy that is not in its original.
+- **Every document at hand.** All 128 Word documents of up to 45 MB on one
+  computer (167,000 paragraphs, 2,876 references), with the small library of
+  these tests, so that most of what is found is left as text with a comment:
+  none refused, no error, and every copy passed the page's check.
+- **Speed.** Analysed in 0.5 to 2.4 s. The longest text there was, 99,000
+  paragraphs and 937,000 runs in 119 MB of XML, takes 8 to 14 s to open, 10 to
+  analyse, and 35 to write, check and save.
+
+To repeat the comparison of links: serve the page as committed beside the new
+one, give both the same document and library, and compare the place, the label
+and the item of every reference in `ZFPage.getState().run.parsed.groups`.
 
 To repeat the accuracy check: take a `.docx` coded with Zotero, analyse it
 with `ZFDocx.analyse(pkg, { recode: { zotero: true } })` so the fields read

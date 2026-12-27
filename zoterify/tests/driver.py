@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""What the browser test of zoterify.html is driven with.
+"""What the browser tests of zoterify.html are driven with.
 
-A part of the test (test-ui.py) is a function given a page. Each has its page
-in a browser context of its own, which has its own storage: what one part
-keeps in the browser is not there for another, and several run at once. What
-a part says is printed when it has ended, so that the parts are not mixed.
+A part of a test (test-ui.py, test-copy.py) is a function given a page. Each
+has its page in a browser context of its own, which has its own storage: what
+one part keeps in the browser is not there for another, and several run at
+once. What a part says is printed when it has ended, so that the parts are not
+mixed.
 
 Nothing is given a length of time to happen in: the page is asked until the
 thing is so (until, settle, need), and a press waits for its target to stand
@@ -19,12 +20,17 @@ still and to be what is under the pointer.
 The page's saves, its copies and its file dialogs are stand-ins: a file saved
 is kept in window.__saved, a text copied in window.__clip, and the dialogs
 answer with files of the page's own private folder (window.__disk), which are
-as real to the page as any: they are read again, and kept for a next visit.
+as real to the page as any: they are read again, written to, and kept for a
+next visit.
+
+After every part: no error of the page's, nothing on the console, no box of the
+browser's own, and nothing asked of any address but the server's.
 """
 import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -75,16 +81,22 @@ STANDINS = r"""
     async take(path) { const [at, name] = await folderOf(path); await at.removeEntry(name, { recursive: true }); },
     async file(path) { const [at, name] = await folderOf(path); return at.getFileHandle(name); },
     async folder(path) { const [at, name] = await folderOf(path); return at.getDirectoryHandle(name); },
+    // what is in a file, or null where there is none
+    async read(path) {
+      let b; try { b = new Uint8Array(await (await (await window.__disk.file(path)).getFile()).arrayBuffer()); } catch (e) { return null; }
+      let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return btoa(s);
+    },
   };
-  window.__picks = { file: '', folder: '', asked: [] };
+  window.__picks = { file: '', folder: '', save: '', asked: [] };
   const answer = (what, get) => async (options) => {
     window.__picks.asked.push([what, options && options.id]);
     const path = window.__picks[what];
     if (!path) throw new DOMException('The user aborted a request.', 'AbortError');
-    return get(path);
+    return get(path, options);
   };
   window.showOpenFilePicker = answer('file', async (path) => [await window.__disk.file(path)]);
   window.showDirectoryPicker = answer('folder', (path) => window.__disk.folder(path));
+  window.showSaveFilePicker = answer('save', async (path, options) => { window.__picks.suggested = options.suggestedName; const [at, name] = await folderOf(path, true); return at.getFileHandle(name, { create: true }); });
 })();
 """
 
@@ -96,7 +108,7 @@ KEYS = {
 }
 KEYS.update({c: (ord(c), f'Digit{c}', c) for c in '0123456789'})
 KEYS.update({c: (ord(c.upper()), f'Key{c.upper()}', c) for c in 'abcdefghijklmnopqrstuvwxyz'})
-SHIFT = 8
+CTRL, META, SHIFT = 2, 4, 8
 
 
 class Browser:
@@ -122,21 +134,26 @@ class Browser:
         return r.get('result', {})
 
     async def pump(self):
-        async for raw in self.socket:
-            r = json.loads(raw)
-            if 'id' in r:
-                waiting = self.pending.pop(r['id'], None)
-                if waiting and not waiting.done():
-                    waiting.set_result(r)
-                continue
-            page = self.pages.get(r.get('sessionId'))
-            if page:
-                page.heard(r.get('method'), r.get('params', {}))
+        try:
+            async for raw in self.socket:
+                r = json.loads(raw)
+                if 'id' in r:
+                    waiting = self.pending.pop(r['id'], None)
+                    if waiting and not waiting.done():
+                        waiting.set_result(r)
+                    continue
+                page = self.pages.get(r.get('sessionId'))
+                if page:
+                    page.heard(r.get('method'), r.get('params', {}))
+        except websockets.ConnectionClosed:
+            pass
+        for waiting in self.pending.values():  # whoever waits for an answer is told that none will come
+            if not waiting.done():
+                waiting.set_exception(ConnectionError('the browser is gone'))
 
     async def page(self, name, **how):
         """A page in a context of its own, with zoterify.html in it."""
         ctx = (await self.call('Target.createBrowserContext', {'disposeOnDetach': True}))['browserContextId']
-        await self.call('Browser.setDownloadBehavior', {'behavior': 'deny', 'browserContextId': ctx})
         page = Page(self, name, ctx)
         await page.start(**how)
         return page
@@ -147,6 +164,8 @@ class Page:
         self.browser, self.name, self.ctx = browser, name, ctx
         self.sid = self.tid = None
         self.errors, self.dialogs, self.lines, self.failures = [], 0, [], []
+        self.leaving, self.stay = 0, False  # the browser's own question when a page is left: how often, and the answer
+        self.asked, self.refused = {}, []   # the addresses asked for, by the request; and those the page's own policy (its CSP) stopped
         self.checks = 0
 
     # ---- what a part says --------------------------------------------------
@@ -163,12 +182,23 @@ class Page:
         said, self.errors[:] = list(self.errors), []
         return said
 
+    async def told(self, words, times=1):
+        """How often the console was told something with these words in it, asked till it is so many times (it may be told
+        later than the page shows what happened). Those lines are taken off the list, any others stay."""
+        end = time.monotonic() + LIMIT
+        while sum(words in line for line in self.errors) < times and time.monotonic() < end:
+            await asyncio.sleep(ASK)
+        others = [line for line in self.errors if words not in line]
+        count, self.errors[:] = len(self.errors) - len(others), others
+        return count
+
     def note(self, *words):
         self.lines.append('      ' + ' '.join(str(w) for w in words))
 
     # ---- the page ----------------------------------------------------------
     async def start(self, width=1400, height=900, dark=False, mobile=False, url=URL, before=''):
         self.tid = (await self.browser.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': self.ctx, 'width': 1400, 'height': 900}))['targetId']
+        await self.browser.call('Browser.setDownloadBehavior', {'behavior': 'deny', 'browserContextId': self.ctx})
         self.sid = (await self.browser.call('Target.attachToTarget', {'targetId': self.tid, 'flatten': True}))['sessionId']
         self.browser.pages[self.sid] = self
         for method in ('Page.enable', 'Runtime.enable', 'Network.enable', 'DOM.enable'):
@@ -190,16 +220,33 @@ class Page:
     def heard(self, method, params):
         if method == 'Runtime.exceptionThrown':
             d = params['exceptionDetails']
-            self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
+            said = str(d.get('exception', {}).get('description') or d.get('text', ''))[:300]
+            if not said.startswith('XML Parsing Error'):  # (Firefox says so of every text the page tries that is no XML)
+                self.errors.append(said)
         elif method == 'Runtime.consoleAPICalled' and params.get('type') in ('error', 'warning', 'assert'):
             self.errors.append(f"{params['type']}: " + ' '.join(str(a.get('value', a.get('description', ''))) for a in params['args'])[:300])
         elif method == 'Page.javascriptDialogOpening':
-            self.dialogs += 1
-            asyncio.ensure_future(self.call('Page.handleJavaScriptDialog', {'accept': False}))
+            if params.get('type') == 'beforeunload':
+                self.leaving += 1
+            else:
+                self.dialogs += 1
+            asyncio.ensure_future(self.call('Page.handleJavaScriptDialog', {'accept': params.get('type') == 'beforeunload' and not self.stay}))
+        elif method == 'Network.requestWillBeSent':
+            self.asked[params['requestId']] = params['request']['url']
+        elif method == 'Network.loadingFailed' and params.get('blockedReason') == 'csp':
+            self.refused.append(self.asked.pop(params['requestId'], ''))
+        elif method == 'Fetch.requestPaused':
+            asyncio.ensure_future(self.call('Fetch.fulfillRequest', {'requestId': params['requestId'], 'responseCode': 200, 'body': ''}))
 
-    async def go(self, url=URL):
+    def elsewhere(self):
+        """The addresses asked for that are not the server's."""
+        return sorted({url[:120] for url in self.asked.values() if not url.startswith((f'http://127.0.0.1:{PORT}/', 'data:', 'blob:', 'about:'))})
+
+    async def go(self, url=URL, need="typeof ZFPage === 'object'"):
+        """To an address, and there: the browser may answer while the page that is left still stands (one that asks before it is left)."""
+        await self.ev('window.__old = true')
         await self.call('Page.navigate', {'url': url})
-        await self.need("document.readyState === 'complete' && typeof ZFPage === 'object'", 'the page')
+        await self.need(f"!window.__old && document.readyState === 'complete' && {need}", 'the page')
 
     async def reload(self):
         await self.ev('window.__old = true')
@@ -209,6 +256,23 @@ class Page:
     async def size(self, width, height, mobile=False):
         await self.call('Emulation.setDeviceMetricsOverride', {'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': mobile})
         await self.call('Emulation.setTouchEmulationEnabled', {'enabled': mobile})
+
+    async def paper(self):
+        """The page as the browser's own command prints it: how many sheets."""
+        r = await self.call('Page.printToPDF', {'paperWidth': 8.27, 'paperHeight': 11.69})
+        return max(int(n) for n in re.findall(rb'/Count (\d+)', base64.b64decode(r['data'])))
+
+    async def medium(self, name):
+        """The page shown as on paper ('print'), or as on the screen ('')."""
+        await self.call('Emulation.setEmulatedMedia', {'media': name, 'features': [{'name': 'prefers-color-scheme', 'value': 'light'}]})
+
+    async def without(self, name, empty=False):
+        """From now on a file of the page's does not come, or comes empty; None for all of them as they are."""
+        await self.call('Network.setCacheDisabled', {'cacheDisabled': bool(name)})  # (what the browser has already is not asked for)
+        await self.call('Network.setBlockedURLs', {'urls': [f'*/{name}*'] if name and not empty else []})
+        await self.call('Fetch.disable')
+        if name and empty:
+            await self.call('Fetch.enable', {'patterns': [{'urlPattern': f'*/{name}*'}]})
 
     async def close(self):
         self.browser.pages.pop(self.sid, None)
@@ -225,7 +289,12 @@ class Page:
         """Asked until it gives what is wanted; what it gave last, for a check to judge."""
         end = time.monotonic() + (LIMIT if limit is None else limit)
         while True:
-            got = await self.ev(expr)
+            try:
+                got = await self.ev(expr)
+            except RuntimeError as e:  # a page that is left does not answer: the next one is asked
+                if 'navigated' not in str(e):
+                    raise
+                got = None
             if got == want or time.monotonic() >= end:
                 return got
             await asyncio.sleep(ASK)
@@ -286,6 +355,18 @@ class Page:
             await self.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x + by * k / 4, 'y': y, 'button': 'left', 'buttons': 1})
         await self.mouse('mouseReleased', x + by, y)
 
+    async def finger(self, x, y, by=0):
+        """A finger put down, moved along, and lifted."""
+        for kind, k in (('touchStart', 0), *(('touchMove', k) for k in range(1, 5) if by), ('touchEnd', 4)):
+            await self.call('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': x + by * k / 4, 'y': y}]})
+
+    async def enter(self, what, key='Enter'):
+        """A control pressed with the keyboard, which it then has (in Safari one that is pressed with the mouse has not): a selector, or an expression in brackets."""
+        at = what if what.startswith('(') else f'document.querySelector({json.dumps(what)})'
+        await self.need(f'!!{at}', what)
+        await self.ev(f'void {at}.focus()')
+        await self.key(key)
+
     async def key(self, *names, mods=0):
         for name in names:
             vk, code, text = KEYS[name]
@@ -328,15 +409,17 @@ class Page:
         return name, base64.b64decode(b64)
 
 
-async def run_parts(parts, asked):
-    """The parts asked for, or all: several at once, each printed when it has ended. The exit status."""
+async def run_parts(parts, asked, before=None):
+    """The parts asked for, or all: several at once, each printed when it has ended. The exit status.
+    `before`: a script that a part has run before those of the page, at every load of it."""
     unknown = [a for a in asked if a not in parts]
     if unknown:
         print(f'No such part: {", ".join(unknown)}. The parts are: {", ".join(parts)}.')
         return 2
     version = json.load(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version', timeout=30))
     checks, failures = 0, []
-    async with websockets.connect(version['webSocketDebuggerUrl'], max_size=400 * 1024 * 1024) as socket:
+    # (No pings: a busy computer answers them late, and the connection would be given up, and every page with it.)
+    async with websockets.connect(version['webSocketDebuggerUrl'], max_size=400 * 1024 * 1024, ping_interval=None) as socket:
         browser = Browser(socket)
         pumping = asyncio.create_task(browser.pump())
         gate = asyncio.Semaphore(AT_ONCE)
@@ -345,14 +428,14 @@ async def run_parts(parts, asked):
             nonlocal checks
             async with gate:
                 begun = time.monotonic()
-                page = await browser.page(name)
+                page = await browser.page(name, before=(before or {}).get(name, ''))
                 try:
                     await parts[name](page)
                 except Exception as e:  # a part that stops is a failure of the part, said, and the others still run
                     where = traceback.extract_tb(e.__traceback__)
                     line = next((f.lineno for f in reversed(where) if f.filename == sys.modules['__main__'].__file__), 0)
                     page.check(f'the part ran to its end (stopped at line {line})', f'{type(e).__name__}: {e}', True)
-                page.check('no error of the page\'s, nothing on the console, and no box of the browser\'s own', [page.errors, page.dialogs], [[], 0])
+                page.check('no error of the page\'s, nothing on the console, no box of the browser\'s own, and nothing asked of anybody else', [page.errors, page.dialogs, page.elsewhere()], [[], 0, []])
                 await page.close()
                 print(f'--- {name}: {page.checks} checks, {time.monotonic() - begun:.1f} s ---')
                 print('\n'.join(page.lines), flush=True)

@@ -79,9 +79,8 @@
     const facts = [esc(published(item)), `<span class="zf-key">${esc(item.key)}</span>`];
     if (state.run.multiLibrary) facts.push(esc(state.run.libraryNames.get(item.libraryId) || ''));
     const link = selectLink(item);
-    if (link) facts.push(`<a class="zf-inzotero" href="${esc(link)}">Show in Zotero</a>`);
     return `<span class="zf-itemline">${esc(names(item) || '—')} <span class="zf-year">(${esc(item.year || 'n.d.')})</span> ${esc(clip(item.title, 160))}`
-      + `<span class="zf-facts">${facts.filter(Boolean).join(' · ')}</span></span>`;
+      + `<span class="zf-facts">${facts.filter(Boolean).join(' · ')}${link ? `<span class="zf-tozotero"> · <a class="zf-inzotero" href="${esc(link)}">Show in Zotero</a></span>` : ''}</span></span>`;
   }
 
   /** The same in plain text, for a report. */
@@ -92,12 +91,26 @@
      --------------------------------------------------------------------- */
   const groupOf = (ref) => state.run.parsed.groups[ref.group];
 
+  /** The stretch [a, b) of a paragraph, with what is raised in the document raised here too. */
+  function textHtml(para, a, b) {
+    const text = state.run.shown[para] || '';
+    let html = '';
+    let at = a;
+    for (const [from, to] of state.run.paras[para].raised || []) {
+      const [s, e] = [Math.max(at, from), Math.min(b, to)];
+      if (e <= s) continue;
+      html += `${esc(text.slice(at, s))}<sup>${esc(text.slice(s, e))}</sup>`;
+      at = e;
+    }
+    return html + esc(text.slice(at, b));
+  }
+
   /** What stands around [a, b) in a paragraph, with that marked. */
   function around(para, a, b) {
-    const text = state.run.shown[para] || '';
+    const { length } = state.run.shown[para] || '';
     const from = Math.max(0, a - 90);
-    const to = Math.min(text.length, b + 70);
-    return `${esc((from > 0 ? '…' : '') + text.slice(from, a))}<mark>${esc(text.slice(a, b))}</mark>${esc(text.slice(b, to) + (to < text.length ? '…' : ''))}`;
+    const to = Math.min(length, b + 70);
+    return `${from > 0 ? '…' : ''}${textHtml(para, from, a)}<mark>${textHtml(para, a, b)}</mark>${textHtml(para, b, to)}${to < length ? '…' : ''}`;
   }
   /** Where a reference stands in its paragraph, [start, end): with the
       author's name where that is before the bracket, "Smith (2020)". */
@@ -215,11 +228,11 @@
     if (s.status === 'chosen') return { text: 'your choice', kind: 'you' };
     if (s.status === 'picked') return { text: 'your search', kind: 'you' };
     const r = work.result;
+    if (r.preferred) return { text: `the same work is in several libraries; taken from ${state.run.libraryNames.get(s.item.libraryId)}`, kind: 'you' };
     if (r.by === 'words') return { text: 'words of its title', kind: 'title' };
     if (BY[r.by]) return { text: BY[r.by], kind: 'number' };
-    const { entry } = work.ref;
-    if (r.entryConfirmed || (entry && r.fit >= 0.7)) return { text: 'title in the reference list', kind: 'title' };
-    if (entry && Number.isFinite(r.fit)) return { text: 'name and year; the title in the list differs', kind: 'name' };
+    if (r.entryConfirmed || r.fit >= 0.7) return { text: 'title in the reference list', kind: 'title' };
+    if (Number.isFinite(r.fit)) return { text: 'name and year; the title in the list differs', kind: 'name' };
     return { text: 'name and year alone', kind: 'name' };
   }
 
@@ -277,6 +290,7 @@
   const WHY = {
     user: 'you said that it is not a citation', date: 'read as a date', name: 'read as a name with a year in it', future: 'its year has not come yet',
     word: 'read as a word of the sentence', number: 'the reference list has no number near it',
+    power: 'read as a power, a unit or an index', count: 'read as a count, since a number stands before it', alone: 'alone in a cell of a table, so read as the mark of a note',
   };
   /** The card of what was put aside: { key, label, why, at: [the places] }. */
   function asideHtml(a) {
@@ -304,6 +318,7 @@
   function unfold(el, what) {
     const s = seenOf(Number(el.dataset.work));
     s[what] = !s[what];
+    state.drawn = new Set([state.tab]); // (the card may stand in another tab as well)
     redrawCard(el.closest('.zf-item'), `[data-on-click="${el.dataset.onClick}"]`);
   }
   function redrawCard(card, focus) {
@@ -339,7 +354,7 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    numberOf, keyOf, workAt, itemLine, itemText, groupOf, spanOf, placeButton, nameTag, howFound, restsOn, cardHtml,
+    numberOf, keyOf, workAt, itemLine, itemText, groupOf, textHtml, spanOf, placeButton, nameTag, howFound, restsOn, cardHtml,
     asideHtml, makeCard,
   });
 }(ZFUi));

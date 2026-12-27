@@ -287,6 +287,41 @@ const LIB2 = [
     .map((g) => M.createMatcher(LIB2).match(g[0].refs[0]).item.key), ['VALLC01', 'VALLM01']);
 }
 
+/* ---- by number, where the entry does not begin with surnames ------------------ */
+{
+  const lib = [
+    item('CU20', ['Smith', 'Jones'], '2020', 'Corrosion of copper in sulphide water'),
+    item('CU20B', ['Smith', 'Jones'], '2020', 'Corrosion of iron in rock'),
+    item('WHO17', ['World Health Organization'], '2017', 'Guidelines for drinking-water quality'),
+    item('WHO11', ['World Health Organization'], '2011', 'Guidelines for drinking-water quality'),
+    item('CHAP', ['Berg'], '2019', 'Copper as a metal of canisters'), item('BOOK', ['Lind'], '2019', 'Copper as a metal'),
+  ];
+  const of = (entry, options) => {
+    const parsed = P.parseDocument(['Copper corrodes [1].', 'References', `[1] ${entry}`, '[2] Alm A. Tin in air. Cell. 2016;6:3-7.', '[3] Ek E. Zinc in the sea. Nature. 2017;5:2-8.'].map((text) => ({ text, story: 'body', level: null })));
+    const r = M.createMatcher(lib, { level: 'balanced', yearTolerance: 1, all: true, byTitle: true, ...options }).match(parsed.refs[0]);
+    return [r.status, r.item ? r.item.key : null];
+  };
+  check('initials in front of the names, as the IEEE, Science and Elsevier have them', [
+    of('J. Smith and A. B. Jones, “Corrosion of copper in sulphide water,” J. Nucl. Mater., vol. 12, no. 3, pp. 45–56, Mar. 2020.'),
+    of('J. Smith, A. B. Jones, Corrosion of iron in rock. Science 12, 45–56 (2020).'),
+    of('J. Smith, A.B. Jones, Corrosion of copper in sulphide water, J. Nucl. Mater. 12 (2020) 45–56.')], [['matched', 'CU20'], ['matched', 'CU20B'], ['matched', 'CU20']]);
+  check('an entry that begins with an organisation, by its title, the name in it and the year', [
+    of('World Health Organization. Guidelines for drinking-water quality. Geneva: WHO; 2017.'), of('World Health Organization. Guidelines for drinking-water quality. Geneva: WHO; 2011.')], [['matched', 'WHO17'], ['matched', 'WHO11']]);
+  check('... of another year it is only offered', of('World Health Organization. Guidelines for drinking-water quality. Geneva: WHO; 1996.')[0], 'possible');
+  check('... of a title within another\'s the longer is meant', of('Bergs förlag. Berg and Lind on copper as a metal of canisters. Uppsala; 2019.'), ['matched', 'CHAP']);
+  check('... and without the option none is linked', of('World Health Organization. Guidelines for drinking-water quality. Geneva: WHO; 2017.', { byTitle: false })[0], 'none');
+}
+
+/* ---- one work in several libraries --------------------------------------------- */
+{
+  const twice = [item('MINE', ['Smith'], '2020', 'Buffer erosion'), item('GROUP', ['Smith'], '2020', 'Buffer erosion', { libraryId: 2 }), item('OTHER', ['Jones'], '2020', 'Copper'), item('OTHER2', ['Jones'], '2020', 'Iron', { libraryId: 2 })];
+  const [ask, group, none] = [undefined, 2, 7].map((prefer) => M.createMatcher(twice, { level: 'balanced', yearTolerance: 1, all: true, byTitle: true, prefer }));
+  check('a work in two libraries is a choice, which is said', [result(ask, ref(['Smith'], '2020')), ask.match(ref(['Smith'], '2020')).note], [['ambiguous', 'MINE', ['MINE', 'GROUP']], 'One work, which the library has more than once.']);
+  check('... unless one library goes first; the other is still offered', [result(group, ref(['Smith'], '2020')), group.match(ref(['Smith'], '2020')).preferred], [['matched', 'GROUP', ['GROUP', 'MINE']], true]);
+  check('... one that does not have it is no help', result(none, ref(['Smith'], '2020'))[0], 'ambiguous');
+  check('two works are a choice whichever goes first', result(group, ref(['Jones'], '2020'))[0], 'ambiguous');
+}
+
 /* ---- picking by hand -------------------------------------------------------- */
 check('by report number', M.searchLibrary(LIB2, 'TR-11-01').map((i) => i.key), ['SR11']);
 check('by author and title words', M.searchLibrary(LIB, 'jones copper').map((i) => i.key), ['JONES20B']);

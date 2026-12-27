@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """zoterify.html in a real browser: the document it writes, and the page it is.
 
-Fourteen parts, each in a page and a browser storage of its own, several at a
-time (driver.py): all of them, or those named.
+Sixteen parts, each in a page and a browser storage of its own, several at a
+time (driver.py): all of them, or those named. What is done with the copy the
+page saves, and what else it gives out, is tried in test-copy.py.
 
     start      the first screen, the example, and files of one's own after it
     write      the fixture analysed, decided and saved, and the saved .docx
@@ -15,9 +16,12 @@ time (driver.py): all of them, or those named.
     tables     Resolved, All citations and Reference list
     keep       decisions kept: through an analysis, a visit, for another document
     files      the file fields, the dialogs, drops, and a file read again
+    library    a backup, a library's companions, one of several, one too large,
+               and one that Zotero writes to while it is read
     exports    the menu under Export, its files and its copies
     settings   what is kept of them, the panel's width, the tabs, the Help
     numbers    a reference list that Word numbers
+    keys       where the keyboard goes when what had it goes by its own press
     looks      a phone, a narrow window, light and dark, the full window
 
 Of the saved document it asserts:
@@ -52,11 +56,10 @@ import sys
 import tempfile
 import time
 
+from asking import (CARDS, CHIPS, COUNTS, DONE, FIX, HERE, KEEPS_WAYS, KEPT, LINKS, NONE_KEPT, ON, READY, SAFARI, SLOW, STANDS, STATUS, TAB, UNDO, act, analyse, analyse_again, card, choose_option, fixture,
+                    keep_copy, named, open_fixture, opening, save, set_names, tab, take, tick, unfold)
 from docx_read import W, comment_texts, el_children, field_runs, local, make_docx, opened, paragraphs, part, ranged_text, visible_text, zotero_fields
-from driver import SHIFT, run_parts
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIX = os.path.join(HERE, 'fixtures')
+from driver import CTRL, META, SHIFT, run_parts
 
 # Chrome's rule for a control inside a <summary> ("An interactive element was
 # found within a <summary> element"): the summaries that break it, or ''.
@@ -80,73 +83,18 @@ HEADING_I_OFF = (
     "}).map((d) => d.querySelector('summary').textContent.trim()).join(' | ')")
 
 
-def fixture(name):
-    with open(os.path.join(FIX, name), 'rb') as f:
-        return f.read()
-
-
-# ---------------------------------------------------------------------------
-# What the parts ask of the page
-# ---------------------------------------------------------------------------
-STATUS = "document.getElementById('zfStatus').textContent"
-READY = f"{STATUS} === 'Press Analyse.'"
-DONE = 'ZFPage.getState().run && !ZFPage.getState().busy'
-# Every reference and where it stands: { 'Smith 2020': 'matched' }.
-STANDS = "Object.fromEntries([...ZFPage.getState().run.works.values()].map((w) => [w.label, ZFPage.statusOf(w.at[0])]))"
-# The item each is linked to, by its key.
-LINKS = "Object.fromEntries([...ZFPage.getState().run.works.values()].map((w) => [w.label, ZFPage.resolve(w.at[0])]).filter(([, r]) => r).map(([l, r]) => [l, r.item.key]))"
-# The cards under To review, in order, and the one the keyboard is on.
-CARDS = "[...document.querySelectorAll('#zfReview .zf-item .zf-cite')].map((e) => e.textContent)"
-ON = "(document.activeElement.closest('.zf-item') || document.createElement('i')).querySelector('.zf-cite')?.textContent || document.activeElement.tagName + '.' + document.activeElement.className"
-# The chips over the cards: 'Choose 1'.
-CHIPS = "[...document.querySelectorAll('#zfChips .zf-chip')].map((b) => b.firstChild.textContent + ' ' + b.lastChild.textContent)"
-COUNTS = "Object.fromEntries([...document.querySelectorAll('.zf-tabs button')].map((b) => [b.dataset.tab, b.querySelector('.zf-count') ? b.querySelector('.zf-count').textContent : '']))"
-
-
-def card(label, inside=''):
-    """A card under To review, or what is in it, as an expression to press or to ask of."""
-    found = f"[...document.querySelectorAll('#zfReview .zf-item')].find((e) => e.querySelector('.zf-cite').textContent === {json.dumps(label)})"
-    return f'({found})' if not inside else f'({found}).querySelector({json.dumps(inside)})'
-
-
-def named(scope, text):
-    """The button of a part of the page with these words on it."""
-    return f"([...document.querySelectorAll({json.dumps(scope + ' button')})].find((b) => b.textContent.trim() === {json.dumps(text)} && b.getClientRects().length))"
-
-
-def act(name, scope=''):
-    return f"{scope}[data-on-click=\"zf:{name}\"]"
-
-
-async def open_fixture(p, name='fixture.docx', data=None):
-    await p.give((name, data or fixture('fixture.docx')), *((n, fixture(n)) for n in ('fixture-wal.sqlite', 'fixture-wal.sqlite-wal')))
-    await p.need(READY, 'the two files')
-
-
-async def analyse(p):
-    await p.press('#zfAnalyse')
-    await p.need(DONE, 'the analysis')
-
-
-async def tick(p, on, *ids):
-    """Boxes of the settings ticked, or not."""
-    for box in ids:
-        if await p.ev(f"document.getElementById('{box}').checked") != on:
-            await p.press(f'#{box}')
-
-
-async def tab(p, name):
-    await p.press(f'#zfTab-{name}')
-    await p.need(f"!document.getElementById('zfPane-{name}').hidden", f'the tab {name}')
-
-
 # ---------------------------------------------------------------------------
 # The first screen, and the example
 # ---------------------------------------------------------------------------
 
+def untimed(status):
+    """What the status line says of an analysis, without how long it took: it says so when it is a second or more."""
+    return re.sub(r' \(\d+\.\d s\)', '', status)
+
+
 async def part_start(p):
-    p.check('the rule files are there', await p.ev('[typeof ZFParse, typeof ZFMatch, typeof ZFZotero, typeof ZFDocx, typeof ZFEntry, typeof ZFChoices, typeof ZFKeep, typeof ZFPage].join()'),
-            ','.join(['object'] * 8))
+    p.check('the rule files are there', await p.ev('[typeof ZFFile, typeof ZFNumbers, typeof ZFParse, typeof ZFMatch, typeof ZFZotero, typeof ZFDocx, typeof ZFCheck, typeof ZFEntry, typeof ZFChoices, typeof ZFKeep, typeof ZFPage].join()'),
+            ','.join(['object'] * 11))
     p.check('Analyse, Save and Export wait for something to do', await p.ev("['zfAnalyse', 'zfSave', 'zfExport'].map((id) => document.getElementById(id).disabled)"), [True] * 3)
     # renderNav leaves the current page out of its own menu, so: the entry is
     # in site.js for every other page, and this page's menu lists the others.
@@ -165,7 +113,13 @@ async def part_start(p):
             f" return [seen.length, seen[0].textContent.includes('{words}')]; }})()"), [1, True])
     await tab(p, 'review')
 
+    await p.ev(f"void document.querySelector('{act('example')}').focus()")
+    await p.ev('ZFUi.renderFiles()')
+    p.check('... which are not drawn anew when nothing has changed: what has the keyboard keeps it', await p.ev(f"document.activeElement.matches('{act('example')}')"))
+
     # --- the example ------------------------------------------------------
+    await p.give(('notes.txt', b'Notes of mine.'))
+    p.check('a file that is neither of the two leaves the first step where it was', await p.ev(steps), ['now The Word document', ' Your Zotero library', ' Analyse'])
     await p.press(act('example'))
     await p.need(DONE, 'the example, analysed')
     want = {'Ekblad 2011': 'matched', 'Moreau & Tanaka 2018': 'matched', 'Lindqvist et al. 2019': 'matched', 'Okafor 2016': 'matched', 'Haapala 2017': 'matched',
@@ -174,9 +128,10 @@ async def part_start(p):
     p.check('... a program with its year, which is no citation, and two entries nothing cites', await p.ev(
         "[[...ZFPage.getState().run.aside.values()].map((a) => [a.label, a.why]), ZFPage.getState().run.uncited.map((e) => e.text.split('.')[0])]"),
         [[['Excel 2019', 'name']], ['Petrov K, 2008', 'Winter A, 2005']])
-    p.check('the status line says how far it is', re.sub(r'\(\d+\.\d s\)', '(… s)', await p.ev(STATUS)),
-            '10 references in 12 citations: 5 resolved, 3 to decide, 2 not found (… s). Work through “To review”, then save.')
-    p.check('and the tabs, by their numbers', await p.ev(COUNTS), {'review': '5', 'doc': '', 'linked': '5', 'all': '15', 'refs': '4', 'help': ''})
+    p.check('the status line says how far it is', untimed(await p.ev(STATUS)),
+            '10 references in 12 citations: 5 resolved, 3 to decide, 2 not found. Work through “To review”, then save.')
+    p.check('and the tabs, by their numbers', await p.ev(COUNTS), {'review': '5', 'doc': '', 'linked': '5', 'all': '15', 'refs': '4', 'saved': '', 'help': ''})
+    p.check('... of which there is none for a copy, as long as none is saved', await p.ev("document.getElementById('zfTab-saved').hidden"))
     p.check('Save is now the button of the page\'s colour, and Analyse again beside it', await p.ev(
         "['zfAnalyse', 'zfSave'].map((id) => { const b = document.getElementById(id); return [b.textContent, b.disabled, b.classList.contains('secondary')]; })"),
         [['Analyse again', False, True], ['Save document', False, False]])
@@ -211,8 +166,8 @@ async def part_start(p):
     p.check('a document without a citation is said to have none, with where else to look', await p.ev("[document.getElementById('zfReview').textContent, document.getElementById('zfSummary').hidden]"),
             ['No plain-text citation was found in the document. What has the form of a citation and was not read as one is under “Not citations”. '
              'The paragraphs of the reference list are not searched: the tab Reference list says where it begins and ends.', True])
-    p.check('... and to save it is not what is next', [re.sub(r'\(\d+\.\d s\)', '(… s)', await p.ev(STATUS)), await p.ev("['zfAnalyse', 'zfSave'].map((id) => document.getElementById(id).classList.contains('secondary'))")],
-            ['No plain-text citation was found in the document (… s).', [True, True]])
+    p.check('... and to save it is not what is next', [untimed(await p.ev(STATUS)), await p.ev("['zfAnalyse', 'zfSave'].map((id) => document.getElementById(id).classList.contains('secondary'))")],
+            ['No plain-text citation was found in the document.', [True, True]])
 
 
 # ---------------------------------------------------------------------------
@@ -220,12 +175,12 @@ async def part_start(p):
 # ---------------------------------------------------------------------------
 
 async def part_write(p):
-    p.check('the document is read', await p.give(('fixture.docx', fixture('fixture.docx'))), 'Now open your zotero.sqlite.')
+    p.check('the document is read', await p.give(('fixture.docx', fixture('fixture.docx'))), 'Now open your Zotero library.')
     info = await p.ev("document.getElementById('zfDocInfo').textContent")
     p.check('its paragraphs are counted, those of the notes apart', 'fixture.docx' in info and re.search(r'fixture\.docx([\d,]+ paragraphs, 1 paragraph in notes)\d', info) is not None)
     p.check('its tracked changes are counted', '3 tracked changes already in it' in info)
     p.check('and its existing citations', 'Already coded: 1 Zotero citation, 1 EndNote citation.' in info)
-    p.check('the database opens (sql.js from cdnjs, integrity checked)',
+    p.check('the database opens',
             await p.give(*((n, fixture(n)) for n in ('fixture-wal.sqlite', 'fixture-wal.sqlite-wal'))), 'Press Analyse.')
     info = await p.ev("document.getElementById('zfDbInfo').textContent")
     p.check('the -wal file is replayed', '11 pages of recent changes replayed from the WAL file' in info)
@@ -257,13 +212,11 @@ async def part_write(p):
     p.check('both comment options are on by default', await p.ev("[document.getElementById('zfComment').checked, document.getElementById('zfSummaryComment').checked]"), [True, True])
     await tick(p, False, 'zfComment', 'zfSummaryComment')
     name, saved = await save(p)
-    status = await p.ev(STATUS)
-    p.note(status)
-    p.check('the save reports what it wrote', [name, status.startswith('Saved fixture_zotero.docx: ')], ['fixture_zotero.docx', True])
-    await tab(p, 'linked')
-    report = await p.ev("document.getElementById('zfSaveReport').textContent")
-    p.check('the footnote-reference case is refused with its reason', 'the text contains a footnote reference' in report)
-    p.check('the half-resolved parenthesis is left as text', 'not every reference in it is resolved yet' in report)
+    p.check('the save says what it wrote', [name, await p.ev(STATUS)],
+            ['fixture_zotero.docx', 'Saved fixture_zotero.docx. 18 of the 21 citations in the text are now Zotero’s; 3 places left as text.'])
+    p.check('... and the tab Saved what stayed text and why: a footnote reference in it, or a reference that is not found',
+            await p.ev("[ZFPage.getState().tab, [...document.querySelectorAll('.zf-left li')].map((li) => li.textContent)]"),
+            ['saved', ['(Smith, 2020) ¶ 9 the text contains a footnote reference', '(Zzyzx, 1999) ¶ 12 not found in the Zotero library', '(Smith, 2020; Zzyzx, 1999) ¶ 13 Zzyzx 1999: not found in the Zotero library']])
     original = fixture('fixture.docx')
     check_document(p, original, saved)
 
@@ -275,10 +228,8 @@ async def part_write(p):
                        " const s = document.getElementById('zfScope'); s.value = '%s'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
     await p.ev(set_level_scope % ('2', 'lib:2'))
     _, commented = await save(p)
-    status = await p.ev(STATUS)
-    p.note(status)
-    p.check('the save says the places left as text have comments, and there is a summary',
-            ['3 places left as text, each with a comment' in status, 'a summary comment at the start' in status], [True, True])
+    p.check('the save says that the places left as text have comments, and that there is a summary',
+            [(await p.ev(STATUS)).endswith('; 3 places left as text, each with a comment.'), await p.ev("document.querySelector('.zf-saved-head').textContent.includes('A comment at the start of the copy says what was done and what was not.')")], [True, True])
     check_comments(p, original, saved, commented)
     await p.ev(set_level_scope % ('1', ''))
 
@@ -310,14 +261,6 @@ async def part_write(p):
     p.check('no people.xml without revisions', 'word/people.xml' in plain.namelist(), False)
 
 
-async def save(p):
-    """The document saved by the button; its name and bytes."""
-    n = await p.ev('window.__saved.length')
-    await p.press('#zfSave')
-    await p.need(f'window.__saved.length > {n} && !ZFPage.getState().busy', 'the saved document')
-    return await p.saved()
-
-
 # ---------------------------------------------------------------------------
 # The (i) panels
 # ---------------------------------------------------------------------------
@@ -343,9 +286,10 @@ async def part_info(p):
     p.check('nor any other control inside a <summary>', await p.ev(NO_CONTROL_IN_SUMMARY), '')
     p.check('each heading\'s (i) is centred on its line, at its end', await p.ev(HEADING_I_OFF % '.kvot-info-sec'), '')
     # (Not the full window's buttons at the tabs' ends, kvot-fullwin.js: their
-    # title names an icon, as the footer's own switch has one.)
+    # title names an icon, as the footer's own switch has one. Nor a frame:
+    # its title is its name.)
     p.check('no tooltip is left on the tool: the (i) holds that text',
-            await p.ev("[...document.querySelectorAll('#zf [title]')].filter(e => !e.closest('.kvot-fullwin, .kvot-fullwin-home')).length"), 0)
+            await p.ev("[...document.querySelectorAll('#zf [title]:not(iframe)')].filter(e => !e.closest('.kvot-fullwin, .kvot-fullwin-home')).length"), 0)
 
     sections = "[...document.querySelectorAll('details.zf-sec')].map(d => d.open)"
     folded = await p.ev(sections)
@@ -405,14 +349,20 @@ async def part_info(p):
               return [!document.querySelector('.info-panel'), !pane.hidden, box.scrollTop > 0, b.top >= a.top - 1 && b.top < a.bottom]; })()""",
                  [True, True, True, True])
 
+    # A box typed in is left by the press: the panel, which follows the settings, is drawn anew after it and not under it.
+    await p.press('#zfTab-review')
+    await p.ev("KvotInfo.open('set:author')")
+    await unfold(p, 'zfAuthor')
+    await p.press('#zfAuthor', count=3)
+    await p.type('Somebody')
+    await p.press('.info-panel .info-panel-more')
+    await p.says('... also pressed straight from a box that was typed in, which counts',
+                 "[!document.querySelector('.info-panel'), document.getElementById('zfTab-help').getAttribute('aria-selected'), ZFPage.getState().settings.author]", [True, 'true', 'Somebody'])
+
 
 # ---------------------------------------------------------------------------
 # Abbreviated names
 # ---------------------------------------------------------------------------
-
-async def set_names(p, text):
-    await p.ev(f"(() => {{ const b = document.getElementById('zfNames'); b.value = {json.dumps(text)}; for (const t of ['input', 'change']) b.dispatchEvent(new Event(t, {{ bubbles: true }})); }})()")
-
 
 async def part_names(p):
     """The list of abbreviated names: paragraph 19 of the fixture, with
@@ -483,42 +433,38 @@ async def part_names(p):
              'Other references', 'SKB, 2011. A report of that year. Svensk Kärnbränslehantering AB.']
     await p.give(('names.docx', make_docx(texts)))
     await analyse(p)
+    await unfold(p, 'zfNames')
     p.check('the names of the reference list not yet listed are offered', await p.ev("document.getElementById('zfNamesAdd').textContent"),
             'The reference list has 1 abbreviated name not in this list: Climate report. Add it')
+    await p.press('#zfNames')
+    await p.key('End')
+    await p.type('\n')  # (what is typed counts from when the box is left, which is when the button is pressed)
     await p.press('#zfNamesAdd button')
     await p.says('... and added, by its title and year for want of a report number',
                  "[document.getElementById('zfNames').value, document.getElementById('zfNamesAdd').hidden]", ['Data report: SKB R-19-01\nClimate report: Hydrogeological modelling of SFR 2014\n', True])
     await analyse_again(p)
     p.check('both names are then citations, the second found by its title words', await p.ev(f"['Data report', 'Climate report'].map((l) => [({STANDS})[l], ({LINKS})[l]])"),
             [['matched', 'BROWN019'], ['matched', 'OHMAN014']])
+    await tab(p, 'linked')
+    p.check('... which is what each link is said to rest on', await p.ev("[...document.querySelectorAll('#zfLinked tbody tr')].map((r) => r.querySelector('b').textContent + ': ' + r.querySelector('.zf-status-tag').textContent)"),
+            ['Data report: report number', 'Climate report: words of its title'])
 
     # --- a file that is no database ------------------------------------------------
-    # The list of where to look is again the one the page starts with, as no
-    # library is open; the analysis before it stays, and a save of it names
-    # the database it used.
+    # What is open stays open: the library, the list of where to look, and the
+    # analysis, whose save names the database it used.
+    where = "[[...document.getElementById('zfScope').options].length, document.getElementById('zfScope').disabled, ZFPage.getState().db.name, !!ZFPage.getState().run]"
     await p.give(('broken.sqlite', b'not a database at all'))
     status = await p.ev(STATUS)
-    p.check('a file that is not SQLite is refused with the reason', status.startswith('broken.sqlite: This is not an SQLite database.'))
-    p.check('... and the list of where to look is the one the page starts with', await p.ev("[[...document.getElementById('zfScope').options].map(o => o.textContent), document.getElementById('zfScope').disabled]"),
-            [['All libraries'], True])
+    p.check('a file that is not SQLite is refused with the reason', status.startswith('broken.sqlite: It is not a database. What this page reads is the library itself'))
+    p.check('... and the library that is open stays, with the analysis', await p.ev(where), [6, False, 'fixture-wal.sqlite', True])
+    whole = fixture('fixture.sqlite')
+    await p.give(('damaged.sqlite', whole[:4096] + b'\x55' * (len(whole) - 4096)))
+    p.check('one that begins as SQLite does and is damaged inside is refused too', (await p.ev(STATUS)).startswith('damaged.sqlite: '))
+    p.check('... for which the open one had to be put away: it is open again', [await p.ev(where), await p.ev("ZFPage.getState().db.sqldb.exec('SELECT count(*) FROM items')[0].values[0][0] > 10")], [[6, False, 'fixture-wal.sqlite', True], True])
     z = opened((await save(p))[1])
     first = [lines[0] for lines in comment_texts(z.read('word/comments.xml'), 'Zoterify').values() if lines and lines[0].startswith('Zoterify, ')]
     p.check('a save of the analysis made before names the database that analysis used', [re.sub(r'^Zoterify, [\d-]+ [\d:]+: ', '', line) for line in first],
             ['this document was matched against fixture-wal.sqlite (All libraries (13)), with balanced matching.'])
-
-
-async def analyse_again(p):
-    """Analyse pressed where there is an analysis: the next one waited for."""
-    await p.ev('void (window.__run = ZFPage.getState().run)')
-    await p.press('#zfAnalyse')
-    await p.need(f'{DONE} && ZFPage.getState().run !== window.__run', 'the next analysis')
-
-
-def keep_copy(data, suffix=''):
-    """ZF_KEEP=path keeps the saved documents there, to open in Word."""
-    if os.environ.get('ZF_KEEP'):
-        with open(os.environ['ZF_KEEP'].replace('.docx', f'{suffix}.docx'), 'wb') as f:
-            f.write(data)
 
 
 # ---------------------------------------------------------------------------
@@ -528,9 +474,10 @@ def keep_copy(data, suffix=''):
 async def part_review(p):
     await open_fixture(p)
     await analyse(p)
-    p.check('the cards, in their groups', await p.ev("[...document.querySelectorAll('#zfReview > *')].map((e) => e.matches('h3') ? e.firstChild.textContent : e.className + ' ' + e.querySelector('.zf-cite').textContent)"),
+    p.check('the cards, in their groups', await p.ev("[...document.querySelectorAll('#zfReview > *')].map((e) => e.matches('.zf-group-head') ? e.querySelector('h3').firstChild.textContent : e.className + ' ' + e.querySelector('.zf-cite').textContent)"),
             ['Choose the item', 'zf-item amb Nilsson 2015', 'The year differs', 'zf-item sug Stone et al. 2017', 'Not found', 'zf-item none Zzyzx 1999'])
     p.check('a chip for each group there is', await p.ev(CHIPS), ['To go through 3', 'Choose 1', 'Year differs 1', 'Not found 1'])
+    p.check('for one alone that was not found there is no button that leaves all of them', await p.ev(f"document.querySelectorAll('{act('leaveAll')}').length"), 0)
     p.check('how far it is, and what a save would do', await p.ev("[...document.getElementById('zfSummary').querySelectorAll('.zf-far, .zf-far-note')].map((e) => e.textContent)"),
             ['9 of 12 references resolved, 3 to go through', 'Saved now, 17 of the 21 citations in the text become Zotero citations.'])
     p.check('the citation is marked in its sentence', await p.ev(f"{card('Nilsson 2015', '.zf-context')}.innerHTML"), 'Swelling was measured (<mark>Nilsson, 2015</mark>) twice.')
@@ -539,7 +486,7 @@ async def part_review(p):
     p.check('an item has its facts: where it was published, its key and its library', await p.ev(f"{card('Stone et al. 2017', '.zf-itemline')}.textContent"),
             'Stone; Rees; Wu (2018) Quality conventionsjournal article · STONE018 · My Library · Show in Zotero')
     p.check('the list is one stop of the Tab key', await p.ev("[...document.querySelectorAll('#zfReview .zf-item')].map((c) => c.tabIndex)"), [0, -1, -1])
-    p.check('with nothing decided there is nothing to take back', await p.ev("document.getElementById('zfUndo').hidden"))
+    p.check('with nothing decided there is nothing to take back', await p.ev(UNDO), None)
 
     # --- by the keys ----------------------------------------------------------
     await p.press(card('Nilsson 2015', '.zf-cite'))
@@ -559,7 +506,7 @@ async def part_review(p):
     await p.says('2 takes the second item', f"[({LINKS})['Nilsson 2015'], ({STANDS})['Nilsson 2015']]", ['NILSS15B', 'chosen'])
     p.check('... its card is gone, and the keyboard on the next', [await p.ev(CARDS), await p.ev(ON)], [['Stone et al. 2017', 'Zzyzx 1999'], 'Stone et al. 2017'])
     p.check('... and the status line says what was done and what is left', await p.ev(STATUS), 'Nilsson 2015: linked to Nilsson (2015) Bentonite erosion rates. 2 to go through.')
-    p.check('... and what Undo would take back', await p.ev("document.getElementById('zfUndoWhat').textContent"), 'Nilsson 2015: linked')
+    p.check('... and what Undo would take back', await p.ev(UNDO), ['Nilsson 2015: linked', ['Undo']])
     p.check('... the chips and the tabs too', [await p.ev(CHIPS), (await p.ev(COUNTS))['review'], (await p.ev(COUNTS))['linked']], [['To go through 2', 'Year differs 1', 'Not found 1'], '2', '10'])
     await p.key('1')
     await p.says('1 takes the first', f"({LINKS})['Stone et al. 2017']", 'STONE018')
@@ -578,13 +525,13 @@ async def part_review(p):
     await p.says('Escape leaves the search for its card, what was typed kept', f"[{ON}, {card('Zzyzx 1999', '.zf-search input')}.value]", ['Zzyzx 1999', 'jones copper'])
     await p.key('/', 'ArrowDown', 'Enter')
     await p.says('Enter takes the item found', f"[({LINKS})['Zzyzx 1999'], ({STANDS})['Zzyzx 1999']]", ['JONES20B', 'picked'])
-    await p.says('with nothing left, the list says so and what is next', "[document.querySelector('#zfReview .zf-empty').textContent, document.activeElement === document.querySelector('#zfReview .zf-empty'), document.getElementById('zfTab-review').querySelector('.attention')]",
+    await p.says('with nothing left, the list says so and what is next', "[document.querySelector('#zfReview .zf-empty p').textContent, document.activeElement === document.querySelector('#zfReview .zf-empty'), document.getElementById('zfTab-review').querySelector('.attention')]",
                  ['Nothing left to go through: every reference is resolved, or left as text by you. Save the document.', True, None])
 
     p.check('... and so does the status line', await p.ev(STATUS), 'Zzyzx 1999: linked to Jones (2020) Copper corrosion under reducing conditions. Nothing left to go through: save the document.')
 
     # --- taken back -------------------------------------------------------------
-    p.check('the last decision is named beside Undo', await p.ev("document.getElementById('zfUndoWhat').textContent"), 'Zzyzx 1999: linked')
+    p.check('the last decision is named beside Undo', await p.ev(UNDO), ['Zzyzx 1999: linked', ['Undo']])
     await p.press(act('undo'))
     await p.says('Undo brings its card back, the keyboard on it, with what was typed and found', f"[{ON}, {card('Zzyzx 1999', '.zf-search input')}.value, {found}]", ['Zzyzx 1999', 'jones copper', ['Jones (2020)']])
     await p.key('u')
@@ -600,7 +547,7 @@ async def part_review(p):
     await p.says('t: left as text', f"[({STANDS})['Zzyzx 1999'], {CHIPS}]", ['left', ['To go through 1', 'Year differs 1', 'Left as text 1']])
     p.check('... which is not to go through', await p.ev(f"[document.querySelector('#zfSummary .zf-far').textContent, {STATUS}, ({COUNTS}).review]"),
             ['10 of 12 references resolved, 1 left as text, 1 to go through', 'Zzyzx 1999: left as text. 1 to go through.', '1'])
-    await p.press('#zfChips [data-group="left"]')
+    await p.enter('#zfChips [data-group="left"]')
     await p.says('its chip shows what was left, and keeps the keyboard', f"[{CARDS}, document.querySelector('#zfChips [aria-pressed=\"true\"]').dataset.group, document.activeElement.dataset.group]", [['Zzyzx 1999'], 'left', 'left'])
     await p.press(card('Zzyzx 1999', act('withdraw')))
     await p.says('... and with none left there, all there is to go through is shown', CARDS, ['Stone et al. 2017', 'Zzyzx 1999'])
@@ -638,9 +585,14 @@ async def part_review(p):
     await p.says('a reference cited twice shows both places when asked', f"[...{card('Zzyzx 1999')}.querySelectorAll('.zf-places li')].map((li) => li.textContent)",
                  ['¶ 12Nobody has (Zzyzx, 1999) in a library.', '¶ 13Half known (Smith, 2020; Zzyzx, 1999) stays.'])
     p.check('... the keyboard still on the button', await p.ev("[document.activeElement.dataset.onClick, document.activeElement.getAttribute('aria-expanded')]"), ['zf:places', 'true'])
+    p.check('... and the card where the Tab key comes to the list', await p.ev(f"{card('Zzyzx 1999')}.tabIndex"), 0)
+    await p.ev(f"{card('Zzyzx 1999')}.__mine = 'unfolded'")
+    await p.press(act('undo'))
+    await p.says('... which is left alone by the others as before', f"[{CARDS}, {card('Zzyzx 1999')}.__mine, {card('Zzyzx 1999')}.querySelectorAll('.zf-places li').length]", [['Stone et al. 2017', 'Zzyzx 1999'], 'unfolded', 2])
+    await p.press(act('redo'))
     # A key with Ctrl or Command is the browser's.
     await p.press(card('Zzyzx 1999', '.zf-cite'))
-    await p.key('t', mods=2)
+    await p.key('t', mods=CTRL)
     p.check('a key with Ctrl is left to the browser', await p.ev(f"({STANDS})['Zzyzx 1999']"), 'none')
 
 
@@ -674,10 +626,10 @@ def many_library():
 
 
 async def part_long(p):
-    texts = ['Bedrock was studied (Berg 2001), and ice grows (Lund 2003; Lund 2004).', 'A boat is another matter (Lund 2006).', 'References', 'Lund B, 2003. A handbook for sailors in northern waters. Harbour Press.',
+    texts = ['Bedrock was studied (Berg 2001), and ice grows (Lund 2003; Lund 2004).', 'A boat is another matter (Lund 2006).', ' '.join(['It floats (Lund 2006).'] * 202), 'References', 'Lund B, 2003. A handbook for sailors in northern waters. Harbour Press.',
              'Lund B, 2004. Knots and splices for the owner of a small boat. Harbour Press.',
              'Smith J, 2020. Buffer erosion in dilute groundwater. Applied Clay Science 185.', 'Brown P, 2019. Groundwater flow at Forsmark. SKB R-19-01.']
-    await p.give(('long.docx', make_docx(texts, headings=(2,))), ('many.sqlite', many_library()))
+    await p.give(('long.docx', make_docx(texts, headings=(3,))), ('many.sqlite', many_library()))
     await p.need(READY, 'the two files')
     await analyse(p)
     offered = f"[...{card('Berg 2001')}.querySelectorAll('.zf-cands:not(.zf-found) .zf-itemline')].length"
@@ -700,6 +652,13 @@ async def part_long(p):
     await p.press('#zfChips [data-group="amb"]')
     await p.says('a group is shown from its top', f"[{CARDS}, document.getElementById('zfReview').scrollTop]", [['Berg 2001'], 0])
     await p.press('#zfChips [data-group=""]')
+    await p.press(card('Berg 2001', '.zf-cite'))
+    await p.key('ArrowDown')
+    await p.says('from a card longer than the window Down brings the next one into view',
+                 f"(() => {{ const r = document.activeElement.getBoundingClientRect(), l = document.getElementById('zfReview').getBoundingClientRect(); return [{ON}, r.top < l.bottom && r.bottom > l.top]; }})()", ['Lund 2003', True])
+    await p.press(card('Lund 2006', act('places')))
+    await p.says('of a reference cited more than two hundred times the first two hundred places, and how many there are besides',
+                 f"(() => {{ const rows = [...{card('Lund 2006')}.querySelectorAll('.zf-places li')]; return [rows.length, rows.at(-1).textContent]; }})()", [201, 'and 3 more'])
     p.check('an item by the name and of the year whose title is not the entry\'s is offered, not linked, and why', await p.ev(f"[({STANDS})['Lund 2003'], [...{card('Lund 2003')}.querySelectorAll('.zf-hint')].map((e) => e.textContent).pop(), {card('Lund 2003')}.querySelectorAll('.zf-cands:not(.zf-found) .zf-itemline').length]"),
             ['possible', 'The authors and the year fit an item, but the title in the reference list is another.', 1])
     p.check('... of another year too, it is no match', await p.ev(f"[({STANDS})['Lund 2004'], {card('Lund 2004', act('near'))}.textContent]"), ['none', '1 item by that name, with another title'])
@@ -718,7 +677,7 @@ async def part_long(p):
 
 def mark(n):
     """The mark of the n-th reference of the document."""
-    return f'(document.querySelector(\'.zf-m[data-ref="{n}"]\'))'
+    return f'(document.querySelector(\'[data-refs~="{n}"]\'))'
 
 
 async def part_document(p):
@@ -742,14 +701,16 @@ async def part_document(p):
     of = "(() => { const { run } = ZFPage.getState(); return Object.fromEntries(run.parsed.refs.map((r, i) => [r.label, i]).reverse()); })()"
     at = await p.ev(of)
     nilsson, stone, zzyzx = mark(at['Nilsson 2015']), mark(at['Stone et al. 2017']), mark(at['Zzyzx 1999'])
-    here = "(() => { const h = document.querySelector('.zf-here'); return h && [h.previousElementSibling.dataset.label, h.querySelector('.zf-cite').textContent, h.querySelector('.zf-status-tag').textContent]; })()"
+    here = "(() => { const h = document.querySelector('.zf-here'); return h && [h.previousElementSibling.dataset.label, h.querySelector('.zf-cite').textContent, h.querySelector('.zf-item .zf-status-tag').textContent]; })()"
     await p.press(nilsson)
     await p.says('a press on a mark opens its card under the paragraph', here, ['¶ 18', 'Nilsson 2015', 'choose'])
     p.check('... with the keyboard in it, and the mark shown as the open one', await p.ev(f"[document.activeElement.matches('.zf-here .zf-item'), {nilsson}.className, document.querySelectorAll('.zf-here').length]"), [True, 'zf-m sug open', 1])
     await p.key('Escape')
     await p.says('Escape closes it, the keyboard back on the mark', f"[document.querySelectorAll('.zf-here').length, document.activeElement === {nilsson}, {nilsson}.className]", [0, True, 'zf-m sug'])
-    await p.key('Enter')
-    await p.says('Enter on a mark opens it', here, ['¶ 18', 'Nilsson 2015', 'choose'])
+    await p.key(' ')
+    await p.says('Space on a mark opens it', here, ['¶ 18', 'Nilsson 2015', 'choose'])
+    await p.key('Escape', 'Enter')
+    await p.says('... and so does Enter', here, ['¶ 18', 'Nilsson 2015', 'choose'])
     await p.ev("(() => { const h = document.getElementById('zfDocText'); window.__top = h.scrollTop; })()")
     await p.key('2')
     await p.says('the keys of a card work there, and the mark goes with the decision', f"[{here}, {nilsson}.className, ({LINKS})['Nilsson 2015']]", [['¶ 18', 'Nilsson 2015', 'chosen'], 'zf-m ok open', 'NILSS15B'])
@@ -775,12 +736,26 @@ async def part_document(p):
     middle = lambda it: f"(() => {{ const r = {it}.getBoundingClientRect(), b = document.getElementById('zfDocText').getBoundingClientRect(); return r.top > b.top + b.height / 5 && r.bottom < b.bottom - b.height / 5; }})()"
     p.check('the mark come to is in the middle of what is seen', await p.ev(middle(zzyzx)))
 
+    await p.key('/')
+    for again, stands in ((0, 'ambiguous'), (8, 'chosen')):
+        await p.key('z', mods=CTRL | again)
+        await p.says('another decision taken back by keys, or made again, leaves the keyboard in the search of the open card', f"[({STANDS})['Nilsson 2015'], document.activeElement.matches('.zf-here input')]", [stands, True])
+    await p.key('Escape')
+
     # --- what is a citation, said here -----------------------------------------------------
+    await p.ev("(() => { const m = ZFPage.getState().run.matcher, own = m.match; window.__matched = 0; m.match = (ref) => { window.__matched++; return own.call(m, ref); }; })()")
     await p.press(act('notCitation', '.zf-here '))
     await p.says('Not a citation: the text is read again, and the card is where it was', f"[document.querySelector('.zf-here').previousElementSibling.dataset.label, document.querySelector('.zf-here .zf-kind').textContent, {chips}]",
                  ['¶ 12', 'you said that it is not a citation', ['Resolved 21', 'To decide 1', 'Not citations 2']])
     await p.press(act('isCitation', '.zf-here '))
     await p.says('... and puts it back', f"[{here}, {chips}]", [['¶ 12', 'Zzyzx 1999', 'not found'], ['Resolved 21', 'To decide 1', 'Not found 2']])
+    p.check('... neither of them with the library gone through again: the works are what they were', await p.ev('__matched'), 0)
+    await tab(p, 'review')  # (drawn before the card is unfolded, and drawn anew for it)
+    await tab(p, 'doc')
+    await p.press(act('places', '.zf-here '))
+    await tab(p, 'review')
+    p.check('what is unfolded in its card here is so in To review as well', await p.ev(f"{card('Zzyzx 1999')}.querySelectorAll('.zf-places li').length"), 2)
+    await tab(p, 'doc')
     await p.press(act('closeHere', '.zf-here '))
     await p.says('the cross closes it', here, None)
 
@@ -790,6 +765,7 @@ async def part_document(p):
     await p.press(card('Stone et al. 2017', act('goTo')))
     await p.says('the place on a card leads to it in the text', f"[document.getElementById('zfPane-doc').hidden, {here}]", [False, ['¶ 17', 'Stone et al. 2017', 'year differs']])
     p.check('... in the middle of what is seen', await p.ev(middle(stone)))
+    p.check('... and it looks like something to press', await p.ev(f'getComputedStyle({stone}).cursor'), 'pointer')
     await p.size(1400, 900)
 
     # --- the same document read again: the place in the text is kept --------------------------
@@ -804,9 +780,79 @@ async def part_document(p):
     await p.need(f"{DONE} && ZFPage.getState().run !== window.__run", 'the next analysis')
     await tab(p, 'doc')
     await p.says('... with another tab in view meanwhile too', "document.getElementById('zfDocText').scrollTop", 120)
+    await p.press(stone)
+    await p.need("document.querySelector('.zf-here')", 'the card')
+    await tab(p, 'review')
     await p.give(('other.docx', make_docx(['One line (Smith, 2020).'] + [f'Paragraph {k}.' for k in range(80)])))
-    await p.ev('ZFPage.analyse(true)')
+    await analyse(p)
+    await analyse_again(p)
+    p.check('a card left open in one document is not in the way of another', [await p.ev(STANDS), await p.ev(TAB)], [{'Smith 2020': 'matched'}, 'review'])
+    await tab(p, 'doc')
+    p.check('... nor opened in it', await p.ev(here), None)
     await p.says('another document starts at its first line', f"[document.getElementById('zfDocText').scrollTop, {chips}]", [0, ['Resolved 1']])
+
+    # --- the arrows, and the numbers of a range, which share a mark --------------------------
+    ranges = ['Rock is dense [1], and wet [2, 3].', 'It has been said twice [1–3].', 'References', '[1] Smith J, 2020. Buffer erosion in dilute groundwater. Applied Clay Science 185, 105–117.',
+              '[2] Nilsson P, 2015. A report on clay.', '[3] Zzyzx Q, 1999. Not in any library.']
+    await p.give(('range.docx', make_docx(ranges, headings=(2,))))
+    await p.need(READY, 'the document')
+    await analyse_again(p)
+    await tab(p, 'doc')
+    marks = "[...document.querySelectorAll('.zf-p .zf-m')].map((m) => m.textContent + ' ' + m.className)"
+    over = "(() => { const o = document.querySelector('.zf-here .zf-chips'); return o.getClientRects().length ? [...o.children].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? ' *' : '')) : null; })()"
+    p.check('a range has one mark, of the colour of the number that most is left to do about', await p.ev(marks), ['1 zf-m ok', '2 zf-m sug', '3 zf-m none', '1–3 zf-m none'])
+    p.check('... and each of its numbers is counted', await p.ev(chips), ['Resolved 2', 'To decide 2', 'Not found 2'])
+    await p.press(mark(0))
+    await p.says('a number alone has its card and nothing over it', f'[{here}, {over}]', [['¶ 1', '[1]', 'matched'], None])
+    await p.press(mark(3))
+    await p.says('a press on a range opens that number, with the others over it', f'[{here}, {over}]', [['¶ 2', '[3]', 'not found'], ['[1] matched', '[2] choose', '[3] not found *']])
+    number = lambda n: f"([...document.querySelectorAll('.zf-here .zf-chip')].find((b) => b.textContent.startsWith('[{n}]')))"
+    await p.press(number(2))
+    await p.says('a press on one of those shows it, the keyboard on its card', f'[{here}, {over}, {ON}]', [['¶ 2', '[2]', 'choose'], ['[1] matched', '[2] choose *', '[3] not found'], '[2]'])
+    await p.key('1')
+    await p.says('what is decided there is said over the card too', f'[{here}, {over}, {ON}]', [['¶ 2', '[2]', 'chosen'], ['[1] matched', '[2] chosen *', '[3] not found'], '[2]'])
+    await p.key('ArrowUp', 'ArrowUp')
+    await p.says('the arrows go from reference to reference in the text', f'[{here}, {over}, {ON}]', [['¶ 1', '[3]', 'not found'], None, '[3]'])
+    await p.key('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown')
+    await p.says('... as far as the last', f'[{here}, {ON}]', [['¶ 2', '[3]', 'not found'], '[3]'])
+    await p.press('#zfMarks [data-mark="ok"]')
+    await p.says('a chip over the text goes to a number of a range as well', here, ['¶ 1', '[1]', 'matched'])
+    await p.press('#zfMarks [data-mark="ok"]')
+    await p.press('#zfMarks [data-mark="ok"]')
+    await p.press('#zfMarks [data-mark="ok"]')
+    await p.says('... one after the other', here, ['¶ 2', '[2]', 'chosen'])
+    await p.press(act('notCitation', '.zf-here '))
+    await p.says('a number that is no citation takes its brackets with it, and the card stays where it was', f"[document.querySelector('.zf-here').previousElementSibling.dataset.label, document.querySelector('.zf-here .zf-cite').textContent, {marks}, {over}]",
+                 ['¶ 2', '[2]', ['1 zf-m ok', '[2, 3] zf-m aside', '[1–3] zf-m aside open'], None])
+    await p.press(act('isCitation', '.zf-here '))
+    await p.says('... and gives them back by the same number, with what was decided about it', f'[{here}, {marks}]', [['¶ 2', '[2]', 'chosen'], ['1 zf-m ok', '2 zf-m ok', '3 zf-m none', '1–3 zf-m none open']])
+    await tab(p, 'all')
+    await p.press("([...document.querySelectorAll('#zfAll tbody tr')].at(-2).querySelector('.zf-where'))")
+    await p.says('the place of a number of a range leads to that number', here, ['¶ 2', '[2]', 'chosen'])
+    await p.key('ArrowDown', 't')
+    await p.says('a decision about one of them', over, ['[1] matched', '[2] chosen', '[3] left as text *'])
+    await p.ev(f'void {number(1)}.focus()')
+    await p.key('z', mods=CTRL)
+    await p.says('... taken back by keys, the keyboard on another', f'[{over}, document.activeElement === {number(1)}]', [['[1] matched', '[2] chosen', '[3] not found *'], True])
+    await p.press(mark(2))
+    await p.need(f"{here}[0] === '¶ 1'", 'the card of the third number')
+    await tab(p, 'review')
+    await p.give(('again.docx', make_docx(ranges, headings=(2,))))
+    await p.need(READY, 'the document')
+    await analyse_again(p)
+    await tab(p, 'doc')
+    p.check('another document has no card open, though its text is the same', await p.ev(here), None)
+    await p.press('#zfMarks [data-mark="none"]')
+    await p.says('... and the chips begin at its beginning', here, ['¶ 1', '[3]', 'not found'])
+    await p.press(mark(0))
+    await p.key('x')
+    await p.says('what is put aside before a citation leaves the text as it was', f"[document.querySelector('.zf-p').textContent, {marks}]", [ranges[0], ['[1] zf-m aside open', '2 zf-m sug', '3 zf-m none', '[1–3] zf-m aside']])
+    await p.give(('notes.docx', make_docx(['It swells (Smith 2020).'], notes=['Here too (Smith 2020).'], endnotes=['And here (Smith 2020).'])))
+    await p.need(READY, 'the document')
+    await analyse_again(p)
+    await tab(p, 'doc')
+    p.check('notes at the foot of the page and at the end stand each under a heading', await p.ev("[...document.querySelectorAll('#zfDocText :is(h3, .zf-p)')].map((e) => e.textContent.trim())"),
+            ['It swells (Smith 2020).', 'Footnotes', 'Here too (Smith 2020).', 'Endnotes', 'And here (Smith 2020).'])
 
 
 # ---------------------------------------------------------------------------
@@ -821,8 +867,9 @@ async def part_tables(p):
     p.check('each link with what it rests on', await p.ev(rows), [
         'Smith 2020: title in the reference list', 'Garcia & Lopez 2021: title in the reference list', 'Brown 2019: report number', 'Jones 2020: title in the reference list',
         'Öhman et al. 2014: report number', 'Lane 2014: title in the reference list', 'Bildtgård 2010: title in the reference list', 'SKB R-13-25: report number', 'SKB R-19-01: report number'])
+    p.check('... and how well it fits, in per cent alone', await p.ev("[...document.querySelectorAll('#zfLinked tbody tr')].map((r) => r.cells[4].textContent).filter((t) => !/^\\d+%$/.test(t))"), [])
     p.check('... to choose from by that', await p.ev("[...document.getElementById('zfLinkedKind').options].map((o) => o.textContent)"),
-            ['All links (9)', 'The title in the reference list (5)', 'A report number, designation or key (4)'])
+            ['All links (9)', 'To look over (9)', 'By: the title in the reference list (5)', 'By: a report number, designation or key (4)'])
     await p.ev("(() => { const s = document.getElementById('zfLinkedKind'); s.value = 'number'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
     p.check('... one kind alone', await p.ev(rows), ['Brown 2019: report number', 'Öhman et al. 2014: report number', 'SKB R-13-25: report number', 'SKB R-19-01: report number'])
     await p.ev("(() => { const s = document.getElementById('zfLinkedKind'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -838,7 +885,7 @@ async def part_tables(p):
     links = "[...document.querySelectorAll('#zfLinked .zf-inzotero')].slice(3, 5).map((a) => a.getAttribute('href'))"
     p.check('a link shows the item in Zotero, in one\'s own library and in a group\'s', await p.ev(links), ['zotero://select/library/items/JONES20A', 'zotero://select/groups/777/items/OHMAN014'])
 
-    await p.press("([...document.querySelectorAll('#zfLinked tbody tr')].find((r) => r.textContent.includes('Jones 2020')).querySelector('td:last-child button'))")
+    await p.enter("([...document.querySelectorAll('#zfLinked tbody tr')].find((r) => r.textContent.includes('Jones 2020')).querySelector('td:last-child button'))")
     await p.says('Unlink takes a link away, the keyboard on the row after it', f"[({STANDS})['Jones 2020'], document.activeElement.closest('tr').querySelector('b').textContent, ({COUNTS}).linked, ({COUNTS}).review]", ['unlinked', 'Öhman et al. 2014', '8', '4'])
     await tab(p, 'review')
     p.check('... and its card is there to decide, the item it had to restore, the other offered', await p.ev(
@@ -851,14 +898,31 @@ async def part_tables(p):
     # (the table was in view before, with every reference in it)
     await tab(p, 'all')
     p.check('all citations, one row for each reference', await p.ev("document.querySelectorAll('#zfAll tbody tr').length"), 24)
+    await choose_option(p, 'zfAllKind', 'decide')
     await tab(p, 'linked')
     await p.press("([...document.querySelectorAll('#zfLinked tbody tr')].find((r) => r.textContent.includes('Smith 2020')).querySelector('[data-on-click=\"zf:allOf\"]'))")
     places = "[...document.querySelectorAll('#zfAll tbody tr')].map((r) => [...r.cells].slice(0, 3).map((c) => c.textContent).join(' | '))"
     smith = [f'{w} | Smith 2020 | matched' for w in ('¶ 2', '¶ 3', '¶ 6', '¶ 9', '¶ 10', '¶ 13', 'footnote')]
-    await p.says('all the places of a reference', f"[document.getElementById('zfAllText').value, document.getElementById('zfPane-all').hidden, {places}]", ['Smith 2020', False, smith])
+    await p.says('all the places of a reference, whichever state was looked at before', f"[document.getElementById('zfAllText').value, document.getElementById('zfPane-all').hidden, {places}]", ['Smith 2020', False, smith])
     await p.ev("(() => { const f = document.getElementById('zfAllText'); f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); const s = document.getElementById('zfAllKind'); s.value = 'decide'; s.dispatchEvent(new Event('change', { bubbles: true })); })()")
     p.check('... or of a state', await p.ev(places), ['¶ 17 | Stone et al. 2017 | year differs', '¶ 18 | Nilsson 2015 | choose'])
     p.check('the states there are', await p.ev("[...document.getElementById('zfAllKind').options].map((o) => o.textContent)"), ['All states (24)', 'Resolved (20)', 'To decide (2)', 'Not found (2)'])
+    await choose_option(p, 'zfAllKind', '')
+    at = "[...document.querySelectorAll('#zfAll tbody tr')].map((r) => r.cells[0].textContent)"
+    order = await p.ev(at)
+    for _ in range(2):
+        await p.press('#zfAll [data-by="where"]')
+    await p.says('from the last place to the first', at, order[::-1])
+    await p.press('#zfAll [data-by="where"]')
+    stone = "[...document.querySelectorAll('#zfAll tbody tr')].filter((r) => r.cells[1].textContent.startsWith('Stone')).map((r) => [r.cells[2].textContent, !!r.cells[3].textContent])"
+    p.check('one to decide has the item that fits best beside it', await p.ev(stone), [['year differs', True]])
+    await tab(p, 'review')
+    await p.press(card('Stone et al. 2017', act('dismiss')))
+    await tab(p, 'all')
+    await p.says('... and none when it is said to be none of those', stone, [['none of those', False]])
+    await tab(p, 'review')
+    await p.key('z', mods=CTRL)
+    await p.need(f"({STANDS})['Stone et al. 2017'] === 'year'", 'the decision taken back')
 
     # --- the reference list ------------------------------------------------------------------
     await tab(p, 'refs')
@@ -874,14 +938,13 @@ async def part_tables(p):
 
     # --- after a save ----------------------------------------------------------------------------
     await save(p)
-    await tab(p, 'linked')
-    p.check('what the save did is over the links', await p.ev("[document.querySelector('.zf-report h4').textContent, document.querySelectorAll('.zf-report li').length]"), ['Saved fixture_zotero.docx', 5])
+    p.check('what the save did has a tab of its own', await p.ev("[ZFPage.getState().tab, document.querySelector('.zf-saved-head h2').textContent, document.querySelectorAll('.zf-left li').length]"), ['saved', 'Saved fixture_zotero.docx', 5])
 
     # --- a link of one's own choice ----------------------------------------------------------------
     await tab(p, 'review')
     await p.press(card('Nilsson 2015', act('choose')))
     await tab(p, 'linked')
-    p.check('a link of one\'s own choice is said to be', await p.ev(f"[{rows}.filter((r) => r.startsWith('Nilsson')), [...document.getElementById('zfLinkedKind').options].at(-1).textContent]"), [['Nilsson 2015: your choice'], 'Your choice (1)'])
+    p.check('a link of one\'s own choice is said to be', await p.ev(f"[{rows}.filter((r) => r.startsWith('Nilsson')), [...document.getElementById('zfLinkedKind').options].at(-1).textContent]"), [['Nilsson 2015: your choice'], 'By: your choice (1)'])
 
     # --- the document saved, opened again --------------------------------------------------------------
     name, written = await save(p)
@@ -896,24 +959,34 @@ async def part_tables(p):
     await analyse(p)
     p.check('a document whose citations are Zotero\'s already: there is none to convert, and how to match them again', await p.ev("document.getElementById('zfReview').textContent"),
             'No plain-text citation was found in the document. 1 Zotero citation already in it is left as it is: to match it again, tick “Match Zotero citations again as well” under Citations that are already fields, and press Analyse again.')
-    await p.ev("document.getElementById('sec-fields').open = true")
     await tick(p, True, 'zfRecodeZotero')
     await tab(p, 'help')
     await analyse_again(p)
     p.check('... which does, and begun from the Help the analysis shows what it found', await p.ev(f"[{LINKS}, ZFPage.getState().tab]"), [{'Smith 2020': 'SMITH020'}, 'review'])
+
+    entry = 'Nilssen M, 2015. Bentonite swelling pressure and erosion. Journal of Clay 3, 1–9.'
+    await p.give(('near.docx', make_docx(['It swells (Nilssen 2015).', 'References', entry, 'Smith J, 2020. Buffer erosion in dilute groundwater. Applied Clay Science 185, 105–117.'], headings=(1,))))
+    await analyse(p)
+    await tab(p, 'linked')
+    p.check('a link rests on its title in the list also where the entry has much of another\'s', await p.ev(rows), ['Nilssen 2015: title in the reference list'])
+    await p.give(('appendix.docx', make_docx(['It swells (Smith 2020).', 'References', 'Smith J, 2020. Buffer erosion in dilute groundwater. Applied Clay Science 185, 105–117.', 'Appendix A', 'Water flows (Brown 2019).'], headings=(1, 3))))
+    await analyse(p)
+    await tab(p, 'refs')
+    p.check('a list with something after it: where it ends, and that the rest is searched', await p.ev(f"[document.querySelector('#zfRefs p').textContent, Object.keys({STANDS})]"),
+            ['It begins at ¶ 2: “References”, with 1 entry. It ends before ¶ 4: “Appendix A”; what follows is searched for citations again. Paragraphs inside it are not searched for citations.', ['Smith 2020', 'Brown 2019']])
+    await tab(p, 'review')
 
     # --- an analysis that fails -----------------------------------------------------------------------------
     await p.ev("void (ZFMatch.createMatcher = () => { throw new Error('a fault of the test\\'s own'); })")
     await p.press('#zfAnalyse')
     await p.says('an analysis that fails is said to, and there is then nothing to save', f"[{STATUS}, document.getElementById('zfSave').disabled, document.getElementById('zfReviewEmpty').hidden]",
                  ['The analysis failed: a fault of the test\'s own', True, False])
-    p.check('... with what went wrong on the console', any('a fault of the test' in line for line in p.took()))
+    p.check('... with what went wrong on the console', await p.told('a fault of the test'), 1)
 
 
 # ---------------------------------------------------------------------------
 # Decisions kept
 # ---------------------------------------------------------------------------
-KEPT = "(document.getElementById('zfKeptInfo').hidden ? 'nothing' : document.getElementById('zfKeptInfo').firstChild.textContent.trim())"
 OFFER = "document.getElementById('zfOffer').hidden ? '' : document.querySelector('#zfOffer span').textContent.replace(/\\d+ \\w+(?=[).])/, 'DAY').replace(/last on \\d+ \\w+/, 'last on DAY')"
 
 
@@ -954,7 +1027,7 @@ async def part_keep(p):
     await p.ev("void (window.__prepare = ZFMatch.prepareSearch, ZFMatch.prepareSearch = () => { throw new Error('a fault of the test\\'s own'); })")
     await p.press('#zfAnalyse')
     await p.need(f"{STATUS}.startsWith('The analysis failed')", 'the failure')
-    p.took()
+    await p.told('a fault of the test')
     await p.ev('void (ZFMatch.prepareSearch = window.__prepare)')
     await open_fixture(p)
     await analyse(p)
@@ -966,7 +1039,7 @@ async def part_keep(p):
     await analyse(p)
     p.check('another document that cites the same is offered them, and not given them', await p.ev(f"[{OFFER}, {two}]"), ['You decided about 2 of these references in fixture.docx (DAY).', [None, 'none']])
     await p.press(act('takeOffer'))
-    await p.says('taken, they are in use', f"[{two}, {OFFER}, document.getElementById('zfUndoWhat').textContent]", [['NILSS15B', 'left'], '', '2 decisions: taken over'])
+    await p.says('taken, they are in use', f"[{two}, {OFFER}, {UNDO}]", [['NILSS15B', 'left'], '', ['2 decisions: taken over', ['Undo']]])
     await p.press(act('undo'))
     await p.says('... and taken back in one step', two, [None, 'none'])
     await p.give(('third.docx', make_docx(texts)))
@@ -985,6 +1058,21 @@ async def part_keep(p):
     await p.press(act('startAfresh'))
     await p.says('... and is one again without that decision', f"[{aside}, ({STANDS})['Zzyzx 1999']]", [[], 'none'])
     p.check('a document without a reference list: nothing is said of one', await p.ev(f"[...{card('Zzyzx 1999')}.querySelectorAll('.zf-hint')].map((e) => e.textContent)"), [])
+    sums = ('sums.docx', make_docx(['The sums were made in a workbook (Excel 2019), which is not flow (Brown 2019).']))
+    await p.give(sums)
+    await analyse(p)
+    before = await p.ev(f"[{aside}, ({STANDS})['Excel 2019']]")
+    await p.press('#zfChips [data-group="aside"]')
+    await p.press(act('isCitation', '#zfReview '))
+    await p.need(f"({STANDS})['Excel 2019'] === 'none' && {KEPT} === 'Kept: 3 decisions about 2 documents.'", 'the decision, kept')
+    await p.reload()
+    await open_fixture(p, *sums)
+    await analyse(p)
+    p.check('... and what one said is a citation is one', [before, await p.ev(f"[{aside}, ({STANDS})['Excel 2019']]")], [[[['Excel 2019', 'name']], None], [[], 'none']])
+    await open_fixture(p, 'third.docx', make_docx(texts))
+    await analyse(p)
+    if not await p.ev("document.getElementById('zfOffer').hidden"):
+        await p.press(act('refuseOffer'))
 
     # --- an item that is not there now, and one that has come ---------------------------------------------
     await p.press(f"({card('Nilsson 2015')}.querySelectorAll('[data-on-click=\"zf:choose\"]')[0])")
@@ -995,6 +1083,8 @@ async def part_keep(p):
     await p.says('... and can be forgotten', f"{card('Nilsson 2015')}.textContent.includes('You took')", False)
     await p.give(('fourth.docx', make_docx(['Conventions matter (Stone et al. 2017), said here.'])), ('fixture.sqlite', fixture('fixture.sqlite')))
     await p.need(READY, 'the library without its -wal')
+    p.check('the place to look stays when the same library is opened again', await p.ev("document.getElementById('zfScope').value"), 'lib:2')
+    await choose_option(p, 'zfScope', '')
     await analyse(p)
     await p.press(card('Stone et al. 2017', act('leave')))
     await p.says('a reference the library has nothing for is left as text', f"({STANDS})['Stone et al. 2017']", 'left')
@@ -1004,16 +1094,19 @@ async def part_keep(p):
             ['year', 'There are other items than when you decided about it last.'])
 
     # --- not kept ---------------------------------------------------------------------------------------------
-    await p.press(act('forgetAll'))
-    await p.says('Forget all', KEPT, 'nothing')
+    await unfold(p, 'zfKeep')
+    await p.press(act('showKept'))
+    await p.press('#zfForgetAll')
+    await p.says('Forget all of it', KEPT, 'nothing')
+    await p.press(act('closeKept'))
     p.check('... of the browser\'s storage too', await p.ev('ZFKeep.documents()'), [])
     await p.press(card('Stone et al. 2017', act('leave')))
     await p.need(f"{KEPT}.includes('1 decision')", 'the decision kept')
     await tick(p, False, 'zfKeep')
-    await p.says('the setting off, what was kept is gone', KEPT, 'nothing')
+    await p.says('the setting off, what was kept is gone', KEPT, f'{NONE_KEPT} What was kept has been forgotten.')
     await p.press(act('undo'))
     await p.press(card('Stone et al. 2017', act('choose')))
-    await p.says('a decision is then for this visit alone', f"[({STANDS})['Stone et al. 2017'], {KEPT}]", ['chosen', 'nothing'])
+    await p.says('a decision is then for this visit alone', f"[({STANDS})['Stone et al. 2017'], {KEPT}]", ['chosen', f'{NONE_KEPT} What was kept has been forgotten.'])
     p.check('... and nowhere else', await p.ev('ZFKeep.documents()'), [])
     await p.give(('second.docx', make_docx(texts)))
     await analyse(p)
@@ -1025,7 +1118,7 @@ async def part_keep(p):
     p.check('... of thirty documents, the latest', await p.ev("(async () => { for (let k = 0; k < 31; k++) { const at = Date.now(); while (Date.now() === at); await ZFKeep.keep(`d${k}`, [{ key: 'k', how: 'left' }]); }"
                                                                 " return (await ZFKeep.documents()).map((d) => d.name).filter((n, k, all) => k < 2 || k > all.length - 2).concat((await ZFKeep.documents()).length); })()"), ['d30', 'd29', 'd1', 30])
     await tick(p, False, 'zfKeep')
-    await p.says('... and off again, none', KEPT, 'nothing')
+    await p.says('... and off again, none', KEPT, f'{NONE_KEPT} What was kept has been forgotten.')
     await p.reload()
     p.check('the setting itself is kept', await p.ev("document.getElementById('zfKeep').checked"), False)
 
@@ -1033,6 +1126,41 @@ async def part_keep(p):
 # ---------------------------------------------------------------------------
 # The files
 # ---------------------------------------------------------------------------
+
+OLD_WORD = bytes.fromhex('d0cf11e0a1b11ae1') + 'WordDocument'.encode('utf-16-le')
+
+
+async def next_visit(p, kept):
+    """The ways back to the document and the library, kept from the visit before: used, refused, gone and forgotten."""
+    await p.reload()
+    again = "[...document.querySelectorAll('#zfReviewEmpty [data-on-click=\"zf:readAgain\"]')].map((b) => b.textContent)"
+    await p.says('the next visit has both to open again', again, ['Open report.docx again', 'Open Zotero again'])
+    await p.press(named('#zfReviewEmpty', 'Open report.docx again'))
+    await p.says('... the document by one press', STATUS, 'Now open your Zotero library.')
+    await p.press(named('#zfReviewEmpty', 'Open Zotero again'))
+    await p.says('... the library by another', STATUS, 'Press Analyse.')
+    await p.reload()
+    await p.need(f"({again}).length === 2", 'the ways back')
+    await p.ev("FileSystemHandle.prototype.queryPermission = async () => 'prompt'; FileSystemHandle.prototype.requestPermission = async () => 'denied'")
+    await p.press(named('#zfReviewEmpty', 'Open report.docx again'))
+    await p.says('a browser that is not let read says so', STATUS, 'It could not be read again: the browser was not let read “report.docx”.')
+    await p.ev("FileSystemHandle.prototype.requestPermission = async () => 'granted'; __disk.take('report.docx')")
+    await p.press(named('#zfReviewEmpty', 'Open report.docx again'))
+    await p.says('a file that is gone is said to be, and no longer offered', f"[{STATUS}, {again}]", ['“report.docx” is not where it was. Open it from where it is.', ['Open Zotero again']])
+
+    await unfold(p, 'zfKeep')
+    await p.press(act('showKept'))
+    await p.press(named('#zfKept', 'Forget'))
+    await p.says('what is forgotten is no longer offered either', again, [])
+    await p.press(act('closeKept'))
+    await tick(p, False, 'zfKeep')
+    await p.need(f"{KEPT}.startsWith('Nothing is kept.')", 'the setting off, and all forgotten')
+    await p.ev("__disk.folder('Zotero').then((h) => ZFKeep.keepFile('library', h))")
+    await p.reload()
+    await p.says('... nor, with the setting off, what is in the browser all the same: it is forgotten now', kept, [None, None])
+    p.check('... and not offered', await p.ev(again), [])
+    await tick(p, True, 'zfKeep')
+
 
 async def part_files(p):
     """The two file fields, which the other parts go around; the dialogs that
@@ -1049,8 +1177,15 @@ async def part_files(p):
     p.check('a file chosen so has no way back to it: Read it again is not offered', await p.ev("document.querySelectorAll('[data-on-click=\"zf:readAgain\"]').length"), 0)
 
     # --- what is not one of the two ------------------------------------------------------------
-    p.check('an older Word file is refused with what to do', await p.give(('old.doc', b'x')), 'old.doc: only Word .docx documents can be read. Save it as .docx in Word first.')
-    p.check('... and another kind of file named', await p.give(('list.txt', b'x')), 'list.txt is neither a .docx document nor an SQLite database.')
+    p.check('an older Word file is refused with what to do', await p.give(('old.doc', OLD_WORD)), 'old.doc: It is in Word’s older format, .doc. Open it in Word and save it as a Word Document (.docx).')
+    p.check('... a web page by the name of a document', await p.give(('report.docx', b'<!DOCTYPE html><html><body>Sign in</body></html>')),
+            'report.docx: It is a web page, not a document. The place it was fetched from may have given its sign-in page instead: sign in there, and fetch the document again.')
+    p.check('... one that is cut short', await p.give(('half.docx', fixture('fixture.docx')[:3000])),
+            'half.docx: It is damaged or cut short: its end is missing. Fetch or copy it again. If Word can still open it, save it from there under a new name.')
+    p.check('... and what is neither of the two, with others that are not', await p.give(('list.txt', b'x'), ('b.txt', b'y'), ('c.txt', b'z')),
+            'list.txt: It is neither a Word document (.docx) nor a Zotero library (zotero.sqlite). (2 other files could not be used either.)')
+    p.check('of two documents one is opened, and that is said', await p.give(('one.docx', make_docx(['One.'])), ('two.docx', make_docx(['Two.']))), 'one.docx is open. One document is worked on at a time: two.docx was not opened.')
+    await p.give(('fixture.docx', fixture('fixture.docx')))
     p.check('a .docx that is none is refused, and what was open stays', [(await p.give(('bad.docx', b'nothing'))).split(':')[0], await p.ev("ZFPage.getState().doc.name")], ['bad.docx', 'fixture.docx'])
     await p.reload()
     p.check('a -wal file first waits for its database', await p.give(('fixture-wal.sqlite-wal', fixture('fixture-wal.sqlite-wal'))), 'fixture-wal.sqlite-wal will be read with the database; now open zotero.sqlite.')
@@ -1059,6 +1194,8 @@ async def part_files(p):
 
     # --- by the browser's dialogs -------------------------------------------------------------------
     await p.reload()
+    ways = await p.ev(KEEPS_WAYS)
+    both = 'Kept: the way to “Zotero”; the way to “report.docx”.' if ways else 'nothing'
     await p.put('Zotero/zotero.sqlite', fixture('fixture-wal.sqlite'))
     await p.put('Zotero/zotero.sqlite-wal', fixture('fixture-wal.sqlite-wal'))
     await p.put('Empty/readme.txt', b'x')
@@ -1067,7 +1204,7 @@ async def part_files(p):
     await p.press('#zfDocOpen')
     await p.need('__picks.asked.length === 1', 'the first dialog')
     await p.press('#zfDbFolder')
-    await p.says('a dialog closed without a choice changes nothing, and opens no other', f"[__picks.asked, __fields, {STATUS}]", [[['file', 'zoterify-document'], ['folder', 'zoterify-library']], [], 'Open a Word document and your Zotero database.'])
+    await p.says('a dialog closed without a choice changes nothing, and opens no other', f"[__picks.asked, __fields, {STATUS}]", [[['file', 'zoterify-document'], ['folder', 'zoterify-library']], [], 'Open a Word document and your Zotero library.'])
     await p.ev("window.__own = [showOpenFilePicker, showDirectoryPicker]; window.showOpenFilePicker = async () => { throw new DOMException('Not here.', 'SecurityError'); }; delete window.showDirectoryPicker")
     await p.press('#zfDocOpen')
     await p.says('where the browser refuses its dialog, the plain one of the field is there', '__fields', ['zfDocFile'])
@@ -1078,14 +1215,14 @@ async def part_files(p):
     await p.ev("[window.showOpenFilePicker, window.showDirectoryPicker] = __own")
     await p.ev("__picks.file = 'report.docx'; __picks.folder = 'Empty'")
     await p.press('#zfDocOpen')
-    await p.says('the document by its dialog', f"[{STATUS}, ZFPage.getState().doc.name]", ['Now open your zotero.sqlite.', 'report.docx'])
+    await p.says('the document by its dialog', f"[{STATUS}, ZFPage.getState().doc.name]", ['Now open your Zotero library.', 'report.docx'])
     await p.press('#zfDbFolder')
     await p.says('a folder that is not Zotero\'s: what is wanting, and where to look', STATUS,
-                 'The folder could not be read: there is no zotero.sqlite in the folder “Empty”. Zotero → Settings → Advanced → Files and Folders shows the folder it is in.')
+                 'The folder could not be read: there is no zotero.sqlite in the folder “Empty”. In Zotero, Settings → Advanced → Files and Folders → Show Data Directory opens the folder it is in.')
     await p.ev("__picks.folder = 'Zotero'")
     await p.press('#zfDbFolder')
     await p.says('the Zotero folder, its two files read', f"[{STATUS}, document.getElementById('zfDbInfo').textContent.includes('11 pages of recent changes')]", ['Press Analyse.', True])
-    await p.says('the ways back to both are kept', KEPT, 'Kept: the way to “Zotero”; the way to “report.docx”.')
+    await p.says('the ways back to both are kept, and said to be', KEPT, both)
     kept = "Promise.all(['library', 'document'].map((role) => ZFKeep.file(role))).then((all) => all.map((f) => f && f.name))"
     await tick(p, False, 'zfKeep')
     await p.says('... not with the setting off', kept, [None, None])
@@ -1094,7 +1231,7 @@ async def part_files(p):
     await p.need('__picks.asked.length === 6 && ZFPage.getState().doc !== window.__doc && ' + READY, 'the document, opened again')
     p.check('... nor of a file opened then', await p.ev(kept), [None, None])
     await tick(p, True, 'zfKeep')
-    await p.says('... and on again, of what is open', KEPT, 'Kept: the way to “Zotero”; the way to “report.docx”.')
+    await p.says('... and on again, of what is open', KEPT, both)
     await analyse(p)
     await p.press(f"({card('Nilsson 2015')}.querySelectorAll('[data-on-click=\"zf:choose\"]')[1])")
     await tab(p, 'doc')
@@ -1104,8 +1241,15 @@ async def part_files(p):
     await p.ev("window.dispatchEvent(new Event('focus'))")
     p.check('unchanged, coming back to the page says nothing', await p.settle(warned, ['x'], 0.5), [])
     await p.put('report.docx', make_docx(['Swelling was measured (Nilsson 2015), and said again (Brown 2019).', 'It holds (Nilsson 2015).']))
+    x, y = await p.spot('#zfDocInfo ' + act('readAgain'))
+    await p.mouse('mouseMoved', x, y)
+    await p.mouse('mousePressed', x, y)
     await p.ev("window.dispatchEvent(new Event('focus'))")
-    await p.says('a document changed since is noticed when one comes back to the page', warned, ['It has changed on the disk since it was read.'])
+    await p.need('ZFPage.getState().doc.changed', 'the change, noticed')
+    p.check('a document changed since is noticed when one comes back to the page: by the press of a button it is not drawn anew under the hand', await p.settle(warned, ['x'], 0.3), [])
+    await p.mouse('mouseMoved', 5, 5)
+    await p.mouse('mouseReleased', 5, 5)
+    await p.says('... but once the button is let go', warned, ['It has changed on the disk since it was read.'])
     await p.ev('void (window.__run = ZFPage.getState().run)')
     await p.press('#zfDocInfo ' + act('readAgain'))
     await p.need(f'{DONE} && ZFPage.getState().run !== window.__run', 'the document read again')
@@ -1136,24 +1280,10 @@ async def part_files(p):
     p.check('... the buttons grey as long as something is done', await p.ev(f"(async () => {{ const done = ZFPage.analyse(); await new Promise((r) => setTimeout(r, 0)); const now = {grey}; await done; await 0; return [now, {grey}]; }})()"), [[True] * 3, [False] * 3])
 
     # --- the next visit -----------------------------------------------------------------------------------
-    await p.reload()
-    again = "[...document.querySelectorAll('#zfReviewEmpty [data-on-click=\"zf:readAgain\"]')].map((b) => b.textContent)"
-    await p.says('the next visit has both to open again', again, ['Open report.docx again', 'Open Zotero again'])
-    await p.press(named('#zfReviewEmpty', 'Open report.docx again'))
-    await p.says('... the document by one press', STATUS, 'Now open your zotero.sqlite.')
-    await p.press(named('#zfReviewEmpty', 'Open Zotero again'))
-    await p.says('... the library by another', STATUS, 'Press Analyse.')
-    await p.reload()
-    await p.need(f"({again}).length === 2", 'the ways back')
-    await p.ev("FileSystemHandle.prototype.queryPermission = async () => 'prompt'; FileSystemHandle.prototype.requestPermission = async () => 'denied'")
-    await p.press(named('#zfReviewEmpty', 'Open report.docx again'))
-    await p.says('a browser that is not let read says so', STATUS, 'It could not be read again: the browser was not let read “report.docx”.')
-    await p.ev("FileSystemHandle.prototype.requestPermission = async () => 'granted'; __disk.take('report.docx')")
-    await p.press(named('#zfReviewEmpty', 'Open report.docx again'))
-    await p.says('a file that is gone is said to be, and no longer offered', f"[{STATUS}, {again}]", ['“report.docx” is not where it was. Open it from where it is.', ['Open Zotero again']])
-
-    await p.press(act('forgetAll'))
-    await p.says('what is forgotten is no longer offered either', again, [])
+    if ways:
+        await next_visit(p, kept)
+    else:
+        await p.told('zoterify: the browser keeps nothing')
 
     # --- dropped, from the disk ---------------------------------------------------------------------------------
     await p.reload()
@@ -1167,15 +1297,26 @@ async def part_files(p):
         shutil.copy(os.path.join(FIX, 'fixture.docx'), report)
         await p.drop('#zfReviewEmpty', [zotero, report])
         await p.says('a folder and a document dropped together on the page', f"[{STATUS}, ZFPage.getState().doc && ZFPage.getState().doc.name, ZFPage.getState().db && ZFPage.getState().db.name]", ['Press Analyse.', 'dropped.docx', 'zotero.sqlite'])
-        p.check('... are read whole, and can be read again', await p.ev("[document.getElementById('zfDbInfo').textContent.includes('11 pages of recent changes'), document.querySelectorAll('.zf-file [data-on-click=\"zf:readAgain\"]').length, document.getElementById('zf').classList.contains('dragging')]"), [True, 2, False])
+        # A browser that gives no handle to what is dropped (Firefox, Safari) cannot read it again.
+        handles = await p.ev("'getAsFileSystemHandle' in DataTransferItem.prototype")
+        p.check('... are read whole, and can be read again', await p.ev("[document.getElementById('zfDbInfo').textContent.includes('11 pages of recent changes'), document.querySelectorAll('.zf-file [data-on-click=\"zf:readAgain\"]').length, document.getElementById('zf').classList.contains('dragging')]"), [True, 2 if handles else 0, False])
         with open(report, 'wb') as f:
             f.write(make_docx(['Written anew (Smith 2020).']))
         await p.ev("window.dispatchEvent(new Event('focus'))")
-        await p.says('... with a change on the disk noticed', warned, ['It has changed on the disk since it was read.'])
+        await p.says('... with a change on the disk noticed', warned, ['It has changed on the disk since it was read.'] if handles else [])
+
+        wrong = os.path.join(folder, 'Wrong')
+        os.mkdir(wrong)
+        await p.drop('#zfReviewEmpty', [wrong, report])
+        await p.says('a folder that is not Zotero\'s dropped with a document: the document is opened, and what is wanting is still said', f"[{STATUS}, ZFPage.getState().doc.name, {warned}]",
+                     ['The folder could not be read: there is no zotero.sqlite in the folder “Wrong”. In Zotero, Settings → Advanced → Files and Folders → Show Data Directory opens the folder it is in.', 'dropped.docx', []])
 
         # --- not to be read: changed since it was chosen, as Zotero's files are while it runs -----------------
         await p.ev("(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'held'; document.body.append(i); })()")
-        for path in (report, os.path.join(zotero, 'zotero.sqlite'), os.path.join(zotero, 'zotero.sqlite-wal')):
+        mine = os.path.join(folder, 'mine.json')
+        with open(mine, 'wb') as f:
+            f.write(b'{"format": "zoterify-decisions", "decisions": []}')
+        for path in (report, os.path.join(zotero, 'zotero.sqlite'), os.path.join(zotero, 'zotero.sqlite-wal'), mine):
             name = os.path.basename(path)
             await p.choose('#held', [path])
             # the browser takes the file's measure when it first looks at it, not when it is chosen
@@ -1183,17 +1324,111 @@ async def part_files(p):
             with open(path, 'ab') as f:
                 f.write(b'more')
             os.utime(path, (time.time() + 5, time.time() + 5))
+            if await p.ev("document.getElementById('held').files[0].arrayBuffer().then(() => true, () => false)"):
+                continue  # (Firefox reads it, as it is now)
             p.check(f'{name}, written to since it was chosen: said not to be read, and what was open stays',
                     await p.ev(f"ZFPage.addFiles(document.getElementById('held').files).then(() => [{STATUS}, ZFPage.getState().doc.name, ZFPage.getState().db.name, ZFPage.getState().db.walName, ZFPage.getState().busy])"),
-                    [f'{name} could not be read: it may have changed since it was chosen, or the browser may not be let read it. Open it again.', 'dropped.docx', 'zotero.sqlite', 'zotero.sqlite-wal', False])
+                    [f'{name}: It could not be read: it may have changed since it was chosen, be kept online and out of reach, or be one that the browser is not let read. Open it again.', 'dropped.docx', 'zotero.sqlite', 'zotero.sqlite-wal', False])
     finally:
         shutil.rmtree(folder)
-    p.check('what is not taken is still said when a library opened with it is', [await p.give(('old.doc', b'x'), ('fixture.sqlite', fixture('fixture.sqlite'))), await p.ev("ZFPage.getState().db.name")],
-            ['old.doc: only Word .docx documents can be read. Save it as .docx in Word first.', 'fixture.sqlite'])
-    p.check('... a document that is none as well', (await p.give(('bad.docx', b'nothing'), ('fixture-wal.sqlite', fixture('fixture-wal.sqlite')))).split(':')[0], 'bad.docx')
-    await p.ev("(() => { const own = window.kvotFileTooLarge; window.kvotFileTooLarge = () => { window.kvotFileTooLarge = own; throw new Error('a fault of the test\\'s own'); }; })()")
+
+    # --- to be fetched before it can be read, as one that is kept online only -------------------------------
+    await p.ev(SLOW)
+    says = f"[{STATUS}, ZFPage.getState().doc.name]"
+    await p.ev(f"void {opening('slow.docx', make_docx(['One line (Smith 2020).']))}")
+    await p.says('a document that has to be fetched first: the page says what it waits for', says, ['Reading slow.docx…', 'dropped.docx'])
+    await p.ev(f"void {opening('next.docx', make_docx(['Another (Smith 2020).']))}")
+    p.check('... for which what is opened after it waits', await p.settle(says, None, 0.3), ['Reading slow.docx…', 'dropped.docx'])
+    await p.ev("void __here.add('slow.docx')")
+    await p.says('... so that the last one opened is the one that is open', says, ['Press Analyse.', 'next.docx'])
+    await p.ev(f"void {opening('slow.txt', b'Notes of mine.')}")
+    await p.ev(f"void {opening('last.docx', make_docx(['One more (Smith 2020).']))}")
+    await p.ev("void __here.add('slow.txt')")
+    await p.says('... and what is said of one that cannot be used is not said after the next is open', says, ['Press Analyse.', 'last.docx'])
+    over = lambda what: ("(() => { const t = new DataTransfer(); %s; const ev = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: t }); document.getElementById('zfNames').dispatchEvent(ev);"
+                         " return [ev.defaultPrevented, document.getElementById('zf').classList.contains('dragging')]; })()") % what
+    p.check('words dragged over the page are the box\'s they are dropped in', await p.ev(over("t.setData('text/plain', 'some words')")), [False, False])
+    p.check('of a file held over it the page says that it may be dropped', await p.ev(over("t.items.add(new File(['x'], 'a.docx'))")), [True, True])
+    await p.says('... for as long as it is there', "document.getElementById('zf').classList.contains('dragging')", False)
+    await p.ev("""(() => { const files = [new File([%s], 'plain.docx')], ev = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'dataTransfer', { value: { types: ['Files'], files } }); document.getElementById('zf').dispatchEvent(ev); files.length = 0; })()"""
+               % f"Uint8Array.from(atob('{base64.b64encode(make_docx(['One line (Smith 2020).'])).decode()}'), (c) => c.charCodeAt(0))")
+    await p.says('a browser that gives what is dropped as a list alone, which is empty when the event is over', says, ['Press Analyse.', 'plain.docx'])
+    p.check('what is not taken is still said when a library opened with it is', [await p.give(('old.doc', OLD_WORD), ('fixture.sqlite', fixture('fixture.sqlite'))), await p.ev("ZFPage.getState().db.name")],
+            ['old.doc: It is in Word’s older format, .doc. Open it in Word and save it as a Word Document (.docx).', 'fixture.sqlite'])
+    p.check('... a document that is none as well', [(await p.give(('bad.docx', b'nothing'), ('fixture-wal.sqlite', fixture('fixture-wal.sqlite')))).split(':')[0], await p.ev("ZFPage.getState().db.name")], ['bad.docx', 'fixture-wal.sqlite'])
+    fault = "(() => { const own = window.kvotFileTooLarge; window.kvotFileTooLarge = () => { window.kvotFileTooLarge = own; throw new Error('a fault of the test\\'s own'); }; })()"
+    await p.ev(fault)
     await p.ev("ZFPage.addFiles([new File(['x'], 'fault.docx')]).catch(() => 0)")
+    p.check('what fails in a way of its own does not leave the page at work', await p.ev("[ZFPage.getState().busy, document.getElementById('zfAnalyse').disabled]"), [False, False])
+    await p.ev(fault)
+    await p.choose('#zfDocFile', [os.path.join(FIX, 'fixture.docx')])
+    await p.says('... and it is said that it could not be', STATUS, 'What was chosen could not be read: a fault of the test\'s own.')
     p.check('one that fails in a way of its own does not hold up the next', await p.give(('fixture.docx', fixture('fixture.docx'))), 'Press Analyse.')
+
+
+# ---------------------------------------------------------------------------
+# The library, as it may be
+# ---------------------------------------------------------------------------
+
+async def part_library(p):
+    """What the folder of a library has in it beside the library, one too large
+    to be read, and one that Zotero writes to while it is read."""
+    plain, walled, wal = (fixture(n) for n in ('fixture.sqlite', 'fixture-wal.sqlite', 'fixture-wal.sqlite-wal'))
+    warned = r"[...document.querySelectorAll('#zfDbInfo .zf-file-warn')].map((e) => e.textContent.replace(/of \d+ [A-Z][a-z]+ \d{4}/, 'of DAY'))"
+    now = "[ZFPage.getState().db.name, ZFPage.getState().db.walName]"
+    p.check('what SQLite keeps beside a database is told from it', await p.give(('zotero.sqlite-journal', b'x')),
+            'zotero.sqlite-journal: It is a file that SQLite keeps for itself. Open zotero.sqlite, which is beside it, or the whole folder.')
+    await p.give(('zotero.sqlite.bak', plain))
+    p.check("a backup of Zotero's is read, and said to be one, with its day", await p.ev(f"[{warned}, ZFPage.getState().db.items.length]"),
+            [['It is a backup of DAY that Zotero keeps beside the library. What was added or changed since is not in it.'], 12])
+    other = 'zotero.sqlite-wal: It is not of the backup that is open. Open zotero.sqlite, which is beside it, or the whole folder.'
+    p.check('the -wal file of the library is not of its backup: added to it', [await p.give(('zotero.sqlite-wal', wal)), await p.ev(now)], [other, ['zotero.sqlite.bak', '']])
+    await p.give(('zotero.sqlite.bak', plain), ('zotero.sqlite-wal', wal))
+    p.check('... or opened with it', await p.ev(now), ['zotero.sqlite.bak', ''])
+    await p.reload()
+    for name, data in (('zotero.sqlite-wal', wal), ('zotero.sqlite.bak', plain)):
+        await p.give((name, data))
+    p.check('... or before it', await p.ev(now), ['zotero.sqlite.bak', ''])
+    folder = (('zotero.sqlite.1.bak', plain), ('zotero.sqlite.bak', plain), ('zotero.sqlite', walled), ('zotero.sqlite-journal', b'x'), ('zotero.sqlite-wal', wal))
+    p.check('of all that is in the folder it is the library that is opened, with its -wal', [await p.give(*folder), await p.ev(f"[{now}, {warned}]")],
+            ['Now open the Word document.', [['zotero.sqlite', 'zotero.sqlite-wal'], []]])
+    await p.reload()
+    for name, data in (('fixture-wal.sqlite-wal', wal), ('fixture-wal.sqlite', walled), ('fixture.sqlite', plain)):
+        await p.give((name, data))
+    p.check('a -wal file that waited is of the one database it was read with', await p.ev(now), ['fixture.sqlite', ''])
+    await p.reload()
+    await p.give(('fixture-wal.sqlite-wal', wal))
+    await p.press(act('example'))
+    await p.need(DONE, 'the example, analysed')
+    p.check("... and never of the example's", await p.ev(f"[{now}, ZFPage.getState().run.works.size]"), [['example.sqlite', ''], 10])
+    p.check('... nor one that is added to it, which waits', [await p.give(('fixture-wal.sqlite-wal', wal)), await p.ev(now)],
+            ['fixture-wal.sqlite-wal will be read with the database; now open zotero.sqlite.', ['example.sqlite', '']])
+    await p.give(('fixture-wal.sqlite', walled))
+    p.check('... for its own', await p.ev(now), ['fixture-wal.sqlite', 'fixture-wal.sqlite-wal'])
+
+    large = lambda name: f"(() => {{ const f = new File(['x'], '{name}'); Object.defineProperty(f, 'size', {{ value: 3e9 }}); return ZFPage.addFiles([f]).then(() => {STATUS}); }})()"
+    p.check('a library too large for the browser is not tried, and what was open stays', [await p.ev(large('zotero.sqlite')), await p.ev(now)],
+            ['zotero.sqlite: It is 2.8 GB, over the 1.0 GB that this page can read.', ['fixture-wal.sqlite', 'fixture-wal.sqlite-wal']])
+    p.check('... nor a document, of which there may be parts', await p.ev(large('all.docx')), 'all.docx: It is 2.8 GB, over the 256 MB that this page can read. Divide it in Word, and convert each part by itself.')
+
+    # --- written to by Zotero as it is read --------------------------------------------------
+    await p.put('Zotero/zotero.sqlite', walled)
+    await p.put('Zotero/zotero.sqlite-wal', wal)
+    await tick(p, False, 'zfKeep')  # (Safari keeps no way to a folder)
+    await p.ev("__picks.folder = 'Zotero'")
+    written = lambda how: f"""(() => {{ const own = File.prototype.arrayBuffer; window.__reads = 0;
+        File.prototype.arrayBuffer = async function () {{ if (this.name !== 'zotero.sqlite') return own.call(this);
+          const bytes = await own.call(this);
+          if (!window.__reads++) {{ {how} }}
+          return bytes; }}; }})()"""
+    await p.ev(written(f"await __disk.put('Zotero/zotero.sqlite', '{base64.b64encode(plain).decode()}'); await __disk.take('Zotero/zotero.sqlite-wal');"))
+    await p.press('#zfDbFolder')
+    await p.says('a library that Zotero writes to as it is read is read once more, as it is then', f"[__reads, {now}, ZFPage.getState().db.items.length, {STATUS}]", [2, ['zotero.sqlite', ''], 12, 'Now open the Word document.'])
+    await p.ev("delete File.prototype.arrayBuffer")
+    await p.ev(written(f"await __disk.put('Zotero/zotero.sqlite', '{base64.b64encode(walled).decode()}'); await __disk.put('Zotero/zotero.sqlite-wal', '{base64.b64encode(wal).decode()}'); throw new DOMException('It has changed.', 'NotReadableError');"))
+    await p.press('#zfDbFolder')
+    await p.says('... also when the browser will not read it for that', f"[__reads, {now}, ZFPage.getState().db.items.length, {STATUS}]", [2, ['zotero.sqlite', 'zotero.sqlite-wal'], 13, 'Now open the Word document.'])
 
 
 # ---------------------------------------------------------------------------
@@ -1205,30 +1440,34 @@ async def part_exports(p):
     await p.need(DONE, 'the example, analysed')
     menu = "document.getElementById('zfExportMenu')"
     await p.press('#zfExport')
-    await p.says('the menu opens over its button, the keyboard on its first row', f"[!{menu}.hidden, document.activeElement.querySelector('b').textContent, document.getElementById('zfExport').getAttribute('aria-expanded')]", [True, 'All references', 'true'])
+    await p.says('the menu opens over its button, the keyboard on its first row', f"[!{menu}.hidden, document.activeElement.querySelector('b').textContent, document.getElementById('zfExport').getAttribute('aria-expanded')]", [True, 'Save the document as…', 'true'])
     p.check('... with what each row gives', await p.ev(f"[...{menu}.children].map((e) => e.matches('button') ? [e.querySelector('b').textContent, e.querySelector('span').textContent, e.disabled] : e.textContent)"), [
-        ['All references', 'where each stands and the item it is linked to: a .csv', False],
+        ['Save the document as…', 'choose the folder and the name of the copy', False], ['Report…', 'every reference and how it was settled, to print or keep', False],
+        ['Excel workbook', 'the references, their places and the reference list: a .xlsx', False], ['CSV', 'every place a reference stands: a .csv', False], ['Decisions', 'none made yet', True],
         'Not in the library: 1 work of the reference list, and 1 reference not found has no entry to go by',
-        ['For Zotero', 'the entry as an item to import: a .json', False], ['Copy the DOIs', '1, for Add Item by Identifier', False], ['Copy the entries', 'as text, a line each', False]])
+        ['Copy the DOIs', '1, for Add Item by Identifier', False], ['For Zotero', 'the entry as an item to import: a .json', False], ['Copy the entries', 'as text, a line each', False]])
     p.check('... all of it in the window', await p.ev(f"(() => {{ const r = {menu}.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }})()"))
-    row = "document.activeElement.querySelector('b') ? document.activeElement.querySelector('b').textContent : document.activeElement.id"
+    on = "document.activeElement.querySelector('b') ? document.activeElement.querySelector('b').textContent : document.activeElement.id"
     await p.key('ArrowDown')
-    await p.says('the arrows go along it', row, 'For Zotero')
+    await p.says('the arrows go along it', on, 'Report…')
+    await p.key('ArrowDown', 'ArrowDown', 'ArrowDown')
+    await p.says('... past what there is nothing of', on, 'Copy the DOIs')
     await p.key('End', 'ArrowDown')
-    await p.says('... and round', row, 'All references')
+    await p.says('... and round', on, 'Save the document as…')
+    await p.key('ArrowUp')
+    await p.says('... either way', on, 'Copy the entries')
     await p.key('Escape')
-    await p.says('Escape closes it, the keyboard back on the button', f"[{menu}.hidden, {row}]", [True, 'zfExport'])
+    await p.says('Escape closes it, the keyboard back on the button', f"[{menu}.hidden, {on}]", [True, 'zfExport'])
     await p.key('Enter')
+    await p.need(f'!{menu}.hidden', 'the menu')
+    await p.key('Tab')
+    await p.says('Tab leaves it, and closes it', f"[{menu}.hidden, document.activeElement.id === 'zfExport', {menu}.contains(document.activeElement)]", [True, False, False])
+    await p.press('#zfExport')
     await p.need(f'!{menu}.hidden', 'the menu')
     await p.press('#zfSummary')
     await p.says('a press elsewhere closes it', f'{menu}.hidden')
 
-    async def take(what):
-        await p.press('#zfExport')
-        await p.need(f'!{menu}.hidden', 'the menu')
-        await p.press(f"([...document.querySelectorAll('#zfExportMenu button')].find((b) => b.querySelector('b').textContent === {json.dumps(what)}))")
-
-    await take('All references')
+    await take(p, 'CSV')
     name, csv = await p.saved()
     lines = csv.decode('utf-8-sig').split('\r\n')
     p.check('the table: a CSV with its header, and before it the mark by which Excel knows its letters', [name, csv[:3], lines[0]], ['example_zoterify.csv', b'\xef\xbb\xbf', '"where","citation","reference","state","zotero key","zotero item","reference list entry"'])
@@ -1238,20 +1477,20 @@ async def part_exports(p):
              ['"footnote","(Ekblad 2011, pp. 40–52)","Ekblad 2011","matched","EKBLAD11","Ekblad (2011) Three centuries of ice records","Ekblad S, 2011. Three centuries of ice records. Uddby: Northern Press."']])
     p.check('... and the entries nothing cites', [line for line in lines if 'uncited entry' in line],
             ['"¶ 22","","","uncited entry","","","Petrov K, 2008. The winter without ice. Ice History 1, 12–20."', '"¶ 23","","","uncited entry","","","Winter A, 2005. Skating on small lakes. Northern Press."'])
-    await take('For Zotero')
+    await take(p, 'For Zotero')
     await p.says('the works not found, for Zotero: what to do with the file is said', f"{STATUS}.startsWith('Saved example_missing.json, with 1 work. In Zotero: File → Import → A file.')")
     name, data = await p.saved()
     items = json.loads(data)
     p.check('... each entry read as an item', [name, [{k: v for k, v in it.items() if k != 'id'} for it in items]], ['example_missing.json', [{
         'type': 'article-journal', 'title': 'Road salt and the freezing of small lakes', 'author': [{'family': 'Novak', 'given': 'J.'}, {'family': 'Sato', 'given': 'H.'}], 'issued': {'date-parts': [[2020]]},
         'container-title': 'Journal of Invented Limnology', 'volume': '17', 'page': '3-19', 'DOI': '10.5555/invented.2020.17.3'}]])
-    await take('Copy the DOIs')
+    await take(p, 'Copy the DOIs')
     await p.says('the DOIs, for Zotero\'s Add Item by Identifier', f"[__clip.text, {STATUS}]",
                  ['10.5555/invented.2020.17.3', '1 DOI copied. In Zotero, paste into Add Item by Identifier (the wand). Then read the library again here: the works are matched, and your decisions stay.'])
-    await take('Copy the entries')
+    await take(p, 'Copy the entries')
     await p.says('the entries as text', f"[__clip.text, {STATUS}]", ['Novak J, Sato H, 2020. Road salt and the freezing of small lakes. Journal of Invented Limnology 17, 3–19. https://doi.org/10.5555/invented.2020.17.3', '1 entry copied, a line each.'])
     await p.ev("__clip.refuse = true")
-    await take('Copy the DOIs')
+    await take(p, 'Copy the DOIs')
     await p.says('a browser that lets no page copy is said to', STATUS, 'The browser did not let the page copy.')
     await p.ev("__clip.refuse = false; __clip.text = null")
     await p.press(card('Novak & Sato 2020', act('copyDoi')))
@@ -1261,14 +1500,19 @@ async def part_exports(p):
         await p.press(card(label, act('leave')))
         await p.need(f"({STANDS})[{json.dumps(label)}] === 'left'", 'the decision')
     await p.press('#zfExport')
-    await p.says('with nothing missing, what is for Zotero is grey', f"[...{menu}.querySelectorAll('button')].map((b) => b.disabled)", [False, True, True, True])
+    await p.says('with nothing missing, what is for Zotero is grey', f"[...{menu}.querySelectorAll('button')].map((b) => b.disabled)", [False] * 5 + [True] * 3)
     await p.key('Escape')
 
     # --- a citation that two entries fit ---------------------------------------------------
-    await open_fixture(p, 'two.docx', make_docx(['It was measured (Lund 2012).', 'References', 'Lund A, 2012. Diffusion of helium in clay. Clays 5, 1–9.', 'Lund A, 2012. Colloids in deep rock. Rocks 7, 2–8.', 'Smith J, 2020. Buffer erosion in dilute groundwater.']))
+    await open_fixture(p, 'two.docx', make_docx(['It was measured (Lund 2012), and before (Zorn 2011).', 'References', 'Lund A, 2012. Diffusion of helium in clay. Clays 5, 1–9. https://doi.org/10.5555/invented.2012.5',
+                                                 'Lund A, 2012. Colloids in deep rock. Rocks 7, 2–8. doi:10.5555/invented.2012.5', 'Smith J, 2020. Buffer erosion in dilute groundwater.', 'Zorn Q, 2011.']))
     await analyse(p)
-    await take('For Zotero')
-    await p.says('both works that a citation may be are for Zotero', f"{STATUS}.startsWith('Saved two_missing.json, with 2 works.')")
+    await take(p, 'For Zotero')
+    await p.says('both works that a citation may be are for Zotero, and one without a title is said not to be', STATUS,
+                 'Saved two_missing.json, with 2 works. In Zotero: File → Import → A file. Look the new items over: they are read from the reference list. Then read the library again here: the works are matched, and your decisions stay.'
+                 ' 1 entry has no title that could be read, and is not in it: Zorn Q, 2011.')
+    await take(p, 'Copy the DOIs')
+    await p.says('a DOI that two entries have is copied once', '__clip.text', '10.5555/invented.2012.5')
 
 
 # ---------------------------------------------------------------------------
@@ -1305,8 +1549,10 @@ async def part_settings(p):
     author = "document.getElementById('zfAuthor').disabled"
     await tick(p, False, 'zfTrack')
     first = await p.ev(author)
-    await tick(p, False, 'zfComment', 'zfSummaryComment')
-    p.check('the author is asked for as long as anything carries the name: a tracked change or a comment', [first, await p.ev(author)], [False, True])
+    await tick(p, False, 'zfComment')
+    second = await p.ev(author)
+    await tick(p, False, 'zfSummaryComment')
+    p.check('the author is asked for as long as anything carries the name: a tracked change or a comment', [first, second, await p.ev(author)], [False, False, True])
     await tick(p, True, 'zfTrack', 'zfComment', 'zfSummaryComment')
 
     # --- the panel's width --------------------------------------------------------
@@ -1318,8 +1564,11 @@ async def part_settings(p):
     await p.ev("document.getElementById('zfResize').focus()")
     await p.key('ArrowLeft')
     await p.says('... or moved by the arrows', width, [424, '424'])
+    p.check('... which is kept too', await p.ev("JSON.parse(localStorage.getItem('kvot-zf-v2')).sideWidth"), 424)
     await p.key('ArrowRight', mods=SHIFT)
     await p.says('... further with Shift', width, [488, '488'])
+    await p.key('Enter')
+    await p.says('... Enter, as it was at first', width, [340, '340'])
     await p.key('Home')
     await p.says('... Home, the least', width, [260, '260'])
     await p.drag('#zfResize', -60)
@@ -1350,11 +1599,26 @@ async def part_settings(p):
         "(() => { const [a, h, b] = ['.zf-side', '.zf-resize', '.zf-main'].map((s) => document.querySelector(s).getBoundingClientRect()); return [Math.abs(h.left - a.right) <= 8.5, Math.abs(b.left - a.right) <= 8.5]; })()"), [True, True])
 
     # --- its sections --------------------------------------------------------------
-    await p.press('#sec-match > summary')
-    await p.need("!document.getElementById('sec-match').open", 'the section folded')
-    await p.settle("JSON.parse(localStorage.getItem('kvot-zf-v2')).sections['sec-match']", False)
+    await p.ev("localStorage.setItem('kvot-zf-v2', JSON.stringify({ v: 3, author: 'A. Reader' }))")
     await p.reload()
-    p.check('a section folded stays folded', await p.ev("[document.getElementById('sec-match').open, document.getElementById('sec-names').open]"), [False, True])
+    unfolded = "[...document.querySelectorAll('details.zf-sec')].filter((d) => d.open).map((d) => d.id)"
+    p.check('a first visit has unfolded what is needed to begin, and nothing else', await p.ev(unfolded), ['sec-doc', 'sec-db', 'sec-match'])
+    p.check('... a folded one says what is in it', await p.ev("[...document.querySelectorAll('details.zf-sec:not([open]) .zf-sec-state')].map((e) => e.textContent)"), ['none', '', 'on, by A. Reader', 'on', 'kept'])
+    await p.press('#sec-match > summary')
+    await p.press('#sec-track > summary')
+    await p.need("!document.getElementById('sec-match').open && document.getElementById('sec-track').open", 'the one folded and the other not')
+    await p.says('those folded or unfolded by hand are kept', "JSON.parse(localStorage.getItem('kvot-zf-v2')).sections", {'sec-match': False, 'sec-track': True})
+    await p.reload()
+    p.check('... and are so at the next visit', await p.ev(unfolded), ['sec-doc', 'sec-db', 'sec-track'])
+    await p.press('#sec-track > summary')
+    await p.says('... one put back as it was at first is no longer', "JSON.parse(localStorage.getItem('kvot-zf-v2')).sections", {'sec-match': False})
+    await p.ev("localStorage.setItem('kvot-zf-v2', JSON.stringify({ v: 2, sections: { 'sec-names': true, 'sec-track': true, 'sec-db': false } }))")
+    await p.reload()
+    p.check('of what was kept when all but one stood unfolded, only what somebody folded counts', await p.ev(unfolded), ['sec-doc', 'sec-match'])
+    await p.size(1400, 560)
+    await p.press('#sec-keep > summary')
+    await p.says('one unfolded at the foot of the column comes up, and what is in it is seen', "(() => { const s = document.getElementById('sec-keep'); return s.open && s.getBoundingClientRect().bottom <= document.querySelector('.zf-side-foot').getBoundingClientRect().top + 1; })()")
+    await p.size(1400, 900)
 
     # --- the tabs -------------------------------------------------------------------
     at = "[document.activeElement.dataset.tab, [...document.querySelectorAll('.zf-tabs button')].filter((b) => b.tabIndex === 0).map((b) => b.dataset.tab), [...document.querySelectorAll('.zf-pane')].filter((e) => !e.hidden).map((e) => e.id)]"
@@ -1367,6 +1631,11 @@ async def part_settings(p):
     await p.says('... and on from it to the first', at, ['review', ['review'], ['zfPane-review']])
     await p.key('ArrowLeft')
     await p.says('... and back', at, ['help', ['help'], ['zfPane-help']])
+    await p.press('#zfTab-refs')
+    for mods in (1, 2, 4):  # Alt, Ctrl, Cmd: the browser's, or nobody's
+        await p.key('Home', mods=mods)
+    await p.key('ArrowRight')
+    await p.says('... past the tab Saved, which is not there before a copy is', at, ['help', ['help'], ['zfPane-help']])
 
     # --- the Help --------------------------------------------------------------------
     p.check('every line of its contents leads to a section of it', await p.ev("[...document.querySelectorAll('.zf-help-list a')].filter((a) => !document.querySelector(`.zf-help-text ${a.getAttribute('href')}`)).map((a) => a.textContent)"), [])
@@ -1390,6 +1659,9 @@ async def part_numbers(p):
     p.check('the numbers Word gives the entries are found, though they are nowhere in the text', await p.ev(f"[{LINKS}, {STANDS}]"),
             [{'[1]': 'SMITH020', '[2]': 'JONES20B', '[3]': 'BROWN019'}, {'[1]': 'matched', '[2]': 'matched', '[3]': 'matched'}])
     p.check('... and a number the list has nothing near is put aside', await p.ev("[...ZFPage.getState().run.aside.values()].map((a) => [a.label, a.why])"), [['[500]', 'number'], ['[44]', 'number']])
+    await tab(p, 'refs')
+    p.check('which way the text cites is said by the list as well', await p.ev("[...document.querySelectorAll('#zfRefs p')].map((e) => e.textContent).filter((t) => t.startsWith('The text cites'))"),
+            ['The text cites with [3] in square brackets. Another way can be chosen under Matching, Numbered citations.'])
     _, data = await save(p)
     fields = [f for f in zotero_fields(part(opened(data))) if not f['deleted']]
     p.check('each bracket is written with its items', [[f['text'], [c['uris'][0].rsplit('/', 1)[1] for c in f['json']['citationItems']]] for f in fields],
@@ -1399,8 +1671,8 @@ async def part_numbers(p):
     other = base64.b64encode(make_docx(['Introduction', 'Another text altogether [1].'])).decode()
     await p.ev(f"void (ZFPage.getState().doc.bytes = Uint8Array.from(atob('{other}'), (c) => c.charCodeAt(0)).buffer)")
     await p.press('#zfSave')
-    await p.says('a document that reads otherwise than it did when it was analysed is not written', f"[{STATUS}, __saved.length]", ['Saving failed: the document reads differently now than when it was analysed; press Analyse again', 1])
-    p.check('... which the console is told too', any('reads differently' in line for line in p.took()))
+    await p.says('a document that reads otherwise than it did when it was analysed is not written', f"[{STATUS}, __saved.length]", ['Saving failed: the document reads differently now than when it was analysed. Press Analyse again.', 1])
+    p.check('... which the console is told too', await p.told('reads differently'), 1)
 
 
 # ---------------------------------------------------------------------------
@@ -1410,7 +1682,7 @@ async def part_numbers(p):
 # phone zooms the page for. Tables scroll in their own box, and are let be.
 TOO_WIDE = """(() => { const w = document.documentElement.clientWidth;
   return [document.documentElement.scrollWidth > w, [...document.querySelectorAll('#zf *')].filter((e) => { const r = e.getBoundingClientRect();
-    if (!r.width || !r.height || (r.right <= w + 1 && r.left >= -1)) return false;
+    if (!e.checkVisibility() || !r.width || !r.height || (r.right <= w + 1 && r.left >= -1)) return false;
     for (let b = e.parentElement; b && b.id !== 'zf'; b = b.parentElement) if (/auto|scroll|hidden/.test(getComputedStyle(b).overflowX) && b.getBoundingClientRect().right <= w + 1) return false;
     return true; }).map((e) => e.id || e.className).slice(0, 5)]; })()"""
 SMALL_FIELDS = "[...document.querySelectorAll('#zf :is(input:not([type=checkbox], [type=range], [type=file]), select, textarea)')].filter((e) => e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || e.className)"
@@ -1469,7 +1741,7 @@ ON_EACH_OTHER = r"""(() => {
 
 async def look_through(p, what, **want):
     """Every tab as it is, asked what is wrong with it."""
-    for name in ('review', 'doc', 'linked', 'all', 'refs', 'help'):
+    for name in ('review', 'doc', 'linked', 'all', 'refs', 'saved', 'help'):
         await tab(p, name)
         await p.ev('new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))')
         got = {'too wide': await p.ev(TOO_WIDE), 'on each other': await p.ev(ON_EACH_OTHER)}
@@ -1485,7 +1757,8 @@ async def part_looks(p):
     await p.press(act('example'))
     await p.need(DONE, 'the example, analysed')
     await p.press(card('Ferreira 2014', act('leave')))
-    await p.press("(document.querySelector('.zf-tabs [data-tab=doc]'))")
+    await save(p)
+    await tab(p, 'doc')
     await p.press('#zfMarks [data-mark="sug"]')
     await look_through(p, '1400 px, light')
     p.check('the open tab has the colour of what is under it', await p.ev(
@@ -1505,6 +1778,17 @@ async def part_looks(p):
     await p.says('the full window is the tool alone', "(() => { const r = document.getElementById('zf').getBoundingClientRect(); return [Math.round(r.top), Math.round(innerHeight - r.bottom), Math.round(r.width) === innerWidth]; })()", [0, 0, True])
     await p.press('.kvot-fullbtn')
     await p.need("document.getElementById('zf').getBoundingClientRect().top > 10", 'the page as it was')
+
+    # --- a finger on the panel's edge: to the browser a short drag is a tap as well, of the nearest thing to press ----
+    await p.size(1400, 900, mobile=True)
+    await p.ev("void (window.__taps = 0, window.addEventListener('click', () => { window.__taps++; }, true))")
+    side = "Math.round(document.querySelector('.zf-side').getBoundingClientRect().width)"
+    was = await p.ev(side)
+    await p.finger(*await p.spot('#zfResize'), by=10)
+    p.check('a finger drags the edge, and that is no tap', await p.settle(f'[{side}, __taps]', None, 0.4), [was + 10, 0])
+    await p.finger(*await p.spot('#zfResize'))
+    await p.says('... as one that does not move is', f'[{side}, __taps]', [was + 10, 1])
+    await p.size(1400, 900)
 
     # --- narrow, and a phone ------------------------------------------------------------------
     ends = "[document.getElementById('zfTabsBack').hidden, document.getElementById('zfTabsOn').hidden]"
@@ -1529,7 +1813,8 @@ async def part_looks(p):
     await p.press(act('example'))
     await p.need(DONE, 'the example, analysed')
     await p.press(card('Ferreira 2014', act('leave')))
-    await p.need("!document.getElementById('zfUndo').hidden", 'Undo, in the bar')
+    await p.need(UNDO, 'Undo, in the bar')
+    await save(p)
     await look_through(p, 'a phone', phone=True)
     await p.size(320, 640, mobile=True)
     await look_through(p, 'a small phone', phone=True)
@@ -1728,8 +2013,7 @@ def check_comments(p, original, first_save, saved):
           [summary[4], summary[5]], ['Left as they were: 1 Zotero citation already in the document.',
                                      'Reference list: 8 entries; 1 entry is cited nowhere: Uncited U, 2001. Never cited anywhere. Nowhere Press.'])
     p.check('... what is cited and has no entry, what was not read, and what is next',
-          summary[6:], ['Cited, and not in the reference list: Zzyzx 1999 | Stone et al. 2017 | Nilsson 2015.', 'Not read: text boxes, headers and footers.',
-                        'In Word, accept the tracked changes before pressing Refresh in Zotero’s tab.'])
+          summary[6:], ['Cited, and not in the reference list: Zzyzx 1999 | Stone et al. 2017 | Nilsson 2015.', 'In Word, accept the tracked changes before pressing Refresh in Zotero’s tab.'])
     ps_o = paragraphs(part(zo))
     p.check('comments change no text: rejecting the page\'s changes still gives the original',
           all(visible_text(ps_, reject_author='Zoterify') == visible_text(po) for po, ps_ in zip(ps_o, ps)), True)
@@ -1780,8 +2064,99 @@ async def check_new_comments_part(p):
     keep_copy(base64.b64decode(res['bytes']), '-comments-new')
 
 
+# ---------------------------------------------------------------------------
+# The keyboard handed on
+# ---------------------------------------------------------------------------
+
+async def part_keys(p):
+    has = """(() => {
+      const e = document.activeElement, card = e.closest('.zf-item');
+      return e === document.body ? 'nobody' : card ? `the card ${card.querySelector('.zf-cite').textContent}` : e.id || (e.querySelector('.zf-sec-title') || e).textContent;
+    })()"""
+
+    # --- from step to step ---------------------------------------------------------
+    await p.enter(act('example'))
+    await p.need(DONE, 'the example')
+    await p.says('the example leads to its first card', has, 'the card Berglund 2015')
+    await p.give(('fixture.docx', fixture('fixture.docx')))
+    p.check('a document opened after it leads to the next step', await p.ev(has), 'Open the Zotero folder…' if await p.ev("'showDirectoryPicker' in window") else 'Open zotero.sqlite…')
+    await p.give(*((n, fixture(n)) for n in ('fixture-wal.sqlite', 'fixture-wal.sqlite-wal')))
+    await p.need(READY, 'the two files')
+    p.check('... and the library to the last', await p.ev(has), 'Analyse')
+    await p.key('Enter')
+    await p.need(DONE, 'the analysis')
+    p.check('... which leads to the first card', await p.ev(has), 'the card Nilsson 2015')
+
+    # --- what is shut while the page is at work, and the boxes over it -------------------
+    await p.enter('#zfAnalyse')
+    await p.need(f'{DONE} && {STATUS}.includes("to decide")', 'the analysis')
+    p.check('Analyse again has it still, though it was shut meanwhile', await p.ev(has), 'zfAnalyse')
+    await p.enter('#zfSave')
+    await p.need('ZFPage.getState().saved && !ZFPage.getState().busy', 'the save')
+    p.check('... and Save document', await p.ev(has), 'zfSave')
+    await p.enter(act('report', '#zfSaved '))
+    await p.need("document.activeElement.id === 'zfReportPrint'", 'the report')
+    await p.key('Escape')
+    await p.says('a box that is closed gives it back to what opened it', has, 'Report…')
+
+    # --- what goes by its own press ---------------------------------------------------------
+    await tab(p, 'linked')
+    await p.enter('#zfLookAll')
+    await p.says('Mark all leaves it to what stands beside it', has, 'zfLinkedKind')
+    await tab(p, 'saved')
+    await p.enter(act('save', '.zf-stale '))
+    await p.need("!document.querySelector('.zf-stale') && !ZFPage.getState().busy", 'the save')
+    p.check('Save again to the buttons that take its place', await p.ev(has), 'Download it again')
+    await choose_option(p, 'zfYearTolerance', '1')
+    await p.need("document.querySelector('.zf-stale')", 'the word that the copy is older than the settings')
+    p.check('what the page draws anew of itself, to the first button in it', await p.ev(has), 'Analyse again')
+    if not await p.ev(SAFARI):
+        await p.press('#zfAnalyse')
+        await p.need(f'{DONE} && {STATUS}.includes("to decide")', 'the analysis')
+        await p.press('#zfAnalyse')
+        await p.need(f'{DONE} && {STATUS}.includes("to decide")', 'the next analysis')
+        p.check('a press of the mouse on what has it already does not let go of it', await p.ev(has), 'zfAnalyse')
+    await tab(p, 'review')
+    await p.ev("void document.querySelector('#zfReview .zf-item').focus()")
+    await p.key('t', 't', 't')
+    await p.need("document.querySelector('#zfReview .zf-empty')", 'the end of the list')
+    await p.enter(act('tab', '#zfReview '))
+    await p.says('a button that leads to another tab, to that tab', has, 'zfTab-linked')
+    await p.key('z', mods=META)
+    await p.key('ArrowLeft', 'ArrowLeft')
+    p.check('a decision taken back there, and then along the tabs to where its card is: the tab keeps it',
+            await p.ev(f"[{has}, ZFPage.getState().tab, document.querySelectorAll('#zfReview .zf-item').length]"), ['zfTab-review', 'review', 1])
+    await p.key('z', mods=META | SHIFT)
+    await p.enter('#zfExport')
+    await p.need("!document.getElementById('zfExportMenu').hidden", 'the menu')
+    await p.give(('second.docx', make_docx(['Swelling was measured again (Nilsson 2015), and seen (Stone et al. 2017).'])))
+    await p.need(READY, 'the document')
+    p.check('the menu under Export goes with the analysis it is of, and leaves it to the next step', [await p.ev("document.getElementById('zfExportMenu').hidden"), await p.ev(has)], [True, 'zfAnalyse'])
+    await analyse(p)
+    await p.enter(act('refuseOffer'))
+    await p.says('No to what is offered, to the first card', has, 'the card Nilsson 2015')
+    texts = ['The Data report says so.', 'References', 'References with abbreviated names', 'Data report, 2019. Groundwater flow at Forsmark. SKB R-19-01, Svensk Kärnbränslehantering AB.',
+             'Other references', 'SKB, 2011. A report of that year. Svensk Kärnbränslehantering AB.']
+    await p.give(('names.docx', make_docx(texts)))
+    await analyse(p)
+    await unfold(p, 'zfNames')
+    await p.enter(act('addNames'))
+    await p.says('the names of a list added, to their section', has, 'Abbreviated names')
+    await tick(p, False, 'zfKeep')
+    await p.enter(act('putAllBack'))
+    await p.says('what was kept put back, to the way to see it', has, 'See or forget…')
+
+    # --- let go of ------------------------------------------------------------------------------
+    await p.press('#zfTab-review')
+    await p.ev(f"void document.querySelector({json.dumps(act('showKept'))}).focus()")
+    await p.press('#zfStatus')
+    p.check('a press beside everything lets go of it', await p.ev(has), 'nobody')
+    await p.ev('ZFUi.renderKept()')
+    p.check('... and it is not taken up again when the button that had it is drawn anew', await p.ev(has), 'nobody')
+
+
 PARTS = {'start': part_start, 'write': part_write, 'info': part_info, 'names': part_names, 'review': part_review, 'long': part_long, 'document': part_document,
-         'tables': part_tables, 'keep': part_keep, 'files': part_files, 'exports': part_exports, 'settings': part_settings, 'numbers': part_numbers, 'looks': part_looks}
+         'tables': part_tables, 'keep': part_keep, 'files': part_files, 'library': part_library, 'exports': part_exports, 'settings': part_settings, 'numbers': part_numbers, 'keys': part_keys, 'looks': part_looks}
 
 if __name__ == '__main__':
     sys.exit(asyncio.run(run_parts(PARTS, [a for a in sys.argv[1:] if not a.startswith('-')])))

@@ -6,6 +6,11 @@
    per bracket of numbers. It also finds the reference list and reads its
    entries, so a citation can be tied to the entry it points to.
 
+   A document cites by number in one way: "[3]", "text³" or "text (3)". The
+   first is read as it stands; for the others zoterify-numbers.js tells which
+   numbers cite. Which way it is, parseDocument finds out by the numbered
+   reference list: the way that cites the most of it.
+
    How a paragraph is read
    -----------------------
    The text is cut into lexemes -- words, numbers, spaces, punctuation --
@@ -67,10 +72,11 @@
    ========================================================================== */
 (function (root, factory) {
   'use strict';
-  const api = factory();
+  // A page that has no use for raised numbers leaves zoterify-numbers.js out (skbref.html).
+  const api = factory(typeof ZFNumbers !== 'undefined' ? ZFNumbers : typeof require === 'function' ? require('./zoterify-numbers.js') : null);
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.ZFParse = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (ZFNumbers) {
   'use strict';
 
   /* ---------------------------------------------------------------------
@@ -820,13 +826,15 @@
   }
 
   /** Whether `ref` is no citation here, because the user or the reference
-      list says so (context.putAside gives the reason): it is then noted in
-      context.aside, with where it stands. `bracket`: the references of the
-      bracket a number stands in, which cite or do not together. */
-  function isAside(context, ref, at, text, bracket) {
-    const why = context && context.putAside ? context.putAside(ref, at.para, bracket) : '';
-    if (why) context.aside.push(Object.assign({ ref, why, text: text.slice(at.start, at.end) }, at));
-    return !!why;
+      list says so (context.putAside gives the reason, and the reference it
+      goes by): it is then noted in context.aside, with where it stands.
+      `bracket`: the references of the bracket a number stands in, which cite
+      or do not together; `doubt`: why the number may be none, by what stands
+      around it. */
+  function isAside(context, ref, at, text, bracket, doubt) {
+    const by = context && context.putAside ? context.putAside(ref, at.para, bracket, doubt) : null;
+    if (by) context.aside.push(Object.assign(by, { text: text.slice(at.start, at.end) }, at));
+    return !!by;
   }
 
   const SKB_NAMES = (start) => ({ names: ['SKB'], aliases: [''], initials: [''], etAl: false, start });
@@ -862,8 +870,9 @@
    * 2006))" gives the inner citation. A short paragraph that is nothing but
    * citations -- a table's source column -- is a group without parentheses.
    * `context.abbrevs` are the abbreviated names of the reference list and
-   * the user's list, `context.listed` the user's alone, and
-   * `context.putAside` says which references are none. `format` says what
+   * the user's list, `context.listed` the user's alone,
+   * `context.putAside` says which references are none, and `context.numbered`
+   * gives the numbers that cite, where they are not in square brackets. `format` says what
    * the text looks like: `bold` and `fixed` (the result of a field such as
    * a table of contents) as [start, end) ranges, and whether the paragraph
    * is a heading.
@@ -884,9 +893,10 @@
       const bare = readBare(text, para, story, context);
       if (bare) groups.push(bare);
     }
-    const stands = (g) => !isAside(context, g.refs[0], { para, story, start: g.start, end: g.end }, text, g.refs);
+    const stands = (g) => !isAside(context, g.refs[0], { para, story, start: g.start, end: g.end }, text, g.refs, g.doubt);
     if (!groups.some((g) => g.kind === 'bare')) groups.push(...readRunningReports(text, L, pairs, para, story).filter(stands));
-    groups.push(...readNumbered(text, L, para, story).filter(stands));
+    const numbered = context && context.numbered ? context.numbered(text, L, para, story) : readNumbered(text, L, para, story);
+    groups.push(...numbered.filter((g) => g.style === 'square' || !groups.some((o) => o.start < g.end && g.start < o.end)).filter(stands));
     const f = { bold: [], fixed: [], heading: false, ...(format || {}) };
     for (const g of groups) for (const r of g.refs) if (r.at) r.bold = isCovered(f.bold, text, r.at[0], r.at[1]);
     groups.push(...readListedNames(text, groups, para, story, context, f).filter(stands));
@@ -1237,11 +1247,12 @@
     return out;
   }
 
-  /** "[3]", "[1, 4–6]" */
-  function readNumbered(text, L, para, story) {
+  /** "[3]", "[1, 4–6]", "[3, p. 12; 7]": numbers in the brackets of a style. */
+  function readNumbered(text, L, para, story, style = 'square') {
+    const [open, close] = style === 'round' ? ['(', ')'] : ['[', ']'];
     const out = [];
     for (let i = 0; i < L.length; i++) {
-      if (!isPunct(L[i], '[')) continue;
+      if (!isPunct(L[i], open)) continue;
       const nums = [];
       let k = i + 1;
       let ok = false;
@@ -1250,28 +1261,52 @@
         const t = L[k];
         if (!t || !/^\d{1,4}$/u.test(t.s)) break;
         const a = Number(t.s);
+        const at = k;
         k = ahead(L, k + 1);
         if (L[k] && L[k].type === 'p' && /[-–—‐]/u.test(L[k].s)) {
           k = ahead(L, k + 1);
           const u = L[k];
           if (!u || !/^\d{1,4}$/u.test(u.s) || Number(u.s) < a || Number(u.s) - a > 300) break;
-          for (let v = a; v <= Number(u.s); v++) nums.push([v, [t.a, u.b]]); // each number of "4–6" stands there
+          for (let v = a; v <= Number(u.s); v++) nums.push({ num: v, span: [t.a, u.b] }); // each number of "4–6" stands there
           k = ahead(L, k + 1);
         } else {
-          nums.push([a, [t.a, t.b]]);
+          // Only a locator that says what it is: "[3, 12]" is two works.
+          const said = isPunct(L[k], ',') || isPunct(L[k], ':') ? L[ahead(L, k + 1)] : null;
+          const loc = said && (said.type === 'w' || isPunct(said, '§')) ? locatorAfter(L, at, L.length) : null;
+          if (loc) k = ahead(L, loc.end + 1);
+          nums.push(Object.assign({ num: a, span: [t.a, loc ? L[loc.end].b : t.b] }, loc ? { locator: loc.value, locatorLabel: loc.label } : null));
         }
-        if (isPunct(L[k], ']')) { ok = true; break; }
+        if (isPunct(L[k], close)) { ok = true; break; }
         if (!isPunct(L[k], ',') && !isPunct(L[k], ';')) break;
         k++;
       }
-      if (!ok || !nums.length || nums.some(([v]) => v < 1)) continue;
-      out.push({
-        para, story, kind: 'numbered', start: L[i].a, end: L[k].b, text: text.slice(L[i].a, L[k].b), authorStart: L[i].a,
-        refs: nums.map(([num, span]) => makeRef({ num, span })), problem: null,
-      });
+      if (!ok || !nums.length || nums.some(({ num }) => num < 1)) continue;
+      out.push(numberedGroup(text, para, story, style, L[i].a, L[k].b, nums));
       i = k;
     }
     return out;
+  }
+
+  const numberedGroup = (text, para, story, style, start, end, nums, doubt = '') => ({
+    para, story, kind: 'numbered', style, start, end, text: text.slice(start, end), authorStart: start, refs: nums.map((n) => makeRef(n)), problem: null, doubt,
+  });
+
+  /**
+   * The numbers that cite in `style`, 'raised' or 'round', as a function of
+   * a paragraph for findInParagraph; none at all in 'none'. `last` gives the
+   * highest number of the list that a paragraph's citations belong to.
+   */
+  function citingNumbers(style, paras, skip, last) {
+    if (style === 'raised') {
+      const marks = ZFNumbers.raised(paras, { skip, last });
+      return (text, L, para, story) => (marks.get(para) || []).map((m) => numberedGroup(text, para, story, style, m.start, m.end, m.nums.map(([num, span]) => ({ num, span })), m.why));
+    }
+    if (style !== 'round') return () => [];
+    return (text, L, para, story) => {
+      if (Number.isInteger(paras[para].level)) return [];
+      const marks = readNumbered(text, L, para, story, style).map((group) => ({ group, start: group.start, end: group.end, nums: group.refs.map((r) => [r.num, r.span]) }));
+      return ZFNumbers.round(text, marks, { cell: !!paras[para].cell, last: last(para) }).map((m) => Object.assign(m.group, { doubt: m.why }));
+    };
   }
 
   /* ---------------------------------------------------------------------
@@ -1315,17 +1350,24 @@
     }
     const numberedOnly = num !== null ? base : null;
     const L = lexemes(body.slice(0, 2000)); // "Gosling S, Müller Schmied H, ..." can have forty authors
-    const yi = L.findIndex((lx) => lx.type === 'year');
+    let yi = L.findIndex((lx) => lx.type === 'year');
     if (yi < 0) return numberedOnly;
     let authors = authorsUpTo(L, yi);
-    if (!authors && num !== null) {
+    const etal = L.findIndex((lx) => lx.type === 'etal');
+    if (num !== null) {
+      const first = givenFirst(body);
+      if (first) return Object.assign(base, first, yearFields(L[yearOfWork(L)]));
       // "12. Smith J, Jones A. Title. Journal. 2020;12:3": in a numbered
-      // list the year may come last, and the authors end at a full stop.
-      const stop = L.findIndex((lx, i) => isPunct(lx, '.') && isSpace(L[i + 1]) && i > 0 && L[i - 1].type === 'w' && /^\p{Lu}{1,3}$/u.test(L[i - 1].s));
-      authors = stop > 0 ? authorsUpTo(L, stop) : null;
+      // list the year may come last, one of the title before it, and the
+      // authors end at a full stop.
+      const stop = L.findIndex((lx, i) => (i > 0 && isPunct(lx, '.') && isSpace(L[i + 1]) && L[i - 1].type === 'w' && /^\p{Lu}{1,3}$/u.test(L[i - 1].s)) || (etal >= 0 && i === etal + 1));
+      const ofTitle = (lx) => lx.type === 'w' && !UPPER.test(lx.s) && !CONNECTORS.has(lx.s) && !PARTICLES.has(lx.s);
+      if (!authors || (stop > 0 && L.slice(stop + 1, yi).some(ofTitle))) {
+        authors = (stop > 0 && authorsUpTo(L, stop)) || authors;
+        yi = yearOfWork(L);
+      }
     }
     if (!authors || (!authors.length && num === null)) return numberedOnly;
-    const etal = L.findIndex((lx) => lx.type === 'etal');
     // What stands between the first surname and the next comma, or the one
     // after it: "Lloyd, Ray D.," and "Höglund L O,".
     const at = authors.length ? body.indexOf(authors[0]) + authors[0].length : body.length;
@@ -1335,6 +1377,43 @@
     const dn = authors.length === 1 ? designationNumber(L, yi) : null;
     if (dn && isDesignationPrefix(authors[0])) entry.designation = `${authors[0]} ${dn.value}`;
     return entry;
+  }
+
+  /*
+   * "J. Smith, A. B. Jones, and C. van der Berg, Title ...": initials in
+   * front, as the numbered lists of Science, the IEEE and Elsevier begin.
+   * What has a full stop after it is no name: "J. Chem. Phys."
+   */
+  const GIVEN_FIRST = new RegExp(`((?:\\p{Lu}\\p{Ll}?\\.[\\s\\-‐]*){1,4})((?:(?:${[...PARTICLES].join('|')})\\s+)*\\p{Lu}[\\p{L}\\p{M}'’\\-‐]+)(?=\\s*(?:[,;:(“"]|and\\s|&|och\\s|und\\s|et\\s+al))`, 'uy');
+  const NEXT_NAME = /,?\s*(?:and|&|och|und)\s+|,\s*/uy;
+  function givenFirst(body) {
+    const authors = [];
+    let given = '';
+    let at = body.search(/\S/u);
+    for (let more = true; more;) {
+      GIVEN_FIRST.lastIndex = at;
+      const m = GIVEN_FIRST.exec(body);
+      if (!m) break;
+      authors.push(tidy(m[2]));
+      given = given || tidy(m[1]);
+      NEXT_NAME.lastIndex = at = GIVEN_FIRST.lastIndex;
+      more = NEXT_NAME.test(body);
+      if (more) at = NEXT_NAME.lastIndex;
+    }
+    return authors.length ? { authors, given, etAl: /^[\s,]*et\s+al\b/u.test(body.slice(at)) } : null;
+  }
+
+  /** The year of an entry that has it last: the one in brackets or before
+      ";12:3", else the last one that is not of an address or of the day it
+      was read, nor one of the pages 1901–1910. */
+  function yearOfWork(L) {
+    const years = L.flatMap((lx, i) => (lx.type === 'year' ? [i] : []));
+    const told = years.find((i) => (isPunct(L[i - 1], '(') && isPunct(L[i + 1], ')')) || isPunct(L[i + 1], ';') || isMonth(L[i + 2]));
+    if (told !== undefined) return told;
+    const away = L.findIndex((lx) => lx.type === 'w' && /^(?:https?|doi|accessed|available|retrieved|hämtad)$/iu.test(lx.s));
+    const between = (lx) => isPunct(lx, ':') || (!!lx && DASH.test(lx.s));
+    const plain = years.filter((i) => (away < 0 || i < away) && !between(L[i - 1]) && !between(L[i + 1]));
+    return plain.length ? plain[plain.length - 1] : years[0];
   }
 
   /*
@@ -1788,11 +1867,13 @@
   }
 
   /** Whether numbers in brackets cite: without a list to tell, citations
-      number the works from 1 on, so most numbers up to the greatest occur. */
+      number the works from 1 on, so most numbers up to the greatest occur.
+      "[–]", the unit of what has none, holds no number. */
   function numbersCite(paras) {
     const all = new Set();
-    for (const p of paras) for (const m of p.text.matchAll(/\[([\d\s,;–—‐-]+)\]/gu)) for (const d of m[1].match(/\d+/gu)) all.add(Number(d));
-    return all.size >= 0.3 * Math.max(...all);
+    let most = 0;
+    for (const p of paras) for (const m of p.text.matchAll(/\[([\d\s,;–—‐-]+)\]/gu)) for (const [d] of m[1].matchAll(/\d+/gu)) { all.add(Number(d)); most = Math.max(most, Number(d)); }
+    return all.size >= 0.3 * most;
   }
 
   /**
@@ -1812,14 +1893,47 @@
    * not written as fields but are not uncited either, and aside what was
    * read as a citation and put aside: { ref, why, text, para, start, end },
    * why being 'user', 'date', 'name', 'future' (see lexemes), 'word' (see
-   * nameWords) or 'number', a number in brackets that is none of the
-   * reference list's.
+   * nameWords), 'number', a number in brackets that is none of the
+   * reference list's, or one of the reasons of zoterify-numbers.js. `style`
+   * is the way in which numbers cite, and `besides` the ways they might:
+   * for each of the others, how many of the lists' entries it would cite.
+   *
+   * options.numbers: the way in which they do: 'square' "[3]", 'raised',
+   * 'round' "(3)" or 'none'; or 'auto', and it is found out. A document
+   * whose Zotero citations are left as they are (options.coded) cites in
+   * them, and what is left of it is a poor witness.
    */
   function parseDocument(paras, options = {}) {
+    const read = (numbers) => parseWith(paras, Object.assign({}, options, { numbers }));
+    if (options.numbers !== 'auto') return read(options.numbers || 'square');
+    const square = read('square');
+    const numbered = square.lists.reduce((sum, l) => sum + l.byNum.size, 0);
+    const cited = new Set(square.refs.flatMap((r) => r.entries || [r.entry]).filter(Boolean)).size;
+    const [most, n] = Object.entries(square.besides).reduce((a, b) => (b[1] > a[1] ? b : a), ['', 1]);
+    return n > Math.max(1, cited) && (2 * n >= numbered || (!cited && !options.coded)) ? read(most) : square;
+  }
+
+  /** The body's texts to find the lists in. An entry that has its number as
+      "¹Smith", "(1) Smith" or "1<tab>Smith" gets it as "1. Smith": the next
+      number under the heading of a list, or where it is a work by itself. */
+  function textsOfLists(body) {
+    let next = 0; // under a heading of a list: the number to come
+    return body.map((p) => {
+      if (isListHeading(p.text)) { next = 1; return p.text; }
+      const own = ZFNumbers && !Number.isInteger(p.level) && !p.cell && entryNumber(p.text).num === null ? ZFNumbers.listNumber(p) : null;
+      if (!own) return p.text;
+      const text = `${own.num}. ${own.rest}`;
+      if (next && own.num >= next && own.num < next + 3) { next = own.num + 1; return text; }
+      const e = readEntry(text);
+      return e && e.authors.length && e.yearKey ? text : p.text;
+    });
+  }
+
+  function parseWith(paras, options) {
     const bodyIdx = [];
     paras.forEach((p, i) => { if (p.story === 'body') bodyIdx.push(i); });
     const whole = (v) => (Number.isInteger(v) ? v : null);
-    const lists = findReferenceLists(bodyIdx.map((i) => paras[i].text), bodyIdx.map((i) => whole(paras[i].level)), bodyIdx.map((i) => whole(paras[i].number)))
+    const lists = findReferenceLists(textsOfLists(bodyIdx.map((i) => paras[i])), bodyIdx.map((i) => whole(paras[i].level)), bodyIdx.map((i) => whole(paras[i].number)))
       .map((f) => indexedList(f, bodyIdx));
     const list = lists.reduce((best, l) => (best && best.entries.length >= l.entries.length ? best : l), null);
     const skip = new Set();
@@ -1870,15 +1984,20 @@
     // Who wrote what is in the lists and when, and who as its first author.
     const wrote = lists.flatMap((l) => l.entries).map((e) => e.authors.map((a) => entryKey(a, e.yearKey)));
     const [authorYears, firstYears] = [new Set(wrote.flat()), new Set(wrote.map((keys) => keys[0]))];
+    const last = (para) => { const l = nextOf(numbered, para); return l ? l.lastNumber : Infinity; };
     const context = {
       abbrevs, listed, aside: [],
+      numbered: options.numbers === 'square' ? null : citingNumbers(options.numbers, paras, skip, last),
       isAuthor: (name, yearKey, first) => (first ? firstYears : authorYears).has(entryKey(name, yearKey)),
-      putAside(ref, para, bracket = [ref]) {
+      putAside(ref, para, bracket = [ref], doubt = '') {
         if (ref.num !== null) for (const r of bracket) r.list = Math.max(0, numbered.indexOf(nextOf(numbered, para)));
-        if (bracket.some((r) => asideKeys.has(refKey(r)))) return 'user';
-        if (bracket.some((r) => citedKeys.has(refKey(r)))) return '';
-        if (ref.num !== null) return bracket.some((r) => isOfList(r.num, para)) ? '' : 'number';
-        return ref.doubt && !entriesOf(ref, para).length ? ref.doubt : '';
+        const named = bracket.find((r) => asideKeys.has(refKey(r)));
+        if (named) return { ref: named, why: 'user' }; // (by that one of them the user takes it back)
+        if (bracket.some((r) => citedKeys.has(refKey(r)))) return null;
+        let why = doubt;
+        if (ref.num === null && ref.doubt && !entriesOf(ref, para).length) why = ref.doubt;
+        if (options.numbers === 'square' && ref.num !== null && !bracket.some((r) => isOfList(r.num, para))) why = 'number';
+        return why ? { ref, why } : null;
       },
     };
 
@@ -1934,7 +2053,25 @@
       labels.get(r.label).add(r.key);
     }
     for (const r of refs) if (labels.get(r.label).size > 1) r.label = refLabel(r, true);
-    return { groups, refs, list, lists, mentioned, aside: context.aside };
+    const besides = {};
+    for (const style of numbered.length ? ['square', ...(ZFNumbers ? ['raised', 'round'] : [])] : []) {
+      if (style !== options.numbers) besides[style] = citedIn(style, paras, skip, (para) => nextOf(numbered, para));
+    }
+    return { groups, refs, list, lists, mentioned, aside: context.aside, style: options.numbers, besides };
+  }
+
+  /** How many entries the numbers written in `style` would cite; `listAt` gives the list that a paragraph's belong to. */
+  function citedIn(style, paras, skip, listAt) {
+    const read = style === 'square' ? readNumbered : citingNumbers(style, paras, skip, (para) => listAt(para).lastNumber);
+    const any = { square: /\[\s*\d/u, round: /\(\s*\d/u, raised: /[\d⁰¹²³⁴-⁹]/u }[style];
+    const cited = new Set();
+    paras.forEach((p, i) => {
+      if (skip.has(i) || !any.test(p.text)) return;
+      for (const g of read(p.text, style === 'raised' ? null : lexemes(p.text), i, p.story)) {
+        if (!g.doubt) for (const r of g.refs) { const e = listAt(i).byNum.get(r.num); if (e) cited.add(e); }
+      }
+    });
+    return cited.size;
   }
 
   /**

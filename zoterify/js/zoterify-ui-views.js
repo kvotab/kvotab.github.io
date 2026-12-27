@@ -3,9 +3,10 @@
 
    Document         the text of the document, each citation in it marked by
                     where it stands. A press on one opens its card under
-                    the paragraph.
+                    the paragraph. The numbers of a range, "[1–3]", stand in
+                    one place and share a mark: over the card are the others.
    Resolved         the references linked to an item, with what each link
-                    rests on; after a save, what the save did
+                    rests on and whether it has been looked over
    All citations    a row for every place a reference stands
    Reference list   where the list is, what is cited and not in it, what is
                     in it and not cited, and what of it the library lacks
@@ -18,11 +19,11 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, esc, state, plural, clip, STATUS, RESOLVED, TO_DECIDE, stand, workOf, worksInOrder, counts,
+    $, esc, state, plural, clip, STATUS, NUMBER_STYLES, RESOLVED, TO_DECIDE, stand, workOf, worksInOrder, counts,
     // zoterify-ui-cards.js
-    numberOf, workAt, itemLine, itemText, spanOf, placeButton, nameTag, howFound, restsOn, cardHtml, asideHtml, makeCard,
+    numberOf, workAt, itemLine, itemText, textHtml, spanOf, placeButton, nameTag, howFound, restsOn, cardHtml, asideHtml, makeCard,
     // zoterify-ui-review.js
-    renderReview, cardKey,
+    renderReview, cardKey, decided,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -36,17 +37,40 @@
     { id: 'stays', label: 'Left as text', of: (s) => s === 'left' },
     { id: 'aside', label: 'Not citations', of: () => false },
   ];
-  const markOf = (work) => { const { status } = stand(work); return MARKS.find((m) => m.of(status)).id; };
 
+  /* What a card can be opened of is `one`: { ref } or { aside }, a place in run.parsed.refs or in run.parsed.aside. */
   let shownText = null;  // the reading of the document (run.parsed) whose text is in the page
   const shownOf = { name: '', top: 0 }; // the document it is of, and how far down it stands
-  let opened = null;     // the mark whose card is open: { ref } or { aside }, an index
+  let opened = null;     // the one whose card is open, with its placeOf()
+  let last = {};         // the one opened last
 
-  /** The paragraphs, with a mark for every reference and for all that was put aside. */
+  /** The kind a one is of. */
+  const kindOf = ({ ref }) => (ref === undefined ? 'aside' : MARKS.find((m) => m.of(stand(workOf(ref)).status)).id);
+  const marksIn = () => [...$('zfDocText').querySelectorAll('.zf-p .zf-m')];
+  /** What a mark stands for: the references of its place, or what was put aside there. */
+  const onesOf = (mark) => (mark.dataset.refs ? mark.dataset.refs.split(' ').map((i) => ({ ref: Number(i) })) : [{ aside: Number(mark.dataset.aside) }]);
+  /** The one of a mark that most is left to do about: the mark has its colour, and a press opens it. */
+  const MOST = ['none', 'sug', 'stays', 'ok', 'aside'];
+  const mostOf = (mark) => onesOf(mark).sort((a, b) => MOST.indexOf(kindOf(a)) - MOST.indexOf(kindOf(b)))[0];
+  const markAt = ({ ref, aside }) => $('zfDocText').querySelector(ref === undefined ? `[data-aside="${aside}"]` : `[data-refs~="${ref}"]`);
+  /** Where a one stands, [start, end) of a paragraph, and the key it goes by. */
+  function placeOf({ ref, aside }) {
+    const { refs, groups, aside: put } = state.run.parsed;
+    if (ref === undefined) { const a = put[aside]; return { para: a.para, start: a.start, end: a.end, key: ZFParse.refKey(a.ref) }; }
+    const r = refs[ref];
+    return { para: groups[r.group].para, start: r.span[0], end: r.span[1], key: r.key };
+  }
+
+  /** The paragraphs, with a mark for every place a reference stands and for all that was put aside. */
   function documentHtml(run) {
     const marks = run.shown.map(() => []);
-    run.parsed.refs.forEach((ref, i) => marks[run.parsed.groups[ref.group].para].push([...spanOf(ref), `data-ref="${i}"`]));
-    run.parsed.aside.forEach((a, i) => marks[a.para].push([a.start, a.end, `data-aside="${i}"`]));
+    run.parsed.refs.forEach((ref, i) => {
+      const own = marks[run.parsed.groups[ref.group].para];
+      const [a, b] = spanOf(ref);
+      const before = own[own.length - 1];
+      if (before && before.a === a) before.refs.push(i); else own.push({ a, b, refs: [i] });
+    });
+    run.parsed.aside.forEach((x, i) => marks[x.para].push({ a: x.start, b: x.end, aside: i }));
     const uncited = new Set(run.uncited.map((e) => e.para));
     const inList = (p) => run.parsed.lists.some((l) => p >= l.start && (l.end === null || p < l.end));
     const out = [];
@@ -60,28 +84,21 @@
       }
       let html = '';
       let at = 0;
-      for (const [a, b, what] of marks[p].sort((x, y) => x[0] - y[0])) {
-        if (a < at) continue;
-        html += `${esc(text.slice(at, a))}<span class="zf-m" role="button" tabindex="-1" data-on-click="zf:openHere" ${what}>${esc(text.slice(a, b))}</span>`;
+      for (const { a, b, refs, aside } of marks[p].sort((x, y) => x.a - y.a)) {
+        const what = refs ? `data-refs="${refs.join(' ')}"` : `data-aside="${aside}"`;
+        html += `${textHtml(p, at, a)}<span class="zf-m" role="button" tabindex="-1" data-on-click="zf:openHere" ${what}>${textHtml(p, a, b)}</span>`;
         at = b;
       }
       const kind = para.story === 'body' && Number.isInteger(para.level) ? ' head' : inList(p) ? ' list' : '';
-      out.push(`<p class="zf-p${kind}" data-label="${esc(run.labels[p])}">${html}${esc(text.slice(at))}${uncited.has(p) ? ' <span class="zf-uncited">nothing cites it</span>' : ''}</p>`);
+      out.push(`<p class="zf-p${kind}" data-label="${esc(run.labels[p])}">${html}${textHtml(p, at, text.length)}${uncited.has(p) ? ' <span class="zf-uncited">nothing cites it</span>' : ''}</p>`);
     });
     return out.join('');
   }
 
-  /** Noted as it is scrolled, and before it is drawn: once put away, the text no longer says where it stood. */
-  function noteTop() {
-    const host = $('zfDocText');
-    if (shownText && host.clientHeight) shownOf.top = host.scrollTop;
-  }
-  $('zfDocText').addEventListener('scroll', noteTop, { passive: true });
-
   function renderDocument() {
-    noteTop();
     const host = $('zfDocText');
     const { run } = state;
+    if (shownText) shownOf.top = host.scrollTop; // (once put away, the text no longer says where it stood)
     $('zfDocEmpty').hidden = !!run;
     $('zfMarks').hidden = !run;
     host.hidden = !run;
@@ -92,114 +109,109 @@
       return;
     }
     if (shownText !== run.parsed) {
-      const top = shownOf.name === state.doc.name ? shownOf.top : 0;
-      shownOf.name = state.doc.name;
-      const focused = !!host.querySelector('.zf-here') && host.querySelector('.zf-here').contains(document.activeElement);
+      if (shownOf.name !== state.doc.name) { Object.assign(shownOf, { name: state.doc.name, top: 0 }); opened = null; last = {}; }
+      const { top } = shownOf;
       host.innerHTML = documentHtml(run);
       host.scrollTop = top;
       shownText = run.parsed;
-      if (opened) reopen(focused);
+      if (opened) reopen();
     }
     const n = Object.fromEntries(MARKS.map((m) => [m.id, 0]));
-    for (const el of host.querySelectorAll('.zf-m')) {
-      const id = el.dataset.ref ? markOf(workOf(Number(el.dataset.ref))) : 'aside';
-      el.className = `zf-m ${id}${el.classList.contains('open') ? ' open' : ''}`;
-      n[id]++;
+    for (const el of marksIn()) {
+      for (const one of onesOf(el)) n[kindOf(one)]++;
+      el.className = `zf-m ${kindOf(mostOf(el))}${el.classList.contains('open') ? ' open' : ''}`;
     }
     $('zfMarks').innerHTML = MARKS.filter((m) => n[m.id]).map((m) => `<button type="button" class="zf-chip" data-on-click="zf:nextMark" data-mark="${m.id}" aria-label="${m.label}, ${n[m.id].toLocaleString('en')}: go to the next"><span class="zf-m ${m.id}">${m.label}</span><span class="zf-count">${n[m.id].toLocaleString('en')}</span></button>`).join('')
       || '<span class="zf-where">No citation was found.</span>';
-    redrawHere();
+    if (opened) drawHere();
   }
 
-  const markAt = (o) => $('zfDocText').querySelector(o.ref !== undefined ? `.zf-m[data-ref="${o.ref}"]` : `.zf-m[data-aside="${o.aside}"]`);
-
-  function hereHtml() {
-    const { run } = state;
-    if (opened.ref !== undefined) return cardHtml(workOf(opened.ref), true);
-    return asideHtml(run.aside.get(ZFParse.refKey(run.parsed.aside[opened.aside].ref)));
+  /** Over the card: the references that share its place, when there are several, each with how it stands. */
+  function sharingHtml() {
+    const all = onesOf(markAt(opened));
+    if (all.length < 2) return '';
+    return all.map(({ ref }) => {
+      const work = workOf(ref);
+      const [label, tone] = STATUS[stand(work).status];
+      return `<button type="button" class="zf-chip" data-on-click="zf:openRef" data-ref="${ref}" aria-pressed="${ref === opened.ref}">${esc(work.label)} <span class="zf-status-tag ${tone}">${esc(label)}</span></button>`;
+    }).join('');
   }
 
-  /** The card under a paragraph, put in, with the keyboard on it. */
-  function openHere(mark, focus = true) {
-    closeHere(false);
-    opened = mark.dataset.ref ? { ref: Number(mark.dataset.ref) } : { aside: Number(mark.dataset.aside) };
-    mark.classList.add('open');
-    const box = document.createElement('div');
-    box.className = 'zf-here zf-cardlist';
-    const html = hereHtml();
+  /** The open card, and what is over it, as things stand now: what reads as it did is left alone. */
+  function drawHere() {
+    const box = $('zfDocText').querySelector('.zf-here');
+    const over = box.querySelector('.zf-chips');
+    const sharing = sharingHtml();
+    if (over.zfHtml !== sharing) { over.innerHTML = sharing; over.zfHtml = sharing; }
+    over.hidden = !sharing;
+    const html = opened.ref === undefined ? asideHtml(state.run.aside.get(opened.key)) : cardHtml(workOf(opened.ref), true);
+    const old = box.querySelector('.zf-item');
+    if (old && old.zfHtml === html) return;
     const card = makeCard(html);
     card.zfHtml = html;
     card.tabIndex = 0;
-    box.append(card);
+    if (old) old.replaceWith(card); else box.append(card);
+  }
+
+  /** A card under its paragraph, put in, with the keyboard on it. */
+  function openHere(one, focus = true) {
+    closeHere(false);
+    last = one;
+    opened = Object.assign({}, one, placeOf(one));
+    const mark = markAt(one);
+    mark.classList.add('open');
+    const box = document.createElement('div');
+    box.className = 'zf-here';
+    box.innerHTML = '<div class="zf-chips" role="group" aria-label="The references that stand here"></div>';
     mark.closest('.zf-p').after(box);
-    if (focus) card.focus({ preventScroll: true });
+    drawHere();
+    if (focus) box.querySelector('.zf-item').focus({ preventScroll: true });
     box.scrollIntoView({ block: 'nearest' });
   }
 
   function closeHere(focus = true) {
     if (!opened) return;
     const mark = markAt(opened);
-    const box = $('zfDocText').querySelector('.zf-here');
-    if (box) box.remove();
-    if (mark) { mark.classList.remove('open'); if (focus) mark.focus({ preventScroll: true }); }
+    $('zfDocText').querySelector('.zf-here').remove();
+    mark.classList.remove('open');
+    if (focus) mark.focus({ preventScroll: true });
     opened = null;
-  }
-
-  /** The open card as its reference stands now. */
-  function redrawHere() {
-    const card = opened && $('zfDocText').querySelector('.zf-here .zf-item');
-    if (!card) return;
-    const html = hereHtml();
-    if (card.zfHtml === html) return;
-    const had = card.contains(document.activeElement);
-    const fresh = makeCard(html);
-    fresh.zfHtml = html;
-    fresh.tabIndex = 0;
-    card.replaceWith(fresh);
-    if (had) fresh.focus({ preventScroll: true });
   }
 
   /** After another reading of the text, the card where it was: what was a
-      reference may have been put aside, or the other way round. */
-  function reopen(focused) {
-    const { parsed } = state.run;
-    const { para, start } = opened;
-    const ref = parsed.refs.findIndex((r) => parsed.groups[r.group].para === para && r.span[0] === start);
-    const aside = parsed.aside.findIndex((a) => a.para === para && a.start === start);
+      reference may have been put aside with the others of its bracket, or be
+      one again. */
+  function reopen() {
+    const was = opened;
     opened = null;
-    const mark = ref >= 0 ? markAt({ ref }) : aside >= 0 ? markAt({ aside }) : null;
-    if (mark) openHere(mark, focused);
-  }
-  /** Where the open card's citation is, for `reopen` to find it by. */
-  function noteOpened() {
-    if (!opened || !state.run) return;
-    const { parsed } = state.run;
-    if (opened.ref !== undefined) { const r = parsed.refs[opened.ref]; Object.assign(opened, { para: parsed.groups[r.group].para, start: r.span[0] }); } else {
-      const a = parsed.aside[opened.aside];
-      Object.assign(opened, { para: a.para, start: a.start });
-    }
+    const there = marksIn().flatMap(onesOf).map((one) => ({ one, at: placeOf(one) }))
+      .filter(({ at }) => at.para === was.para && at.start < was.end && was.start < at.end);
+    const again = there.find(({ at }) => at.key === was.key) || there[0];
+    if (again) openHere(again.one, false);
   }
 
-  /** A reference shown in the text, its card open under it. */
-  function showInDocument(i) {
+  /** One come to from elsewhere: its card open, and its place in the middle of what is seen. */
+  function goTo(one) {
+    openHere(one);
+    markAt(one).scrollIntoView({ block: 'center' });
+  }
+  function showInDocument(ref) {
     ui.showTab('doc');
-    const mark = markAt({ ref: i });
-    if (!mark) return;
-    openHere(mark);
-    mark.scrollIntoView({ block: 'center' });
+    goTo({ ref });
   }
 
-  /** To the next mark of a kind after the open one, or after the last one
-      come to, and round from the end to the beginning. */
-  let last = null;
-  function nextMark(kind) {
-    const all = [...$('zfDocText').querySelectorAll('.zf-m')];
-    const from = opened ? all.indexOf(markAt(opened)) : last ? all.indexOf(last) : -1;
-    const next = all.find((m, k) => k > from && m.classList.contains(kind)) || all.find((m) => m.classList.contains(kind));
-    if (!next) return;
-    last = next;
-    openHere(next);
-    next.scrollIntoView({ block: 'center' });
+  /** On from the one opened last: to the next of a kind, round from the end to the beginning; or to the one after or before it. */
+  const isLast = (one) => one.ref === last.ref && one.aside === last.aside;
+  function nextOf(kind) {
+    const all = marksIn().flatMap(onesOf);
+    const from = all.findIndex(isLast);
+    const is = (one) => kindOf(one) === kind;
+    goTo(all.find((one, k) => k > from && is(one)) || all.find(is));
+  }
+  function stepBy(step) {
+    const all = marksIn().flatMap(onesOf);
+    const next = all[all.findIndex(isLast) + step];
+    if (next) goTo(next);
   }
 
   /* ---------------------------------------------------------------------
@@ -216,50 +228,108 @@
     select.value = options.some(([v]) => v === value) ? value : '';
   }
 
+  /* A table's rows in the order asked for by its headings: a press sorts by one, the next turns it round, the third gives back the order of the document. */
+  const byWord = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;
+  function sorted(rows, table) {
+    const { by, down } = state.sort[table];
+    if (!by) return rows;
+    return rows.sort((a, b) => (down ? byWord(b.sort[by], a.sort[by]) : byWord(a.sort[by], b.sort[by])));
+  }
+  /** The headings: [[what it is sorted by, or '', the words]]. */
+  const headRow = (table, heads) => `<thead><tr>${heads.map(([by, words]) => {
+    const on = by && state.sort[table].by === by;
+    return `<th scope="col"${on ? ` aria-sort="${state.sort[table].down ? 'descending' : 'ascending'}"` : ''}${by ? ` data-words="${words}"` : ''}>${by ? `<button type="button" class="zf-sort" data-on-click="zf:sort" data-table="${table}" data-by="${by}">${words}</button>` : words}</th>`;
+  }).join('')}</tr></thead>`;
+  function sortBy(table, by) {
+    const s = state.sort[table];
+    state.sort[table] = s.by !== by ? { by, down: false } : s.down ? { by: '', down: false } : { by, down: true };
+    if (table === 'linked') renderLinked(); else renderAllTab();
+    $(table === 'linked' ? 'zfLinked' : 'zfAll').querySelector(`[data-by="${by}"]`).focus({ preventScroll: true });
+  }
+
   const RESTS = [['name', 'Name and year alone'], ['title', 'The title in the reference list'], ['number', 'A report number, designation or key'], ['you', 'Your choice']];
+
+  /** Whether the user has seen to a link: made it, or looked it over. */
+  const isLooked = (work, s) => s.status !== 'matched' || state.book.isSeen(work.key, s.item.uri);
+  /** The references linked, in order: { work, s, rests, looked, same }, `same` being the others that go to the same
+      item without having the same entry. */
+  function linkedWorks() {
+    const linked = worksInOrder().map((work) => ({ work, s: stand(work) })).filter(({ s }) => RESOLVED.has(s.status));
+    const toItem = new Map();
+    for (const l of linked) toItem.set(l.s.item, [...(toItem.get(l.s.item) || []), l.work]);
+    for (const l of linked) {
+      l.rests = restsOn(l.work, l.s);
+      l.looked = isLooked(l.work, l.s);
+      l.same = toItem.get(l.s.item).filter((w) => w !== l.work && !(w.ref.entry && w.ref.entry === l.work.ref.entry));
+    }
+    return linked;
+  }
+  /** Those shown: by the words and the choice over the table. */
+  function linkedShown(linked) {
+    const { text } = state.filters.linked;
+    const kind = $('zfLinkedKind').value;
+    return linked.filter((l) => (!kind || (kind === 'look' ? !l.looked : kind === 'same' ? l.same.length : l.rests.kind === kind))
+      && (!text || hasWords(`${l.work.label} ${itemText(l.s.item)} ${l.s.item.key} ${l.work.ref.entry ? l.work.ref.entry.text : ''}`, text)));
+  }
 
   function renderLinked() {
     const host = $('zfLinked');
     const { run } = state;
-    const filter = state.filters.linked;
     $('zfLinkedEmpty').hidden = !!run;
     $('zfLinkedBar').hidden = !run;
-    renderReport();
     if (!run) { host.innerHTML = ''; return; }
-    const linked = worksInOrder().map((work) => ({ work, s: stand(work) })).filter(({ s }) => RESOLVED.has(s.status));
-    for (const l of linked) l.rests = restsOn(l.work, l.s);
+    const linked = linkedWorks();
     const count = (kind) => linked.filter((l) => l.rests.kind === kind).length;
-    setOptions('zfLinkedKind', [['', 'All links', linked.length], ...RESTS.map(([id, label]) => [id, label, count(id)]).filter(([, , n]) => n)], filter.state);
-    const rows = [];
-    for (const { work, s, rests } of linked) {
-      if ($('zfLinkedKind').value && rests.kind !== $('zfLinkedKind').value) continue;
+    const toLook = linked.filter((l) => !l.looked).length;
+    setOptions('zfLinkedKind', [['', 'All links', linked.length], ['look', 'To look over', toLook], ['same', 'Several references to one item', linked.filter((l) => l.same.length).length],
+      ...RESTS.map(([id, label]) => [id, `By: ${label.toLowerCase()}`, count(id)])].filter(([id, , n]) => n || !id), state.filters.linked.state);
+    const shown = linkedShown(linked);
+    const rows = shown.map((l) => {
+      const { work, s, rests } = l;
       const { ref, result } = work;
-      if (filter.text && !hasWords(`${work.label} ${itemText(s.item)} ${s.item.key} ${ref.entry ? ref.entry.text : ''}`, filter.text)) continue;
       const n = numberOf(work.key);
-      const action = s.status === 'matched'
+      const matched = s.status === 'matched';
+      const action = matched
         ? `<button type="button" class="zf-btn tiny secondary" data-on-click="zf:unlink" data-work="${n}">Unlink</button>`
         : `<button type="button" class="zf-btn tiny secondary" data-on-click="zf:withdraw" data-work="${n}">Undo</button>`;
       const cand = result.candidates.find((c) => c.item === s.item);
+      const fit = cand ? howFound(cand).replace(/^.* · /u, '') : '';
       const entry = ref.entry ? `<span class="zf-entry"><b>In the list:</b> ${esc(clip(ref.entry.text, 260))}</span>` : '';
-      rows.push(`<tr data-work="${n}"><td><b>${esc(work.label)}</b><br>${placesOf(work)}${ref.abbrev ? `<br>${nameTag(work)}` : ''}</td><td>${itemLine(s.item)}${entry}</td>`
-        + `<td><span class="zf-status-tag ${rests.kind === 'name' ? 'sug' : 'ok'}">${esc(rests.text)}</span></td><td class="num">${s.status === 'picked' || !cand ? '' : esc(howFound(cand).replace(/^.* · /u, ''))}</td><td>${action}</td></tr>`);
-    }
+      const same = l.same.length ? `<span class="zf-same">The same item as ${esc(clip(l.same.map((w) => w.label).join(', '), 160))}</span>` : '';
+      return {
+        sort: { look: l.looked ? 1 : 0, ref: work.label, item: itemText(s.item), rests: rests.text, fit: parseFloat(fit) || 0 },
+        html: `<tr data-work="${n}"><td class="look">${matched ? `<label class="zf-look"><input type="checkbox" data-on-change="zf:look" data-work="${n}"${l.looked ? ' checked' : ''} aria-label="${esc(work.label)}: looked over"><span>looked over</span></label>` : '<span class="zf-where">yours</span>'}</td>`
+          + `<td><b>${esc(work.label)}</b><br>${placesOf(work)}${ref.abbrev ? `<br>${nameTag(work)}` : ''}</td><td>${itemLine(s.item)}${entry}${same}</td>`
+          + `<td><span class="zf-status-tag ${rests.kind === 'name' ? 'sug' : 'ok'}">${esc(rests.text)}</span></td><td class="num">${esc(fit)}</td><td>${action}</td></tr>`,
+      };
+    });
     host.innerHTML = rows.length
-      ? `<table class="zf-table"><thead><tr><th>Reference</th><th>Zotero item</th><th>What the link rests on</th><th>Fit</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+      ? `<table class="zf-table">${headRow('linked', [['look', 'Looked over'], ['ref', 'Reference'], ['item', 'Zotero item'], ['rests', 'What the link rests on'], ['fit', 'Fit'], ['', '']])}<tbody>${sorted(rows, 'linked').map((r) => r.html).join('')}</tbody></table>`
       : `<p class="zf-empty">${linked.length ? 'No link has those words.' : 'No reference is resolved yet.'}</p>`;
+    const some = shown.filter((l) => !l.looked).length;
+    $('zfLooked').textContent = !linked.length ? '' : toLook ? `${(linked.length - toLook).toLocaleString('en')} of ${linked.length.toLocaleString('en')} looked over` : 'All looked over';
+    $('zfLookAll').hidden = some < 2;
+    $('zfLookAll').textContent = `Mark ${some === toLook ? 'all' : 'these'} ${some.toLocaleString('en')}`;
+  }
+
+  /** Links marked as looked over, or not. */
+  const leftToLook = () => { const n = linkedWorks().filter((l) => !l.looked).length; return n ? `${plural(n, 'link')} left to look over.` : 'Every link has been looked over.'; };
+  const seenEntry = ({ work, s }) => ({ key: work.key, how: 'seen', label: work.label, uri: s.item.uri, what: itemText(s.item).slice(0, 200) });
+  function look(el) {
+    const work = workAt(el);
+    if (el.checked) state.book.decide(seenEntry({ work, s: stand(work) })); else state.book.unsee([work.key], work.label);
+    decided(`${work.label}: ${el.checked ? 'looked over' : 'to look over again'}.`, leftToLook());
+  }
+  function lookAll() {
+    const some = linkedShown(linkedWorks()).filter((l) => !l.looked);
+    state.book.decideAll(some.map(seenEntry), plural(some.length, 'link'));
+    decided(`${plural(some.length, 'link')} looked over.`, leftToLook());
   }
 
   /** In a table: the first place, and the way to all of them when there are more. */
   function placesOf(work) {
     const count = work.at.length;
-    return placeButton(work.at[0]) + (count > 1 ? ` <button type="button" class="zf-link zf-where" data-on-click="zf:allOf" data-work="${numberOf(work.key)}">all ${count.toLocaleString('en')} places</button>` : '');
-  }
-
-  /** What the last save did, over the links. */
-  function renderReport() {
-    const host = $('zfSaveReport');
-    const rep = state.report;
-    host.innerHTML = rep ? ui.reportHtml(rep) : '';
+    return placeButton(work.at[0]) + (count > 1 ? ` <button type="button" class="zf-link zf-where" data-on-click="zf:allOf" data-work="${numberOf(work.key)}">${count === 2 ? 'both' : `all ${count.toLocaleString('en')}`} places</button>` : '');
   }
 
   const ALL_STATES = [['ok', 'Resolved', (s) => RESOLVED.has(s)], ['decide', 'To decide', (s) => TO_DECIDE.has(s)], ['none', 'Not found', (s) => STATUS[s][1] === 'none'], ['left', 'Left as text', (s) => s === 'left']];
@@ -284,10 +354,13 @@
       const best = s.item || (s.status === 'left' || STATUS[s.status][1] === 'none' ? null : work.result.candidates[0] && work.result.candidates[0].item);
       if (filter.text && !hasWords(`${run.labels[run.parsed.groups[ref.group].para]} ${work.label} ${label} ${itemText(best)}`, filter.text)) return;
       const plain = ref.at && ref.bold === false ? ' <span class="zf-kind">not in bold</span>' : '';
-      rows.push(`<tr><td class="nowrap">${placeButton(i)}</td><td><b>${esc(work.label)}</b>${plain}</td><td><span class="zf-status-tag ${tone}">${esc(label)}</span></td><td>${best ? itemLine(best) : ''}</td></tr>`);
+      rows.push({
+        sort: { where: i, ref: work.label, state: label, item: itemText(best) },
+        html: `<tr><td class="nowrap">${placeButton(i)}</td><td><b>${esc(work.label)}</b>${plain}</td><td><span class="zf-status-tag ${tone}">${esc(label)}</span></td><td>${best ? itemLine(best) : ''}</td></tr>`,
+      });
     });
     host.innerHTML = rows.length
-      ? `<table class="zf-table"><thead><tr><th>Where</th><th>Reference</th><th>State</th><th>Zotero item</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+      ? `<table class="zf-table">${headRow('all', [['where', 'Where'], ['ref', 'Reference'], ['state', 'State'], ['item', 'Zotero item']])}<tbody>${sorted(rows, 'all').map((r) => r.html).join('')}</tbody></table>`
       : `<p class="zf-empty">${run.parsed.refs.length ? 'No citation has those words.' : 'No citation was found in the document.'}</p>`;
   }
 
@@ -319,6 +392,7 @@
       const end = list.end === null ? 'It runs to the end of the document.' : `It ends before ${esc(run.labels[list.end])}: “${esc(clip(run.shown[list.end], 70))}”; what follows is searched for citations again.`;
       out.push(`<p>It begins at ${esc(run.labels[list.start])}: “${esc(clip(run.shown[list.start], 90))}”, with ${plural(list.entries.length, 'entry', 'entries')}. ${end} Paragraphs inside it are not searched for citations.</p>`);
     }
+    if (run.parsed.refs.some((ref) => ref.num !== null)) out.push(`<p>The text cites with ${NUMBER_STYLES[run.style]}. Another way can be chosen under Matching, Numbered citations.</p>`);
 
     const lacking = notInList();
     if (lists.length) {
@@ -343,6 +417,10 @@
     } else {
       out.push('<p>None.</p>');
     }
+    if (run.apart.length) {
+      out.push(heading('In text boxes, headers and footers', run.apart.length, 'In text boxes'));
+      out.push(`<p>These stay text: this page does not change what stands there. Put them in with Zotero, in Word. They are counted as cited above.</p><ul class="zf-reflist">${run.apart.map((a) => `<li>${esc(a.text)} <span class="zf-where">${esc(a.where)}</span></li>`).join('')}</ul>`);
+    }
     out.push('</div>');
     host.innerHTML = out.join('');
     $('zfRefsBar').innerHTML = chips.join('');
@@ -352,7 +430,8 @@
      The tabs' numbers, and the tab in view
      --------------------------------------------------------------------- */
   function renderTabCounts() {
-    const { run } = state;
+    const { run, saved } = state;
+    $('zfTab-saved').hidden = !saved;
     const set = (tab, n, attention) => {
       const b = $(`zfTab-${tab}`);
       const old = b.querySelector('.zf-count');
@@ -363,16 +442,17 @@
       span.textContent = n.toLocaleString('en');
       b.appendChild(span);
     };
-    if (!run) { for (const t of ['review', 'linked', 'all', 'refs']) set(t, null); return; }
+    if (!run) { for (const t of ['review', 'linked', 'all', 'refs', 'saved']) set(t, null); return; }
     const c = counts();
     const lacking = notInList().length + run.uncited.length;
     set('review', c.review + c.missing, c.review + c.missing > 0);
     set('linked', c.resolved, false);
     set('all', run.parsed.refs.length, false);
     set('refs', lacking, lacking > 0);
+    set('saved', saved && (saved.faults.length || saved.skipped.length) ? saved.faults.length || saved.skipped.length : null, true);
   }
 
-  const DRAW = { review: renderReview, doc: renderDocument, linked: renderLinked, all: renderAllTab, refs: renderRefs, help: () => {} };
+  const DRAW = { review: renderReview, doc: renderDocument, linked: renderLinked, all: renderAllTab, refs: renderRefs, saved: () => ui.renderSaved(), help: () => {} };
   /** The tab in view, drawn if anything changed since it was. */
   function renderTab() {
     const { tab } = state;
@@ -380,13 +460,16 @@
     state.drawn.add(tab);
     // (a table is drawn whole: the keyboard goes back to the row it was in, or the one that took its place)
     const host = { linked: $('zfLinked') }[tab];
-    const row = host && host.contains(document.activeElement) ? document.activeElement.closest('tr') : null;
+    const active = document.activeElement;
+    const row = host && host.contains(active) ? active.closest('tbody tr') : null;
     const at = row ? [...host.querySelectorAll('tbody tr')].indexOf(row) : -1;
+    const inLook = !!row && !!active.closest('.look');
     DRAW[tab]();
     if (at < 0) return;
-    const rows = host.querySelectorAll('tbody tr');
-    const button = rows.length ? rows[Math.min(at, rows.length - 1)].querySelector('td:last-child button') : null;
-    if (button) button.focus({ preventScroll: true });
+    const rows = [...host.querySelectorAll('tbody tr')];
+    const there = rows.find((r) => r.dataset.work === row.dataset.work) || rows[Math.min(at, rows.length - 1)];
+    const control = there && ((inLook && there.querySelector('.look input')) || there.querySelector('td:last-child button'));
+    if (control) control.focus({ preventScroll: true });
   }
 
   function filterChanged(which, part, value) {
@@ -395,13 +478,14 @@
   }
 
   registerActions({
-    'zf:openHere': (ev, el) => { if (el.classList.contains('open')) closeHere(); else { last = el; openHere(el); } },
+    'zf:openHere': (ev, el) => { if (el.classList.contains('open')) closeHere(); else openHere(mostOf(el)); },
+    'zf:openRef': (ev, el) => openHere({ ref: Number(el.dataset.ref) }),
     'zf:closeHere': () => closeHere(),
-    'zf:nextMark': (ev, el) => nextMark(el.dataset.mark),
+    'zf:nextMark': (ev, el) => nextOf(el.dataset.mark),
     'zf:docKey': (ev) => {
       if (ev.key === 'Escape' && opened && !ev.target.matches('input')) { ev.preventDefault(); closeHere(); return; }
       if (ev.target.matches('.zf-m') && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.target.click(); return; }
-      cardKey(ev);
+      cardKey(ev, stepBy);
     },
     'zf:allOf': (ev, el) => {
       Object.assign(state.filters.all, { text: workAt(el).label, state: '' });
@@ -414,6 +498,9 @@
       h.scrollIntoView({ block: 'start' });
       h.focus({ preventScroll: true });
     },
+    'zf:sort': (ev, el) => sortBy(el.dataset.table, el.dataset.by),
+    'zf:look': (ev, el) => look(el),
+    'zf:lookAll': () => lookAll(),
     'zf:filterLinked': (ev, el) => filterChanged('linked', 'text', el.value),
     'zf:filterLinkedKind': (ev, el) => filterChanged('linked', 'state', el.value),
     'zf:filterAll': (ev, el) => filterChanged('all', 'text', el.value),
@@ -422,6 +509,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    renderTabCounts, renderTab, showInDocument, noteOpened,
+    renderTabCounts, renderTab, showInDocument, notInList, isLooked,
   });
 }(ZFUi));

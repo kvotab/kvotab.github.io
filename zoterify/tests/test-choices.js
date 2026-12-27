@@ -79,7 +79,43 @@ check('... and not against one that was not there', [
   twice.take([{ key: 'w', how: 'left', against: [], label: 'W' }, { key: 'w', how: 'chosen', uri: 'u/a', label: 'W' }], 'before');
   check('... also where two of them are about one reference', [twice.of('w').how, twice.undo().how, twice.of('w'), twice.size], ['chosen', 'kept', null, 0]);
   check('none to take: no step', [other.take([kept[0]], 'before'), other.last()], [0, null]);
-  check('all withdrawn at once, and given back', [book.clear('all'), book.size, book.last().ofText, book.undo().label, book.size], [3, 0, true, 'all', 3]);
+  book.decide({ key: 'seen0', how: 'seen', uri: 'u0', label: 'Looked at' }, 1);
+  check('all withdrawn at once, the links looked at with them, and given back', [book.clear('all'), book.size, book.looked, book.last().ofText, book.undo().label, book.size, book.looked], [4, 0, 0, true, 'all', 3, 1]);
+  book.undo();
+}
+
+/* ---- forward again, several at once, and links looked at ------------------------ */
+{
+  const book = C.createBook();
+  book.decide({ key: 'x', how: 'chosen', uri: 'u/b', label: 'X' }, 1);
+  book.decide({ key: 'x', how: 'left', label: 'X', against: ['u/b'] }, 2);
+  book.undo();
+  check('a step taken back can be made again', [book.next().how, book.redo().how, book.of('x').how, book.next(), book.redo(), book.undo().how, book.of('x').how], ['left', 'left', 'left', null, null, 'left', 'chosen']);
+  book.decide({ key: 'y', how: 'left', label: 'Y', against: [] }, 3);
+  check('... but not after another decision', [book.next(), book.redo()], [null, null]);
+  check('several decided as one', [book.decideAll([{ key: 'p', how: 'left', label: 'P', against: [] }, { key: 'q', how: 'left', label: 'Q', against: [] }], '2 references'), book.last().label, book.last().keys, book.size], [2, '2 references', ['p', 'q'], 4]);
+  check('... and taken back as one, and made again', [book.undo().keys, book.size, book.redo().keys, book.size], [['p', 'q'], 2, ['p', 'q'], 4]);
+  check('... one by its own name, none is no step', [book.decideAll([{ key: 'r', how: 'left', label: 'R', against: [] }], '1 reference'), book.last().label, book.decideAll([], 'none'), book.last().label], [1, 'R', 0, 'R']);
+
+  const links = C.createBook([{ key: 'x', how: 'chosen', uri: 'u/b', label: 'X' }]);
+  links.decideAll([{ key: 'x', how: 'seen', uri: 'u/b', label: 'X' }, { key: 'y', how: 'seen', uri: 'u/a', label: 'Y' }], '2 links');
+  check('a link looked at is so while it goes to that item', [links.isSeen('x', 'u/b'), links.isSeen('x', 'u/a'), links.isSeen('z', 'u/a')], [true, false, false]);
+  check('... which is no decision, and is kept with them', [links.size, links.looked, links.of('x').how, links.last().ofText, links.entries().map((e) => [e.key, e.how])], [1, 2, 'chosen', false, [['x', 'chosen'], ['x', 'seen'], ['y', 'seen']]]);
+  check('... the marks taken off, and put back', [links.unsee(['x', 'z'], '2 links'), links.last().label, links.looked, links.undo().how, links.looked, links.unsee(['z'], 'none')], [1, 'X', 1, 'unseen', 2, 0]);
+  check('... a mark without its item is none', C.createBook([{ key: 'x', how: 'seen' }]).looked, 0);
+  check('... and is of use in another document where the link is the same', C.useful([
+    { key: 'x', how: 'chosen', uri: 'u/b' }, { key: 'x', how: 'seen', uri: 'u/b' }, { key: 'y', how: 'seen', uri: 'u/a' }, { key: 'y', how: 'seen', uri: 'u/b' }, { key: 'n', how: 'seen', uri: 'u/a' }],
+  new Map([['x', CHOOSE], ['y', MATCHED], ['n', NONE]]), new Set(), byUri).map((e) => `${e.key} ${e.how} ${e.uri}`), ['x chosen u/b', 'x seen u/b', 'y seen u/a']);
+}
+
+/* ---- a file of decisions ------------------------------------------------------- */
+{
+  const book = C.createBook([{ key: 'x', how: 'chosen', uri: 'u/b', label: 'X 2020' }, { key: 'z', how: 'aside', label: 'Z' }, { key: 'y', how: 'seen', uri: 'u/a', label: 'Y' }]);
+  const text = C.toFile({ name: 'Rapport å.docx', entries: book.entries(), names: 'Data report: SKB TR-10-52' }, new Date('2026-05-04T03:02:01Z'));
+  const back = C.fromFile(`\ufeff${text}`);
+  check('decisions written to a file and read back', [back.name, back.saved.toISOString(), back.names, back.entries], ['Rapport å.docx', '2026-05-04T03:02:01.000Z', 'Data report: SKB TR-10-52', book.entries()]);
+  check('... what is none in it is left out', C.fromFile(JSON.stringify({ format: 'zoterify-decisions', decisions: [{ key: 'x', how: 'chosen' }, 5, { key: 'q', how: 'left' }] })), { name: '', saved: null, names: '', entries: [{ key: 'q', how: 'left', label: '', when: 0, against: [] }] });
+  check('... and another file is no such file', [C.fromFile('{"format":"else","decisions":[]}'), C.fromFile('hello'), C.fromFile('null'), C.fromFile('{"format":"zoterify-decisions"}')], [null, null, null, null]);
 }
 
 /* ---- decisions kept, and the document they are for ---------------------------- */

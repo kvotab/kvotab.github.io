@@ -1509,7 +1509,10 @@ request for them over the debugging protocol, the pages from the files here
 and the counts with an empty picture. No request reaches the real site or
 GoatCounter. `COUNT_SITE`, the site's code at GoatCounter, is replaced with
 the test's own on the way to the page, so the checks are the same whether
-the tree has a code or not; the last line of the output says which. An
+the tree has a code or not; the last line of the output says which. It is
+replaced in the same way in the security rule of a page that says where it
+may send things (`zoterify.html`): a rule that names another code than
+`site.js` lets no count out, and that page fails. An
 address without `.html` is answered as the site's host answers it, with the
 page, also where a folder has the page's name: `/rb` is `rb.html`, and only
 `/rb/` is the folder `rb/`.

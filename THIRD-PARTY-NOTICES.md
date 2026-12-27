@@ -12,6 +12,8 @@ others. Each item keeps its own licence.
 | [Cytoscape.js](https://js.cytoscape.org/) | MIT | header in `vendors/js/cytoscape.umd.js` |
 | [jsTree](https://www.jstree.com/) | MIT | header in `vendors/js/jstree.min.js`; theme in `vendors/css/jstree/` |
 | [SheetJS Community Edition](https://sheetjs.com/) (`xlsx`) 0.20.3 | Apache-2.0 | `vendors/js/LICENSE-xlsx.txt`; header in `vendors/js/xlsx-0.20.3.full.min.js` |
+| [JSZip](https://stuk.github.io/jszip/) 3.10.1, its `dist/jszip.min.js` unmodified, for `zoterify.html` | MIT or GPLv3; used under MIT | `vendors/js/LICENSE-jszip.txt`; header in `vendors/js/jszip-3.10.1.min.js` |
+| [sql.js](https://github.com/sql-js/sql.js) 1.14.2, its `dist/sql-wasm.min.js` and `sql-wasm.wasm` unmodified, with [SQLite](https://sqlite.org/) in it, for `zoterify.html` and `skbref.html` | MIT; SQLite is in the public domain | `vendors/js/sql.js-1.14.2/LICENSE` |
 | [smol-toml](https://github.com/squirrelchat/smol-toml) 1.9.0 | BSD-3-Clause | `vendors/js/smol-toml-1.9.0/LICENSE`; headers in its files |
 | [FileSaver.js](https://github.com/eligrey/FileSaver.js) | MIT | `vendors/js/FileSaver.min.js` |
 | [jsQR](https://github.com/cozmo/jsQR) 1.4.0, its `dist/jsQR.js` unmodified, for reading the phones' codes in `cyklar.html` and `premiar.html` where the browser has no `BarcodeDetector` | Apache-2.0 | `vendors/js/LICENSE-jsQR.txt` |
@@ -33,7 +35,8 @@ others. Each item keeps its own licence.
 
 jQuery and jQuery UI (MIT), MathJax (Apache-2.0), Leaflet (BSD-2-Clause),
 SortableJS (MIT), h5wasm (BSD-3-Clause), JSZip (MIT/GPLv3 dual), pdf.js
-(Apache-2.0), sql.js (MIT, with SQLite, public domain), h5wasm-plugins (ISC;
+(Apache-2.0), sql.js (MIT, with SQLite, public domain) only for a copy of
+`zoterify.html` or `skbref.html` opened from the disk, h5wasm-plugins (ISC;
 the compression libraries it is built from keep their own licences) only when
 an HDF5 file in `rb.html` or `smui.html` needs one of its decompressors, and
 Pyodide (MPL-2.0) with the CPython (PSF), NumPy and SciPy (BSD-3-Clause)

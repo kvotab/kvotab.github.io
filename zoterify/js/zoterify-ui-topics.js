@@ -14,7 +14,7 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, LEVEL_NAMES, NAMES_MAX, state,
+    $, LEVEL_NAMES, NAMES_MAX, NUMBER_STYLES, state, plural,
   } = ui;
 
   const more = (label, id) => ({ label, id });
@@ -29,13 +29,15 @@
       facts: [['Files', '.docx, .docm'], ['Largest', kvotFormatBytes(KVOT_FILE_SIZE_LIMITS.document)]],
       sections: [
         { heading: 'What is read', list: [
-          'The body text with its tables, the footnotes and the endnotes. Text boxes, headers and footers are not read.',
+          'The body text with its tables, the footnotes and the endnotes.',
+          'Text boxes, headers and footers are read as well, but not changed: the citations found there are listed under Reference list and Saved, and stay text.',
           'The text as it reads with every tracked change accepted: deleted text is left out, inserted text counts. Other people’s revisions stay in the document as they are.',
         ] },
         { heading: 'The box', text: 'How many paragraphs the document has, in the text and in notes; how many tracked changes it already holds and whether Track Changes is on; and how many citations are already Zotero, EndNote or Mendeley fields.' },
         { heading: 'After an edit in Word', text: 'In Chrome and Edge, **Read it again** reads the file from the disk as it is now and analyses it, and the box says when the file has changed since it was read. Save it in Word first. Other browsers give a page no way back to a file: open it anew.' },
         { heading: 'Keep in mind', list: [
-          'A .doc, .odt, .rtf or PDF cannot be read: save it as .docx in Word first.',
+          'A .doc, .odt, .rtf or PDF cannot be read: save it as .docx in Word first. A document protected with a password is opened in Word and saved without it.',
+          'What a file is, its content decides and not its name. When it cannot be used, the line under the buttons says why and what to do, and what was open stays open.',
           'The document and the library can be dropped anywhere on the page, together or one by one.',
           'The decisions you make are the document’s. They are there again at its next analysis, and can be used in another version of it.',
         ] },
@@ -58,6 +60,7 @@
           'Without it, items added or changed since Zotero last copied its changes into zotero.sqlite are missing or out of date. The box says so.',
         ] },
         { heading: 'After a change in Zotero', text: '**Read it again** reads the folder as it is now and analyses the document anew: a work you added is then matched, or offered. It is there when the folder was opened in Chrome or Edge; the box says when the library has changed since it was read.' },
+        { heading: 'A backup', text: 'Files such as `zotero.sqlite.bak` and `zotero.sqlite.1.bak` are copies that Zotero keeps beside the library. They can be opened when there is nothing else, and have nothing newer than their date.' },
         { heading: 'What is read', list: [
           'Every item of My Library and of the group libraries: its creators, year, title and report number, and the data a Zotero citation carries.',
           'Left out: attachments, notes, annotations, items in the bin and feed items.',
@@ -81,8 +84,27 @@
             ['A collection', 'The items filed in it and in all its subcollections. The number after a collection counts only what is filed in it directly.', v.startsWith('col:')],
           ] },
           { heading: 'When to narrow it', text: 'A project’s collection leaves out namesakes the document does not cite, so there are fewer choices to make. But an item outside it is neither matched nor offered, and the search does not find it: a reference to it comes out as not found, also one you had linked to it.' },
-          { heading: 'Keep in mind', list: [LATER, 'It is not remembered: each database opens at All libraries.'] },
+          { heading: 'Keep in mind', list: [LATER, 'It stays when the same library is read again. It is not kept for the next visit: that begins at All libraries.'] },
         ],
+        more: more('When something goes wrong', 'help-trouble'),
+      };
+    },
+
+    'set:prefer': () => {
+      const chosen = $('zfPrefer').value;
+      return {
+        kicker: 'Zotero library', title: 'A work that is in several is taken from',
+        lead: 'What is done with a work that both My Library and a group’s library have, or two groups’: the same work, held twice.',
+        facts: [['Chosen', chosen || 'Ask me'], ['Default', 'Ask me']],
+        sections: [
+          { choices: [
+            ['Ask me', 'The items are offered side by side, and you choose for each work.', !chosen],
+            ['A library', 'Its item is linked at once, and Resolved says that the link rests on this. **Unlink** there offers the others.', !!chosen],
+          ] },
+          { heading: 'Which one matters', text: 'Zotero in Word follows a citation to the item it was made from. A document that several people work on should cite the group’s items: they are there for everyone in the group, while those of My Library are there only for you.' },
+          { heading: 'Keep in mind', list: ['It decides between items that are the same work by title and year. Two works that only fit equally well are always a choice for you.', LATER] },
+        ],
+        more: more('What is written', 'help-written'),
       };
     },
 
@@ -149,6 +171,30 @@
           { heading: 'Also', text: 'The report number at the end of a reference-list entry (“SKB, 2011. … SKB TR-11-01, …”) is taken only for an item whose creators fit the entry and whose year is this close to it.' },
         ],
         more: more('Working through a document, step 2', 'help-analyse'),
+      };
+    },
+
+    'set:numbers': () => {
+      const v = $('zfNumbers').value;
+      const { run } = state;
+      const n = run ? run.parsed.refs.filter((ref) => ref.num !== null).length : 0;
+      return {
+        kicker: 'Matching', title: 'Numbered citations',
+        lead: 'How numbers cite in this document. A number is a citation when it leads to an entry of the document’s numbered reference list.',
+        facts: [...(run ? [['In this document', n ? `${NUMBER_STYLES[run.style]}: ${plural(n, 'reference')}` : 'no number read as a citation']] : []), ['Default', 'found out']],
+        sections: [
+          { choices: [
+            ['Found out from the document', 'The way whose numbers lead to most entries of the list. Square brackets are taken unless another way clearly has more.', v === 'auto'],
+            ['[3] in square brackets', '“[3]”, “[1, 4–6]”, “[3, p. 12]”.', v === 'square'],
+            ['Raised numbers', '“as shown before³”, “in both.²,⁵”: typed as raised characters, or numbers in raised type.', v === 'raised'],
+            ['(3) in round brackets', '“(3)”, “(1, 4–6)”.', v === 'round'],
+            ['None', 'No number is taken for a citation. Citations by author and year are found as always.', v === 'none'],
+          ] },
+          { heading: 'What is told apart', text: 'Powers, units and isotopes, “10³”, “5 m²”, “¹⁴C”; the marks of notes under a table; the numbers of equations, tables and points, “Eq. (3)”; and counts, “ten (10)”. What could be either is put aside under Not citations.' },
+          { heading: 'Under the setting', text: 'After an analysis it says which way the document has, and whether numbers written in another way lead to entries of the list too. If those are citations, choose that way.' },
+          { text: LATER },
+        ],
+        more: more('Numbers that cite', 'help-numbers'),
       };
     },
 
@@ -335,15 +381,22 @@
           'The item you chose or picked for a reference, or that it has none, is to stay text or is not a citation. Kept are the reference as the page names it (“Smith 2020”), and the item’s address, creators and title: nothing of the document’s text.',
           'They are kept under the document’s file name, for the latest 30 documents, and used at the next analysis of a document of that name when at least half of them are about references it has.',
           'For another document the page offers the decisions of the one that shares the most with it. Undo takes them back.',
+          'That you have looked a link over is kept with them.',
         ] },
         { heading: 'The way to your files', text: 'In Chrome and Edge, where the document and the Zotero folder are — not the files themselves — so that a button opens them again. The browser asks before the page may read them.' },
         { choices: [
-          ['Ticked', 'Both are kept. **Forget all** empties what is kept; what is open stays open.', ticked('zfKeep')],
-          ['Unticked', 'Nothing is kept, and what was is forgotten. The decisions stay for as long as the page is open.', !ticked('zfKeep')],
+          ['Ticked', 'Both are kept. **See or forget…** lists them, and forgets one or all; what is open stays open.', ticked('zfKeep')],
+          ['Unticked', 'Nothing is kept, and what was is forgotten. The decisions stay for as long as the page is open, and the browser asks before it closes a page with decisions that are kept nowhere.', !ticked('zfKeep')],
         ] },
-        { text: 'Clearing the browser’s data for this site forgets them too. The settings and the list of abbreviated names are kept in any case.' },
+        { heading: 'As a file', text: 'Export → Decisions saves them, with the list of abbreviated names, as `name_decisions.json`. **Open a file of decisions…**, or the file dropped on the page, brings them into another browser. What has been decided there already stays.' },
+        { heading: 'Keep in mind', list: [
+          'What you forget can be put back until the page is closed.',
+          'Clearing the browser’s data for this site forgets everything. Safari does so by itself when a site has gone unvisited for a week, and a private window when it is closed.',
+          'The settings and the list of abbreviated names are kept in any case.',
+          'Where the browser cannot keep something, this section says so, and why. The page works all the same.',
+        ] },
       ],
-      more: more('Your decisions', 'help-decisions'),
+      more: more('Your decisions', 'help-keep'),
     }),
 
     'set:comment': () => {
@@ -355,7 +408,7 @@
         sections: [
           { choices: [
             ['Ticked', 'Each one gets a comment over exactly its text saying why: which of its references were not found in the library, turned down, unlinked, left to choose or given a year not confirmed; that the others in it were matched, since a citation is converted only when all its references are; or what stopped the replacement, such as a footnote reference inside it.', on],
-            ['Unticked', 'No comments on citations. The Resolved tab still lists the places left as text, with the reasons.', !on],
+            ['Unticked', 'No comments on citations. The tab Saved still lists the places left as text, with the reasons.', !on],
           ] },
           { text: 'A citation in a footnote or an endnote gets its comment on the note’s mark in the body text; the comment begins “In the footnote marked here” (or endnote) and quotes the citation.' },
         ],
@@ -375,11 +428,11 @@
             'How many references and citations were found, and how many were converted.',
             'How many citations were left as text and why, those by abbreviated name, and the Zotero citations left as they were.',
             'The reference-list entries nothing cites, and the works cited that are not in the list, the first ten of each.',
-            'What is not read — text boxes, headers and footers — and, with the changes tracked, to accept them before Refresh.',
+            'The citations in text boxes, headers and footers, which are not converted; and, with the changes tracked, to accept them before Refresh.',
           ] },
           { choices: [
             ['Ticked', 'Written at each save, by the author named under Track changes.', on],
-            ['Unticked', 'No summary. On the page, the report at the top of the Resolved tab and the Reference list tab say much the same.', !on],
+            ['Unticked', 'No summary. The tabs Saved and Reference list, and Export → Report, say the same.', !on],
           ] },
         ],
         more: more('Comments in the document', 'help-comments'),
@@ -391,16 +444,24 @@
       lead: 'The steps of a run. The line under the buttons says what happened and what to do next; the button to press next has the page’s colour.',
       sections: [
         { heading: 'Analyse', text: 'Reads the document, finds every citation and the reference list, and matches each reference against the library. It is ready once both files are open. Press it again after changing a matching setting or the list of names: your decisions stay.' },
-        { heading: 'Save document', text: 'Writes the resolved citations into a copy of the document, `name_zotero.docx`; your original is not changed. A citation is written only when every reference in it is resolved. Each save starts again from the document you opened, so you can decide more, change what applies on saving — Track changes, Comments, the bold — and save again.' },
+        { heading: 'Save document', text: [
+          'Writes the resolved citations into a copy of the document, `name_zotero.docx`; your original is not changed. A citation is written only when every reference in it is resolved.',
+          'The copy is opened again and held against your document before you get it. The tab **Saved** says what was checked, what stayed text and why, and what is left to do in Word.',
+          'Each save starts again from the document you opened, so you can decide more, change what applies on saving — Track changes, Comments, the bold — and save again.',
+        ] },
         { heading: 'Export', list: [
-          '**All references** — `name_zoterify.csv`: every reference, where it stands and the item it is linked to, and after them the reference-list entries nothing cites.',
-          '**For Zotero** — `name_missing.json`: the works cited that are not in the library, read from their entries in the reference list, as items that Zotero imports (File → Import → A file). Look them over there: authors have initials only, and what the page took for the title or the journal may need a correction.',
-          '**Copy the DOIs** — those the same entries have, for Zotero’s Add Item by Identifier, which fetches each work whole. Better than the file for the works that have one.',
+          '**Save the document as…** — in Chrome and Edge: the same copy, in the folder and under the name you choose.',
+          '**Report…** — the review as a page to print, save as a PDF or keep: the links and what they rest on, what is open, and how the text and the reference list agree.',
+          '**Excel workbook** — a sheet each of the references, the places they stand and the reference list. **CSV** — a row for each place, and after them the entries nothing cites.',
+          '**Decisions** — yours about this document, to go on with in another browser.',
+          '**Copy the DOIs** — those of the works that are not in the library, for Zotero’s Add Item by Identifier, which fetches each work whole. The best way for the works that have one.',
+          '**For Zotero** — `name_missing.json`: the same works, read from their entries in the reference list, as items that Zotero imports (File → Import → A file). Look them over there: authors have initials only, and what the page took for the title or the journal may need a correction.',
           '**Copy the entries** — the same entries as text, a line each.',
         ] },
         { text: 'After adding works in Zotero, read the library again: they are matched, or offered.' },
+        { heading: 'From the keyboard', text: 'With Ctrl, or ⌘ on a Mac: `Enter` analyses, `S` saves, `Z` takes the last decision back and `Shift` `Z` makes it again.' },
       ],
-      more: more('Works the library lacks', 'help-missing'),
+      more: more('Working through a document', 'help-working'),
     },
 
     'pane:review': {
@@ -421,16 +482,17 @@
           '**Use** takes an item; **None of these** moves the reference to Not found.',
           'The search: every word must be in an item’s creators, year, title or number; a report number is looked up whole.',
           '**Leave as text** — it is a citation, and is to stay as it is. **Not a citation** — it is left alone, wherever it stands.',
+          '**Leave all as text**, over those not found, does it for all of them at once.',
         ] },
         { heading: 'From the keyboard', list: [
           '`↓` and `↑` go from card to card; `1`–`9` take the item with that figure, `0` none of them.',
           '`/` goes to the search, `↓` from there to what it finds, `Esc` back to the card.',
           '`T` leaves it as text, `X` says that it is no citation, `U` undoes the last decision.',
         ] },
-        { heading: 'Undo', text: 'Takes back the last decision, then the one before it. A single one is taken back in its card, or under Resolved.' },
+        { heading: 'Undo and Redo', text: '**Undo** takes back the last decision, then the one before it; **Redo** makes it again. What was decided for several at once is one step. A single decision is taken back in its card, or under Resolved.' },
         { heading: 'The counts at the top', text: 'References are counted once each. The line under the bar counts citations: a citation is converted only when every reference in it is resolved. The number on the tab is what is left to go through.' },
       ],
-      more: more('Working through a document, step 2', 'help-analyse'),
+      more: more('The keys', 'help-keys'),
     },
 
     'pane:doc': {
@@ -445,7 +507,8 @@
           ['Not citations', 'What has the form of a citation and was not read as one, or that you said is not one.'],
         ] },
         { heading: 'Going through it', list: [
-          'A press on a mark opens the reference under the paragraph, with all that To review has: the same buttons, and the same keys.',
+          'A press on a mark opens the reference under the paragraph, with all that To review has: the same buttons, and the same keys. `↓` and `↑` go on to the next reference in the text and to the one before.',
+          'The numbers of a range, “[1–3]”, share a mark, which has the colour of the one with most left to do. Over the card is a button for each.',
           'The buttons over the text count each kind, every place a reference stands, and go to the next one after the open one.',
           '`Esc`, or a press on the mark again, closes it.',
         ] },
@@ -463,15 +526,20 @@
           ['name and year; the title in the list differs', 'Part of the item’s title is in the entry, less than most of it: a title written another way, or another work.'],
           ['title in the reference list', 'The item’s title is in the entry.'],
           ['report number, designation, item key', 'It was found by that.'],
+          ['the same work is in several libraries', 'It was taken from the one chosen for that under Zotero library.'],
           ['words of its title', 'Those your list of abbreviated names gives.'],
           ['your choice, your search', 'You took it.'],
         ] },
-        { heading: 'Looking them over', text: 'Under each item stands the entry the document has for it, to compare. The list beside the filter shows the links of one kind alone.' },
+        { heading: 'Looking them over', list: [
+          'Under each item stands the entry the document has for it, to compare.',
+          'A tick under **Looked over** says that the link has been looked at and is right. **Mark all** does it for the links shown. A link you made yourself counts as looked over.',
+          '**Show** lists one kind alone: those left to look over, those that rest on one thing, or several references that go to one item. Such a pair may be a year typed wrong, or two works of which the library has one.',
+          'A press on a heading sorts by it, the next turns it round, and the third gives the order of the document back.',
+        ] },
         { heading: 'Fit', text: 'How well the names fit, and the title when there is an entry, in per cent; empty for an item found by searching.' },
         { heading: 'Changing your mind', text: '**Unlink** a match that is wrong: the reference goes to To review, under Not found, with the other items that fit, and **Restore** brings the match back. **Undo** takes back a choice.' },
-        { heading: 'After a save', text: 'A box at the top says what was written — how many references, in how many Zotero citations, by whom, and whether Track Changes is on — and lists the places left as text with the reason: a reference not resolved yet, or something in the text the page will not cut through, such as a footnote reference.' },
       ],
-      more: more('When a citation is not written', 'help-refused'),
+      more: more('Working through a document, step 3', 'help-look'),
     },
 
     'pane:all': {
@@ -484,7 +552,7 @@
           '**State** — matched, chosen or picked by hand; choose, year differs or possible; not found, none of those or unlinked; left as text.',
           '**Zotero item** — the item it is linked to or, until then, the best one offered.',
         ] },
-        { text: 'The filter wants every word, in any order, in a row’s place, reference, state or item. Export → All references has the same rows, and the reference-list entries nothing cites.' },
+        { text: 'The filter wants every word, in any order, in a row’s place, reference, state or item. A press on a heading sorts by it. Export → CSV has the same rows, and the reference-list entries nothing cites.' },
       ],
       more: more('What is found', 'help-found'),
     },
@@ -493,14 +561,32 @@
       kicker: 'Tab', title: 'Reference list',
       lead: 'What the analysis made of the document’s reference list, and how the text and the list agree.',
       sections: [{ list: [
-        '**The reference list** — where it begins and ends, and how many entries were read. Its paragraphs are not searched for citations; what comes after it, appendices say, is. A document may have several, and a citation is looked for in the next one after it first. When none is recognised, every paragraph is searched.',
+        '**The reference list** — where it begins and ends, how many entries were read, and how the text’s numbers lead to it, if it cites by numbers. Its paragraphs are not searched for citations; what comes after it, appendices say, is. A document may have several, and a citation is looked for in the next one after it first. When none is recognised, every paragraph is searched.',
         '**Cited, and not in the list** — the works the text cites that no entry fits, each with the entries nearest to it: a year or a name that differs between the two is often a slip in one of them.',
         '**Entries nothing cites** — the entries no citation points to. An entry named in running text, “the Data report”, counts as cited, and so does one whose first author and year a Zotero citation already in the document cites.',
         '**Cited, in the list, and not in the library** — the works to add in Zotero. Export makes a file of them to import, or copies their DOIs.',
         '**Zotero citations already in the document** — left as they are, each with the surname and year of every item it cites. None are listed when they are matched again, under Citations that are already fields.',
+        '**In text boxes, headers and footers** — the citations found there, when there are any. They stay text.',
       ] },
       { text: 'The number on the tab is the works cited that are not in the list and the entries nothing cites, together.' }],
       more: more('The reference list', 'help-reflist'),
+    },
+
+    'pane:saved': {
+      kicker: 'Tab', title: 'Saved',
+      lead: 'What came of the last save: what was converted, what stayed text, what is left to do in Word, and what was checked.',
+      sections: [
+        { heading: 'What stayed text', text: 'Each place with the reason: a reference that is not resolved, that you left as text, or something in the text the page will not cut through, such as a footnote reference. A press on ¶ shows the place. Decide it there, and save again.' },
+        { heading: 'After a change', text: 'The page says so when you have decided or set something since the save, and that it is not in the copy. **Save again** makes a new one from your original.' },
+        { heading: 'What was checked', list: [
+          'The copy was opened from its own bytes, as Word opens it, and read again.',
+          'With the page’s changes rejected it is your document again; with them accepted it reads as before.',
+          'Each new citation shows its text and has its items, and nothing else in the file has changed.',
+        ] },
+        { heading: 'If it does not pass', text: 'The copy is held back, and the tab says what is wrong with it. Your document is as it was. **Save it all the same** gives you the copy: look it over in Word before you use it.' },
+        { text: 'The tab goes when another document or library is opened, or the document analysed anew. The copy you have is not touched by that.' },
+      ],
+      more: more('The check of the copy', 'help-check'),
     },
   };
 
