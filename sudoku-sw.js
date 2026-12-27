@@ -77,7 +77,7 @@ function answer(got, key) {
     const heard = () => { clearTimeout(early); clearTimeout(late); };
     got.then(({ res }) => {
       heard();
-      slowAt = -Infinity;
+      if (key === PAGE) slowAt = -Infinity;   // (a file may come out of what the browser itself has kept)
       if (res.status >= 500) kept(key).then(resolve, () => resolve(res));
       else resolve(res);
     }, (err) => {

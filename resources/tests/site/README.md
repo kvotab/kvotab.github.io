@@ -181,6 +181,19 @@ needed), or a path put together some other way, is not seen here: that is
 what serving a sparse checkout of the tool and running its tests shows. A
 README that a sparse checkout left out is skipped.
 
+## test-workers.js
+
+    node resources/tests/site/test-workers.js
+
+The service workers at the top of the repository (`<tool>-sw.js`), every one
+there is, on a network that takes a request and never answers. The page is
+waited for four seconds and then comes out of the copy that is kept, and the
+next time at once, for half a minute. A picture that comes at once in between,
+as one does that the browser has itself, is not taken for the network: the
+page is still not waited for again. No server and no browser: the clock and
+the network are the test's own. What else a worker does is tested in its
+tool's folder.
+
 ## test-tool-repos.py
 
     python3 resources/tests/site/test-tool-repos.py    # expect 165/165
