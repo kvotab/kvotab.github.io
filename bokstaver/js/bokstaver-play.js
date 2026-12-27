@@ -8,6 +8,7 @@
                that go the right way count, so there is nothing to be won by
                being careless.
      riddle    the answer letter by letter
+     free      paper with lines, and nothing else
 
    A letter that has not been practised yet is never held against anybody.
    ========================================================================== */
@@ -23,6 +24,8 @@
   // How large a hundredth of a small letter is, in px: a small letter of 10, 7 and 5 mm on an iPad.
   const SIZE = { stor: 0.52, mellan: 0.38, liten: 0.265 };
   const NEEDS = 1.34;            // how much wider than the model somebody may write
+  // What is said of a row lies at the lower edge of the paper, where nothing is to be written: in three rows on a narrow phone, in two on a wider.
+  const under = w => (w < 404 ? 92 : w < 740 ? 64 : 58);
 
   /*
     The rows of a text on a sheet: { unit, rows: [{ text, y, base }], height }.
@@ -44,9 +47,16 @@
     other: ['Svårt att läsa', 'Skriv en gång till, lite lugnare.'],
   };
 
+  /** What is said of a full stop or a comma that was left out, or ''. */
+  function lacking(text, { want, got }) {
+    if (got >= want) return '';
+    if (text.includes(',')) return `Titta efter ${text.includes('.') ? 'komma och punkt' : 'kommatecknen'}. Något av dem saknas.`;
+    return text.endsWith('.') ? 'Meningen slutar med en punkt.' : 'En punkt saknas.';
+  }
+
   /*
-    One text to write. Resolves to { ok, letters, measures, pace, again }, or
-    { skipped: true }. `more` is what the button that goes on says.
+    One text to write. Resolves to { letters, measures, pace, page }, where
+    page is the ink, row by row. `more` is what the button that goes on says.
   */
   function word(s, text, opt = {}) {
     let turn = 0, state = 'write', found = null, timer = 0, sheet = null, finish = null, ghost = !!opt.ghost, looking = false;
@@ -56,6 +66,7 @@
     const pad = s.paper({
       label: `Rader att skriva på. Texten är: ${text}`,
       layout(w, hh) {
+        hh -= under(w);
         sheet = rows(text, w, hh, SIZE[s.me.size] || SIZE.mellan);
         const { edge, unit, model, step, list } = sheet, up = GL.CAP + 14, tall = unit * (GL.CAP + GL.DEEP + 34);
         // A single row leaves room to write it again beneath, up to three times.
@@ -91,22 +102,27 @@
 
     const own = () => pad.cells.filter(c => c.turn === turn);
 
+    const ask = () => s.say(opt.head || (sheet.list.length > 1 || text.includes(' ') ? 'Skriv av raderna' : 'Skriv av ordet'), ghost ? 'Bläcket är osynligt tills du är klar. Lita på handen!' : opt.text || 'Skriv i din egen takt. Tryck på Klar när du är färdig.');
     function begin() {
       state = 'write'; found = null; pad.hidden = ghost;
       s.strip();
-      s.say(opt.head || (sheet.list.length > 1 || text.includes(' ') ? 'Skriv av raderna' : 'Skriv av ordet'), ghost ? 'Bläcket är osynligt tills du är klar. Lita på handen!' : opt.text || 'Skriv i din egen takt. Tryck på Klar när du är färdig.');
+      ask();
       s.tools([{ icon: 'ghost', aria: 'Osynligt bläck', title: 'Osynligt bläck', pressed: ghost, act: () => { ghost = !ghost; begin(); pad.draw(); } }]);
-      s.buttons([{ icon: 'undo', label: 'Ångra', act: () => { s.cancel(timer); pad.undo(); } }, { icon: 'erase', label: 'Sudda', act: () => { s.cancel(timer); own().forEach(c => { c.strokes = []; }); pad.draw(); } }, { icon: 'check', label: 'Klar', go: true, act: () => look(true) }]);
+      s.buttons([{ icon: 'undo', label: 'Ångra', key: 'undo', act: () => { s.cancel(timer); pad.undo(); } }, { icon: 'erase', label: 'Sudda', act: () => { s.cancel(timer); own().forEach(c => { c.strokes = []; }); pad.draw(); ask(); } }, { icon: 'check', label: 'Klar', go: true, act: () => look(true) }]);
       pad.repaint();
     }
 
-    /** Reads what stands there. By itself it says nothing unless the whole text is there. */
+    /*
+      Reads what stands there. By itself it says nothing unless the whole text
+      is there, and every letter whole: somebody who has written all of a word
+      may be on the way back to it with the bar of a t.
+    */
     function look(asked) {
       s.cancel(timer);
       if (state !== 'write') return;
-      const got = own().map(c => ({ cell: c, r: L.read(c.strokes.map(r => r.pts), c.text, { frame: FRAME, style: s.style, left: s.left }) })), bad = got.find(g => !g.r.ok);
+      const got = own().map(c => ({ cell: c, r: L.read(c.strokes.map(r => r.pts), c.text, { frame: FRAME, style: s.style, left: s.left, hard: s.hard }) })), bad = got.find(g => !g.r.ok);
+      if (!asked && (bad || got.some(g => L.unfinished(g.r)))) return;
       if (bad) {
-        if (!asked) return;
         const [head, why] = WHY[bad.cell.strokes.length ? bad.r.why : 'few'];
         s.say(head, why, 'other');
         if (bad.cell.strokes.length && bad.r.why === 'other') { bad.cell.strokes = []; pad.draw(); }
@@ -115,7 +131,7 @@
       found = got.flatMap(g => g.r.letters.map(l => ({ ...l, cell: g.cell, known: S.peek(s.me, l.char).level > 0, good: l.v.way === 'right' || l.v.way === 'almost' })));
       const m = sum(got.map(g => g.r.measures)), ink = got.flatMap(g => g.cell.strokes.map(r => r.pts)), pace = L.pace(ink, found.length);
       state = 'show'; pad.hidden = false;
-      const result = { ok: true, letters: found, measures: m, pace, text };
+      const result = { letters: found, measures: m, pace, page: got.map(g => g.cell.strokes.map(r => r.pts)), lack: lacking(text, got.reduce((a, g) => ({ want: a.want + g.r.stops.want, got: a.got + g.r.stops.got }), { want: 0, got: 0 })) };
       s.note(me => {
         const day = S.dayOf();
         me.words += found.length;
@@ -137,8 +153,8 @@
       const taught = found.filter(l => l.known), wrong = taught.filter(l => !l.good), n = found.filter(l => l.good).length;
       const tip = L.advice(r.measures);
       let text;
-      if (wrong.length) { const e = SAY.explain(wrong[0].v); text = `${SAY.cap(SAY.theOne(wrong[0].char))}: ${e.text}`; } else text = tip || (n < found.length ? 'Tryck på en bokstav om du vill se vägen.' : 'Jämnt och fint.');
-      s.say(n === found.length ? (r.measures.line.value > 0.75 && !tip ? 'Snyggt! Alla gick rätt väg' : 'Alla gick rätt väg!') : `${n} av ${found.length} gick rätt väg`, text, wrong.length ? 'other' : 'good');
+      if (wrong.length) { const e = SAY.explain(wrong[0].v); text = `${SAY.cap(SAY.theOne(wrong[0].char))}: ${e.text}`; } else text = r.lack || tip || (n < found.length ? 'Tryck på en bokstav om du vill se vägen.' : 'Jämnt och fint.');
+      s.say(n === found.length ? (r.measures.line.value > 0.75 && !tip && !r.lack ? 'Snyggt! Alla gick rätt väg' : 'Alla gick rätt väg!') : `${n} av ${found.length} gick rätt väg`, text, wrong.length ? 'other' : 'good');
       s.strip(...meters(r));
       s.tools([]);
       s.buttons([{ icon: 'again', label: 'En gång till', act: again }, { icon: 'go', after: true, label: opt.more || 'Nästa', go: true, act: () => finish(r) }]);
@@ -198,7 +214,7 @@
     const m = r.measures, list = [['På linjen', m.line], ['Lika höga', m.size], ['Samma lutning', m.lean], ['Jämna mellanrum', m.space]];
     return [
       ...list.filter(q => q[1] && q[1].value !== null).map(([t, q]) => { const n = q.value > 0.74 ? 3 : q.value > 0.42 ? 2 : 1; return h('span', { class: 'bk-meter', 'data-n': n, role: 'img', 'aria-label': `${t}: ${n} av 3` }, h('span', { text: t }), h('b', {}, h('i'), h('i'), h('i'))); }),
-      r.pace ? h('span', { class: 'bk-meter is-pace' }, h('span', { text: 'Fart' }), h('b', { text: `${Math.round(r.pace)} bokstäver i minuten` })) : null,
+      r.pace ? h('span', { class: 'bk-meter is-pace' }, h('span', { text: 'Fart' }), h('b', {}, String(Math.round(r.pace)), h('span', { class: 'bk-meter-more', text: ' bokstäver' }), ' i minuten')) : null,
     ].filter(Boolean);
   }
 
@@ -207,7 +223,7 @@
     const was = [];
     for (;;) {
       const shaky = Object.entries(s.me.letters).filter(([, q]) => q.level > 0 && q.level < 3).map(e => e[0]);
-      const t = theme === 'egna' ? own(s.me, was) : W.pick(theme, shaky, was.slice(-10), Math.random, window.innerWidth < 500 ? (theme === 'mening' ? 99 : 9) : 99);
+      const t = theme === 'egna' ? own(s.me, was) : W.pick(theme, shaky, was.slice(-10), Math.random, window.innerWidth < 500 && !theme.endsWith('mening') ? 9 : 99);
       if (!t) return;
       was.push(t);
       await word(s, t);
@@ -215,11 +231,11 @@
   }
   /*
     The next of the writer's own; of that, what can be written and read here:
-    letters and figures. One after another, and then round again: the one that
-    was written longest ago.
+    letters, figures, full stops and commas. One after another, and then round
+    again: the one that was written longest ago.
   */
   function own(me, was) {
-    const list = [...new Set(me.own.map(t => [...t].map(GL.plain).filter(c => c === ' ' || GL.has(c)).join('').replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    const list = [...new Set(me.own.map(t => [...t].map(GL.plain).filter(c => c === ' ' || GL.has(c) || L.STOPS.includes(c)).join('').replace(/\s+/g, ' ').trim()).filter(t => [...t].some(GL.has)))];
     return list.sort((a, b) => was.lastIndexOf(a) - was.lastIndexOf(b))[0];
   }
 
@@ -257,11 +273,11 @@
 
   async function riddle(s, r) {
     let helped = 0, run = null;
-    const n = r.answer.length, ask = extra => s.say(r.ask, extra || `Svaret har ${n} bokstäver. Skriv en i varje ruta.`);
+    const n = r.answer.length, ask = extra => s.say(r.ask, extra || (n === 1 ? 'Svaret har en enda bokstav.' : `Svaret har ${n} bokstäver. Skriv en i varje ruta.`));
     s.words([]); s.tools([]); ask();
-    const buttons = () => s.buttons([{ label: 'Ledtråd', icon: 'eye', act: () => ask(r.hint) }, { label: 'Hjälp med en bokstav', act: () => { const q = run.sheet.find(o => o.state !== 'done'); if (q) { q.help = 2; helped++; run.again(); } } }, { icon: 'erase', label: 'Sudda', act: () => run.undo() }]);
+    const buttons = () => s.buttons([{ label: 'Ledtråd', icon: 'eye', act: () => ask(r.hint) }, { label: 'Hjälp med en bokstav', act: () => { const q = run.sheet.find(o => o.state !== 'done'); if (q) { q.help = 2; helped++; run.again(); } } }, { icon: 'erase', label: 'Sudda', key: 'undo', act: () => run.undo() }]);
     buttons();
-    run = boxes(s, [...r.answer].map(ch => ({ ch })), { how: 'guess', per: Math.max(n, 1), most: 0.62, label: `Rutor för svaret, ${n} bokstäver`, wrong: () => ask('Inte den bokstaven, eller så blev den svår att läsa. Prova igen.') });
+    run = boxes(s, [...r.answer].map(ch => ({ ch })), { how: 'guess', per: Math.max(n, 1), most: 0.62, label: n === 1 ? 'Ruta för svaret, en bokstav' : `Rutor för svaret, ${n} bokstäver`, wrong: () => ask('Inte den bokstaven, eller så blev den svår att läsa. Prova igen.') });
     const items = await s.until(run.result), other = items.filter(q => !q.right);
     s.note(me => {
       for (const q of other) if (S.peek(me, q.ch).level > 1) S.slip(me, q.ch, S.dayOf());
@@ -271,5 +287,54 @@
     return { helped, other: other.map(q => q.ch) };
   }
 
-  root.BK_PLAY = { word, words, own, blitz, riddle, meters, rows, SIZE };
+  // ── Paper of one's own ───────────────────────────────────────────────────
+
+  const STEP = GL.CAP + GL.DEEP + 40;   // from one row to the next, in units
+
+  /*
+    Rows to write whatever one likes on. Nothing is looked at, and nothing said
+    of it. What stands there is given to keep.set() now and then, so that it is
+    there the next time (keep.get()), until a new paper is taken; picture() is
+    asked for one of it: { w, h, paint(ctx) }, in px. A few strokes make it a
+    day with the pen, however the paper is left.
+  */
+  async function free(s, keep, picture) {
+    const unit = SIZE[s.me.size] || SIZE.mellan;
+    let timer = 0, made = 0;
+    s.words([]); s.tools([]);
+    s.say('Skriv vad du vill', 'Det ligger kvar här tills du tar ett nytt papper.');
+    const lines = (ctx, f, w, many, edge) => { for (let k = 0; k < many; k++) D.lines(ctx, { ...f, base: f.base + k * STEP * unit }, edge, w - edge); };
+    const pad = s.paper({
+      label: 'Rader att skriva vad du vill på',
+      layout: (w, hh) => { const edge = w < 500 ? 10 : 26, base = 8 + (GL.CAP + 10) * unit; return [{ x: 0, y: 0, w, h: hh, edge, many: Math.max(1, Math.floor((hh - base - GL.DEEP * unit - 6) / (STEP * unit)) + 1), f: { base, unit, left: edge } }]; },
+      paint(ctx, p) { const c = p.cells[0]; lines(ctx, c.f, p.w, c.many, c.edge); },
+      up: () => { if (++made === 6) s.note(me => S.practised(me, S.dayOf())); later(); },
+    });
+    const cell = () => pad.cells[0], put = () => { s.cancel(timer); keep.set(cell().strokes); };
+    const lay = strokes => { cell().strokes = strokes; pad.count = Math.max(0, ...strokes.map(r => r.no)); pad.draw(); };
+    function later() { s.cancel(timer); timer = s.after(1200, put); buttons(); }
+    function fresh() {
+      const was = cell().strokes;
+      lay([]); put(); buttons();
+      root.BK_DOM.toast('Ett nytt papper.', { label: 'Ångra', act: () => { if (s.over) keep.set(was); else { lay([...was, ...cell().strokes]); later(); } } });
+    }
+    /** All that has been written, on as many rows as it needs. */
+    function whole() {
+      const c = cell(), far = k => c.strokes.reduce((a, r) => r.pts.reduce((v, q) => Math.max(v, q[k]), a), 0), many = Math.max(1, Math.ceil((far('y') - GL.DEEP) / STEP) + 1), right = far('x');
+      const w = Math.max(pad.w, c.f.left + right * unit + c.edge), hh = c.f.base + ((many - 1) * STEP + GL.DEEP) * unit + 16;
+      return { w, h: hh, paint(ctx) { lines(ctx, c.f, w, many, c.edge); c.strokes.forEach(r => D.ink(ctx, r.pts, c.f, r.ink ? D.inkOf(r.ink) : pad.colours)); } };
+    }
+    let end = null;
+    const over = new Promise(ok => { end = ok; });
+    function buttons() {
+      const some = cell().strokes.length > 0;
+      if (buttons.some === some) return;
+      buttons.some = some;
+      s.buttons([{ icon: 'undo', label: 'Ångra', key: 'undo', disabled: !some, act: () => { pad.undo(); later(); } }, { icon: 'page', label: 'Nytt papper', disabled: !some, act: fresh }, { icon: 'image', label: 'Spara som bild', disabled: !some, act: () => picture(whole()) }, { icon: 'check', label: 'Klar', go: true, act: () => end() }]);
+    }
+    lay(keep.get()); buttons();
+    try { await s.until(over); } finally { keep.set(pad.cells[0] ? pad.cells[0].strokes : []); }
+  }
+
+  root.BK_PLAY = { word, words, own, blitz, riddle, free, meters, lacking, rows, under, SIZE };
 })(window);

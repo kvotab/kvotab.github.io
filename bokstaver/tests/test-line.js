@@ -22,7 +22,8 @@ function word(text, seed, how = {}) {
   let x = 40;
   [...text].forEach((c, at) => {
     if (c === ' ') { x += 62 * unit; return; }
-    const g = GL.glyph(c), runs = how.strokes ? how.strokes(c, g, at) : g.strokes.map(s => ({ pts: s.points, dot: s.dot }));
+    if (how.without && how.without.includes(c)) return;
+    const g = GL.glyph(c) || GL.sign(c), runs = how.strokes ? how.strokes(c, g, at) : g.strokes.map(s => ({ pts: s.points, dot: s.dot }));
     const list = runs.map(r => (r.pts ? r : { pts: r, dot: false }));
     if (how.tuck) x -= GL.standing(GL.storeys(g.strokes.filter(s => !s.dot).map(s => s.points))).x0 * unit;
     const w = H.write(list.map(r => r.pts), rnd, { unit, base, left: x, calm: how.calm === undefined ? 0.45 : how.calm });
@@ -64,6 +65,29 @@ for (const text of ['ljus', 'fjäril', 'björn', 'mjölk', 'tjugosju', 'nej', 'n
   ok('a dot that touches its neighbour', r.ok && r.letters[1].strokes.join() === '1,2', told(r));
 }
 
+// ── A full stop and a comma ─────────────────────────────────────────────────
+for (const text of ['Titta, en räv.', 'Elsa har en röd cykel.', 'Quinn kom, Bo gick.', 'bil.', 'i.', 'Q.']) for (let i = 0; i < hands; i++) {
+  const { r, owner } = read(text, 500 + i * 19, { calm: 0.6, dotsLast: i % 2 === 1 }), n = [...text].filter(c => L.STOPS.includes(c)).length;
+  ok(`"${text}" is read (hand ${i})`, r.ok && r.stops.want === n && r.stops.got === n, told(r) + JSON.stringify(r.stops));
+  for (const l of r.letters) { assert.deepStrictEqual(l.strokes, owner.flatMap((at, k) => (at === l.at ? [k] : [])), `"${text}", hand ${i}: the strokes of ${l.char} (${told(r)})`); checks++; }
+  const { r: less } = read(text, 500 + i * 19, { calm: 0.6, without: '.' });
+  ok(`"${text}" without its full stop is read, and it is missed (hand ${i})`, less.ok && less.stops.got === n - 1 && L.unfinished(less) && !L.unfinished(r), told(less) + JSON.stringify(less.stops));
+}
+{ // The tail of a Q is no comma, and a speck is no letter.
+  const { r } = read('Quinn, Bo', 5, { calm: 1 });
+  ok('the tail of a Q is its own', r.ok && r.stops.got === 1 && r.letters[0].strokes.length === 2, told(r));
+  const w = word('bil', 5), f = w.frame, speck = [{ x: 300, y: f.base - 3, t: 9e4 }, { x: 301, y: f.base - 2, t: 9e4 + 9 }];
+  ok('nobody has asked for a full stop here', L.read([...w.ink, speck], 'bil', { frame: f }).ok);
+}
+
+// ── Not finished yet ────────────────────────────────────────────────────────
+for (const [text, late] of [['katt', 't'], ['bil', 'i'], ['smörgås', 'å'], ['hö', 'ö'], ['Eva', 'E'], ['Falun', 'F']]) {
+  // Somebody writes all of the word first and crosses and dots it afterwards.
+  const w = word(text, 5, { calm: 0.7 }), k = w.owner.lastIndexOf([...text].lastIndexOf(late)), some = w.ink.filter((_, i) => i !== k), all = L.read(w.ink, text, { frame: w.frame }), less = L.read(some, text, { frame: w.frame });
+  ok(`"${text}" is finished when all of it is there`, all.ok && !L.unfinished(all), told(all));
+  ok(`"${text}" is not while the last stroke of its ${late} is still to come`, !less.ok || L.unfinished(less), told(less));
+}
+
 // ── Wrong ways inside a word are found where they are ───────────────────────
 const flip = which => (c, g) => g.strokes.map(s => ({ pts: which.includes(c) && !s.dot ? s.points.slice().reverse() : s.points, dot: s.dot }));
 for (const [text, bad] of [['banan', 'a'], ['hund', 'n'], ['olle', 'o'], ['simma', 'm'], ['skola', 'l']]) {
@@ -103,6 +127,12 @@ q = m({ calm: 1, gap: 34, jitter: 30 }, 'kvällsmat');
 ok('uneven gaps', q.space.value < 0.75 && q.space.value < fine.space.value, JSON.stringify(q));
 q = m({ calm: 1 }, 'en banan');
 ok('two words well apart', q.words.value > 0.8, JSON.stringify(q));
+
+{ // How closely it is looked at: the same row.
+  const w = word('kvällsmat', 5, { calm: 0.3, jitter: 8 }), at = hard => { const { measures: g, letters } = L.read(w.ink, 'kvällsmat', { frame: w.frame, hard }); return [g.line.value + g.size.value + g.space.value, letters.reduce((n, l) => n + l.n.stars, 0), letters.map(l => l.v.way).join()]; }, [mild, usual, strict] = [0.7, 1, 1.35].map(at);
+  ok('gently, as usual, closely', mild[0] > usual[0] && usual[0] > strict[0] && mild[1] >= usual[1] && usual[1] >= strict[1] && mild[1] > strict[1], JSON.stringify([mild, usual, strict]));
+  ok('but the way a letter goes is the same to all of them', mild[2] === usual[2] && usual[2] === strict[2]);
+}
 
 // ── The pace ────────────────────────────────────────────────────────────────
 ok('ten letters in twenty seconds are thirty a minute', Math.round(L.pace([[{ x: 0, y: 0, t: 0 }], [{ x: 0, y: 0, t: 20000 }]], 10)) === 30);

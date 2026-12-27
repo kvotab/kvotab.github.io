@@ -41,6 +41,7 @@ const drop = (here, who) => { here.store.writers = here.store.writers.filter(w =
 /** A stroke that can be told from the others. */
 const ink = n => [[{ x: n, y: 0, t: 0, p: 0.5 }, { x: n, y: 90, t: 300, p: 0.5 }]];
 const looked = (w, ch, n, way, day) => S.checked(w, { [ch]: { ink: ink(n), way, kind: 'turn' } }, day);
+const sentence = (w, day, right = 30, pace = 40) => S.wroteSame(w, { pace, right, all: 40, even: [80, 70, 60, 50], page: [ink(day % 97), ink(right)] }, day);
 const seen = q => (q ? [q.ink[0][0], q.day - DAY] : null);
 const letter = (here, ch = 'a', who = 'Kim') => { const { level, due, last, good, bad } = S.peek(get(here, who), ch); return [level, due - DAY, last - DAY, good, bad]; };
 
@@ -83,9 +84,10 @@ const shown = w => { const { id, size, ...rest } = w; return rest; };
   {
     const f = family(), a = page(), b = page(), w = add(a, 'Kim', { left: true, slant: true, hook: true, size: 'stor', ink: 'korall', sets: ['small', 'big'], own: ['Pontus', 'på taket'] });
     looked(w, 'a', 1, 'other', DAY - 9); S.mark(w, 'a', 6, 6, DAY - 8); S.keepBest(w, 'a', ink(2), 3, DAY - 8); looked(w, 'a', 3, 'right', DAY - 1); S.ran(w, 14, DAY - 1); w.words = 55;
-    S.practised(w, DAY - 5); add(a, 'Lo');
+    S.practised(w, DAY - 5); add(a, 'Lo'); Object.assign(w, { dose: 'mycket', hard: 'noga', sat: { figure: DAY - 3 } }); S.begin(w, DAY); sentence(w, DAY - 20); sentence(w, DAY - 2, 33);
     await f.sync(a, b);
     same('all that a child has done is on the other device', shown(get(b)), shown(get(a)));
+    same('the pass, the sentence and the diploma, too', [get(b).pass.day, get(b).same.map(q => [q.day - DAY, q.right, q.page.length]), get(b).sat, get(b).dose, get(b).hard], [DAY, [[-20, 30, 2], [-2, 33, 2]], { figure: DAY - 3 }, 'mycket', 'noga']);
     same('and so is the other child', names(b), ['Kim', 'Lo']);
     same('nobody is chosen there without having said so', b.store.now, null);
     same('how large the rows are, who writes and the mark are the device\'s own', [get(b).size, /"(size|now|mark)"/.test(JSON.stringify(f.server.box.data)), get(a).size], ['mellan', false, 'stor']);
@@ -174,6 +176,46 @@ const shown = w => { const { id, size, ...rest } = w; return rest; };
     t = await two(start);
     await t.both(w => { w.words += 7; }, w => { w.words += 5; });
     same('the letters that have been written are counted together', [get(t.a).words, get(t.b).words], [112, 112]);
+  }
+  {
+    // A pass that is begun on one device goes on where it is, on the other.
+    const start = w => { for (const ch of 'aco') S.mark(w, ch, 3, 3, DAY - 1); S.begin(w, DAY); }, left = x => { const p = S.todays(get(x), DAY); return [p.review.join(''), p.fresh.join(''), p.word, p.over]; };
+    let t = await two(start);
+    same('the same pass on both', [left(t.a), left(t.b)], range(2, () => ['aoc', 'dg', true, false]));
+    await t.both(w => { S.mark(w, 'a', 3, 3, DAY); S.mark(w, 'd', 6, 6, DAY); }, w => S.mark(w, 'o', 1, 3, DAY));
+    same('what either has practised is practised', [left(t.a), left(t.b)], range(2, () => ['c', 'g', true, false]));
+    await t.both(w => { S.mark(w, 'c', 3, 3, DAY); S.mark(w, 'g', 3, 6, DAY); S.wordDone(w, DAY); }, () => {});
+    same('and over on one is over on both', [left(t.a), left(t.b)], range(2, () => ['', '', false, true]));
+    await t.both(w => S.begin(w, DAY), () => {});
+    same('one more on the one is the same one on the other', [left(t.b)[1], get(t.b).pass.round], ['qe', 2]);
+    t = await two();
+    await t.both(w => S.begin(w, DAY), w => { w.dose = 'lite'; S.begin(w, DAY); });
+    same('two begun at the same time are one', get(t.a).pass, get(t.b).pass);
+    await t.f.sync(t.b, t.a, t.b);
+    same('and nothing goes to and fro', [t.a.said, t.b.said], ['even', 'even']);
+  }
+  {
+    // The same sentence, now and then.
+    const t = await two(w => sentence(w, DAY - 30)), days = x => get(x).same.map(q => [q.day - DAY, q.right, !!q.page]);
+    await t.both(w => { sentence(w, DAY - 14, 31); sentence(w, DAY, 32); }, w => { sentence(w, DAY - 7, 35); sentence(w, DAY, 34); });
+    same('every day of both, and of the same day the one that went better, with the ink of the first and of the last two', [days(t.a), days(t.b)], range(2, () => [[-30, 30, true], [-14, 31, false], [-7, 35, true], [0, 34, true]]));
+    await t.f.sync(t.b, t.a, t.b);
+    same('and nothing goes to and fro', [t.a.said, t.b.said], ['even', 'even']);
+    await t.both(w => { w.sat = { small: DAY - 1 }; }, w => { w.sat = { small: DAY - 4, big: DAY }; });
+    same('a set has sat since the first of the two days', [get(t.a).sat, get(t.b).sat], range(2, () => ({ small: DAY - 4, big: DAY })));
+  }
+  {
+    // A device where the page is older than all this: it cannot hold it, and takes nothing away.
+    const f = family(), a = page('Kim'), old = page('Kim'), cut = w => { const { dose, hard, pass, same: list, sat, ...rest } = w; return rest; }, { out, into } = old.part;
+    old.part = Object.assign(old.part, { out: (store, ids) => { const box = out(store, ids); return { ...box, writers: Object.fromEntries(Object.entries(box.writers).map(([id, w]) => [id, cut(w)])) }; }, into: (box, store, ids) => { const got = into({ ...box, writers: Object.fromEntries(Object.entries(box.writers).map(([id, w]) => [id, cut(w)])) }, store, ids); return got; } });
+    const w = get(a);
+    Object.assign(w, { dose: 'lite', hard: 'snall', sat: { figure: 9 } }); S.begin(w, DAY); sentence(w, DAY - 3);
+    const was = plain(shown(w));
+    await f.sync(a, old, a);
+    S.mark(get(old), 'x', 6, 6, DAY); get(old).slant = true;
+    await f.sync(old, a, old, a);
+    same('what an older page does not know is still there', [cut(shown(get(a))).slant, letter(a, 'x')[0], Object.fromEntries(['dose', 'hard', 'pass', 'same', 'sat'].map(k => [k, get(a)[k]]))], [true, 1, Object.fromEntries(['dose', 'hard', 'pass', 'same', 'sat'].map(k => [k, was[k]]))]);
+    same('and nothing goes to and fro', [a.said, old.said], ['even', 'even']);
   }
   {
     // The finest is the child's own choice.
@@ -362,6 +404,7 @@ const shown = w => { const { id, size, ...rest } = w; return rest; };
   {
     // All there is, many times, also while somebody writes. No stroke is to be late for it, so ink is one text and not thousands of numbers.
     const here = page('Kim'), kim = get(here), long = [range(300, i => ({ x: i * 7 % 90, y: i * 11 % 170, t: i * 10, p: 0.5 }))];
+    for (const d of [30, 20, 10, 0]) sentence(kim, DAY - d);
     for (const ch of 'abcdefghijklmnopqrstuvwxyz') { looked(kim, ch, 1, 'other', DAY - 9); S.checked(kim, { [ch]: { ink: long, way: 'right' } }, DAY - 2); S.keepBest(kim, ch, long, 3, DAY); }
     const things = x => (M.isObject(x) || Array.isArray(x) ? Object.values(x).reduce((n, y) => n + things(y), 1) : 1), out = store => here.part.out(store, SYNC.Ids({}, () => 'n')), box = out(here.store);
     same('ink is one thing in a box, and not one for each number', [things(here.store) > 10000, things(box) < 500], [true, true]);
@@ -372,8 +415,8 @@ const shown = w => { const { id, size, ...rest } = w; return rest; };
   {
     const here = page('Kim').part, ids = () => SYNC.Ids({}, () => 'n');
     for (const box of [{}, { writers: 'x', order: 7 }, { writers: { a: null, b: { who: 7 }, c: { who: '  ' }, __proto__: { who: 'P' } }, order: ['__proto__', 'constructor', null, 'b'] }]) same('nobody is made of what is nobody', here.into(box, here.store(), ids()).writers, []);
-    const got = here.into({ writers: { x: { who: '<b>Eva</b>', letters: { constructor: { plan: { level: 5 } }, a: { plan: 'x', good: '7', looks: [1], best: { ink: [[1, 2, 3, 4]] } }, o: { plan: { level: 1e99, due: -4, last: NaN }, good: 3, looks: { before: '{"ink":[[1,2,3]]}', after: 'null' }, best: '{"ink":' } }, days: 'x', runs: { a: 1 }, own: [7, 'bra'], ink: 'evil', sets: [], won: ['evil', 'guld', 'gron'], words: Infinity } }, order: ['x'] }, here.store(), ids()).writers[0];
-    same('and what can be used of somebody is, as the page would have it', [got.who, sorted(got.letters), got.days, got.runs, got.own, got.ink, got.sets, got.won, got.words], ['<b>Eva</b>', { a: S.peek({ letters: {} }, 'a'), o: { level: 6, due: 0, last: 0, good: 3, bad: 0 } }, [], [], ['bra'], 'bla', ['small'], ['gron', 'guld'], 0]);
+    const got = here.into({ writers: { x: { who: '<b>Eva</b>', letters: { constructor: { plan: { level: 5 } }, a: { plan: 'x', good: '7', looks: [1], best: { ink: [[1, 2, 3, 4]] } }, o: { plan: { level: 1e99, due: -4, last: NaN }, good: 3, looks: { before: '{"ink":[[1,2,3]]}', after: 'null' }, best: '{"ink":' } }, days: 'x', runs: { a: 1 }, own: [7, 'bra'], ink: 'evil', sets: [], won: ['evil', 'guld', 'gron'], words: Infinity, dose: 'x', hard: { a: 1 }, pass: 'x', same: { 1: '{', 2: 'null', 3: 7, 4: '{"day":4,"all":2}' }, sat: [3] } }, order: ['x'] }, here.store(), ids()).writers[0];
+    same('and what can be used of somebody is, as the page would have it', [got.who, sorted(got.letters), got.days, got.runs, got.own, got.ink, got.sets, got.won, got.words, got.dose, got.hard, got.pass, got.same.map(q => q.day), got.sat], ['<b>Eva</b>', { a: S.peek({ letters: {} }, 'a'), o: { level: 6, due: 0, last: 0, good: 3, bad: 0 } }, [], [], ['bra'], 'bla', ['small'], ['gron', 'guld'], 0, 'lagom', 'lagom', null, [4], {}]);
   }
 
   // ── Anything, in any order ────────────────────────────────────────────────
@@ -389,16 +432,20 @@ const shown = w => { const { id, size, ...rest } = w; return rest; };
     (here, rnd) => { const w = some(here, rnd); if (w) { w.words += whole(rnd, 9); S.practised(w, DAY - whole(rnd, 30)); } },
     (here, rnd) => { const w = some(here, rnd); if (w) w.own.splice(whole(rnd, w.own.length + 1), 0, `ord ${++n}`); },
     (here, rnd) => { const w = some(here, rnd); if (w) S.mark(w, any([...CHARS], rnd), 3, 3, DAY + 1 + whole(rnd, 300)); }, // with the clock wrong
+    (here, rnd) => { const w = some(here, rnd); if (w) S.begin(w, DAY - whole(rnd, 2)); },
+    (here, rnd) => { const w = some(here, rnd); if (w) S.wordDone(w, DAY - whole(rnd, 2)); },
+    (here, rnd) => { const w = some(here, rnd); if (w) sentence(w, DAY - whole(rnd, 40), whole(rnd, 41), 20 + whole(rnd, 9)); },
+    (here, rnd) => { const w = some(here, rnd), set = any(['small', 'figure'], rnd); if (w) w.sat[set] = Math.min(w.sat[set] || Infinity, DAY - whole(rnd, 9)); },
   ];
   await tryPart({
     page, check: same, rounds: Number(process.argv[2]) || 60, seed: Number(process.argv[3]) || 1, adds,
     acts: [
       (here, rnd) => { const w = some(here, rnd); if (w) drop(here, w.who); },
       (here, rnd) => { const w = some(here, rnd); if (w) w.own.splice(whole(rnd, 5), 2); },
-      (here, rnd) => { const w = some(here, rnd); if (w) Object.assign(w, any([{ slant: true }, { slant: false }, { hook: true }, { left: true }, { ink: 'guld' }, { ink: 'bla' }, { sets: ['small', 'big'] }, { sets: ['figure'] }, { size: 'stor' }], rnd)); },
+      (here, rnd) => { const w = some(here, rnd); if (w) Object.assign(w, any([{ slant: true }, { slant: false }, { hook: true }, { left: true }, { ink: 'guld' }, { ink: 'bla' }, { sets: ['small', 'big'] }, { sets: ['figure'] }, { size: 'stor' }, { dose: 'lite' }, { dose: 'lagom' }, { hard: 'noga' }], rnd)); },
     ],
     things: box => Object.values(box.writers).flatMap(w => [
-      ...w.days.map(d => `day ${d}`), ...w.own, ...w.won, ...Object.entries(w.letters).flatMap(([ch, q]) => [ch, ...(q.best ? [`${ch} finest`] : []), ...(q.looks ? [`${ch} first`] : [])]),
+      ...w.days.map(d => `day ${d}`), ...w.own, ...w.won, ...Object.keys(w.same).map(day => `sentence ${day}`), ...Object.keys(w.sat).map(set => `diploma ${set}`), ...Object.entries(w.letters).flatMap(([ch, q]) => [ch, ...(q.best ? [`${ch} finest`] : []), ...(q.looks ? [`${ch} first`] : [])]),
       ...[...S.tally(w.runs)].flatMap(([run, times]) => range(times, i => `minute ${run} no ${i}`)),
     ].map(what => `${w.who.toLowerCase()}: ${what}`)),
   });

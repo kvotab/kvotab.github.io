@@ -4,7 +4,10 @@
      look       a letter: how it goes, and how somebody wrote it before and
                 writes it now, both shown again by the pen
      view       the writer's own alphabet, a text written in it, before and
-                now, the minute's results and the inks that have been won
+                now, the sentence that is always the same, the minute's
+                results, the inks that have been won and the diplomas
+     sameness   that sentence the first time and the latest, side by side
+     picture    something painted, as a file
 
    The letters are the ones the writer has picked out as their finest. Those
    that are still missing are lent from the model, and paler.
@@ -13,7 +16,7 @@
   'use strict';
 
   const GL = root.BK_GLYPHS, SAY = root.BK_SAY, P = root.BK_PATH, D = root.BK_DRAW, S = root.BK_STORE, J = root.BK_JUDGE, PAPER = root.BK_PAPER;
-  const { $, h, button, seg, open, shut, toast, keepFile } = root.BK_DOM, { FRAME, tick } = root.BK_BOXES;
+  const { $, h, button, seg, open, shut, toast, keepFile, dateText, several } = root.BK_DOM, { FRAME, tick } = root.BK_BOXES;
 
   // ── A small picture that can move ────────────────────────────────────────
 
@@ -91,13 +94,15 @@
       text.dataset.kind = good ? 'good' : 'other';
       if (await showInk(own, runs, good ? c.good : c.other, me.left)) showWay(way, g, me.left);
     }
+    const again = () => (list.length ? play(at) : showWay(way, g, me.left));
+    look.fit = () => { if (wayC.clientWidth !== way.w) again(); }; // drawn for another width: a phone has been turned
     body.replaceChildren(
       h('div', { class: 'bk-look' },
         list.length ? h('figure', {}, h('figcaption', { text: 'Så skrev du' }), inkC, list.length > 1 ? seg('Vilken', list.map((q, i) => [i, q[0]]), at, i => play(Number(i))) : null) : null,
         h('figure', {}, h('figcaption', { text: 'Så går den' }), wayC, h('p', { class: 'bk-look-beat', text: SAY.rhythm(g) }))),
       list.length ? text : h('p', { class: 'bk-look-text', text: g.tip || '' }),
       h('div', { class: 'bk-dialog-foot' },
-        button({ icon: 'again', label: 'Visa igen', act: () => (list.length ? play(at) : showWay(way, g, me.left)) }),
+        button({ icon: 'again', label: 'Visa igen', act: again }),
         practise ? button({ icon: 'pen', label: `Öva på ${ch}`, go: true, act: () => { shut('look'); practise(ch); } }) : null));
     open('look');
     if (list.length) { way.still(ctx => { const f = way.frame(g.box); D.lines(ctx, f, 8, way.w - 8); D.track(ctx, P.lanes(g), f, { width: 24 }); D.starts(ctx, g, f, { size: 10 }); }); play(at); } else showWay(way, g, me.left);
@@ -173,7 +178,7 @@
       const w = canvas.clientWidth;
       if (!w) return;
       const l = lay(words(), me, w, 0.42);
-      canvas.style.height = l.height + 'px';
+      canvas.style.height = l.height + 2 + 'px';      // (with its border)
       mini.still(ctx => paintText(ctx, l, w, colour()));
       note.textContent = l.lent.length ? `De bleka bokstäverna (${l.lent.join(' ')}) är lånade av förebilden tills du har gjort egna.` : '';
     };
@@ -187,19 +192,11 @@
         return t < back.length + 0.1;
       });
     };
-    async function picture() {
-      const w = 1400, l = lay(words(), me, w, 0.9), c = document.createElement('canvas'), dark = D.palette();
-      c.width = w; c.height = l.height;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = dark.paper; ctx.fillRect(0, 0, w, l.height);
-      paintText(ctx, l, w, colour());
-      const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
-      if (blob && await keepFile(blob, 'min-handstil.png')) toast('Bilden är sparad.');
-    }
+    const asPicture = () => { const w = 1400, l = lay(words(), me, w, 0.9); return picture({ w, h: l.height, paint: ctx => paintText(ctx, l, w, colour()) }, 'min-handstil.png'); };
 
     const parts = [
       section('Min handstil', have ? `${have} av ${chars.length} bokstäver är dina egna. Tryck på en bokstav för att se hur du skrev den.` : 'När du har övat på en bokstav väljer du din finaste, och den hamnar här.', tiles),
-      section('Skriv med din handstil', '', field, canvas, note, h('div', { class: 'bk-row' }, button({ icon: 'play', label: 'Spela upp', act: play }), button({ icon: 'image', label: 'Spara som bild', act: picture }), button({ icon: 'print', label: 'Skriv ut', act: () => PAPER.print(PAPER.own(words(), own, { size: 'mellan', style }), 'own') }))),
+      section('Skriv med din handstil', '', field, canvas, note, h('div', { class: 'bk-row' }, button({ icon: 'play', label: 'Spela upp', act: play }), button({ icon: 'image', label: 'Spara som bild', act: asPicture }), button({ icon: 'print', label: 'Skriv ut', act: () => PAPER.print(PAPER.own(words(), own, { size: 'mellan', style }), 'own') }))),
     ];
 
     // Before and now.
@@ -214,8 +211,15 @@
       })), h('div', { class: 'bk-row' }, button({ icon: 'look', label: 'Gör om Kollen', act: () => app.check() }))));
     }
 
+    // The same sentence, now and then.
+    if (me.same.length) parts.push(section('Samma mening', me.same.length > 1 ? '' : 'Skriv den igen om några veckor, så syns det vad som har hänt.', sameness(me.same), h('div', { class: 'bk-row' }, button({ icon: 'row', label: 'Skriv den nu', act: () => app.same() }))));
+
     // The minute.
-    if (me.runs && me.runs.length) parts.push(section('Blixten', `Bästa: ${Math.max(...me.runs.map(r => r[1]))} bokstäver på en minut.`, chart(me.runs)));
+    if (me.runs.length) parts.push(section('Blixten', `Bästa: ${several(Math.max(...me.runs.map(r => r[1])), 'bokstav', 'bokstäver')} på en minut.`, chart(me.runs)));
+
+    // Diplomas.
+    const sits = SETS.filter(([set]) => me.sat[set]);
+    if (sits.length) parts.push(section('Diplom', sits.map(([set, name]) => `${name} satt i handen den ${dateText(me.sat[set])}.`).join(' '), h('div', { class: 'bk-row' }, sits.map(([set]) => button({ icon: 'medal', label: sits.length > 1 ? `Skriv ut: ${{ small: 'små', big: 'stora', figure: 'siffror' }[set]}` : 'Skriv ut diplomet', act: () => diploma(me, set) })))));
 
     // Inks.
     parts.push(section('Bläck', 'Nya bläck får du av dagar med pennan och av bokstäver som sitter.', inks(me, id => { app.note(w => { w.ink = id; }); app.refresh(); })));
@@ -235,11 +239,62 @@
     }));
   }
 
-  /** The minute's results, one pillar for each time, the latest twenty. */
+  /** The minute's results, one pillar for each time, the latest twenty, with the first day and the last beneath. */
   function chart(runs) {
-    const list = runs.slice(-20), most = Math.max(...list.map(r => r[1]), 1);
-    return h('div', { class: 'bk-chart', role: 'img', 'aria-label': `De senaste gångerna: ${list.map(r => r[1]).join(', ')}` }, list.map(([, n]) => h('span', { class: n === most ? 'is-best' : null }, h('b', { text: String(n) }), h('i', { style: `height:${Math.max(4, Math.round(n / most * 84))}px` }))));
+    const list = runs.slice(-20), most = Math.max(...list.map(r => r[1]), 1), first = dateText(list[0][0]), last = dateText(list[list.length - 1][0]);
+    return h('div', { class: 'bk-chartbox', role: 'img', 'aria-label': `${list.length === 1 ? last : `Från ${first} till ${last}`}: ${list.map(r => r[1]).join(', ')}` },
+      h('div', { class: 'bk-chart' }, list.map(([day, n]) => h('span', { class: n === most ? 'is-best' : null, title: `${dateText(day)}: ${n}` }, h('b', { text: String(n) }), h('i', { style: `height:${Math.max(4, Math.round(n / most * 84))}px` })))),
+      h('p', { class: 'bk-chart-days' }, h('span', { text: first }), first === last ? null : h('span', { text: last })));
   }
 
-  root.BK_MINE = { look, kept, view, inks, chart, lay, Mini, mine, stillInk, showInk, showWay, tick };
+  // ── The same sentence, now and then ──────────────────────────────────────
+
+  const share = q => Math.round(100 * q.right / q.all);
+  const EVEN = ['På linjen', 'Lika höga', 'Samma lutning', 'Jämna mellanrum'];
+  /** Of three dots, as beneath a row that has just been written (meters() in bokstaver-play.js). */
+  const dots = v => { const n = v > 74 ? 3 : v > 42 ? 2 : 1; return h('span', { class: 'bk-dots', 'data-n': n, role: 'img', 'aria-label': `${n} av 3` }, h('i'), h('i'), h('i')); };
+
+  /** The first time and the latest: the ink of both, and what is another now. */
+  function sameness(list) {
+    const now = list[list.length - 1], was = list.length > 1 ? list[0] : null, both = was ? [was, now] : [now], name = q => (q === was ? 'Första gången' : was ? 'Senast' : 'Så skrev du');
+    const row = (label, cell) => h('tr', {}, h('th', { scope: 'row', text: label }), both.map(q => h('td', {}, cell(q))));
+    const table = h('table', { class: 'bk-sametable' },
+      h('thead', {}, h('tr', {}, h('td'), both.map(q => h('th', { scope: 'col', text: name(q) })))),
+      h('tbody', {}, row('Rätt väg', q => `${q.right} av ${q.all}`), both.every(q => q.pace) ? row('Bokstäver i minuten', q => String(q.pace)) : null, EVEN.map((t, i) => (both.every(q => q.even[i] >= 0) ? row(t, q => dots(q.even[i])) : null))));
+    const wide = Math.max(0, ...both.filter(q => q.page).map(q => D.pageWide(q.page)));
+    const line = list.length > 2 ? h('div', { class: 'bk-trends' }, trend('Rätt väg', list.map(q => [q.day, share(q)]), ' %', 100), list.filter(q => q.pace).length > 2 ? trend('Bokstäver i minuten', list.filter(q => q.pace).map(q => [q.day, q.pace]), '') : null) : null;
+    return h('div', { class: 'bk-same' }, h('div', { class: 'bk-then' }, both.map(q => h('figure', {}, h('figcaption', {}, h('b', { text: name(q) }), ` ${dateText(q.day)}`), q.page ? h('div', { class: 'bk-thenpage', html: D.pageSvg(q.page, { wide }) }) : null))), table, line, list.length > 2 ? everyTime(list) : null);
+  }
+  const everyTime = list => h('details', { class: 'bk-more' }, h('summary', { text: 'Alla gånger' }), h('table', { class: 'bk-sametable' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Dag' }), h('th', { scope: 'col', text: 'Rätt väg' }), h('th', { scope: 'col', text: 'Bokstäver i minuten' }))),
+    h('tbody', {}, list.slice().reverse().map(q => h('tr', {}, h('th', { scope: 'row', text: dateText(q.day) }), h('td', { text: `${q.right} av ${q.all}` }), h('td', { text: q.pace ? String(q.pace) : '–' }))))));
+
+  /** How something has gone over the days: [[day, value], …] on a line from nought up, its two ends named. */
+  function trend(title, list, unit, most = Math.max(...list.map(q => q[1])) * 1.1) {
+    const W = 300, H = 104, L = 10, R = 10, T = 26, B = 8, a = list[0][0], b = list[list.length - 1][0], x = d => L + (W - L - R) * (b > a ? (d - a) / (b - a) : 0.5), y = v => H - B - (H - T - B) * v / most, r = v => Math.round(v * 10) / 10;
+    const ends = [list[0], list[list.length - 1]], say = ([d, v]) => `${dateText(d)}: ${v}${unit}`;
+    const svg = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true" focusable="false"><path class="base" d="M${L} ${H - B}H${W - R}"/><path class="line" d="M${list.map(([d, v]) => `${r(x(d))} ${r(y(v))}`).join('L')}"/>${list.map(q => `<g><title>${say(q)}</title><circle class="reach" cx="${r(x(q[0]))}" cy="${r(y(q[1]))}" r="13"/><circle class="dot" cx="${r(x(q[0]))}" cy="${r(y(q[1]))}" r="4"/></g>`).join('')}${ends.map(([d, v], i) => `<text x="${i ? W - R : L}" y="${r(Math.max(14, y(v) - 10))}"${i ? ' text-anchor="end"' : ''}>${v}${unit}</text>`).join('')}</svg>`;
+    return h('figure', { class: 'bk-trend', role: 'img', 'aria-label': `${title}. ${list.map(say).join(', ')}` }, h('figcaption', { text: title }), h('div', { html: svg }), h('p', { class: 'bk-chart-days' }, h('span', { text: dateText(a) }), h('span', { text: dateText(b) })));
+  }
+
+  // ── To keep, and to hang on the wall ─────────────────────────────────────
+
+  /** Something painted, { w, h, paint(ctx) }, as a picture to keep: twice as sharp as on the screen, where there is room for it. */
+  async function picture({ w, h: high, paint }, called) {
+    const c = document.createElement('canvas'), k = Math.min(2, 4000 / Math.max(w, high), Math.sqrt(16e6 / (w * high)));
+    c.width = Math.round(w * k); c.height = Math.round(high * k);
+    const ctx = c.getContext('2d');
+    let blob = null;
+    if (ctx) {
+      ctx.fillStyle = D.palette().paper; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.scale(k, k); paint(ctx);
+      blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+    }
+    if (!blob) toast('Det gick inte att göra en bild. Stäng några flikar och försök igen.'); else if (await keepFile(blob, called)) toast('Bilden är sparad.');
+  }
+
+  const SETS = [['small', 'Alla små bokstäver'], ['big', 'Alla stora bokstäver'], ['figure', 'Alla siffror']];
+  const diploma = (me, set) => PAPER.print(PAPER.diploma({ who: me.who, set, day: dateText(me.sat[set]), ink: mine(me), style: S.styleOf(me) }), 'diploma');
+
+  root.BK_MINE = { look, kept, view, inks, chart, sameness, trend, picture, diploma, lay, Mini, mine, stillInk, showInk, showWay, tick };
 })(window);

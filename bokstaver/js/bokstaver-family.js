@@ -5,16 +5,17 @@
    and what becomes of it there. How that is done (when, by which way, locked
    how) is the family link's (family/README.md).
 
-     { writers: { <id>: { who, left, slant, hook, ink, sets, checked, days,
-                          words, runs, own, won,
+     { writers: { <id>: { who, left, slant, hook, ink, sets, dose, hard,
+                          checked, days, words, runs, own, won, pass, sat,
+                          same: { <day>: … },
                           letters: { a: { plan: { level, due, last }, good, bad,
                                           looks: { before, after }, best } } } },
        order: [id] }
 
-   before, after and best are ink, and that goes as text. It is thousands of
-   numbers, and a round of the family link looks at all there is many times,
-   also while somebody writes: a text is looked at in one go, and no stroke is
-   late for it.
+   before, after and best are ink, and so is most of same, the sentence that is
+   written now and then; that goes as text. It is thousands of numbers, and a
+   round of the family link looks at all there is many times, also while
+   somebody writes: a text is looked at in one go, and no stroke is late for it.
 
    The ids are the family's: a child who writes on two devices has another one
    on each of them, and is known by the name when the two meet.
@@ -89,14 +90,23 @@ const BK_FAMILY = (begin => {
     return S.joinRuns(mine, theirs, (here, there, pair) => sum(here, there, had ? had.get(pair) || 0 : undefined, how));
   }, { counts: true });
 
+  /* The same sentence, now and then: a text for each day it was written. */
+  const read = x => entries(x).map(([, text]) => { try { return JSON.parse(text); } catch (e) { return null; } });
+  const written = list => Object.fromEntries(list.map(q => [q.day, JSON.stringify(q)]));
+  const same = (mine, theirs) => written(S.joinSame(read(mine), read(theirs)));
+
+  /* The day's pass: what is left of it is told by the letters, so it is the later one that goes on. */
+  const pass = (mine, theirs) => S.laterPass(S.passOf(mine), S.passOf(theirs)) || undefined;
+
   /* An ink that has been won on one of the devices is won. */
   const won = (mine, theirs) => S.INKS.map(i => i.id).filter(id => [mine, theirs].some(list => Array.isArray(list) && list.includes(id)));
 
   const RULES = {
     order: 'list',
     'writers.*.slant': chosen(false), 'writers.*.hook': chosen(false), 'writers.*.ink': chosen('bla'), 'writers.*.sets': chosen(['small']),
+    'writers.*.dose': chosen('lagom'), 'writers.*.hard': chosen('lagom'),
     'writers.*.checked': least, 'writers.*.days': (mine, theirs) => S.joinDays(mine, theirs), 'writers.*.words': sum, 'writers.*.runs': runs,
-    'writers.*.own': 'list', 'writers.*.won': won,
+    'writers.*.own': 'list', 'writers.*.won': won, 'writers.*.pass': pass, 'writers.*.same': same, 'writers.*.sat.*': least,
     'writers.*.letters.*.plan': plan, 'writers.*.letters.*.good': sum, 'writers.*.letters.*.bad': sum,
     'writers.*.letters.*.looks': looks, 'writers.*.letters.*.best': best,
   };
@@ -110,12 +120,12 @@ const BK_FAMILY = (begin => {
   function part(page) {
     function out(store, ids) {
       const writers = store.writers.map(w => {
-        const { who, left, slant, hook, ink, sets, checked, days, words, runs: minutes, own, won: inks } = w;
+        const { who, left, slant, hook, ink, sets, dose, hard, checked, days, words, runs: minutes, own, won: inks, pass: begun, same: sentence, sat } = w;
         const letters = Object.entries(w.letters).map(([ch, q]) => {
           const { level, due, last, good, bad } = q, seen = looksOf(q, packed), finest = packed(q.best);
           return [ch, { plan: { level, due, last }, good, bad, ...(seen ? { looks: seen } : {}), ...(finest ? { best: finest } : {}) }];
         });
-        return [ids.there(w.id), { who, left, slant, hook, ink, sets, checked, days, words, runs: minutes, own, won: inks, letters: Object.fromEntries(letters) }];
+        return [ids.there(w.id), { who, left, slant, hook, ink, sets, dose, hard, checked, days, words, runs: minutes, own, won: inks, ...(begun ? { pass: begun } : {}), same: written(sentence), sat, letters: Object.fromEntries(letters) }];
       });
       return { writers: Object.fromEntries(writers), order: writers.map(([id]) => id) };
     }
@@ -135,7 +145,7 @@ const BK_FAMILY = (begin => {
       let room = S.ROOM.writers - order.filter(isHere).length;
       const writers = order.filter(id => isHere(id) || room-- > 0).map(id => {
         const w = there[id], own = ids.here(id, S.newId), was = here.get(own);
-        return { ...w, id: own, size: was && was.size, letters: Object.fromEntries(entries(w.letters).filter(([, q]) => isObject(q)).map(([ch, q]) => [ch, letterOf(q)])) };
+        return { ...w, id: own, size: was && was.size, same: read(w.same), letters: Object.fromEntries(entries(w.letters).filter(([, q]) => isObject(q)).map(([ch, q]) => [ch, letterOf(q)])) };
       });
       // Nobody has been chosen here yet: it is whoever uses the device. Somebody who is gone leaves nobody in their place.
       const me = page.me(), user = me && writers.find(w => S.sameName(w.who, me));

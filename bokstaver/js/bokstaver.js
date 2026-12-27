@@ -4,7 +4,8 @@
    The page itself: who is writing, the four tabs, and what happens when an
    exercise is begun and when it is over. What an exercise does is in
    bokstaver-lesson.js and bokstaver-play.js; what is remembered, in
-   bokstaver-store.js.
+   bokstaver-store.js; and what is said and pressed about that, in
+   bokstaver-kept.js and bokstaver-settings.js.
 
    Everything is kept in this browser. It goes to the family's other devices
    when somebody has chosen that (bokstaver-family.js), and nowhere else.
@@ -12,12 +13,13 @@
 const BK = (() => {
   'use strict';
 
-  const GL = BK_GLYPHS, SAY = BK_SAY, D = BK_DRAW, S = BK_STORE, L = BK_LESSON, PLAY = BK_PLAY, W = BK_WORDS, MINE = BK_MINE, PAPER = BK_PAPER, Stage = BK_STAGE;
-  const { $, h, icon, button, seg, ask, open, shut, toast, keepFile } = BK_DOM;
+  const GL = BK_GLYPHS, SAY = BK_SAY, D = BK_DRAW, S = BK_STORE, SAFE = BK_SAFE, L = BK_LESSON, PLAY = BK_PLAY, W = BK_WORDS, MINE = BK_MINE, PAPER = BK_PAPER, OVER = BK_OVER, HELP = BK_HELP, KEPT = BK_KEPT, SETTINGS = BK_SETTINGS, Stage = BK_STAGE;
+  const { $, h, icon, button, seg, open, shut, toast, anew, adrift, WEEKDAYS, several, farText, listed } = BK_DOM;
 
-  let all = S.fresh(), me = null, tab = 'today', set = 'small', kept = true, told = false;
+  let all = S.fresh(), me = null, tab = 'today', set = 'small', kept = true;
+  let picked = null;   // letters that are being picked out to be practised together
   const today = () => S.dayOf();
-  function choose(w) { me = w; all.now = w ? w.id : null; set = me ? me.sets[0] : 'small'; away = ''; }
+  function choose(w) { me = w; all.now = w ? w.id : null; set = me ? me.sets[0] : 'small'; away = ''; picked = null; }
 
   // The family link (family/README.md). The page does as well without it.
   const family = () => (typeof KVOT_FAMILY === 'undefined' ? null : KVOT_FAMILY);
@@ -32,18 +34,16 @@ const BK = (() => {
     object, with what is new in it: the stage, the dialogs and the buttons all
     hold on to it.
   */
-  const storage = { getItem: k => localStorage.getItem(k), setItem: (k, text) => localStorage.setItem(k, text) }; // a browser may refuse to be asked
   let text = null;     // what this page last read or wrote
   let stale = false;   // is there more in `me` than what is seen?
   let away = '';       // who was writing here, and has been taken away somewhere else
 
   function save() {
-    const put = S.save(storage, all);
+    const put = KEPT.write(all);
     kept = put !== false;
     if (kept) text = put;
-    if (!kept && !told) { told = true; toast('Webbläsaren sparar inget här. Spara en fil under Inställningar om du vill ha kvar det du gör.'); }
     // Asked for once there is something to lose: without it Safari may clean up after a week.
-    if (kept && !save.asked && navigator.storage && navigator.storage.persist) { save.asked = true; navigator.storage.persist().catch(() => {}); }
+    if (kept && !save.asked) { save.asked = true; SAFE.askToLast(); }
     if (family()) family().changed('bokstaver');
   }
 
@@ -60,13 +60,25 @@ const BK = (() => {
   /** Takes in what another tab has written since; says whether there was something. */
   function reread() {
     let now = text;
-    try { now = storage.getItem(S.KEY); } catch (e) { /* it is not to be had */ }
+    try { now = localStorage.getItem(S.KEY); } catch (e) { /* a browser may refuse to be asked */ }
     if (now === text) return false;
     text = now;
     const next = S.read(now);
+    if (!next && now !== null) KEPT.damaged(now);
     // What this browser had no room for is only here: none of it is to go.
     if (next) adopt(kept ? next : S.merge(next, all));
     return !!next;
+  }
+  /*
+    Goes on with another store altogether: a copy, a file, or this one without
+    somebody. `who` is the id of the one who is to write, null for nobody. If
+    it is not said, whoever writes here goes on, if they are in it.
+  */
+  function replace(next, who) {
+    const had = me, at = id => all.writers.find(w => w.id === id) || null;
+    adopt(next);
+    if (who !== undefined) choose(at(who)); else if (!had || !all.writers.includes(me)) choose(at(next.now) || (had && all.writers[0]) || null);
+    save();
   }
   /** The store as it is now. What is seen follows as soon as it can. */
   function latest() { if (reread() && !later) later = setTimeout(follow, 0); return all; }
@@ -91,8 +103,8 @@ const BK = (() => {
 
   // ── Under somebody's hands ───────────────────────────────────────────────
 
-  let touched = 0, moved = 0, held = false, later = 0;
-  const typing = () => !!document.activeElement && document.activeElement.matches('.bk input[type="text"], .bk textarea'), ago = time => Math.abs(Date.now() - time); // a clock may be put back
+  let touched = 0, moved = 0, held = false, later = 0, settling = 0;
+  const typing = () => !!document.activeElement && document.activeElement.matches('.bk input[type="text"], .bk textarea, #bk-settings input[type="text"]'), ago = time => Math.abs(Date.now() - time); // a clock may be put back
   /** Somebody is in the middle of something, or scrolls. Not for ever: what has lain untouched for two minutes is nobody's. */
   const busy = () => ago(moved) < 1000 || (ago(touched) < 120000 && (held || !!Stage.now || typing() || !!document.querySelector('.bk-dialog[open]:not(#bk-settings)')));
 
@@ -112,43 +124,48 @@ const BK = (() => {
       if (typing()) { later = later || setTimeout(follow, 1000); return; }
       inPlace($(tab), $('content'), draw);
     }
-    if (news && $('settings').open) inPlace($('settings-body'), $('settings-body'), drawSettings);
+    if (news) settled();
     stale = false;
   }
+  /** Something that Settings tell of, or the first page, is known by now. Not under a finger: a button that is drawn anew while it is held down is never pressed. */
+  function settled() {
+    clearTimeout(settling);
+    if (held && ago(touched) < 5000) { settling = setTimeout(settled, 300); return; }
+    if ($('settings').open && !typing()) inPlace($('settings-body'), $('settings-body'), SETTINGS.draw);
+    if (!$('hello').hidden) whoThereAre();
+  }
   /** Something is drawn anew, and whoever looks at it stays where they were; the keyboard, too. */
-  function inPlace(host, scroll, how) {
-    const top = scroll.scrollTop, at = document.activeElement, called = e => (e.getAttribute('aria-label') || e.textContent).split(',')[0];
-    const same = () => [...host.querySelectorAll('button, input')].filter(e => called(e) === called(at)), nth = host.contains(at) ? same().indexOf(at) : -1;
-    how();
+  function inPlace(host, scroll, how, or) {
+    const top = scroll.scrollTop;
+    anew(host, how, or);
     scroll.scrollTop = top;
-    if (nth >= 0 && same()[nth]) same()[nth].focus({ preventScroll: true });
   }
   /** Goes on with what the family's other devices have done: only when busy() is false, or somebody has asked for it. */
   function take(next) { adopt(next); still(); save(); redraw(); }
 
   // ── Words for days ───────────────────────────────────────────────────────
 
-  const DAYS = ['söndag', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag'];
   function when(day) {
     const d = day - today();
     if (d <= 0) return 'i dag';
     if (d === 1) return 'i morgon';
-    if (d < 7) return 'på ' + DAYS[(day + 4) % 7];
+    if (d < 7) return 'på ' + WEEKDAYS[(day + 4) % 7];
     return d < 14 ? 'om en vecka' : `om ${Math.round(d / 7)} veckor`;
   }
-  const several = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  /** "a, d och g" */
-  const listed = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' och ' + a[a.length - 1]);
 
   /** In Safari on an iPad or a phone, from where a page can be put on the home screen. */
   const inSafari = () => navigator.standalone === false && navigator.maxTouchPoints > 1;
 
   // ── Which part of the page is seen ───────────────────────────────────────
 
+  let seen = false; // has the page shown anything yet?
   function show(part) {
+    const first = !seen; seen = true;
     for (const id of ['hello', 'home', 'done']) $(id).hidden = id !== part;
     $('who').hidden = !me || part === 'hello';
     $('content').scrollTop = 0;
+    // What had the keyboard is gone with the part it was in: it goes on where there is something new.
+    if (part === 'done' || (!first && adrift())) $(part === 'home' ? 'tab-' + tab : part).focus({ preventScroll: true });
   }
 
   // ── Somebody new ─────────────────────────────────────────────────────────
@@ -162,14 +179,19 @@ const BK = (() => {
     field.value = given = '';
     hands.replaceChildren(seg('Vilken hand skriver du med?', [['left', 'Vänster'], ['right', 'Höger']], null, v => { left = v === 'left'; ready(); }, 'is-wide'));
     const start = $('hello-go');
-    const ready = () => { start.disabled = !field.value.trim() || left === null; filled = left !== null || field.value !== given; };
+    const ready = () => { start.disabled = !field.value.trim() || left === null; field.enterKeyHint = left === null ? 'next' : 'done'; filled = left !== null || field.value !== given; };
     field.oninput = ready;
-    field.onkeydown = e => { if (e.key === 'Enter' && !start.disabled) start.click(); };
+    // The name is written: Return begins, or goes on to what is still to be said. (The keyboard of an iPad is gone by that, and the question seen.)
+    field.onkeydown = e => {
+      if (e.key !== 'Enter' || !field.value.trim()) return;
+      if (left !== null) start.click(); else { const both = hands.firstElementChild; both.tabIndex = -1; both.focus(); }
+    };
     start.onclick = () => {
       latest();
       // A family's devices know a child by the name. So does whoever is asked who writes: nobody is made twice.
       let w = (!me || shared()) && all.writers.find(q => S.sameName(q.who, field.value));
       if (!w && all.writers.length >= S.ROOM.writers) { toast(`Det finns plats för ${S.ROOM.writers} som skriver. Ta bort någon under Inställningar först.`); return; }
+      if (!w && me && all.writers.some(q => S.sameName(q.who, field.value))) { toast(`Det finns redan någon som heter ${S.named(field.value)}.`); field.focus(); return; }
       if (w) w.left = left; else { w = S.writer(field.value, { left }); all.writers.push(w); }
       choose(w); save();
       field.blur();
@@ -196,13 +218,14 @@ const BK = (() => {
     $('hello-file').hidden = $('hello-family').hidden = more;
     // On the home screen the page has a memory of its own: better to go there before anything is begun than after.
     $('hello-tip').hidden = more || !inSafari();
+    $('hello-days').hidden = all.writers.length > 0 || !KEPT.some();
     // Whoever has said in the family who uses this device need not say it again.
     const name = me || called(user) ? '' : user;
     if (field.value === given && name !== given) { field.value = given = name; field.oninput(); }
   }
   /** The alphabet writes itself over the top of the first page. */
   function helloFilm() {
-    const c = $('hello-film'), mini = new MINE.Mini(c), P = BK_PATH;
+    const c = $('hello-film'), mini = helloFilm.mini = helloFilm.mini || new MINE.Mini(c), P = BK_PATH;
     const w = c.clientWidth, few = w < 560, text = few ? 'abcde' : 'abcdefg', line = D.set(text), unit = Math.min((w - 40) / line.width, (c.clientHeight - 16) / 250), left = (w - line.width * unit) / 2, base = (c.clientHeight - 236 * unit) / 2 + 170 * unit;
     const films = line.items.map(i => ({ m: P.film(i.g, 330), f: { base, unit, left: left + i.x * unit } })), total = films.reduce((t, q) => t + q.m.length + 0.2, 0);
     mini.play((ctx, t) => {
@@ -220,6 +243,7 @@ const BK = (() => {
 
   const TABS = ['today', 'letters', 'write', 'mine'];
   function home(to) {
+    if (to && to !== tab) picked = null;
     if (to) tab = to;
     if (!still()) return hello(false);
     show('home'); draw();
@@ -233,45 +257,58 @@ const BK = (() => {
 
   // Today -------------------------------------------------------------------
 
-  function minutes(p) { return Math.max(2, Math.round((p.review.length * 0.45 + p.fresh.length * 1.7 + 0.7))); }
+  const minutes = p => Math.max(1, Math.round(p.review.length * 0.45 + p.fresh.length * 1.7 + (p.word ? 0.7 : 0)));
+  const SETS = [['small', 'Små'], ['big', 'Stora'], ['figure', 'Siffror']];
+
+  /*
+    What there is to do first today: Kollen, the day's pass, what is left of
+    either, or nothing more. Gives { head, text, acts } and what is seen
+    beside it: film, letters that write themselves, or own, letters as they
+    were written.
+  */
+  function hero() {
+    const day = today(), p = S.todays(me, day), left = [...p.fresh, ...p.review];
+    if (!me.checked) {
+      const c = S.toCheck(me, day), skip = button({ label: c.begun ? 'Hoppa över resten' : 'Hoppa över', cls: 'bk-btn-quiet', act: () => { note(S.skipCheck); home(); } });
+      if (c.begun) return { head: 'Fortsätt Kollen', text: `Det är ${several(c.left.length, 'bokstav', 'bokstäver')} kvar. Sedan får du se vilka som redan går rätt väg, och vilka som är värda att byta väg på.`, acts: [button({ label: 'Fortsätt', icon: 'go', after: true, go: true, act: check }), skip] };
+      return { head: 'Först: Kollen', text: `Skriv alfabetet som du brukar göra. Sedan får du se vilka bokstäver som redan går rätt väg, och vilka som är värda att byta väg på. Det tar ungefär ${['', 'en minut', 'två minuter', 'tre minuter'][Math.round(c.all.length / 10)] || `${Math.round(c.all.length / 10)} minuter`}.`, acts: [button({ label: 'Börja', icon: 'go', after: true, go: true, act: check }), skip] };
+    }
+    const time = `Ungefär ${several(minutes(p), 'minut', 'minuter').replace(' ', '\u00a0')}.`;
+    if (p.begun && !p.over) {
+      return { head: 'Fortsätt passet', film: left.length ? left : p.done, text: [p.done.length ? `Klart: ${listed(p.done)}.` : '', `Kvar: ${listed([...left, ...(p.word ? ['ett ord'] : [])])}.`, time].filter(Boolean).join(' '), acts: [button({ label: 'Fortsätt', icon: 'go', after: true, go: true, act: session })] };
+    }
+    if (!p.over && left.length) return { head: 'Dagens pass', film: left, text: [p.fresh.length ? `Nytt: ${listed(p.fresh)}.` : '', p.review.length ? `Repetera: ${listed(p.review)}.` : '', time].filter(Boolean).join(' '), acts: [button({ label: 'Börja', icon: 'go', after: true, go: true, act: session })] };
+    const next = Math.min(...S.taught(me).map(ch => S.peek(me, ch)).filter(q => q.level).map(q => q.due)), more = SETS.map(q => q[0]).filter(k => !me.sets.includes(k)), again = S.plan(me, day), further = p.over && again.fresh.length + again.review.length > 0;
+    return {
+      head: 'Klart för i dag', own: p.done,
+      text: [p.done.length ? `Du har övat på ${listed(p.done)}.` : '', Number.isFinite(next) && next > day ? `Nästa repetition kommer ${when(next)}.` : '', 'Vill du skriva mer finns ord, gåtor och Blixten.'].filter(Boolean).join(' '),
+      acts: [button({ label: 'Skriv ord', icon: 'words', go: true, act: () => home('write') }), further ? button({ label: 'En runda till', icon: 'again', act: session }) : null,
+        !further && more.length ? button({ label: { small: 'Börja med små bokstäver', big: 'Börja med stora bokstäver', figure: 'Börja med siffror' }[more[0]], act: () => { note(w => { w.sets = SETS.map(q => q[0]).filter(k => k === more[0] || w.sets.includes(k)); }); home(); } }) : null],
+    };
+  }
+  /** A letter as this writer made it at its best, or as it is taught. */
+  const asWritten = (ch, wide = 120) => { const s = S.peek(me, ch); return s.best ? D.inkSvg(s.best.ink, { wide }) : D.letterSvg(GL.glyph(ch, S.styleOf(me)), { wide }); };
 
   function drawToday() {
-    const p = S.plan(me, today()), first = !me.checked, card = [];
-    if (first) {
-      card.push(
-        h('p', { class: 'bk-over', text: `Hej ${me.who}!` }),
-        h('h2', { text: 'Först: Kollen' }),
-        h('p', { text: 'Skriv alfabetet som du brukar göra. Sedan får du se vilka bokstäver som redan går rätt väg, och vilka som är värda att byta väg på. Det tar ungefär tre minuter.' }),
-        h('div', { class: 'bk-row' }, button({ label: 'Börja', icon: 'go', after: true, go: true, act: check }), button({ label: 'Hoppa över', cls: 'bk-btn-quiet', act: () => { note(w => { w.checked = today(); }); home(); } })));
-    } else if (p.review.length || p.fresh.length) {
-      const list = [...p.fresh, ...p.review];
-      card.push(
-        h('p', { class: 'bk-over', text: `Hej ${me.who}!` }),
-        h('h2', { text: 'Dagens pass' }),
-        h('canvas', { id: 'bk-today-film', class: 'bk-strip-film', role: 'img', 'aria-label': `Dagens bokstäver: ${listed(list)}` }),
-        h('p', { text: [p.fresh.length ? `Nytt: ${listed(p.fresh)}.` : '', p.review.length ? `Repetera: ${listed(p.review)}.` : '', `Ungefär ${minutes(p)} minuter.`].filter(Boolean).join(' ') }),
-        h('div', { class: 'bk-row' }, button({ label: 'Börja', icon: 'go', after: true, go: true, act: session })));
-    } else {
-      const next = Math.min(...S.taught(me).map(ch => S.peek(me, ch)).filter(q => q.level).map(q => q.due)), more = ['small', 'big', 'figure'].filter(k => !me.sets.includes(k));
-      card.push(
-        h('p', { class: 'bk-over', text: `Hej ${me.who}!` }),
-        h('h2', { text: 'Klart för i dag' }),
-        h('p', { text: Number.isFinite(next) ? `Nästa repetition kommer ${when(next)}. Vill du skriva mer finns ord, gåtor och Blixten.` : 'Välj en bokstav att öva på.' }),
-        h('div', { class: 'bk-row' }, button({ label: 'Skriv ord', icon: 'words', go: true, act: () => home('write') }), more.length ? button({ label: more[0] === 'big' ? 'Börja med stora bokstäver' : more[0] === 'figure' ? 'Börja med siffror' : 'Börja med små bokstäver', act: () => { note(w => { w.sets = ['small', 'big', 'figure'].filter(k => k === more[0] || w.sets.includes(k)); }); home(); } }) : null));
-    }
-    const prog = me.sets.map(k => ({ k, ...S.progress(me, k) })), names = { small: 'små bokstäver', big: 'stora bokstäver', figure: 'siffror' };
-    const nextInk = S.inks(me).find(i => !i.open);
+    const q = hero(), t = me.checked ? S.timeFor(me, today()) : '', nextInk = S.inks(me).find(i => !i.open);
+    const film = q.film ? h('canvas', { id: 'bk-today-film', class: 'bk-strip-film', role: 'img', 'aria-label': `Bokstäverna: ${listed(q.film)}` }) : null;
+    const own = q.own && q.own.length ? h('div', { class: 'bk-hero-own', role: 'img', 'aria-label': `Dagens bokstäver: ${listed(q.own)}`, html: q.own.slice(0, 12).map(ch => asWritten(ch)).join('') }) : null;
+    const invite = (o) => h('section', { class: 'bk-card bk-invite' }, h('h2', { text: o.head }), h('p', { class: 'bk-dim', text: o.text }), h('div', { class: 'bk-row' }, button({ icon: o.icon, label: o.label, small: true, act: o.act })));
+    $('today').style.setProperty('--ink', D.inkOf(me.ink)[0]);
     $('today').replaceChildren(
-      h('section', { class: 'bk-card bk-hero' }, ...card),
+      h('section', { class: 'bk-card bk-hero' + (film || own ? '' : ' is-bare') },
+        h('p', { class: 'bk-hi', text: `Hej ${me.who}!` }), h('h2', { text: q.head }), film || own, h('p', { class: 'bk-hero-text', text: q.text }), h('div', { class: 'bk-row' }, q.acts)),
       h('div', { class: 'bk-cards' },
-        h('section', { class: 'bk-card' }, h('h2', { text: 'Sitter i handen' }), ...prog.map(q => h('div', { class: 'bk-prog' }, h('p', {}, h('b', { text: `${q.learned} av ${q.all}` }), ` ${names[q.k]}${q.begun ? `, ${q.begun} på väg` : ''}`), h('div', { class: 'bk-bar2', role: 'img', 'aria-label': `${q.learned} sitter, ${q.begun} på väg` }, h('i', { class: 'is-in', style: `width:${q.learned / q.all * 100}%` }), h('i', { class: 'is-on', style: `width:${q.begun / q.all * 100}%` }))))),
-        h('section', { class: 'bk-card' }, h('h2', { text: several(me.days.length, 'dag', 'dagar') + ' med pennan' }), week(), nextInk ? h('p', { class: 'bk-dim', text: `Nästa bläck: ${nextInk.name}, vid ${nextInk.need}.` }) : null)));
-    if ($('today-film')) stripFilm($('today-film'), [...p.fresh, ...p.review]);
+        t === 'same' ? invite({ head: 'Samma mening', text: me.same.length ? 'Det är dags att skriva den igen. Då syns det vad som har hänt sedan sist.' : 'Skriv en mening nu och samma mening igen om två veckor. Då syns det vad som har hänt.', icon: 'row', label: 'Skriv meningen', act: same }) : null,
+        t === 'check' ? invite({ head: 'Kollen igen', text: 'Det var två månader sedan. Skriv alfabetet som du brukar, och se vad som har bytt väg.', icon: 'look', label: 'Gör Kollen', act: check }) : null,
+        h('section', { class: 'bk-card' }, h('h2', { text: 'Sitter i handen' }), OVER.bars(me)),
+        h('section', { class: 'bk-card' }, h('h2', { text: me.days.length ? several(me.days.length, 'dag', 'dagar') + ' med pennan' : 'Dagar med pennan' }), week(), nextInk ? h('p', { class: 'bk-dim', text: `Nästa bläck: ${nextInk.name}, vid ${nextInk.need}.` }) : null)));
+    if (film) stripFilm(film, q.film);
   }
   /** The last seven days, today last. */
   function week() {
     const t = today();
-    return h('ol', { class: 'bk-week' }, Array.from({ length: 7 }, (_, i) => { const d = t - 6 + i, on = me.days.includes(d); return h('li', { class: (on ? 'is-on' : '') + (d === t ? ' is-today' : ''), 'aria-label': `${DAYS[(d + 4) % 7]}: ${on ? 'skrev' : 'skrev inte'}` }, h('i', {}, on ? icon('check') : null), h('span', { text: DAYS[(d + 4) % 7].slice(0, 2) })); }));
+    return h('ol', { class: 'bk-week' }, Array.from({ length: 7 }, (_, i) => { const d = t - 6 + i, on = me.days.includes(d); return h('li', { class: (on ? 'is-on' : '') + (d === t ? ' is-today' : ''), 'aria-label': `${WEEKDAYS[(d + 4) % 7]}: ${on ? 'skrev' : 'skrev inte'}` }, h('i', {}, on ? icon('check') : null), h('span', { text: WEEKDAYS[(d + 4) % 7].slice(0, 2) })); }));
   }
   /** The day's letters write themselves, one after another, and stay. */
   function stripFilm(c, chars) {
@@ -292,22 +329,34 @@ const BK = (() => {
 
   // Letters -----------------------------------------------------------------
 
-  const SETS = [['small', 'Små'], ['big', 'Stora'], ['figure', 'Siffror']];
   function drawLetters() {
-    const style = S.styleOf(me), host = $('letters');
+    const style = S.styleOf(me), host = $('letters'), bar = h('div', { class: 'bk-picking' });
     host.style.setProperty('--ink', D.inkOf(me.ink)[0]);
-    host.replaceChildren(
-      h('div', { class: 'bk-row is-between' }, seg('Vilka bokstäver', SETS, set, v => { set = v; drawLetters(); }), button({ icon: 'print', label: 'Skriv ut', small: true, act: paper })),
+    const pick = on => inPlace(host, $('content'), () => { picked = on ? new Set() : null; drawLetters(); }, () => host.querySelector(on ? '.bk-tile' : '.bk-row .bk-btn'));
+    /** What can be done with those that are picked out, as they are. */
+    function chosen() {
+      const list = GL.FAMILIES.flatMap(f => f.chars).filter(ch => picked.has(ch));
+      bar.replaceChildren(h('p', { role: 'status', text: list.length ? `${list.length === 1 ? 'Vald' : 'Valda'}: ${listed(list)}` : 'Tryck på de bokstäver du vill öva på.' }),
+        button({ icon: 'pen', label: 'Öva', go: true, small: true, disabled: !list.length, act: () => together(list) }), button({ icon: 'print', label: 'Skriv ut', small: true, disabled: !list.length, act: () => PAPER.dialog(app, { picked: list, set }) }), button({ label: 'Avbryt', small: true, cls: 'bk-btn-quiet', act: () => pick(false) }));
+    }
+    if (picked) chosen();
+    host.replaceChildren(...[
+      h('div', { class: 'bk-row is-between' }, seg('Vilka bokstäver', SETS, set, v => { set = v; inPlace(host, $('content'), drawLetters); }), picked ? null : h('div', { class: 'bk-row' }, button({ icon: 'many', label: 'Välj flera', small: true, act: () => pick(true) }), button({ icon: 'print', label: 'Skriv ut', small: true, act: () => PAPER.dialog(app, { set }) }))),
+      picked ? bar : null,
       ...GL.FAMILIES.filter(f => f.set === set).map(f => h('section', { class: 'bk-family' },
         h('div', { class: 'bk-family-head' }, h('h2', { text: f.name }), h('p', { text: f.text })),
         h('div', { class: 'bk-tiles' }, f.chars.map(ch => {
           const s = S.peek(me, ch), state = s.level >= S.SITS ? 'in' : s.level ? 'on' : 'new', say = { in: 'sitter', on: 'på väg', new: 'ny' }[state];
-          const b = h('button', { type: 'button', class: 'bk-tile', 'data-state': state, 'aria-label': `${SAY.cap(SAY.theOne(ch))}, ${say}` });
+          const b = h('button', { type: 'button', class: 'bk-tile', 'data-state': state, 'aria-label': `${SAY.cap(SAY.theOne(ch))}, ${say}`, 'aria-pressed': picked ? String(picked.has(ch)) : null });
           b.innerHTML = D.letterSvg(GL.glyph(ch, style), { wide: 186, top: -GL.CAP - 42 });
           b.append(h('span', { class: 'bk-tile-dots', 'aria-hidden': 'true' }, [1, 2, 3].map(i => h('i', { class: s.level >= i ? 'is-on' : null }))));
-          b.addEventListener('click', () => lesson(ch));
+          b.addEventListener('click', () => {
+            if (!picked) { lesson(ch); return; }
+            if (!picked.delete(ch)) picked.add(ch);
+            b.setAttribute('aria-pressed', String(picked.has(ch))); chosen();
+          });
           return b;
-        })))));
+        }))))].filter(Boolean));
   }
 
   // Write -------------------------------------------------------------------
@@ -316,11 +365,13 @@ const BK = (() => {
     const best = Math.max(0, ...me.runs.map(r => r[1])), big = (o) => { const b = h('button', { type: 'button', class: 'bk-game' }, h('span', { class: 'bk-game-icon' }, icon(o.icon)), h('span', { class: 'bk-game-text' }, h('b', { text: o.name }), h('span', { text: o.text }))); b.addEventListener('click', o.act); return b; };
     $('write').replaceChildren(
       h('section', { class: 'bk-card' }, h('h2', { text: 'Ord och meningar' }), h('p', { class: 'bk-dim', text: 'Skriv av på linjerna. Du får se vilka bokstäver som gick rätt väg och hur jämn raden blev.' }),
-        h('div', { class: 'bk-chips' }, W.THEMES.map(t => button({ label: t.name, act: () => words(t.id) })), button({ label: 'Egna ord', icon: 'pen', act: ownWords })),
+        h('div', { class: 'bk-chips' }, button({ label: 'Egna ord', icon: 'pen', act: ownWords }), W.themesFor(me).map(t => button({ label: t.name, act: () => words(t.id) }))),
         h('div', { class: 'bk-row' }, h('span', { class: 'bk-dim', id: 'bk-size-label', text: 'Storlek på raderna' }), seg('Storlek på raderna', [['stor', 'Stor'], ['mellan', 'Mellan'], ['liten', 'Liten']], me.size, v => note(w => { w.size = v; })))),
       h('div', { class: 'bk-games' },
         big({ icon: 'bolt', name: 'Blixten', text: best ? `Så många bokstäver du hinner på en minut. Ditt rekord: ${best}.` : 'Så många bokstäver du hinner på en minut. Bara rätt väg räknas.', act: blitz }),
         big({ icon: 'riddle', name: 'Gåtor', text: 'Skriv svaret, en bokstav i taget.', act: riddles }),
+        big({ icon: 'row', name: 'Samma mening', text: 'Skriv den då och då, och se vad som har hänt sedan sist.', act: same }),
+        big({ icon: 'page', name: 'Ett tomt papper', text: 'Rader att skriva vad du vill på. Spara det som en bild.', act: free }),
         big({ icon: 'look', name: 'Kollen', text: 'Skriv alfabetet som du brukar, och se vilka bokstäver som går rätt väg.', act: check })));
   }
 
@@ -328,20 +379,22 @@ const BK = (() => {
 
   /*
     Runs one on the stage and comes back to the page however it ends. `fn`
-    gives what is shown afterwards, or nothing.
+    gives what is shown afterwards, or nothing. `about` is the part of Help
+    that tells of it.
   */
   async function onStage(opt, fn) {
     const s = Stage.begin({ me, note, ...opt });
-    let after = null;
-    try { after = await fn(s); } catch (e) { if (e !== Stage.QUIT) { s.end(); home(); throw e; } }
+    let after = null, broken = false;
+    try { after = await fn(s); } catch (e) { if (e !== Stage.QUIT) { broken = true; reportFailure('bokstaver: an exercise', e); } }
     const mine = Stage.now === s || Stage.now === null;
     s.end();
     if (!mine) return;
     if (after) after(); else home();
+    if (broken) toast(`Övningen avbröts av något oväntat.${kept ? ' Det du hann skriva är sparat.' : ''}`);
   }
 
   /** One letter: looked at, followed, written by oneself. */
-  const lesson = ch => onStage({ title: SAY.cap(SAY.theOne(ch)), steps: 2 }, async s => {
+  const lesson = ch => onStage({ title: SAY.cap(SAY.theOne(ch)), steps: 2, about: 'letter' }, async s => {
     const before = snapshot();
     const r = await teach(s, ch, 0);
     return () => done({ title: r.right >= r.all - (r.all > 4 ? 1 : 0) ? 'Rätt väg, rakt igenom!' : r.right ? 'Handen är på väg' : 'Den får komma tillbaka', letters: { [ch]: r }, before, again: () => lesson(ch), next: nextOf(ch) });
@@ -357,82 +410,131 @@ const BK = (() => {
     return [...f.slice(at + 1), ...f.slice(0, at)].find(c => S.peek(me, c).level < 1) || null;
   }
 
-  /** The day's practice. */
-  const session = () => {
-    const p = S.plan(me, today()), steps = (p.review.length ? 1 : 0) + p.fresh.length * 2 + 1;
-    return onStage({ title: 'Dagens pass', steps }, async s => {
+  /*
+    Several letters: those that are known already in no order, and then each
+    new one for itself. What came of them is put in `letters` as they are done.
+    Gives how many steps it took.
+  */
+  async function practise(s, { review, fresh }, letters) {
+    const title = $('title').textContent;
+    let at = 0;
+    if (review.length) { Object.assign(letters, await L.mix(s, review, { steps: q => s.step(0, q) })); s.step(++at); }
+    for (const ch of fresh) { s.words([]); $('title').textContent = SAY.cap(SAY.theOne(ch)); letters[ch] = await teach(s, ch, at); at += 2; s.step(at); }
+    $('title').textContent = title;
+    return at;
+  }
+  const stepsOf = p => (p.review.length ? 1 : 0) + p.fresh.length * 2;
+
+  /** Letters that somebody has picked out. */
+  const together = chars => {
+    const p = { review: chars.filter(ch => S.peek(me, ch).level > 0), fresh: chars.filter(ch => !S.peek(me, ch).level) };
+    return onStage({ title: chars.length === 1 ? SAY.cap(SAY.theOne(chars[0])) : 'Valda bokstäver', steps: stepsOf(p), about: 'letter' }, async s => {
       const before = snapshot(), letters = {};
-      let at = 0;
-      if (p.review.length) { Object.assign(letters, await L.mix(s, p.review, { steps: q => s.step(at, q) })); s.step(++at); }
-      for (const ch of p.fresh) { s.words([]); $('title').textContent = SAY.cap(SAY.theOne(ch)); letters[ch] = await teach(s, ch, at); at += 2; s.step(at); }
-      $('title').textContent = 'Dagens pass';
-      const small = [...p.fresh, ...p.review].filter(ch => GL.setOf(ch) === 'small'), want = small.length ? small : [];
-      await PLAY.word(s, W.pick('alla', want, [], Math.random, window.innerWidth < 500 ? 8 : 10), { head: 'Och ett ord', more: 'Klar' });
+      await practise(s, p, letters);
+      return () => { picked = null; done({ title: 'Klart!', letters, before, again: () => together(chars) }); };
+    });
+  };
+
+  /** The day's practice, from where it was broken off if it was. */
+  const session = () => {
+    let p = null;
+    note(w => { p = S.begin(w, today()); });
+    if (!p) return null;
+    return onStage({ title: 'Dagens pass', steps: stepsOf(p) + (p.word ? 1 : 0), about: 'letter' }, async s => {
+      const before = snapshot(), letters = {}, own = [...p.done, ...p.fresh, ...p.review];
+      await practise(s, p, letters);
+      if (p.word) {
+        const list = W.listFor(own), kind = { alla: 'small', namn: 'big', tal: 'figure' }[list];
+        s.opt.about = 'word';
+        await PLAY.word(s, W.pick(list, own.filter(ch => GL.setOf(ch) === kind), [], Math.random, window.innerWidth < 500 ? 8 : 10), { head: { alla: 'Och ett ord', namn: 'Och ett namn', tal: 'Och ett tal' }[list], more: 'Klar' });
+        s.note(w => S.wordDone(w, today()));
+      }
       return () => done({ title: 'Klart för i dag!', letters, before, day: true });
     });
   };
 
-  const words = theme => onStage({ title: theme === 'egna' ? 'Egna ord' : W.THEMES.find(t => t.id === theme).name }, s => PLAY.words(s, theme));
+  const words = theme => onStage({ title: theme === 'egna' ? 'Egna ord' : W.THEMES.find(t => t.id === theme).name, about: 'word' }, s => PLAY.words(s, theme));
 
-  const blitz = () => onStage({ title: 'Blixten' }, async s => {
+  const blitz = () => onStage({ title: 'Blixten', help: false }, async s => {
     const r = await PLAY.blitz(s), wrong = [...new Set(r.wrong)];
     let record = false;
     s.note(w => { record = S.ran(w, r.right, today()); for (const ch of wrong) S.slip(w, ch, today()); });
-    return () => done({ title: record && r.right ? `${r.right} bokstäver. Nytt rekord!` : several(r.right, 'bokstav', 'bokstäver') + ' på en minut', text: wrong.length ? `${listed(wrong)} gick en annan väg. ${wrong.length === 1 ? 'Den kommer' : 'De kommer'} tillbaka i dagens pass.` : r.all > r.right ? 'Några blev svåra att läsa, och de räknas inte.' : r.right ? 'Alla gick rätt väg.' : 'Sätt pennan i den första rutan, så startar klockan.', chart: true, again: blitz });
+    return () => done({ title: record && r.right ? `${several(r.right, 'bokstav', 'bokstäver')}. Nytt rekord!` : several(r.right, 'bokstav', 'bokstäver') + ' på en minut', text: wrong.length ? `${listed(wrong)} gick en annan väg. ${wrong.length === 1 ? 'Den kommer' : 'De kommer'} tillbaka i dagens pass.` : r.all > r.right ? 'Några blev svåra att läsa, och de räknas inte.' : r.right ? 'Alla gick rätt väg.' : 'Sätt pennan i den första rutan, så startar klockan.', chart: true, again: blitz });
   });
 
-  const riddles = () => onStage({ title: 'Gåtor' }, async s => {
+  const riddles = () => onStage({ title: 'Gåtor', about: 'letter' }, async s => {
     const pool = W.RIDDLES.slice();
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     for (const r of pool) { await PLAY.riddle(s, r); await s.choose([{ label: 'Nästa gåta', icon: 'go', after: true, go: true, value: 1 }]); }
   });
 
-  /** The alphabet as it is written without anybody having said anything. */
+  /*
+    The alphabet as it is written without anybody having said anything. It is
+    kept sheet by sheet, so one that is broken off goes on where it was; what
+    was written before that is among what is shown when it is over.
+  */
   const check = () => {
-    const chars = me.sets.flatMap(k => GL.SETS[k]), per = window.innerWidth < 600 ? 8 : 10, again = Object.values(me.letters).some(q => q.before);
-    return onStage({ title: 'Kollen', steps: Math.ceil(chars.length / per) }, async s => {
-      const found = await L.check(s, chars);
-      if (!Object.keys(found).length) return null;
-      s.note(w => S.checked(w, found, today()));
-      return () => checked(found, again);
+    const day = today(), { all: chars, left } = S.toCheck(me, day), per = window.innerWidth < 600 ? 8 : 10, again = me.checked > 1, found = {};
+    for (const ch of chars) { const q = left.includes(ch) ? null : S.lookedAt(me, ch, day); if (q) found[ch] = q; }
+    return onStage({ title: 'Kollen', steps: Math.ceil(left.length / per), about: 'letter' }, async s => {
+      await L.check(s, left, (sheet, last) => {
+        for (const [ch, q] of Object.entries(sheet)) found[ch] = { ...q, ink: S.pack(q.ink) };
+        if (Object.keys(found).length) s.note(w => S.checked(w, sheet, day, last));
+      });
+      return Object.keys(found).length ? () => checked(chars.filter(ch => found[ch]).map(ch => [ch, found[ch]]), again) : null;
     });
   };
+
+  /** The sentence that is always the same: what it was like is kept, and shown beside the first time. */
+  const same = () => onStage({ title: 'Samma mening', about: 'word' }, async s => {
+    const before = snapshot(), r = await PLAY.word(s, W.SAME, { head: me.same.length ? 'Samma mening som förut' : 'En mening att jämföra med', text: 'Skriv den som du brukar. Tryck på Klar när du är färdig.', more: 'Klar' });
+    s.note(w => S.wroteSame(w, { pace: Math.round(r.pace), right: r.letters.filter(l => l.good).length, all: r.letters.length, even: ['line', 'size', 'lean', 'space'].map(k => (r.measures[k].value === null ? -1 : Math.round(r.measures[k].value * 100))), page: r.page }, today()));
+    return () => done({ title: me.same.length > 1 ? 'Då och nu' : 'Nu finns det något att jämföra med', text: me.same.length > 1 ? '' : 'Skriv samma mening igen om två veckor, så syns det vad som har hänt.', same: true, before });
+  });
+
+  /** Paper to write whatever one likes on. */
+  const free = () => onStage({ title: 'Ett tomt papper', help: false }, async s => {
+    await PLAY.free(s, KEPT.paper(me.id), p => MINE.picture(p, 'mitt-papper.png'));
+    return null;
+  });
 
   // ── When something is over ───────────────────────────────────────────────
 
   /** What there was before, to see what has been won. */
-  const snapshot = () => ({ inks: S.inks(me).filter(i => i.open).map(i => i.id), learned: S.learnedAll(me) });
+  const snapshot = () => ({ inks: S.inks(me).filter(i => i.open).map(i => i.id), sat: Object.keys(me.sat) });
 
   function done(o) {
     const host = $('done'), kids = [h('h2', { class: 'bk-done-title', text: o.title })];
     host.style.setProperty('--ink', D.inkOf(me.ink)[0]);
     if (o.text) kids.push(h('p', { class: 'bk-done-text', text: o.text }));
-    if (o.letters) kids.push(h('ul', { class: 'bk-done-list' }, Object.entries(o.letters).map(([ch, r]) => {
+    if (o.same) kids.push(MINE.sameness(me.same));
+    if (o.letters && Object.keys(o.letters).length) kids.push(h('ul', { class: 'bk-done-list' }, Object.entries(o.letters).map(([ch, r]) => {
       const s = S.peek(me, ch), pic = r.items ? r.items.filter(q => q.star)[0] || r.items.find(q => q.right) : null;
-      return h('li', {}, h('span', { class: 'bk-done-pic', html: pic ? D.inkSvg(S.pack(pic.ink), { wide: 120 }) : s.best ? D.inkSvg(s.best.ink, { wide: 120 }) : D.letterSvg(GL.glyph(ch, S.styleOf(me)), { wide: 120 }) }),
+      return h('li', {}, h('span', { class: 'bk-done-pic', html: pic ? D.inkSvg(S.pack(pic.ink), { wide: 120 }) : asWritten(ch) }),
         h('span', { class: 'bk-done-say' }, h('b', { text: `${r.right} av ${r.all} rätt väg` }), h('small', { text: s.level >= S.SITS ? `Sitter! Kommer tillbaka ${when(s.due)}.` : `Kommer tillbaka ${when(s.due)}.` })));
     })));
     if (o.chart && me.runs.length) kids.push(MINE.chart(me.runs));
     if (o.before) {
+      for (const k of Object.keys(me.sat).filter(q => !o.before.sat.includes(q))) kids.push(h('div', { class: 'bk-won' }, icon('medal'), h('p', {}, h('b', { text: `Nu sitter alla ${OVER.NAMES[k]}!` })), button({ icon: 'print', label: 'Skriv ut ett diplom', small: true, act: () => MINE.diploma(me, k) })));
       const won = S.inks(me).filter(i => i.open && !o.before.inks.includes(i.id));
       for (const i of won) {
         const c = D.palette().dark ? i.dark : i.day;
         kids.push(h('div', { class: 'bk-won' }, h('span', { class: 'bk-ink-drop', style: `background:${c.length > 1 ? `linear-gradient(100deg, ${c.join(', ')})` : c[0]}` }), h('p', {}, h('b', { text: `Nytt bläck: ${i.name}` })), button({ label: 'Byt till det', small: true, act: (e, b) => { note(w => { w.ink = i.id; }); b.disabled = true; b.querySelector('span').textContent = 'Bytt'; } })));
       }
     }
-    const more = o.day && S.plan(me, today()).fresh.length;
+    const rest = S.plan(me, today()), more = o.day && rest.fresh.length + rest.review.length > 0;
     kids.push(h('div', { class: 'bk-row is-middle' },
       o.next ? button({ label: `Nästa: ${o.next}`, icon: 'go', after: true, go: true, act: () => lesson(o.next) }) : null,
       o.again ? button({ label: 'En gång till', icon: 'again', go: !o.next, act: o.again }) : null,
       more ? button({ label: 'En runda till', act: session }) : null,
       button({ label: 'Till startsidan', go: !o.next && !o.again, act: () => home('today') })));
-    host.replaceChildren(h('div', { class: 'bk-card bk-done-card' }, ...kids));
+    host.replaceChildren(h('div', { class: 'bk-card bk-done-card' + (o.same ? ' is-wide' : '') }, ...kids));
     show('done');
   }
 
   /** What the first look showed: every letter as it was written, and those that went another way. */
-  function checked(found, again) {
-    const host = $('done'), list = Object.entries(found), good = list.filter(([, f]) => f.way === 'right' || f.way === 'almost'), other = list.filter(([, f]) => f.way === 'other'), odd = list.filter(([, f]) => f.way === 'none');
+  function checked(list, again) {
+    const host = $('done'), good = list.filter(([, f]) => f.way === 'right' || f.way === 'almost'), other = list.filter(([, f]) => f.way === 'other'), odd = list.filter(([, f]) => f.way === 'none');
     const lines = [];
     if (other.length) lines.push(`${other.length === 1 ? 'En går' : `${other.length} går`} en annan väg. Tryck på ${other.length === 1 ? 'den' : 'en av dem'} så visar pennan skillnaden. Dem tar vi några i taget.`);
     if (odd.length) lines.push(`${listed(odd.map(q => q[0]))} gick inte att läsa säkert.`);
@@ -442,9 +544,9 @@ const BK = (() => {
       h('p', { class: 'bk-done-text', text: lines.join(' ') }),
       h('div', { class: 'bk-alpha' }, list.map(([ch, f]) => {
         const kind = f.way === 'right' || f.way === 'almost' ? 'good' : f.way === 'other' ? 'other' : 'odd';
-        const b = h('button', { type: 'button', class: `bk-alpha-tile is-${kind}`, 'aria-label': `${SAY.cap(SAY.theOne(ch))}: ${{ good: 'rätt väg', other: 'en annan väg', odd: 'svår att läsa' }[kind]}`, html: D.inkSvg(S.pack(f.ink), { wide: 150 }) });
+        const b = h('button', { type: 'button', class: `bk-alpha-tile is-${kind}`, 'aria-label': `${SAY.cap(SAY.theOne(ch))}: ${{ good: 'rätt väg', other: 'en annan väg', odd: 'svår att läsa' }[kind]}`, html: D.inkSvg(f.ink, { wide: 150 }) });
         b.append(h('i', { class: 'bk-badge', 'aria-hidden': 'true' }, icon(kind === 'good' ? 'check' : kind === 'other' ? 'undo' : 'riddle')));
-        b.addEventListener('click', () => MINE.look(me, ch, [['Nu', { ink: S.pack(f.ink), way: f.way }]], lesson));
+        b.addEventListener('click', () => MINE.look(me, ch, [['Nu', f]], lesson));
         return b;
       })),
       h('div', { class: 'bk-row is-middle' }, button({ label: 'Till dagens pass', icon: 'go', after: true, go: true, act: () => home('today') }))));
@@ -454,10 +556,17 @@ const BK = (() => {
   // ── Words of one's own ───────────────────────────────────────────────────
 
   function ownWords() {
-    const field = $('own-field'), was = me.own;
-    field.value = was.join('\n');
+    const field = $('own-field'), was = me.own, first = was.join('\n');
+    let over = false;
+    field.value = first;
+    /** What stands there is kept however the box is shut: nobody types in ten words to lose them with the cross. */
     const keep = () => {
-      const typed = [...new Set(field.value.normalize('NFC').split(/[\n,;]+/).map(t => t.trim().replace(/\s+/g, ' ').slice(0, 60)).filter(t => [...t].some(c => GL.has(GL.plain(c)))))];
+      if (over) return;
+      over = true;
+      if (field.value === first) { shut('own'); return; }
+      // A list of single words may stand on one row, with commas; in a sentence they are its own.
+      const rows = field.value.normalize('NFC').split(/[\n;]+/).flatMap(t => { const parts = t.split(',').map(q => q.trim()).filter(Boolean); return parts.length > 1 && parts.every(q => !/\s/.test(q)) ? parts : [t]; });
+      const typed = [...new Set(rows.map(t => t.trim().replace(/\s+/g, ' ').slice(0, 60)).filter(t => [...t].some(c => GL.has(GL.plain(c)))))];
       note(w => {
         // A parent may have put in more from another device while this box was open, or taken something away.
         const came = w.own.filter(t => !was.includes(t) && !typed.includes(t)), here = typed.filter(t => !was.includes(t) || w.own.includes(t)), room = S.ROOM.own - came.length;
@@ -466,97 +575,17 @@ const BK = (() => {
       });
       shut('own');
     };
+    $('own').onclose = keep;
     $('own-keep').onclick = keep;
     $('own-go').onclick = () => { keep(); if (me && me.own.length) words('egna'); };
     open('own');
   }
 
-  // ── On paper ─────────────────────────────────────────────────────────────
-
-  function paper() {
-    const p = S.plan(me, today()), due = [...p.fresh, ...p.review], state = { kind: due.length ? 'today' : 'set', size: me.size, set };
-    const body = $('print-body'), pick = h('input', { type: 'text', id: 'bk-print-pick', maxlength: 40, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Bokstäver att öva på' });
-    const chars = () => (state.kind === 'today' ? due : state.kind === 'own' ? [...new Set([...pick.value].filter(c => GL.has(c) && GL.setOf(c) !== 'sign'))] : GL.SETS[state.set]);
-    const draw = () => {
-      pick.hidden = state.kind !== 'own'; sets.hidden = state.kind !== 'set' && state.kind !== 'poster'; sizes.hidden = state.kind === 'poster';
-      note.textContent = state.kind === 'poster' ? 'Alla bokstäver med pilar på ett papper, att sätta upp på väggen.' : 'Varje bokstav får en stor förebild, några att skriva ovanpå och tomma rader.';
-    };
-    const sets = seg('Vilka bokstäver', SETS, state.set, v => { state.set = v; }), sizes = h('div', { class: 'bk-row' }, h('span', { class: 'bk-dim', text: 'Storlek' }), seg('Storlek', [['stor', 'Stor'], ['mellan', 'Mellan'], ['liten', 'Liten']], state.size, v => { state.size = v; })), note = h('p', { class: 'bk-dim' });
-    body.replaceChildren(...[
-      seg('Vad ska skrivas ut?', [due.length ? ['today', 'Dagens'] : null, ['set', 'Alla'], ['own', 'Valda'], ['poster', 'Affisch']].filter(Boolean), state.kind, v => { state.kind = v; draw(); if (v === 'own') pick.focus(); }),
-      sets, pick, sizes, note,
-      PAPER.asksBack() ? h('p', { class: 'bk-dim' }, 'Säger surfplattan att sidan har blockerats från att skriva ut? Tryck på ', h('b', { text: 'Tillåt' }), '.') : null,
-      h('div', { class: 'bk-dialog-foot' }, button({ icon: 'print', label: 'Skriv ut', go: true, act: () => {
-        const list = chars(), style = S.styleOf(me);
-        if (state.kind !== 'poster' && !list.length) { pick.focus(); return; }
-        shut('print');
-        if (state.kind === 'poster') return PAPER.print(PAPER.poster(state.set, style), 'poster');
-        const text = list.some(c => GL.setOf(c) === 'small') ? [1, 2].reduce(a => [...a, W.pick('alla', list, a, Math.random, 9)], []) : [];
-        PAPER.print(PAPER.sheet(list, { size: state.size, style, words: state.kind === 'set' ? [] : text }), 'sheet');
-      } }))].filter(Boolean));
-    draw(); open('print');
-  }
-
-  // ── Settings ─────────────────────────────────────────────────────────────
-
-  function settings() { latest(); still(); drawSettings(); open('settings'); }
-  function drawSettings() {
-    const body = $('settings-body'), rows = [];
-    const row = (label, small, ...kids) => h('div', { class: 'bk-setrow' }, h('span', {}, label, small ? h('small', { text: small }) : null), ...kids);
-    if (me) {
-      rows.push(
-        h('h3', { text: me.who }),
-        row('Hand', 'Förebilden står på den sida som handen inte skymmer.', seg('Hand', [['left', 'Vänster'], ['right', 'Höger']], me.left ? 'left' : 'right', v => note(w => { w.left = v === 'left'; }))),
-        row('Bokstävernas lutning', '', seg('Lutning', [['0', 'Raka'], ['1', 'Lutar lite']], me.slant ? '1' : '0', v => { note(w => { w.slant = v === '1'; }); home(); })),
-        row('Små krokar på slutet', 'Som i bokstäver på väg mot skrivstil.', seg('Krokar', [['0', 'Nej'], ['1', 'Ja']], me.hook ? '1' : '0', v => { note(w => { w.hook = v === '1'; }); home(); })),
-        row('Öva på', 'Det som är med i dagens pass.', h('div', { class: 'bk-checks' }, SETS.map(([k, t]) => {
-          const box = h('input', { type: 'checkbox' });
-          box.checked = me.sets.includes(k);
-          box.addEventListener('change', () => { const { checked: yes } = box; note(w => { const on = ['small', 'big', 'figure'].filter(q => (q === k ? yes : w.sets.includes(q))); if (on.length) w.sets = on; else box.checked = true; }); home(); });
-          return h('label', {}, box, h('span', { text: t }));
-        }))),
-        row('Skriv med', BK_PAD.hand.pen ? 'En penna har använts här, så fingrar och handflata ger inget bläck.' : 'När en penna har använts ger fingrar och handflata inget bläck.', seg('Skriv med', [['pen', 'Penna'], ['any', 'Finger eller penna']], BK_PAD.hand.finger || !BK_PAD.hand.pen ? 'any' : 'pen', v => { if (v === 'any') BK_PAD.useFinger(true); else { BK_PAD.hand.finger = false; BK_PAD.hand.pen = true; } })));
-    }
-    rows.push(
-      h('h3', { 'data-family-if': true, hidden: true, text: 'Familjen' }),
-      h('div', { 'data-family-if': true, hidden: true, 'data-family': true, 'data-text': 'bk-dim', 'data-button': 'bk-btn bk-btn-quiet', 'data-row': 'bk-row' }),
-      h('h3', { text: 'Det som är gjort' }),
-      h('p', { class: 'bk-dim', text: inSafari() ? 'Allt sparas här i Safari, som kan städa bort det om sidan inte besöks på en vecka. Spara en fil då och då. Säkrare ligger det på hemskärmen: lägg sidan där, och läs in filen i den.' : 'Allt sparas på den här enheten. Spara en fil då och då, så finns det kvar om något händer med den.' }),
-      h('div', { class: 'bk-row' }, button({ icon: 'file', label: 'Spara till fil', disabled: !all.writers.length, act: toFile }), button({ icon: 'fetch', label: 'Läs in fil', act: pick }), me ? button({ icon: 'trash', label: `Ta bort ${me.who}`, cls: 'bk-btn-quiet', act: remove }) : null));
-    body.replaceChildren(...rows);
-    if (family()) family().refresh();
-  }
-  const pick = () => $('file').click();
-  async function toFile() {
-    if (await keepFile(new Blob([S.toFile(latest())], { type: 'application/json' }), `bokstaver-${S.dateOf(today())}.json`)) toast('Filen är sparad.');
-  }
-  async function fromFile(input) {
-    const f = input.files[0];
-    input.value = '';
-    if (!f) return;
-    const r = S.fromFile(f.size < 3e7 ? await f.text() : '');
-    if (r.error) { toast(r.error); return; }
-    adopt(S.merge(latest(), r.all));
-    const here = w => all.writers.find(q => q.id === w.id) || all.writers.find(q => S.sameName(q.who, w.who)), of = r.all.writers, named = list => listed(list.map(w => w.who)), out = of.filter(w => !here(w));
-    if (!me && of.length === 1 && !out.length) choose(here(of[0]));
-    save();
-    shut('settings'); home('today');
-    toast([of.length > out.length ? `Inläst: ${named(of.filter(here))}.` : '', out.length ? `${named(out)} fick inte plats: det finns plats för ${S.ROOM.writers} som skriver.` : ''].join(' ').trim());
-  }
-  async function remove() {
-    const { id, who } = me, also = family() ? family().also('bokstaver') : '';
-    if (!await ask({ title: `Ta bort ${who}?`, text: `Alla bokstäver, dagar och bläck försvinner.${also || ' Det går inte att ångra.'}`, yes: `Ta bort ${who}`, no: 'Behåll' })) return;
-    latest();
-    all.writers = all.writers.filter(w => w.id !== id);
-    if (me && me.id === id) choose(all.writers[0] || null);
-    save();
-    shut('settings'); home('today');
-  }
-
   // ── Who writes ───────────────────────────────────────────────────────────
 
   const people = act => h('ul', { class: 'bk-writers' }, all.writers.map(w => {
-    const b = h('button', { type: 'button', 'aria-current': w === me ? 'true' : null, style: `--ink:${D.inkOf(w.ink)[0]}` }, h('i', { class: 'bk-face', text: [...w.who][0].toUpperCase() }), h('span', {}, h('b', { text: w.who }), h('small', { text: `${S.learnedAll(w)} bokstäver sitter, ${several(w.days.length, 'dag', 'dagar')}` })));
+    const far = farText(S.learnedAll(w), w.days.length);
+    const b = h('button', { type: 'button', 'aria-current': w === me ? 'true' : null, style: `--ink:${D.inkOf(w.ink)[0]}` }, h('i', { class: 'bk-face', text: [...w.who][0].toUpperCase() }), h('span', {}, h('b', { text: w.who }), h('small', { text: far[0].toUpperCase() + far.slice(1) })));
     b.addEventListener('click', () => act(w));
     return h('li', {}, b);
   }));
@@ -573,28 +602,60 @@ const BK = (() => {
 
   // ── The page ─────────────────────────────────────────────────────────────
 
-  const app = { me: () => me, note, lesson: ch => lesson(ch), check: () => check(), refresh: () => home() };
+  /** What the other scripts of the page need of it. */
+  const app = {
+    me: () => me, all: () => all, latest, note, replace, home, settled, shared, family, inSafari, stage: () => Stage.now,
+    lesson: ch => lesson(ch), check: () => check(), same: () => same(), refresh: () => inPlace($(tab), $('content'), home), renamed: () => home(),
+  };
+
+  // Something that nobody had foreseen: the page says so, and how to go on.
+  let troubled = -1e9;
+  function trouble(e) {
+    if (e) reportFailure('bokstaver', e);
+    if (performance.now() - troubled < 20000) return;
+    troubled = performance.now();
+    if (kept) toast('Något gick snett. Svarar sidan inte kan du ladda om den. Det som är gjort är sparat.', { label: 'Ladda om', act: () => location.reload() });
+    else toast('Något gick snett. Spara till fil under Inställningar innan du laddar om sidan.');
+  }
+  /** What the page's own scripts let through; a browser's additions have their own. */
+  function watchFaults() {
+    const ours = t => /\/(bokstaver|family)\/js\//.test(String(t));
+    window.addEventListener('error', e => { if (ours(e.filename)) trouble(); });
+    window.addEventListener('unhandledrejection', e => { if (e.reason && ours(e.reason.stack)) trouble(); });
+  }
+  /** What is pressed, with its faults told of in the same way: { name: fn }. */
+  const guarded = acts => Object.fromEntries(Object.entries(acts).map(([name, fn]) => [name, (e, el) => { try { const r = fn(e, el); return r && r.catch ? r.catch(trouble) : r; } catch (x) { return trouble(x); } }]));
 
   /** Leaves the exercise. Every letter that was finished is kept already, so there is nothing to ask about. */
   const quit = () => { if (Stage.now) Stage.now.end(); };
 
   function init() {
+    watchFaults();
+    KEPT.begin(app);
     reread();
-    registerActions({
+    registerActions(guarded({
       'bk:tab': (e, el) => home(el.dataset.tab),
       'bk:tabkey': e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const t = TABS[(TABS.indexOf(tab) + d + TABS.length) % TABS.length]; home(t); $('tab-' + t).focus(); },
       'bk:quit': quit,
-      'bk:help': () => open('help'),
-      'bk:settings': settings,
+      'bk:help': () => HELP.open(),
+      'bk:stagehelp': () => HELP.open(Stage.now ? Stage.now.opt.about : ''),
+      'bk:settings': () => { latest(); still(); SETTINGS.open(app); },
+      'bk:over': () => OVER.open(app),
+      'bk:days': () => KEPT.days(),
       'bk:writers': writers,
       'bk:close': (e, el) => shut(el.closest('dialog')),
-      'bk:pick': pick,
-      'bk:file': (e, el) => fromFile(el),
-      'bk:print': paper,
+      'bk:pick': () => KEPT.pick(),
+      'bk:file': (e, el) => KEPT.fromFile(el),
       'bk:family': () => { if (family()) family().open(); },
-    });
+    }));
     for (const d of document.querySelectorAll('.bk-dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && Stage.now && !document.querySelector('dialog[open]')) quit(); });
+    document.addEventListener('keydown', e => {
+      if (!Stage.now || document.querySelector('dialog[open]')) return;
+      if (e.key === 'Escape') { quit(); return; }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+      const back = $('acts').querySelector('[data-key="undo"]:not(:disabled)');
+      if (back) { e.preventDefault(); back.click(); }
+    });
     document.addEventListener('bk:theme', () => { if (!Stage.now && !$('home').hidden) home(); });
     // A tablet is put away with the page open and taken out again the next day.
     let day = today();
@@ -608,9 +669,20 @@ const BK = (() => {
     document.addEventListener('scroll', () => { moved = Date.now(); }, { capture: true, passive: true });
     // A dialog has been shut, the family's too: what waited for that comes at once.
     document.addEventListener('close', () => { if (later) follow(); else if (!$('hello').hidden) whoThereAre(); }, true);
+    // What was drawn for the width there was is drawn anew when a tablet or a phone is turned; what lies under a dialog, when that is shut.
     let wide = window.innerWidth;
-    window.addEventListener('resize', () => { if (Math.abs(window.innerWidth - wide) < 2) return; wide = window.innerWidth; if (!Stage.now && !$('home').hidden && (tab === 'today' || tab === 'mine') && !document.querySelector('dialog[open]')) { if (tab === 'mine') MINE.view.repaint(); else home(); } });
+    const turned = () => {
+      if ($('look').open) MINE.look.fit();
+      if (Math.abs(window.innerWidth - wide) < 2 || document.querySelector('dialog[open]')) return;
+      wide = window.innerWidth;
+      if (!$('hello').hidden) helloFilm();
+      else if (!Stage.now && !$('home').hidden) { if (tab === 'mine') MINE.view.repaint(); else if (tab === 'today') home(); }
+    };
+    window.addEventListener('resize', turned);
+    document.addEventListener('close', turned, true);
     home();
+    // What nobody waits for: the copies, and what is needed without a connection.
+    if (document.readyState === 'complete') setTimeout(KEPT.rest, 600); else window.addEventListener('load', () => setTimeout(KEPT.rest, 600), { once: true });
   }
 
   // latest, take, save and busy are for bokstaver-family.js.

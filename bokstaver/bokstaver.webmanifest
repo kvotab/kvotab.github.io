@@ -1,0 +1,19 @@
+{
+  "name": "Bokstäver",
+  "short_name": "Bokstäver",
+  "description": "Lär handen att skriva bokstäverna åt rätt håll, så blir handstilen snyggare och går fortare.",
+  "id": "/bokstaver.html",
+  "start_url": "../bokstaver.html",
+  "scope": "../bokstaver",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "lang": "sv",
+  "categories": ["education", "kids"],
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "icons": [
+    { "src": "../resources/images/bokstaver-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../resources/images/bokstaver-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../resources/images/bokstaver-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

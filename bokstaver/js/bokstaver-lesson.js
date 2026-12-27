@@ -189,7 +189,7 @@
     s.words(beats(g));
     s.say(`Skriv ${ch} själv`, 'Först ovanpå, sedan från pricken och till sist ur minnet.');
     let run = null;
-    s.buttons([{ icon: 'erase', label: 'Sudda', act: () => run.undo() }]);
+    s.buttons([{ icon: 'erase', label: 'Sudda', key: 'undo', act: () => run.undo() }]);
     run = boxes(s, [2, 2, 1, 1, 0, 0].map(help => ({ ch, help })), {
       how: 'teach', panel: true, model: true, memory: true, per: 6, label: `Sex rutor att skriva ${ch} i`,
       done: (q, k) => { if (opt.steps) opt.steps((k + 1) / 7); },
@@ -249,36 +249,43 @@
     return out;
   }
 
-  /** Gives { ch: { right, all } } and puts it down in the store. */
+  /** Gives { ch: { right, all } }, and puts each letter down in the store when it has been written for the last time: whoever leaves in the middle has done those that are done. */
   async function mix(s, chars, opt = {}) {
-    const list = shuffle(chars, opt.times || (chars.length > 3 ? 2 : 3));
+    const times = opt.times || (chars.length > 3 ? 2 : 3), list = shuffle(chars, times), out = {}, day = S.dayOf();
     s.words([]);
     s.say('Minns handen vägen?', 'Skriv bokstaven som står över rutan.');
     let run = null;
-    s.buttons([{ icon: 'erase', label: 'Sudda', act: () => run.undo() }]);
-    run = boxes(s, list.map(ch => ({ ch, help: 0, label: true })), { how: 'teach', panel: true, panelText: 'Här visas vägen\nom det behövs', per: 6, label: 'Rutor med en bokstav att skriva i var och en', done: (q, k) => { if (opt.steps) opt.steps((k + 1) / list.length); } });
-    const items = await s.until(run.result), out = {}, day = S.dayOf();
-    for (const q of items) { const o = out[q.ch] || (out[q.ch] = { right: 0, all: 0 }); o.all++; if (q.first) o.right++; }
-    s.note(me => { for (const [ch, o] of Object.entries(out)) S.mark(me, ch, o.right, o.all, day); });
+    s.buttons([{ icon: 'erase', label: 'Sudda', key: 'undo', act: () => run.undo() }]);
+    run = boxes(s, list.map(ch => ({ ch, help: 0, label: true })), {
+      how: 'teach', panel: true, panelText: 'Här visas vägen\nom det behövs', per: 6, label: 'Rutor med en bokstav att skriva i var och en',
+      done: (q, k) => {
+        const o = out[q.ch] || (out[q.ch] = { right: 0, all: 0 });
+        o.all++; if (q.first) o.right++;
+        if (o.all === times) s.note(me => S.mark(me, q.ch, o.right, o.all, day));
+        if (opt.steps) opt.steps((k + 1) / list.length);
+      },
+    });
+    await s.until(run.result);
     return out;
   }
 
   // ── The first look ───────────────────────────────────────────────────────
 
-  /** The letters of a set written the usual way. Gives { ch: { ink, way, kind, v } } for those that were written. */
-  async function check(s, chars) {
+  /** The letters of a set written the usual way. found({ ch: { ink, way, kind } }, last) gets those that were written on a sheet, as it is turned. */
+  async function check(s, chars, found) {
     s.words([]);
     s.say('Skriv som du brukar', 'Det är inget prov. Skriv i din vanliga fart.');
     let run = null;
     const narrow = window.innerWidth < 600, per = narrow ? 8 : 10, sheets = Math.ceil(chars.length / per);
     const show = full => {
       const at = run ? run.from / per : 0, last = at >= sheets - 1;
-      s.buttons([{ icon: 'undo', label: 'Ångra', act: () => run.undo() }, { label: last ? 'Klar' : 'Nästa', icon: last ? 'check' : 'go', after: true, go: full, act: () => run.turn() }]);
+      s.buttons([{ icon: 'undo', label: 'Ångra', key: 'undo', act: () => run.undo() }, { label: last ? 'Klar' : 'Nästa', icon: last ? 'check' : 'go', after: true, go: full, act: () => run.turn() }]);
     };
-    run = boxes(s, chars.map(ch => ({ ch, label: true })), { how: 'quiet', per, room: per, most: 0.62, label: 'Rutor med en bokstav att skriva i var och en', wrote: full => show(full), sheet: from => { s.step(Math.floor(from / per)); s.after(0, () => show(false)); } });
-    const items = await s.until(run.result), out = {};
-    for (const q of items) if (q.v && q.ink && q.ink.length) out[q.ch] = { ink: q.ink, way: q.way, kind: q.kind, v: q.v };
-    return out;
+    run = boxes(s, chars.map(ch => ({ ch, label: true })), {
+      how: 'quiet', per, room: per, most: 0.62, label: 'Rutor med en bokstav att skriva i var och en', wrote: full => show(full), sheet: from => { s.step(Math.floor(from / per)); s.after(0, () => show(false)); },
+      collected: sheet => found(Object.fromEntries(sheet.filter(q => q.v && q.ink && q.ink.length).map(q => [q.ch, { ink: q.ink, way: q.way, kind: q.kind }])), run.from + per >= chars.length),
+    });
+    await s.until(run.result);
   }
 
   root.BK_LESSON = { learn, row, mix, check, shuffle, beats };

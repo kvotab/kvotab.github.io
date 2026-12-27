@@ -4,7 +4,9 @@
    One or more writers (children in the same family share an iPad), and for
    each of them every letter: how it was written before anything was taught,
    how well its way sits by now, when it should come back, and the finest one
-   the child has made so far.
+   the child has made so far. And the day's pass, so that one that was broken
+   off goes on where it was; and one sentence written now and then, always the
+   same, which shows what has happened since the first time.
 
    A letter that sits comes back after 1, 2, 4, 8, 16 and 32 days. One that
    goes wrong comes back the next day. That is all there is to it: movements
@@ -33,7 +35,12 @@
   const KEY = 'bokstaver.v1', KIND = 'bokstaver-framsteg';
   const WAIT = [0, 1, 2, 4, 8, 16, 32];       // days until a letter comes back, by how well it sits
   const SITS = 3;                             // from here on a letter counts as learned
-  const ROOM = { writers: 12, own: 200, days: 400, runs: 60 };
+  const ROOM = { writers: 12, own: 200, days: 400, runs: 60, same: 60 };
+
+  // How much a day holds: letters to come back to, and new ones, at the most.
+  const DOSE = { lite: [3, 1], lagom: [5, 2], mycket: [8, 3] };
+  // How closely the form of a letter is looked at (neat() in bokstaver-judge.js): the way it goes is another matter.
+  const HARD = { snall: 0.7, lagom: 1, noga: 1.35 };
 
   /** Days since 1970 where the clock on the wall is: a day begins at midnight here, not in Greenwich. */
   const dayOf = (d = new Date()) => Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000);
@@ -49,8 +56,7 @@
   function pack(strokes) {
     return strokes.filter(r => r.length).map(run => {
       const keep = thin(run, 0.9), out = [];
-      let was = strokes[0][0].t || 0;
-      if (run !== strokes[0]) was = run[0].t || 0;
+      let was = run[0].t || 0;
       for (const q of keep) {
         const t = q.t === undefined ? was + 10 : q.t;
         out.push(Math.round(q.x), Math.round(q.y), Math.max(0, Math.min(999, Math.round((t - was) / 10))), Math.max(0, Math.min(9, Math.round((q.p === undefined ? 0.5 : q.p) * 9))));
@@ -101,9 +107,11 @@
       who: named(who) || 'Skrivare',
       left: !!opt.left, slant: !!opt.slant, hook: !!opt.hook, size: 'mellan', sets: ['small'],
       ink: 'bla', won: [], letters: {}, checked: 0, days: [], words: 0, runs: [], own: [],
+      dose: 'lagom', hard: 'lagom', pass: null, same: [], sat: {},
     };
   }
   const styleOf = w => ({ slant: w.slant ? 0.09 : 0, hook: !!w.hook });
+  const hardOf = w => HARD[w.hard] || 1;
   const get = (w, ch) => w.letters[ch] || (w.letters[ch] = letter());
   const peek = (w, ch) => w.letters[ch] || letter();
 
@@ -119,6 +127,8 @@
   function practised(w, day) {
     if (!w.days.includes(day)) w.days = lastDays([...w.days, day]);
     w.won = winnings(w);
+    // The day when a whole set sat for the first time: that is worth a diploma, whatever becomes of a letter later.
+    for (const set of Object.keys(GL.SETS)) if (!w.sat[set]) { const p = progress(w, set); if (p.learned === p.all) w.sat[set] = day; }
   }
 
   /*
@@ -147,9 +157,10 @@
   /*
     The first look at how somebody writes: { ch: { ink, way, kind } }. What
     already goes the right way is taken as half learned and comes back in a
-    few days; the rest is to be learned.
+    few days; the rest is to be learned. It is put down sheet by sheet: whole
+    says that this was the last one.
   */
-  function checked(w, found, day) {
+  function checked(w, found, day, whole = true) {
     for (const [ch, f] of Object.entries(found)) {
       const s = get(w, ch);
       if (!s.before) s.before = { ink: pack(f.ink), way: f.way, kind: f.kind || '', day };
@@ -158,9 +169,25 @@
       // Known before, and now another way: it is not learned any more.
       if (s.level > 1 && f.way === 'other') { s.level = 1; s.due = day; }
     }
-    if (!w.checked) w.checked = day;
+    if (whole && !w.checked) w.checked = day;
     practised(w, day);
   }
+  /*
+    What Kollen has to ask for: { all, left, begun }. One that was broken off
+    goes on with the letters that were not reached: the first one whenever that
+    is, a later one the same day. After that it begins anew.
+  */
+  function toCheck(w, day) {
+    const all = w.sets.flatMap(k => GL.SETS[k]), left = all.filter(ch => !lookedAt(w, ch, day));
+    return { all, left: left.length ? left : all, begun: left.length > 0 && left.length < all.length };
+  }
+  /** How a letter was written in the Kollen that is going on; undefined if it has not been. What the first one said on its last day is no part of another. */
+  function lookedAt(w, ch, day) {
+    const { before, after } = peek(w, ch);
+    return w.checked ? [after, w.checked < day ? before : null].find(q => q && q.day === day) : before;
+  }
+  /** Whoever does not want the first Kollen is not asked again. */
+  function skipCheck(w) { if (!w.checked) w.checked = 1; }
 
   /** A minute against the clock: how many went the right way. Says whether it is the best so far. */
   function ran(w, n, day) {
@@ -191,18 +218,82 @@
     are two. A letter that was written later than today was written when the
     clock was wrong: it is not known when it is due, so it is due now.
   */
-  function plan(w, day, opt = {}) {
+  function plan(w, day) {
     const all = taught(w), review = all.filter(ch => { const s = peek(w, ch); return s.level > 0 && (s.due <= day || s.last > day); });
     review.sort((a, b) => peek(w, a).due - peek(w, b).due || peek(w, a).level - peek(w, b).level || often(a) - often(b));
-    const most = opt.review || 5, back = review.slice(0, most);
-    const isNew = all.filter(ch => peek(w, ch).level === 0), wrong = isNew.filter(ch => { const b = peek(w, ch).before; return b && (b.way === 'other' || b.way === 'none'); });
+    const [most, news] = DOSE[w.dose] || DOSE.lagom, back = review.slice(0, most);
+    // One that would not come today has been told that it comes back tomorrow.
+    const isNew = all.filter(ch => peek(w, ch).level === 0 && peek(w, ch).last !== day), wrong = isNew.filter(ch => { const b = peek(w, ch).before; return b && (b.way === 'other' || b.way === 'none'); });
     const pool = wrong.length ? wrong : isNew, fresh = [];
     if (pool.length) {
       const fam = GL.FAMILIES.find(f => w.sets.includes(f.set) && f.chars.some(ch => pool.includes(ch)));
       const own = fam.chars.filter(ch => pool.includes(ch));
-      fresh.push(...own.slice(0, back.length >= 4 ? 1 : 2));
+      fresh.push(...own.slice(0, back.length >= most - 1 ? Math.max(1, news - 1) : news));
     }
-    return { review: back, fresh, waiting: Math.max(0, review.length - back.length), left: isNew.length };
+    return { review: back, fresh, waiting: Math.max(0, review.length - back.length) };
+  }
+
+  /*
+    The day's pass, as it was laid out when it was begun: { day, round, chars,
+    word }, where word says that the word at its end is still to be written.
+    What is left of it are the letters that have not been practised since then,
+    wherever that was done. So a pass that is broken off goes on where it was,
+    on another of the family's devices too, and there is an end to a day.
+
+    Gives { review, fresh, word } to do, done: the letters that are over, and
+    whether it has begun and is over.
+  */
+  function todays(w, day) {
+    const p = w.pass && w.pass.day === day ? w.pass : null;
+    if (!p) return { ...plan(w, day), word: true, done: [], begun: false, over: false };
+    const on = taught(w), own = [...p.chars].filter(ch => on.includes(ch)), left = own.filter(ch => peek(w, ch).last !== day);
+    return {
+      review: left.filter(ch => peek(w, ch).level > 0), fresh: left.filter(ch => !peek(w, ch).level), word: p.word,
+      done: own.filter(ch => !left.includes(ch)), begun: true, over: !left.length && !p.word,
+    };
+  }
+  /** Begins the day's pass, or goes on with it; one more when it is over. */
+  function begin(w, day) {
+    const now = todays(w, day);
+    if (now.begun && !now.over) return now;
+    const p = plan(w, day);
+    w.pass = { day, round: now.begun ? w.pass.round + 1 : 1, chars: [...p.review, ...p.fresh].join(''), word: true };
+    return todays(w, day);
+  }
+  /** The word at the end of the pass has been written. */
+  function wordDone(w, day) { if (w.pass && w.pass.day === day) w.pass = { ...w.pass, word: false }; }
+
+  // ── The same sentence, now and then ──────────────────────────────────────
+
+  /*
+    What it was like: { day, pace, right, all, even, page }. The pace is in
+    letters a minute, 0 if the clock could not be believed; even holds the four
+    things that make a row easy to read (evenness() in bokstaver-line.js), in
+    hundredths, -1 for one that could not be told; and page is the ink, row by
+    row. It is much ink: it stays of the first one and of the last two.
+  */
+  function lastSame(list) {
+    const days = new Map(list.map(q => [q.day, q])), all = [...days.values()].sort((a, b) => a.day - b.day);
+    const out = all.length > ROOM.same ? [all[0], ...all.slice(1 - ROOM.same)] : all;
+    return out.map((q, i) => { if (i === 0 || i > out.length - 3 || !q.page) return q; const { page, ...rest } = q; return rest; });
+  }
+  /** Written today. Gives the one before it, or nothing. */
+  function wroteSame(w, got, day) {
+    const one = sameOf([{ ...got, day, page: got.page.map(pack) }])[0], was = w.same.filter(q => q.day !== day).pop();
+    if (one) w.same = lastSame([...w.same.filter(q => q.day !== day), one]);
+    practised(w, day);
+    return was;
+  }
+
+  /*
+    What is worth doing today besides the pass: 'same' every other week, from
+    the second day with the pen on; 'check' when it is two months since; or ''.
+  */
+  function timeFor(w, day) {
+    const last = list => Math.max(0, ...list.map(passed)), looks = Object.values(w.letters).flatMap(s => [s.before, s.after]).filter(Boolean).map(q => q.day);
+    if (w.days.length < 2) return '';
+    if (day - last(w.same.map(q => q.day)) >= 14) return 'same';
+    return looks.length && w.days.length > 9 && day - last(looks) >= 60 ? 'check' : '';
   }
 
   /** How far a set has come: { all, learned, begun }. */
@@ -243,11 +334,24 @@
 
   const fresh = () => ({ v: 1, writers: [], now: null });
 
-  const num = (v, lo, hi, or) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : or);
-  const rows = v => (Array.isArray(v) ? v.filter(r => Array.isArray(r) && r.length >= 4 && r.length % 4 === 0 && r.length < 4000 && r.every(Number.isFinite)).slice(0, 12) : []);
-  const inkOf = v => { if (!v || typeof v !== 'object') return undefined; const ink = rows(v.ink); return ink.length ? { ink, day: num(v.day, 0, 1e6, 0), ...(typeof v.way === 'string' ? { way: v.way.slice(0, 8), kind: typeof v.kind === 'string' ? v.kind.slice(0, 8) : '' } : {}), ...(Number.isFinite(v.stars) ? { stars: num(v.stars, 1, 3, 1) } : {}) } : undefined; };
+  const whole = (v, lo, hi, or) => (Number.isFinite(v) ? Math.round(Math.max(lo, Math.min(hi, v))) : or);
+  /** A stroke as pack() writes it: places on a paper, how long each took to reach and how hard the pen was pressed, and nothing else. */
+  const isStroke = (row, most = 4000) => Array.isArray(row) && row.length >= 4 && row.length % 4 === 0 && row.length < most && row.every((v, i) => Number.isFinite(v) && (i % 4 < 2 ? Math.abs(v) < 1e5 : v >= 0 && v <= (i % 4 === 2 ? 999 : 9)));
+  const rows = (v, most = 12) => (Array.isArray(v) ? v.filter(r => isStroke(r)).slice(0, most) : []);
+  const inkOf = v => { if (!v || typeof v !== 'object') return undefined; const ink = rows(v.ink); return ink.length ? { ink, day: whole(v.day, 0, 1e6, 0), ...(typeof v.way === 'string' ? { way: v.way.slice(0, 8), kind: typeof v.kind === 'string' ? v.kind.slice(0, 8) : '' } : {}), ...(Number.isFinite(v.stars) ? { stars: whole(v.stars, 1, 3, 1) } : {}) } : undefined; };
   const daysOf = v => (Array.isArray(v) ? lastDays(v.filter(d => Number.isInteger(d) && d > 0 && d < 1e6)) : []);
   const runsOf = v => (Array.isArray(v) ? v.filter(q => Array.isArray(q) && q.length === 2 && q.every(n => Number.isInteger(n) && n >= 0 && n < 1e6)) : []);
+  function sameOf(v) {
+    return (Array.isArray(v) ? v : []).filter(q => q && typeof q === 'object' && Number.isInteger(q.day) && q.day > 0 && q.day < 1e6).map(q => {
+      const all = whole(q.all, 0, 999, 0), page = (Array.isArray(q.page) ? q.page : []).slice(0, 12).map(r => rows(r, 400)).filter(r => r.length);
+      return { day: q.day, pace: whole(q.pace, 0, 999, 0), right: whole(q.right, 0, all, 0), all, even: [0, 1, 2, 3].map(i => whole(Array.isArray(q.even) ? q.even[i] : -1, -1, 100, -1)), ...(page.length ? { page } : {}) };
+    }).filter(q => q.all);
+  }
+  function passOf(v) {
+    if (!v || typeof v !== 'object' || !Number.isInteger(v.day) || v.day <= 0 || v.day >= 1e6 || typeof v.chars !== 'string') return null;
+    return { day: v.day, round: whole(v.round, 1, 99, 1), chars: [...new Set([...v.chars.slice(0, 80)].filter(ch => GL.has(ch)))].join(''), word: v.word === true };
+  }
+  const satOf = v => Object.fromEntries(Object.keys(GL.SETS).filter(k => v && typeof v === 'object' && Number.isInteger(v[k]) && v[k] > 0 && v[k] < 1e6).map(k => [k, v[k]]));
 
   /** Whatever was kept or read from a file, made into something the page can trust. */
   function sound(raw) {
@@ -263,14 +367,19 @@
       const sets = Array.isArray(r.sets) ? ['small', 'big', 'figure'].filter(s => r.sets.includes(s)) : [];
       if (sets.length) w.sets = sets;
       if (INKS.some(i => i.id === r.ink)) w.ink = r.ink;
-      w.checked = num(r.checked, 0, 1e6, 0);
-      w.words = num(r.words, 0, 1e9, 0);
+      if (Object.keys(DOSE).includes(r.dose)) w.dose = r.dose;
+      if (Object.keys(HARD).includes(r.hard)) w.hard = r.hard;
+      w.checked = whole(r.checked, 0, 1e6, 0);
+      w.words = whole(r.words, 0, 1e9, 0);
       w.days = daysOf(r.days);
       w.own = Array.isArray(r.own) ? [...new Set(r.own.filter(t => typeof t === 'string').map(t => t.slice(0, 60)))].slice(0, ROOM.own) : [];
       w.runs = lastRuns(runsOf(r.runs));
+      w.pass = passOf(r.pass);
+      w.same = lastSame(sameOf(r.same));
+      w.sat = satOf(r.sat);
       for (const [ch, s] of Object.entries(r.letters && typeof r.letters === 'object' ? r.letters : {})) {
         if (ch.length > 1 || !GL.has(ch) || !s || typeof s !== 'object') continue; // more than one: what every object has, such as its constructor
-        const t = { level: Math.round(num(s.level, 0, WAIT.length - 1, 0)), due: num(s.due, 0, 1e6, 0), last: num(s.last, 0, 1e6, 0), good: num(s.good, 0, 1e9, 0), bad: num(s.bad, 0, 1e9, 0) };
+        const t = { level: whole(s.level, 0, WAIT.length - 1, 0), due: whole(s.due, 0, 1e6, 0), last: whole(s.last, 0, 1e6, 0), good: whole(s.good, 0, 1e9, 0), bad: whole(s.bad, 0, 1e9, 0) };
         for (const k of ['before', 'after', 'best']) { const i = inkOf(s[k]); if (i) t[k] = i; }
         w.letters[ch] = t;
       }
@@ -346,6 +455,19 @@
   /** Of two plans for a letter: the one that has it learned best. */
   const betterPlan = (a, b) => ((b.level - a.level || passed(b.last) - passed(a.last) || a.due - b.due) > 0 ? b : a);
 
+  /** Of two passes: the later one. Of the same one, the one that has come furthest. */
+  function laterPass(a, b) {
+    if (!a || !b) return a || b || null;
+    const more = passed(b.day) - passed(a.day) || b.round - a.round || (a.word ? 1 : 0) - (b.word ? 1 : 0);
+    return more > 0 ? b : a;
+  }
+  /** The same sentence on two devices: of two from one day the one that went better. */
+  function joinSame(a, b) {
+    const mine = sameOf(a), theirs = sameOf(b), better = (p, q) => ((q.right / q.all - p.right / p.all || q.pace - p.pace) > 0 ? q : p);
+    return lastSame([...mine.map(p => { const q = theirs.find(o => o.day === p.day); return q ? better(p, q) : p; }), ...theirs.filter(q => !mine.some(p => p.day === q.day))]);
+  }
+  const joinSat = (a, b) => Object.fromEntries(Object.keys(GL.SETS).filter(k => a[k] || b[k]).map(k => [k, Math.min(a[k] || Infinity, b[k] || Infinity)]));
+
   function joinLetter(a, b) {
     const { level, due, last } = betterPlan(a, b), best = laterBest(a.best, b.best);
     return { level, due, last, good: Math.max(a.good, b.good), bad: Math.max(a.bad, b.bad), ...joinLooks(a, b), ...(best ? { best } : {}) };
@@ -359,6 +481,9 @@
     w.words = Math.max(here.words, there.words);
     w.runs = joinRuns(here.runs, there.runs);
     w.own = [...new Set([...here.own, ...there.own])].slice(0, ROOM.own);
+    w.pass = laterPass(here.pass, there.pass);
+    w.same = joinSame(here.same, there.same);
+    w.sat = joinSat(here.sat, there.sat);
     w.won = [...here.won, ...there.won]; w.won = winnings(w);
     return w;
   }
@@ -383,9 +508,9 @@
   }
 
   const api = {
-    KEY, WAIT, SITS, ROOM, INKS, dayOf, dateOf, pack, unpack, thin, newId, writer, styleOf, get, peek, practised, mark, slip, checked, ran, keepBest,
-    taught, plan, progress, known, inks, learnedAll, fresh, sound, read, load, save, toFile, fromFile, merge, often,
-    inkOf, passed, sameName, joinDays, tally, joinRuns, joinLooks, laterBest, betterPlan,
+    KEY, WAIT, SITS, ROOM, DOSE, HARD, INKS, dayOf, dateOf, pack, unpack, isStroke, thin, newId, named, writer, styleOf, hardOf, get, peek, practised, mark, slip, checked, toCheck, lookedAt, skipCheck, ran, keepBest,
+    taught, plan, todays, begin, wordDone, wroteSame, timeFor, progress, known, inks, learnedAll, fresh, sound, read, load, save, toFile, fromFile, merge, often,
+    inkOf, passOf, passed, sameName, joinDays, tally, joinRuns, joinLooks, laterBest, betterPlan, laterPass, joinSame,
   };
   if (node) module.exports = api;
   root.BK_STORE = api;

@@ -79,6 +79,102 @@ const same = (what, a, b) => { checks++; assert.deepStrictEqual(a, b, what); };
   same('and it is known how many had to wait', p.waiting, 2);
 }
 
+// ── How much a day holds ────────────────────────────────────────────────────
+{
+  const w = S.writer('D'), all = GL.FAMILIES.slice(1).filter(f => f.set === 'small').flatMap(f => f.chars);   // the first family is all new
+  const day = (dose, due) => { w.dose = dose; w.letters = {}; for (const ch of all.slice(0, due)) Object.assign(S.get(w, ch), { level: 2, due: 5 }); const p = S.plan(w, 9); return [p.review.length, p.fresh.length, p.waiting]; };
+  same('a little, as usual, and a lot', ['lite', 'lagom', 'mycket'].map(d => day(d, 14)), [[3, 1, 11], [5, 1, 9], [8, 2, 6]]);
+  same('with nothing to come back to there is more that is new', ['lite', 'lagom', 'mycket'].map(d => day(d, 0)), [[0, 1, 0], [0, 2, 0], [0, 3, 0]]);
+  same('a dose that is none is the usual one', day('evil', 3), [3, 2, 0]);
+}
+
+// ── The day's pass ──────────────────────────────────────────────────────────
+{
+  const w = S.writer('P'), what = (d = 100) => { const p = S.todays(w, d); return [p.review.join(''), p.fresh.join(''), p.word, p.done.join(''), p.begun, p.over]; };
+  for (const ch of 'coa') Object.assign(S.get(w, ch), { level: 2, due: 90, last: 88 });
+  same('before it is begun it is what the day would hold', what(), ['aoc', 'dg', true, '', false, false]);
+  same('and looking at it begins nothing', w.pass, null);
+  S.begin(w, 100);
+  same('begun', [what(), w.pass], [['aoc', 'dg', true, '', true, false], { day: 100, round: 1, chars: 'aocdg', word: true }]);
+  S.mark(w, 'o', 3, 3, 100); S.mark(w, 'd', 1, 6, 100);
+  same('broken off, it goes on with what is left; one that would not come today has had its turn', what(), ['ac', 'g', true, 'od', true, false]);
+  S.begin(w, 100);
+  same('and is the same pass', [what(), w.pass.round], [['ac', 'g', true, 'od', true, false], 1]);
+  S.slip(w, 'a', 100);
+  same('a letter that slipped in a word is still to be practised', what()[0], 'ac');
+  for (const ch of 'acg') S.mark(w, ch, 3, 3, 100);
+  same('only the word is left', what(), ['', '', true, 'aocdg', true, false]);
+  S.wordDone(w, 100);
+  same('and then it is over', what(), ['', '', false, 'aocdg', true, true]);
+  same('with more to do for whoever wants it, but not the one that comes back tomorrow', S.plan(w, 100).fresh, ['q', 'e']);
+  S.begin(w, 100);
+  same('one more', [what(), w.pass.round], [['', 'qe', true, '', true, false], 2]);
+  w.sets = ['figure'];
+  same('letters that are not practised any more are not waited for', what().slice(0, 4), ['', '', true, '']);
+  w.sets = ['small'];
+  same('the next day there is another', what(101).slice(2), [true, '', false, false]);
+  S.wordDone(w, 101);
+  same('and yesterday\'s is let be', w.pass.word, true);
+  S.mark(w, 'b', 6, 6, 100);
+  same('a letter practised elsewhere, today, is not asked for again', S.todays(S.sound({ writers: [{ who: 'P', letters: w.letters, pass: { day: 100, round: 1, chars: 'bq', word: true } }] }).writers[0], 100).fresh, ['q']);
+}
+
+// ── Kollen, sheet by sheet ──────────────────────────────────────────────────
+{
+  const w = S.writer('K'), ink = H.write(H.plain(GL.glyph('a')), H.random(3)), sheet = (chars, way = 'right') => Object.fromEntries([...chars].map(ch => [ch, { ink, way }])), left = d => { const q = S.toCheck(w, d); return [q.left.length, q.begun]; };
+  same('all of them to begin with', left(300), [29, false]);
+  S.checked(w, sheet('abcdefghij'), 300, false);
+  same('what has been written is kept, though the rest is not', [left(300), w.checked, S.peek(w, 'b').level, w.days], [[19, true], 0, 2, [300]]);
+  same('and the first one goes on another day', left(304), [19, true]);
+  S.checked(w, sheet('klmnopqrstuvwxyzåäö', 'other'), 304);
+  same('until it is done', [w.checked, left(304), S.lookedAt(w, 'a', 304)], [304, [29, false], undefined]);
+  S.checked(w, sheet('ab'), 400, false);
+  same('a later one goes on the same day', [left(400), S.lookedAt(w, 'a', 400).day, S.lookedAt(w, 'c', 400)], [[27, true], 400, undefined]);
+  same('and begins anew the next', left(401), [29, false]);
+  w.sets = ['small', 'figure'];
+  same('with the sets that are practised', left(401), [39, false]);
+  const v = S.writer('H');
+  S.skipCheck(v); S.checked(v, sheet('abc'), 400, false);
+  same('one who has said no to the first may make it all the same, and is not asked for it', [v.checked > 0, S.toCheck(v, 400).left.length, S.toCheck(v, 401).left.length], [true, 26, 29]);
+  S.checked(v, sheet('defghijklmnopqrstuvwxyzåäö'), 400);
+  same('and all of it is over then', [S.toCheck(v, 400).begun, S.toCheck(v, 400).left.length], [false, 29]);
+}
+
+// ── The same sentence, now and then ─────────────────────────────────────────
+{
+  const w = S.writer('M'), row = n => [{ x: n, y: 0, t: 0 }, { x: n, y: 90, t: 300 }], got = (pace, right, n) => ({ pace, right, all: 40, even: [80, 70.4, -1, 55], page: [[row(n), row(n + 50)], [row(n + 9)]] });
+  same('nothing before the first', S.wroteSame(w, got(31.6, 30, 1), 500), undefined);
+  same('as whole numbers, with the ink', w.same, [{ day: 500, pace: 32, right: 30, all: 40, even: [80, 70, -1, 55], page: [[[1, 0, 0, 5, 1, 90, 30, 5], [51, 0, 0, 5, 51, 90, 30, 5]], [[10, 0, 0, 5, 10, 90, 30, 5]]] }]);
+  for (const d of [514, 528, 542, 556]) S.wroteSame(w, got(30 + d / 100, 31, d), d);
+  same('the ink of the first and of the last two', w.same.map(q => [q.day, !!q.page]), [[500, true], [514, false], [528, false], [542, true], [556, true]]);
+  same('once more the same day: the later one, and it is compared with the time before', [S.wroteSame(w, got(50, 40, 7), 556).day, w.same.length, w.same[4].pace], [542, 5, 50]);
+  for (let d = 600; d < 700; d++) S.wroteSame(w, got(40, 35, d), d);
+  same('no more than there is room for, and always the first', [w.same.length, w.same[0].day, w.same[1].day, w.same[59].day], [60, 500, 641, 699]);
+  same('kept and read again', S.sound({ writers: [w] }).writers[0].same, w.same);
+  const bad = S.sound({ writers: [{ who: 'B', same: [null, 7, { day: 'x', all: 3 }, { day: 5 }, { day: 9, all: 40, right: 99, pace: -4, even: 'x', page: [[[1, 2, 3]], 'y'] }, { day: 9, all: 40, right: 2, pace: 1e9 }] }] }).writers[0].same;
+  same('what is none is left out', bad, [{ day: 9, pace: 999, right: 2, all: 40, even: [-1, -1, -1, -1] }]);
+}
+{
+  const w = S.writer('T'), ink = [[{ x: 1, y: 0, t: 0 }, { x: 1, y: 50, t: 200 }]];
+  same('not on the first day', S.timeFor(w, 100), '');
+  for (let d = 100; d < 102; d++) S.practised(w, d);
+  same('the sentence from the second, and every other week', [S.timeFor(w, 102), S.wroteSame(w, { pace: 1, right: 1, all: 1, even: [], page: [ink] }, 102), S.timeFor(w, 115), S.timeFor(w, 116)], ['same', undefined, '', 'same']);
+  S.checked(w, { a: { ink, way: 'right' } }, 103);
+  for (let d = 150; d < 170; d++) S.practised(w, d);
+  w.same[0].day = 160;
+  same('and Kollen after two months', [S.timeFor(w, 162), S.timeFor(w, 163)], ['', 'check']);
+}
+
+// ── A whole set that sits ───────────────────────────────────────────────────
+{
+  const w = S.writer('S');
+  for (const ch of GL.SETS.figure) for (const d of [1, 2, 4]) S.mark(w, ch, 3, 3, d);
+  same('the day when it sat for the first time', w.sat, { figure: 4 });
+  S.slip(w, '7', 9); S.practised(w, 9); S.mark(w, '7', 3, 3, 10);
+  same('stays, whatever becomes of a letter', [S.progress(w, 'figure').learned, w.sat, S.sound({ writers: [w] }).writers[0].sat], [10, { figure: 4 }, { figure: 4 }]);
+  same('and is a day, of a set that there is', S.sound({ writers: [{ who: 'A', sat: { small: 'x', big: -1, evil: 3, figure: 7 } }, { who: 'B', sat: [1] }] }).writers.map(q => q.sat), [{ figure: 7 }, {}]);
+}
+
 // ── The day ─────────────────────────────────────────────────────────────────
 same('a day begins at midnight here', S.dayOf(new Date(2026, 11, 25, 0, 0, 1)) - S.dayOf(new Date(2026, 11, 24, 23, 59, 59)), 1);
 same('and lasts until the next', S.dayOf(new Date(2026, 11, 25, 0, 0, 1)), S.dayOf(new Date(2026, 11, 25, 23, 59, 59)));
@@ -93,6 +189,11 @@ for (const ch of Object.values(GL.SETS).flat()) {
   ok(`${ch}: judged as before it was kept`, v.way === 'right', v.way + ' ' + v.faults.map(q => q.kind));
   const long = r => r[r.length - 1].t - r[0].t;
   ok(`${ch}: at the same pace`, Math.abs(long(back[0]) - long(ink[0])) < 60 + 6 * back[0].length, long(back[0]) + ' ' + long(ink[0]));
+}
+
+{
+  const run = [{ x: 3, y: 4, t: 1000 }, { x: 3, y: 90, t: 1300 }];
+  same('a stroke with nothing in it is none, wherever it stands', [S.pack([[], run]), S.pack([run, []]), S.pack([[]])], [S.pack([run]), S.pack([run]), []]);
 }
 
 // ── Kept and read again ─────────────────────────────────────────────────────
@@ -148,6 +249,16 @@ for (const ch of Object.values(GL.SETS).flat()) {
   there.writers.push(S.writer('Mo'));
   same('no more than there is room for, and nobody who is here goes', [S.merge(here, there).writers.length, S.merge(here, there).writers.slice(-1)[0].who, S.merge(here, there).writers[0].days.length], [12, 'Lo', 7]);
 }
+{
+  // The day's pass, the sentence and the diplomas, of the same child in two places.
+  const a = S.writer('Kim'), b = S.writer('Kim'), one = (day, right, pace) => ({ day, pace, right, all: 40, even: [1, 2, 3, 4], page: [[[day, 0, 0, 5]]] }), day = S.dayOf();
+  Object.assign(a, { pass: { day, round: 1, chars: 'ab', word: false }, same: [one(5, 30, 40), one(9, 30, 40)], sat: { small: 7 }, dose: 'lite', hard: 'noga', days: [1] });
+  Object.assign(b, { pass: { day, round: 1, chars: 'cd', word: true }, same: [one(7, 30, 40), one(9, 31, 20), one(11, 1, 1)], sat: { small: 5, big: 8 }, days: [1, 2] });
+  const got = (x, y) => { const w = S.merge({ ...S.fresh(), writers: [x] }, { ...S.fresh(), writers: [y] }).writers[0]; return [w.pass.chars, w.same.map(q => [q.day, q.right, !!q.page]), w.sat, w.dose, w.hard]; };
+  same('put together the same way round and round', [got(a, b), got(b, a)], [0, 1].map(() => ['ab', [[5, 30, true], [7, 30, false], [9, 31, true], [11, 1, true]], { small: 5, big: 8 }, 'lagom', 'lagom']));
+  same('of two passes the later one, and of the same one the one that has come furthest', [[day - 1, 1, true], [day, 1, false], [day, 2, true], [day + 9, 1, true]].map(([d, round, word]) => S.laterPass({ day, round: 1, chars: 'x', word: true }, { day: d, round, chars: 'y', word }).chars), ['x', 'y', 'y', 'x']);
+  same('or the only one', [S.laterPass(null, a.pass), S.laterPass(a.pass, null), S.laterPass(null, null)], [a.pass, a.pass, null]);
+}
 // What a file could hold that it should not.
 for (const bad of [null, 7, [], { writers: 'x' }, { writers: [null, 3, { who: { toString: null } }, { who: '<img>', letters: { a: null, ß: {}, b: { level: 1e99, due: 'x', best: { ink: [[1, 2]] } }, __proto__: { level: 3 } }, days: [1, 'x', -4, 1.5, 9, 9], ink: 'nope', size: 'giant', sets: ['big', 'evil'], runs: [[1, 2, 3], 'x', [4, -1], [5, 6]] }] }]) {
   const got = S.sound(bad);
@@ -157,10 +268,12 @@ for (const bad of [null, 7, [], { writers: 'x' }, { writers: [null, 3, { who: { 
     same('a level within bounds', [w.letters.b.level, w.letters.b.due, w.letters.b.best], [6, 0, undefined]);
     same('no letters but letters', Object.keys(w.letters), ['b']);
     same('days in order, once each', w.days, [1, 9]);
-    same('the rest as it should be', [w.ink, w.size, w.sets, w.runs], ['bla', 'mellan', ['big'], [[5, 6]]]);
+    same('the rest as it should be', [w.ink, w.size, w.sets, w.runs, w.dose, w.hard, w.pass, w.same, w.sat], ['bla', 'mellan', ['big'], [[5, 6]], 'lagom', 'lagom', null, [], {}]);
     S.plan(w, 5);
   }
 }
+
+for (const [bad, good] of [[7, null], [{ day: 5 }, null], [{ day: 5.5, chars: 'a' }, null], [{ day: 0, chars: 'a' }, null], [{ day: 5, chars: 'aab ß7', round: 1e9, word: 'x' }, { day: 5, round: 99, chars: 'ab7', word: false }]]) same('a pass is one, or none', S.sound({ writers: [{ who: 'A', pass: bad }] }).writers[0].pass, good);
 
 // Ink that no pen has written is not kept, and what is to stand in the page as an id is one.
 for (const row of [[1, 2, 3, 4, 5], ['a', 'b', 'c', 'd'], [1, 2, null, 4], [1, 2, 3], Array(8000).fill(1)]) {
@@ -211,5 +324,25 @@ for (const id of ['"><b>', 'a b', '', 'x'.repeat(21), 7, null]) ok('an id is mad
   let record = false;
   for (let i = 0; i < 100; i++) record = S.ran(w, 20 + i % 5, 13 + i) || record;
   same('the best minute is never forgotten', [record, w.runs.length, w.runs[0], w.runs[1], w.runs[59]], [false, 60, [12, 30], [54, 21], [112, 24]]);
+}
+
+// ── What is in the children's browsers already ──────────────────────────────
+{
+  // A store word for word as the page wrote it when it first came out, in December 2026. It has to be read for as long as there is a page: new things may stand beside it, but none of this may go.
+  const text =
+    '{"v":1,"writers":[{"id":"wasali01","who":"Åsa-Li","left":true,"slant":true,"hook":true,"size":"stor","sets":["small","big"],"ink":"gron","won":["gron","korall"],"letters":{' +
+    '"a":{"level":1,"due":20816,"last":20813,"good":0,"bad":1,"before":{"ink":[[82,-86,1,5,52,-100,1,5,23,-91,1,5,8,-64,1,5,9,-28,1,5,26,-4,1,5,54,-2,1,5,75,-22,1,5,82,-60,1,5,82,-88,1,5,82,0,1,5]],"way":"right","kind":"","day":20813}},' +
+    '"l":{"level":2,"due":20818,"last":20816,"good":0,"bad":0,"before":{"ink":[[35,-2,1,5,33,-1,1,5,12,-8,1,5,8,-52,1,5,8,-160,1,5]],"way":"other","kind":"back","day":20813},' +
+    '"after":{"ink":[[8,-160,1,5,8,-52,1,5,12,-8,1,5,33,-1,1,5,35,-2,1,5]],"way":"right","kind":"","day":20816}},' +
+    '"c":{"level":2,"due":20817,"last":20815,"good":12,"bad":0,"best":{"ink":[[76,-83,1,5,49,-100,1,5,20,-88,1,5,7,-59,1,5,11,-26,1,5,32,-3,1,5,62,-4,1,5,76,-17,1,5]],"stars":3,"day":20815}}},' +
+    '"checked":20813,"days":[20813,20814,20815,20816],"words":27,"runs":[[20816,21]],"own":["kaffe","det var en gång"]},' +
+    '{"id":"wmio0002","who":"Mio","left":false,"slant":false,"hook":false,"size":"mellan","sets":["small"],"ink":"bla","won":[],"letters":{},"checked":0,"days":[],"words":0,"runs":[],"own":[]}],"now":"wasali01"}';
+  const was = JSON.parse(text), now = S.read(text), [w, mio] = now.writers;
+  same('whoever wrote writes', now.now, was.now);
+  was.writers.forEach((q, i) => same(`all that ${q.who} had is there`, Object.fromEntries(Object.keys(q).map(k => [k, now.writers[i][k]])), q));
+  same('what has come since is as it is for somebody who has chosen nothing and is in the middle of nothing', now.writers.map(q => [q.dose, q.hard, q.pass, q.same]), Array(2).fill([S.writer('N').dose, S.writer('N').hard, S.writer('N').pass, S.writer('N').same]));
+  same('the letters come back when they should have', [S.plan(w, 20816).review, S.plan(w, 20818).review.slice().sort()], [['a'], ['a', 'c', 'l']]);
+  same('and somebody who had only said a name may begin', [mio.checked, mio.days, S.plan(mio, 20816).review], [0, [], []]);
+  same('read once more it is the same', S.read(JSON.stringify(now)), now);
 }
 console.log(`${checks} checks: nothing is forgotten`);

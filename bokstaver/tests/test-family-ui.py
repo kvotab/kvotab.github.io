@@ -184,6 +184,7 @@ def another(change):
 
 async def clean(*tabs):
     for t in tabs:
+        await t.ev('1')      # (Safari's engine tells of an error with its next answer)
         same('nothing went wrong in the page', [e for e in t.errors if 'net::ERR' not in e], [])
         same('no box of the browser\'s own', t.boxes, 0)
 
@@ -206,20 +207,22 @@ async def main():
                 await settings(t)
             same('no server: nothing of it is shown', [set(await a.js(shown)), await a.section()], [{False}, ''])
             same('a server: it is in the settings, the help and the box of words', set(await b.js(shown)), {True})
-            heads = "[...document.querySelectorAll('#bk-settings h3')].filter(e => !e.hidden).map(e => e.textContent)"
-            same('it stands before what has been done', [await a.js(heads), await b.js(heads)], [['Kim', 'Det som är gjort'], ['Kim', 'Familjen', 'Det som är gjort']])
+            # (what is said of the page as an app comes when the page has been kept for use without a connection)
+            heads = "[...document.querySelectorAll('#bk-settings h3')].filter(e => !e.hidden && e.textContent !== 'Som app').map(e => e.textContent)"
+            own = ['Kim', 'Övningarna', 'Bokstävernas form', 'För vuxna']
+            same('it stands before what has been done', [await a.js(heads), await b.js(heads)], [[*own, 'Det som är gjort'], [*own, 'Familjen', 'Det som är gjort']])
             about = [await t.ev(says('#bk-help')) for t in (a, b)]
-            ok('what is said of where things are kept is true', 'och skickas ingenstans. Vill du' in about[0] and 'Familjen' not in about[0], about[0][-500:])
-            ok('where there is a server, too', 'och skickas ingenstans om du inte väljer det. Vill du' in about[1] and 'Under Familjen i Inställningar bjuder' in about[1], about[1][-900:])
+            ok('what is said of where things are kept is true', 'och skickas ingenstans. Mer om det' in about[0] and 'Familjen' not in about[0], about[0][-1900:])
+            ok('where there is a server, too', 'och skickas ingenstans om du inte väljer det. Mer om det' in about[1] and 'Under Familjen i Inställningar bjuder' in about[1], about[1][-2600:])
             for t in (a, b):
                 await press(t, 'Ta bort Kim', '#bk-settings button')
                 await t.when("document.getElementById('bk-ask').open")
-                same('a question about removing says nothing of other devices', await t.ev(says('#bk-ask-text')), 'Alla bokstäver, dagar och bläck försvinner. Det går inte att ångra.')
+                same('a question about removing says nothing of other devices', await t.ev(says('#bk-ask-text')), 'Alla bokstäver, dagar och bläck försvinner. Ångrar du dig finns en kopia under Tidigare dagar.')
                 await press(t, 'Behåll', '#bk-ask button')
                 await close(t)
                 await tab(t, 'Skriv')
                 await press(t, 'Egna ord')
-                same('words are put in beforehand only where they can go to another device', await t.js("[...document.querySelectorAll('#bk-own .bk-dialog-foot button')].filter(e => e.getClientRects().length).map(e => e.textContent)"), ['Börja skriva'] if t is a else ['Spara', 'Börja skriva'])
+                same('words can be put in beforehand', await t.js("[...document.querySelectorAll('#bk-own .bk-dialog-foot button')].filter(e => e.getClientRects().length).map(e => e.textContent)"), ['Spara', 'Börja skriva'])
                 await close(t)
                 await own_words(t, by='Börja skriva')
                 await write(t, 'hund')
@@ -398,7 +401,7 @@ async def main():
             await a.ev("(all => { BK_STORE.mark(all.writers[0], '1', 1, 3, BK_STORE.dayOf()); BK.save(); })(BK.latest())")
             await now(a)
             await write_boxes(b, 6)
-            await b.when("document.getElementById('bk-say-head').textContent === 'Och ett ord'", 'the word that comes last')
+            await b.when("document.getElementById('bk-say-head').textContent === 'Och ett tal'", 'the number that comes last')
             how = "Object.fromEntries(Object.entries({}.letters).filter(([ch]) => '17'.includes(ch)).map(([ch, q]) => [ch, [q.level, q.due - BK_STORE.dayOf(), q.good, q.bad]]))"
             same('a letter that is finished is kept before the rest is', await b.js(how.replace('{}', f'{KEPT}.writers[0]')), {'1': [4, 8, 7, 0], '7': [4, 8, 7, 0]})
             word = await b.js('BK.inspect().stage.pad.cells[0].text')
@@ -426,7 +429,8 @@ async def main():
             await join(b, link, new='Mamma')
             await b.when(f"{CHOICES}.length === 2", 'those who write already')
             same('it asks who it is, and not for a name alone', [await b.ev(says('#bk-hello-title')), await b.ev(says('#bk-who-label')), await b.js(CHOICES), await b.ev(ME)], ['Vem skriver?', 'Är du någon annan? Vad heter du?', ['Kim', 'Lo'], ''])
-            ok('and how far they have come', '2 bokstäver sitter, 0 dagar' in await b.ev(says('#bk-hello-who')), await b.ev(says('#bk-hello-who')))
+            far = await b.ev(says('#bk-hello-who'))
+            ok('and how far they have come', '2 bokstäver sitter' in far and 'Inte börjat än' in far, far)
             await b.shot('choose.png')
             await b.click('#bk-hello-who button', index=0)
             await b.when(f"{ME} === 'Kim'")
@@ -624,6 +628,31 @@ async def main():
             await clean(one, two)
 
         @part
+        async def copies():
+            """A copy of an earlier day (Tidigare dagar), on a device of a family: what was there comes back, and nothing that the others have done goes for it."""
+            a = await house.device(PAGE, before=has(child('Kim', letters=sits('co'), own=['hund'], days=[TODAY - 2]), child('Lo', days=[TODAY - 2])))
+            link = await make(a, 'Pappa')
+            b = await house.device(PAGE, before=has(), **TABLET)
+            await join(b, link, new='Lo')
+            await b.ev("(async () => { const is = BK_STORE.dayOf; BK_STORE.dayOf = () => is() - 1; try { await BK_SAFE.put(BK.latest()); } finally { BK_STORE.dayOf = is; } })()")
+            await remove(a, 'Kim')
+            await settings(a)
+            await press(a, 'Lutar lite', '#bk-settings button')
+            await now(a)
+            await now(b)
+            same('Kim is gone on both', [await b.js(WHO), await b.js(of('Lo', 'slant'))], [['Lo'], True])
+            await settings(b)
+            await press(b, 'Tidigare dagar', '#bk-settings button')
+            await b.when("document.getElementById('bk-days').open")
+            await b.click('#bk-days [aria-label="Hämta tillbaka: I går"]')
+            await b.when(f"{WHO}.length === 2", 'what the copy has')
+            same('it says what it has done, and there is nothing to undo', await b.ev(says('#bk-toast')), 'Det som fanns i kopian är tillbaka.')
+            await now(b)
+            await now(a)
+            same('Kim is there again on both, and what was done since stays', [await t.js(f"[{WHO}.sort(), {of('Kim', 'own')}, {of('Lo', 'slant')}]") for t in (a, b)], [[['Kim', 'Lo'], ['hund'], True]] * 2)
+            await clean(a, b)
+
+        @part
         async def refused():
             """A browser that keeps nothing: a private window, or no room."""
             a = await house.device(PAGE, server=False, before=has(child('Kim', own=['hund'])), **TABLET)
@@ -632,7 +661,8 @@ async def main():
             await write(a, 'hund')
             await a.when(READ)
             await leave(a)
-            ok('it is said that nothing is kept', 'Webbläsaren sparar inget här' in await a.ev(says('#bk-toast')), await a.ev(says('#bk-toast')))
+            told = await a.ev(says('#bk-notice'))
+            ok('it is said that nothing is kept, and goes on being said', 'Det som görs nu sparas inte. Webbläsaren sparar inget här' in told, told)
             same('and the page goes on with what has been done', await a.js(f"[{of('Kim', 'words')}, {KEPT}.writers[0].words]"), [4, 0])
             await a.ev("Storage.prototype.setItem = window.__set; 1")
             await a.ev(another("all.writers[0].own.push('katt'); all.writers.push({ ...all.writers[0], id: 'wlo', who: 'Lo' })") + "; dispatchEvent(new StorageEvent('storage', { key: 'bokstaver.v1' }))")
@@ -640,6 +670,7 @@ async def main():
             await settings(a)
             await press(a, 'Lutar lite', '#bk-settings button')
             same('and it is kept as soon as it can be', await a.js(f"(w => [w.words, w.own, w.slant])({KEPT}.writers[0])"), [4, ['hund', 'katt'], True])
+            same('and no longer said', await a.ev(seen('#bk-notice')), False)
             await clean(a)
 
         @part

@@ -13,8 +13,11 @@
   <meta property="og:title" content="Bokstäver — kvot ab">
   <meta property="og:description" content="Lär handen att skriva bokstäverna åt rätt håll, så blir handstilen snyggare och går fortare.">
   <meta property="og:url" content="https://kvotab.se/bokstaver.html">
-  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://kvotab.se/bokstaver/images/bokstaver-share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Bokstäver: ett litet a på skrivlinjer med spår, pilar och en grön prick där pennan börjar, och bredvid det ordet handstil skrivet för hand.">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -28,7 +31,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./bokstaver/css/bokstaver.css?v=20261225a">
+  <link rel="stylesheet" href="./bokstaver/css/bokstaver.css?v=20261227">
   <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        bokstaver-icon.svg). The 32 px PNG comes first, for a browser that
@@ -44,6 +47,8 @@
        does so with every page, an older one with those that say this. -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <!-- As an app of its own, where the browser makes one. -->
+  <link rel="manifest" href="./bokstaver/bokstaver.webmanifest?v=20261227">
 </head>
 <body class="bk-body">
 <header></header>
@@ -72,8 +77,19 @@
     </div>
   </div>
 
+  <!-- What stays until it is put right: the browser keeps nothing, or the
+       site has a newer version of the page. -->
+  <div class="bk-notice" id="bk-notice" role="status" hidden></div>
+
+  <!-- A part of the page did not come, or the browser is too old for it. -->
+  <section class="bk-card bk-oops" id="bk-oops" role="alert" hidden>
+    <h2>Hela sidan kom inte fram</h2>
+    <p>Kontrollera att det finns internet, och ladda om sidan. Hjälper det inte kan webbläsaren vara för gammal för den. Det som är gjort ligger kvar.</p>
+    <div class="bk-row"><button type="button" class="bk-btn bk-btn-go" id="bk-oops-go">Ladda om sidan</button></div>
+  </section>
+
   <!-- The first time: who writes, and with which hand. -->
-  <section class="bk-hello" id="bk-hello" aria-label="Kom igång" hidden>
+  <section class="bk-hello" id="bk-hello" aria-label="Kom igång" tabindex="-1" hidden>
     <canvas class="bk-hello-film" id="bk-hello-film" role="img" aria-label="Pennan skriver början av alfabetet"></canvas>
     <h2 id="bk-hello-title">Lär handen vägen</h2>
     <p id="bk-hello-text">Varje bokstav har en väg som är snabbast att skriva. När handen kan den utantill blir det snyggare, och det går fortare. Pennan visar, du följer, och sedan skriver du själv.</p>
@@ -92,6 +108,7 @@
         <span data-family-if hidden><button type="button" class="bk-btn bk-btn-quiet" id="bk-hello-family" data-on-click="bk:family">Familjen …</button></span>
       </div>
     </form>
+    <p class="bk-dim bk-hello-tip" id="bk-hello-days" hidden>Har något försvunnit? Här finns kopior från tidigare dagar. <button type="button" class="bk-link" data-on-click="bk:days">Tidigare dagar</button></p>
     <p class="bk-dim bk-hello-tip" id="bk-hello-tip" hidden>Lägg gärna sidan på hemskärmen först: tryck på Dela, sedan <i>Lägg till på hemskärmen</i> (ibland under <i>Visa mer</i>), och börja där. Då fyller den hela skärmen, och det som sparas ligger säkrare.</p>
   </section>
 
@@ -111,12 +128,13 @@
 
   <!-- An exercise: the whole window. Every button stands above the paper,
        where the hand that writes never lies. -->
-  <section class="bk-stage" id="bk-stage" aria-label="Övning" hidden>
+  <section class="bk-stage" id="bk-stage" aria-label="Övning" tabindex="-1" hidden>
     <div class="bk-bar">
       <button type="button" class="bk-iconbtn" data-on-click="bk:quit" aria-label="Avsluta övningen" title="Avsluta övningen">✕</button>
       <span class="bk-title" id="bk-title"></span>
       <div class="bk-steps" id="bk-steps" role="progressbar" aria-label="Så långt har du kommit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
       <div class="bk-tools" id="bk-tools"></div>
+      <button type="button" class="bk-iconbtn" id="bk-stage-help" data-on-click="bk:stagehelp" aria-label="Hjälp om övningen" title="Hjälp om övningen">?</button>
     </div>
     <div class="bk-talk">
       <div class="bk-say" id="bk-say" role="status" aria-live="polite"><h2 id="bk-say-head"></h2><p id="bk-say-text"></p></div>
@@ -127,7 +145,7 @@
   </section>
 
   <!-- An exercise is over. -->
-  <section class="bk-done" id="bk-done" aria-label="Klart" hidden></section>
+  <section class="bk-done" id="bk-done" aria-label="Klart" tabindex="-1" hidden></section>
 </main>
 </div>
 
@@ -152,50 +170,113 @@
 <dialog class="bk-dialog bk-dialog-small" id="bk-own" aria-labelledby="bk-own-title">
   <div class="bk-dialog-head"><h2 id="bk-own-title">Egna ord</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
   <div class="bk-dialog-body">
-    <p class="bk-dim">Skriv det du vill öva på, ett ord eller en mening på varje rad. Glosor till exempel. Skiljetecken och accenter hoppar sidan över.</p>
+    <p class="bk-dim">Skriv det du vill öva på, ett ord eller en mening på varje rad. Glosor till exempel. Punkt och komma är med. Andra skiljetecken och accenter hoppar sidan över.</p>
     <textarea id="bk-own-field" rows="6" aria-label="Egna ord" autocapitalize="none" spellcheck="false"></textarea>
-    <div class="bk-dialog-foot"><span data-family-if hidden><button type="button" class="bk-btn bk-btn-quiet" id="bk-own-keep">Spara</button></span><button type="button" class="bk-btn bk-btn-go" id="bk-own-go">Börja skriva</button></div>
   </div>
+  <div class="bk-dialog-foot"><button type="button" class="bk-btn bk-btn-quiet" id="bk-own-keep">Spara</button><button type="button" class="bk-btn bk-btn-go" id="bk-own-go">Börja skriva</button></div>
 </dialog>
 
-<dialog class="bk-dialog bk-dialog-small" id="bk-print" aria-labelledby="bk-print-title">
+<dialog class="bk-dialog" id="bk-print" aria-labelledby="bk-print-title">
   <div class="bk-dialog-head"><h2 id="bk-print-title">Skriv ut</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
   <div class="bk-dialog-body" id="bk-print-body"></div>
+  <div class="bk-dialog-foot" id="bk-print-foot"></div>
+</dialog>
+
+<!-- For whoever helps: how it goes, and what to ask for in the homework. -->
+<dialog class="bk-dialog" id="bk-over" aria-labelledby="bk-over-title">
+  <div class="bk-dialog-head"><h2 id="bk-over-title">Översikt</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body" id="bk-over-body"></div>
+</dialog>
+
+<dialog class="bk-dialog" id="bk-days" aria-labelledby="bk-days-title">
+  <div class="bk-dialog-head"><h2 id="bk-days-title">Tidigare dagar</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
+  <div class="bk-dialog-body" id="bk-days-body"></div>
 </dialog>
 
 <dialog class="bk-dialog bk-dialog-small" id="bk-ask" aria-labelledby="bk-ask-title">
   <div class="bk-dialog-body"><h2 id="bk-ask-title"></h2><p id="bk-ask-text"></p><div class="bk-dialog-foot" id="bk-ask-foot"></div></div>
 </dialog>
 
-<dialog class="bk-dialog" id="bk-help" aria-labelledby="bk-help-title">
+<!-- The pictures (data-pic) are drawn by bokstaver-help.js, in the shapes and colours of the exercises. -->
+<dialog class="bk-dialog bk-help" id="bk-help" aria-labelledby="bk-help-title">
   <div class="bk-dialog-head"><h2 id="bk-help-title">Om Bokstäver</h2><button type="button" class="bk-iconbtn" data-on-click="bk:close" aria-label="Stäng">✕</button></div>
-  <div class="bk-dialog-body">
-    <p>En bokstav kan se rätt ut och ändå vara skriven på ett sätt som aldrig går fort. Ett o som ritas åt fel håll syns inte på papperet, men handen får stanna och tänka. Här följer sidan pennans väg och säger vilken väg du tog.</p>
-    <h3>Så gör du</h3>
-    <ul>
-      <li><b>I dag.</b> Ett kort pass: några bokstäver som ska repeteras, en eller två nya, och ett ord. Tryck på <i>Börja</i>.</li>
-      <li><b>Bokstäver.</b> Välj vilken du vill. Pennan visar vägen, du följer spåret tre gånger och skriver sedan sex själv. Sist väljer du din finaste.</li>
-      <li><b>Skriv.</b> Ord, meningar, gåtor och Blixten: så många bokstäver du hinner på en minut.</li>
-      <li><b>Min handstil.</b> Ditt eget alfabet. Skriv något med det, spela upp det eller spara det som en bild.</li>
-    </ul>
-    <p>En bokstav som går rätt väg kommer tillbaka efter en dag, sedan efter två, fyra, åtta, sexton och trettiotvå. Går den en annan väg kommer den tillbaka i morgon.</p>
-    <h3>För vuxna</h3>
-    <p><b>Lite och ofta.</b> Fem minuter om dagen ger mer än en timme på söndagen. Den som har skrivit på ett annat sätt i flera år behöver räkna med att det går långsammare först, innan det går fortare.</p>
-    <p><b>En vana i taget.</b> Kollen i början visar vilka bokstäver som går en annan väg. De tas först. Det som redan fungerar lämnas i fred.</p>
-    <p><b>Ta med det till papperet.</b> Under <i>Bokstäver</i> finns övningsblad och en affisch att skriva ut. Be gärna om att få se de nya bokstäverna i läxan, men bara dem som är inövade.</p>
-    <h3>Varför just de här vägarna?</h3>
-    <p>I Sverige finns ingen bestämd norm för hur bokstäver skrivs. Vägarna här är de vanliga: uppifrån och ner, från vänster till höger, och rundlar åt vänster som i ett c. Då börjar a, c, d, g, o och q på samma sätt, och pennan är på väg mot nästa bokstav när den är klar. För några bokstäver finns flera bra sätt, och då godtas de också. Den som skriver med vänster hand får dra tvärstrecken åt vilket håll som helst. Utbildningsstyrelsen i Finland har <a href="https://www.oph.fi/sv/utbildning-och-examina/bokstaver-siffror-och-andra-tecken" target="_blank" rel="noopener">modellbokstäver med skrivriktningar</a> som liknar dem här, med några skillnader.</p>
-    <p>Upplägget följer forskning om skrivundervisning. I en amerikansk studie med 144 förstaklassare gav det bäst resultat att först se bokstaven med numrerade pilar och sedan <a href="https://eric.ed.gov/?id=EJ560297" target="_blank" rel="noopener">skriva den ur minnet</a>. En sammanställning av studier från förskoleklass till gymnasiet visar att <a href="https://doi.org/10.1007/s10648-015-9335-1" target="_blank" rel="noopener">undervisning i handskrift ger läsligare och snabbare skrift</a>, medan ren motorikträning inte gör det.</p>
-    <h3>Ipad och Apple Pencil</h3>
-    <ul>
-      <li>När pennan har använts en gång ger handen inget bläck. Vila den på skärmen, som på papper.</li>
-      <li>Hoppar pennan över korta streck? Ipaden kan försöka tolka handskrift själv. Stäng av det under Inställningar, Apple Pencil.</li>
-      <li>Lägg sidan på hemskärmen: tryck på Dela och välj <i>Lägg till på hemskärmen</i>, som ibland ligger under <i>Visa mer</i>. Då fyller den hela skärmen, och det som sparas ligger säkrare. Där har sidan ett eget minne. Har ni redan börjat i Safari, spara en fil där och läs in den på hemskärmens sida.</li>
-      <li>Luta plattan lite, eller lägg den platt och vrid den som ett papper: medurs för vänster hand, moturs för höger.</li>
-    </ul>
-    <h3>Det som sparas</h3>
-    <p>Bokstäver, dagar och inställningar sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte väljer det</span>. Vill du flytta det till en annan enhet finns <i>Spara till fil</i> under Inställningar.</p>
-    <p data-family-if hidden>Skriver ni på flera enheter? Under <i>Familjen</i> i Inställningar bjuder du in de andra. Då finns allas bokstäver, dagar, bläck och egna ord på varje enhet, och det som görs på den ena kommer till de andra. Du kan skriva in ord vid datorn som ditt barn sedan övar på med pennan. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.</p>
+  <div class="bk-dialog-body" id="bk-help-body">
+    <p>En bokstav kan se rätt ut och ändå vara skriven på ett sätt som aldrig går fort. Ett o som ritas åt andra hållet syns inte på papperet, men handen får stanna och tänka. Här följer sidan pennans väg och säger vilken väg du tog.</p>
+    <nav class="bk-toc" id="bk-toc" aria-label="Innehåll"></nav>
+
+    <section id="bk-h-start"><h3>Så gör du</h3>
+      <ul>
+        <li><b>I dag.</b> Ett kort pass: några bokstäver som ska repeteras, någon ny, och ett ord. Tryck på <i>Börja</i>. Avbryter du fortsätter passet där du var, hela dagen.</li>
+        <li><b>Bokstäver.</b> Välj den du vill öva på. Med <i>Välj flera</i> övar du några på en gång, eller skriver ut dem.</li>
+        <li><b>Skriv.</b> Ord och meningar, egna ord, gåtor, ett tomt papper och Blixten: så många bokstäver du hinner på en minut.</li>
+        <li><b>Min handstil.</b> Ditt eget alfabet. Skriv något med det, spela upp det eller spara det som en bild. Där ser du också hur du skrev förut.</li>
+      </ul>
+    </section>
+
+    <section id="bk-h-letter"><h3>Så går en övning</h3>
+      <p>Pennan visar vägen. Sedan följer du spåret tre gånger, med mindre och mindre hjälp, och skriver sex själv: två ovanpå en blek bokstav, två från pricken och två ur minnet. Sist pekar du på din finaste.</p>
+      <dl class="bk-marks">
+        <div><dt data-pic="start"></dt><dd>Här börjar strecket. Har bokstaven flera är de numrerade, och pilarna visar vart pennan går.</dd></div>
+        <div><dt data-pic="good"></dt><dd>Rätt väg.</dd></div>
+        <div><dt data-pic="other"></dt><dd>En annan väg. Pennan visar skillnaden, och du får prova igen. Det är inget prov.</dd></div>
+        <div><dt data-pic="dots"></dt><dd>Prickarna under en bokstav visar hur väl den sitter. Med alla tre sitter den i handen.</dd></div>
+      </dl>
+    </section>
+
+    <section id="bk-h-back"><h3>När kommer en bokstav tillbaka?</h3>
+      <p>En bokstav som går rätt väg kommer tillbaka efter en dag, sedan efter två, fyra, åtta, sexton och trettiotvå. Går den en annan väg kommer den tillbaka i morgon. En bokstav som du inte har övat på räknas aldrig emot dig.</p>
+      <p>Hur mycket ett pass innehåller väljer du under Inställningar.</p>
+    </section>
+
+    <section id="bk-h-word"><h3>Ord och rader</h3>
+      <p>Skriv av texten i din egen takt, en bokstav i taget. Sitter bokstäverna ihop går det inte att se vägen för var och en.</p>
+      <dl class="bk-marks">
+        <div><dt data-pic="under"></dt><dd>Under varje bokstav visas vägen: rätt väg, en annan väg, eller en bokstav som du inte har övat på än. Tryck på en bokstav för att se hur du skrev den.</dd></div>
+        <div><dt data-pic="meter"></dt><dd>Nederst står hur raden blev: om bokstäverna står på linjen, är lika höga, lutar åt samma håll och har lika långt mellan sig. Tre prickar är bäst.</dd></div>
+      </dl>
+      <p>Farten är hur många bokstäver du skriver på en minut. Den får gärna vara låg när en bokstav är ny.</p>
+      <p><b>Samma mening</b> skriver du varannan vecka. Den är alltid densamma, så att du ser vad som har hänt sedan förra gången och sedan den första.</p>
+    </section>
+
+    <section id="bk-h-pen"><h3>Penna och platta</h3>
+      <ul>
+        <li>När pennan har använts en gång ger handen inget bläck. Vila den på skärmen, som på papper. Vill du skriva med fingret väljer du det under Inställningar.</li>
+        <li>Luta plattan lite, eller lägg den platt och vrid den som ett papper: medurs för vänster hand, moturs för höger.</li>
+        <li>Lägg sidan på hemskärmen: tryck på Dela och välj <i>Lägg till på hemskärmen</i>, som ibland ligger under <i>Visa mer</i>. Då fyller den hela skärmen, och det som sparas ligger säkrare. Där har sidan ett eget minne. Har ni redan börjat i Safari, spara en fil där och läs in den på hemskärmens sida.</li>
+        <li>Sidan fungerar utan internet när den har varit öppen en gång med.</li>
+      </ul>
+    </section>
+
+    <section id="bk-h-adult"><h3>För vuxna</h3>
+      <p><b>Lite och ofta.</b> Fem minuter om dagen ger mer än en timme på söndagen. Den som har skrivit på ett annat sätt i flera år behöver räkna med att det går långsammare först, innan det går fortare.</p>
+      <p><b>En vana i taget.</b> Kollen i början visar vilka bokstäver som går en annan väg. De tas först. Det som redan fungerar lämnas i fred.</p>
+      <p><b>Se hur det går.</b> <button type="button" class="bk-link" data-on-click="bk:over">Översikten</button> visar vilka bokstäver som sitter, vilka som går en annan väg och hur, och vad som är lagom att be om i läxan. Den finns också under Inställningar och går att skriva ut.</p>
+      <p><b>Ta med det till papperet.</b> Under <i>Bokstäver</i> finns övningsblad, tomma rader och en affisch att skriva ut. Be gärna om att få se de nya bokstäverna i läxan, men bara dem som är inövade.</p>
+      <p><b>Anpassa.</b> Under Inställningar väljer du hur mycket ett pass innehåller och hur noga formen bedöms. Glosor och annat som ska övas skriver du in under <i>Skriv</i>, <i>Egna ord</i>.</p>
+      <p><b>Flera som skriver.</b> Tryck på namnet högst upp för att byta. Var och en har sina egna bokstäver, dagar och inställningar.</p>
+    </section>
+
+    <section id="bk-h-why"><h3>Varför just de här vägarna?</h3>
+      <p>I Sverige finns ingen bestämd norm för hur bokstäver skrivs. Vägarna här är de vanliga: uppifrån och ner, från vänster till höger, och rundlar åt vänster som i ett c. Då börjar a, c, d, g, o och q på samma sätt, och pennan är på väg mot nästa bokstav när den är klar. För några bokstäver finns flera bra sätt, och då godtas de också. Den som skriver med vänster hand får dra tvärstrecken åt vilket håll som helst. Utbildningsstyrelsen i Finland har <a href="https://www.oph.fi/sv/utbildning-och-examina/bokstaver-siffror-och-andra-tecken" target="_blank" rel="noopener">modellbokstäver med skrivriktningar</a> som liknar dem här, med några skillnader.</p>
+      <p>Upplägget följer forskning om skrivundervisning. I en amerikansk studie med 144 förstaklassare gav det bäst resultat att först se bokstaven med numrerade pilar och sedan <a href="https://eric.ed.gov/?id=EJ560297" target="_blank" rel="noopener">skriva den ur minnet</a>. En sammanställning av studier från förskoleklass till gymnasiet visar att <a href="https://doi.org/10.1007/s10648-015-9335-1" target="_blank" rel="noopener">undervisning i handskrift ger läsligare och snabbare skrift</a>, medan ren motorikträning inte gör det.</p>
+    </section>
+
+    <section id="bk-h-kept"><h3>Det som sparas</h3>
+      <p>Bokstäver, dagar och inställningar sparas i den här webbläsaren, och skickas ingenstans<span data-family-if hidden> om du inte väljer det</span>. Mer om det står på sidan <a href="./privacy.html">om personuppgifter</a>.</p>
+      <p>Varje dag som någon skriver läggs en kopia undan på enheten. Har något försvunnit finns de under <button type="button" class="bk-link" data-on-click="bk:days">Tidigare dagar</button>. Vill du flytta det som är gjort till en annan enhet, eller ha det kvar om något händer med den här, finns <i>Spara till fil</i> under Inställningar.</p>
+      <p data-family-if hidden>Skriver ni på flera enheter? Under <i>Familjen</i> i Inställningar bjuder du in de andra. Då finns allas bokstäver, dagar, bläck och egna ord på varje enhet, och det som görs på den ena kommer till de andra. Du kan skriva in ord vid datorn som ditt barn sedan övar på med pennan. Allt låses på enheten innan det skickas, så att bara familjen kan läsa det.</p>
+    </section>
+
+    <section id="bk-h-trouble"><h3>Om något krånglar</h3>
+      <dl class="bk-trouble">
+        <dt>Pennan hoppar över korta streck</dt><dd>Ipaden kan försöka tolka handskrift själv. Stäng av det i Ipadens egna inställningar, under Apple Pencil.</dd>
+        <dt>Fingret skriver inte</dt><dd>En penna har använts här, och då ger fingrar och handflata inget bläck. Byt till <i>Finger eller penna</i> under Inställningar.</dd>
+        <dt>Ordet går inte att läsa</dt><dd>Lyft pennan mellan bokstäverna, lämna lite plats mellan dem och tryck på <i>Klar</i>. Prova med större rader, under <i>Skriv</i>.</dd>
+        <dt>Det som är gjort syns inte</dt><dd>Se efter vem som är vald högst upp. Hemskärmens sida och Safari har var sitt minne, så prova den andra. Annars finns <i>Tidigare dagar</i> under Inställningar.</dd>
+        <dt>Det blir inget på papperet</dt><dd>Frågar surfplattan om sidan får skriva ut, tryck på <i>Tillåt</i>. Skriv ut från sidans egen knapp, inte från webbläsarens meny.</dd>
+        <dt>Sidan svarar inte</dt><dd>Ladda om den. Det som är gjort är redan sparat.</dd>
+      </dl>
+    </section>
   </div>
 </dialog>
 
@@ -215,33 +296,63 @@
 <script src="./bokstaver/js/bokstaver-judge.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-say.js?v=20261225"></script>
 <script src="./bokstaver/js/bokstaver-path.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-line.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-store.js?v=20261225a"></script>
-<script src="./bokstaver/js/bokstaver-words.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-draw.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-dom.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-line.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-store.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-safe.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-offline.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-words.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-draw.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-dom.js?v=20261227"></script>
 <script src="./bokstaver/js/bokstaver-pad.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-stage.js?v=20261225a"></script>
-<script src="./bokstaver/js/bokstaver-boxes.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-lesson.js?v=20261225a"></script>
-<script src="./bokstaver/js/bokstaver-play.js?v=20261225a"></script>
-<script src="./bokstaver/js/bokstaver-paper.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-mine.js?v=20261225a"></script>
-<script src="./bokstaver/js/bokstaver.js?v=20261225a"></script>
+<script src="./bokstaver/js/bokstaver-stage.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-boxes.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-lesson.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-play.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-paper.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-mine.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-over.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-help.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-kept.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver-settings.js?v=20261227"></script>
+<script src="./bokstaver/js/bokstaver.js?v=20261227"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
 <script src="./family/js/family-merge.js?v=20261225"></script>
 <script src="./family/js/family-lock.js?v=20261225"></script>
 <script src="./family/js/family-sync.js?v=20261225"></script>
 <script src="./family/js/family-words.js?v=20261225"></script>
 <script src="./family/js/family.js?v=20261225"></script>
-<script src="./bokstaver/js/bokstaver-family.js?v=20261225"></script>
+<script src="./bokstaver/js/bokstaver-family.js?v=20261227"></script>
 <script>
-  KVOT.renderHeader('Bokstäver');
-  KVOT.renderNav('bokstaver.html');
-  KVOT.renderFooter();
-  KVOT.initMap('kvotmap');
-  BK.init();
-  if (typeof BK_FAMILY !== 'undefined') BK_FAMILY.init();
+  // The page begins when all of its scripts and its looks are there; else it says so. (Written so that a browser too old for them can read it.)
+  (function () {
+    var oops = function () { document.getElementById('bk-oops').hidden = false; }, whole = false, look = getComputedStyle(document.documentElement);
+    // Everything is asked for anew, past the browser's own copies, for twelve seconds at the most, and then the page is loaded again. One of
+    // those copies may be what came empty, and Safari does not ask again for what a page is made of only because the page is loaded again.
+    document.getElementById('bk-oops-go').onclick = function () {
+      var all = [], again = function () { location.reload(); };
+      this.disabled = true;
+      try {
+        [].forEach.call(document.querySelectorAll('script[src], link[rel="stylesheet"]'), function (e) {
+          all.push(fetch(e.src || e.href, { cache: 'reload' }).then(function (r) { return r.blob(); }).catch(function () { return null; }));
+        });
+        Promise.race([Promise.all(all), new Promise(function (yes) { setTimeout(yes, 12000); })]).then(again, again);
+      } catch (e) { again(); }
+    };
+    try {
+      KVOT.renderHeader('Bokstäver');
+      KVOT.renderNav('bokstaver.html');
+      KVOT.renderFooter();
+      KVOT.initMap('kvotmap');
+    } catch (e) { /* the site's header and menu have not come: the page does as well without */ }
+    try {
+      whole = !!(registerActions && BK_GLYPHS && BK_JUDGE && BK_SAY && BK_PATH && BK_LINE && BK_STORE && BK_SAFE && BK_OFFLINE && BK_WORDS && BK_DRAW && BK_DOM && BK_PAD &&
+        BK_STAGE && BK_BOXES && BK_LESSON && BK_PLAY && BK_PAPER && BK_MINE && BK_OVER && BK_HELP && BK_KEPT && BK_SETTINGS && BK &&
+        look.getPropertyValue('--bg-primary') && look.getPropertyValue('--bk-paper'));
+    } catch (e) { /* one of them is not there */ }
+    if (!whole) { oops(); return; }
+    try { BK.init(); } catch (e) { oops(); throw e; }
+    if (typeof BK_FAMILY !== 'undefined') BK_FAMILY.init();
+  })();
 </script>
 </body>
 </html>

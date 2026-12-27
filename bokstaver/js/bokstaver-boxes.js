@@ -110,6 +110,7 @@
     Called on the way, if they are given:
       opt.done(item, k)      a box is finished
       opt.sheet(from, items) a new sheet of boxes has been laid out
+      opt.collected(items)   the sheet has been looked at, as it is turned
       opt.start()            the pen is put down for the first time
     What is given back can be told to stop() at once, by a clock that has run
     out; what is written so far is then the result.
@@ -248,7 +249,7 @@
       const q = sheet[k], cell = pad.cells[k], ink = cell.strokes.map(r => r.pts);
       if (!q || q.state === 'done' || !ink.length) return;
       const v = verdict(q, ink), good = v.way === 'right' || v.way === 'almost', e = how === 'teach' ? SAY.explain(v) : null;
-      q.v = v; q.n = v.way === 'none' ? null : J.neat(v);
+      q.v = v; q.n = v.way === 'none' ? null : J.neat(v, s.hard);
       if (how === 'fast') return done(q, k, good, v, ink);
       if (how === 'guess') {
         if (v.way !== 'none' || v.onlyMarks) return done(q, k, good, v, ink);
@@ -348,12 +349,12 @@
       /** Takes back the last stroke; what is done stays done. */
       undo() { if (busy || over) return; s.cancel(timer); const open = pad.cells.filter((c, k) => sheet[k].state !== 'done'), last = Math.max(...open.flatMap(c => c.strokes.map(r => r.no))), c = open.find(o => o.strokes.some(r => r.no === last)); if (!c) return; c.strokes = c.strokes.filter(r => r.no !== last); active = c.index; pad.draw(); pad.repaint(); if (opt.wrote) opt.wrote(false); },
       /** The next sheet, or the end, when nobody is in a hurry. */
-      turn() { if (from + per >= items.length) { collect(); finish(); } else { collect(); from += per; lay(); } },
+      turn() { if (over) return; collect(); if (opt.collected) opt.collected(sheet); if (from + per >= items.length) finish(); else { from += per; lay(); } },
       again() { pad.draw(); pad.repaint(); },
     };
     /** Looks at a whole sheet at once. */
     function collect() {
-      sheet.forEach((q, k) => { const ink = pad.cells[k].strokes.map(r => r.pts); if (!ink.length) return; const v = verdict(q, ink); Object.assign(q, { state: 'done', v, ink, way: v.way, kind: v.faults[0] ? v.faults[0].kind : '', right: v.way === 'right' || v.way === 'almost', n: J.neat(v) }); });
+      sheet.forEach((q, k) => { const ink = pad.cells[k].strokes.map(r => r.pts); if (!ink.length) return; const v = verdict(q, ink); Object.assign(q, { state: 'done', v, ink, way: v.way, kind: v.faults[0] ? v.faults[0].kind : '', right: v.way === 'right' || v.way === 'almost', n: J.neat(v, s.hard) }); });
     }
     lay();
     return api;

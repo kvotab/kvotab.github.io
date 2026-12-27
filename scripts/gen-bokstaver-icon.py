@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Emit the icon of Bokstäver (bokstaver.html): resources/images/bokstaver-icon.svg,
-and from it bokstaver-icon-32.png (the fallback) and bokstaver-icon-180.png (the
-touch icon, which an iPad puts on its home screen).
+and from it bokstaver-icon-32.png (the fallback), bokstaver-icon-180.png (the
+touch icon, which an iPad puts on its home screen) and the icons of the
+installed app that bokstaver/bokstaver.webmanifest names: 192 and 512 pixels,
+and one of 512 whose drawing stays inside the circle that Android may cut out
+of it.
 
-    python3 scripts/gen-bokstaver-icon.py            # the SVG and the two PNGs
+    python3 scripts/gen-bokstaver-icon.py            # the SVG and the PNGs
     python3 scripts/gen-bokstaver-icon.py --svg-only
 
 The drawing is an h, in the kvot mark's isometric language (scripts/kvot_icon.py);
@@ -22,6 +25,8 @@ import kvot_icon as K
 OUT = K.ROOT / 'resources/images/bokstaver-icon.svg'
 PNG32 = K.ROOT / 'resources/images/bokstaver-icon-32.png'
 PNG180 = K.ROOT / 'resources/images/bokstaver-icon-180.png'
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('bokstaver-icon-192.png', 192, 0.76), ('bokstaver-icon-512.png', 512, 0.76), ('bokstaver-icon-maskable-512.png', 512, 0.6))
 
 # The inputs, in world units: the drawing is scaled to the square afterwards.
 STEM = 8            # the stem's width, and the leg's
@@ -82,6 +87,16 @@ def main():
     # Each tone in at least half the share measured when the icon was drawn.
     K.write(OUT, PNG32, PNG180, K.svg(placed, 'Bokstäver', COMMENT, (('the h', len(placed)),)),
             {K.TOP: 0.015, K.RIGHT: 0.063}, {K.TOP: 0.014, K.RIGHT: 0.047, K.LEFT: 0.039})
+    if '--svg-only' in sys.argv[1:]:
+        return
+    for name, size, share in APP:
+        png, drawn = K.ROOT / 'resources/images' / name, round(size * share)
+        K.rasterise(f'<!doctype html><body style="margin:0;background:{K.TOUCH_PLATE}">'
+                    f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = K.looks_drawn(png, size, {K.TOP: 0.008, K.RIGHT: 0.027, K.LEFT: 0.022})
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(K.ROOT)}')
 
 
 if __name__ == '__main__':

@@ -23,14 +23,14 @@
 (function (root) {
   'use strict';
 
-  const { $, h, button, swapped } = root.BK_DOM, { Pad } = root.BK_PAD, GL = root.BK_GLYPHS, S = root.BK_STORE, D = root.BK_DRAW;
+  const { $, h, button, swapped, anew } = root.BK_DOM, { Pad } = root.BK_PAD, GL = root.BK_GLYPHS, S = root.BK_STORE, D = root.BK_DRAW;
   const QUIT = { quit: true };
   let stage = null;
 
   class Stage {
     constructor(opt) {
       this.opt = opt; this.me = opt.me; this.note = opt.note; this.steps = opt.steps || 0; this.at = 0; this.pad = null; this.timers = new Set(); this.over = false;
-      this.style = S.styleOf(this.me); this.left = this.me.left;
+      this.style = S.styleOf(this.me); this.left = this.me.left; this.hard = S.hardOf(this.me);
       this.left$ = new Promise((ok, no) => { this.drop = no; });
       this.left$.catch(() => {});
       $('stage').hidden = false; $('stage').dataset.hand = this.left ? 'left' : 'right';
@@ -39,8 +39,10 @@
       this.tall = {}; this.turned = () => { this.tall = {}; this.hold(); };
       window.addEventListener('resize', this.turned);
       this.words([]); this.tools([]); this.buttons([]); this.say('', ''); this.step(0);
-      $('strip').hidden = true;
+      $('strip').hidden = true; $('stage-help').hidden = opt.help === false;
       swapped();
+      // For the keyboard and a screen reader: what was pressed is gone, and this is where it goes on.
+      $('stage').focus({ preventScroll: true });
     }
 
     glyph(ch) { return GL.glyph(ch, this.style); }
@@ -80,11 +82,11 @@
 
     buttons(list) {
       const acts = $('acts'), was = acts.textContent;
-      acts.replaceChildren(...list.filter(Boolean).map(button));
+      anew(acts, () => acts.replaceChildren(...list.filter(Boolean).map(button)), () => acts.querySelector('.bk-btn-go:not(:disabled)') || $('stage'));
       this.hold();
       if (was && was !== acts.textContent) swapped();
     }
-    tools(list) { $('tools').replaceChildren(...list.filter(Boolean).map(button)); }
+    tools(list) { anew($('tools'), () => $('tools').replaceChildren(...list.filter(Boolean).map(button)), () => $('stage')); }
     /** Buttons to choose between, one of which is pressed: resolves to its value. */
     choose(list) {
       return this.until(new Promise(ok => this.buttons(list.map(b => ({ ...b, act: () => ok(b.value) })))));
@@ -120,7 +122,7 @@
     finger() {
       if (this.told || performance.now() - root.BK_PAD.hand.last < 8000 || (this.touches = (this.touches || 0) + 1) < 3) return;
       this.told = true;
-      root.BK_DOM.toast('Här skriver bara pennan. Vill du använda fingret? Slå på det under Inställningar.');
+      root.BK_DOM.toast('Här skriver bara pennan, så att handen kan vila på papperet.', { label: 'Skriv med fingret', act: () => root.BK_PAD.useFinger(true) });
     }
     /** What lies at the lower edge of the paper: results, not buttons. */
     strip(...kids) { $('strip').replaceChildren(...kids); $('strip').hidden = !kids.length; }

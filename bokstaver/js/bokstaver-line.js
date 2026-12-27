@@ -14,6 +14,9 @@
    dotted letter they stand above, since many write all of a word first and
    dot it afterwards.
 
+   A full stop or a comma is small and stands down on the line, where no
+   letter has anything so small: it is told by that, and counted.
+
    Letters that hang together in one stroke are not told apart: that is said,
    and nothing else is claimed about the word.
 
@@ -29,6 +32,7 @@
   const PLAIN = GL.PLAIN;
   const MOST = 3.4;                // what a letter may cost before the word is not that word
   const QUICKEST = 400;            // letters a minute that nobody writes
+  const STOPS = '.,';              // the signs that can be read
 
   /** The strokes in the letters' units, with where they are and how large. */
   function measure(ink, f) {
@@ -46,6 +50,8 @@
     if (s.size < 12) return true;
     return !all.some(o => o !== s && o.size > s.size && o.box.x0 < s.box.x1 + 3 && o.box.x1 > s.box.x0 - 3 && o.box.y0 < s.box.y1 - 2 && o.box.y1 > s.box.y0 + 2 && crosses(s, o));
   }
+  /** A full stop or a comma: small, down on the line, and not across anything as the tail of a Q is. */
+  const isStop = (s, all) => s.size < 45 && s.box.y0 > -44 && s.box.y1 > -24 && !all.some(o => o !== s && o.size > s.size && crosses(s, o));
   function crosses(s, o) {
     for (const p of s.pts) for (const q of o.pts) if (Math.abs(p.x - q.x) < 9 && Math.abs(p.y - q.y) < 9) return true;
     return false;
@@ -130,10 +136,12 @@
 
       ink     the strokes as they were written, in px
       text    what it should say; spaces part the words
-      opt     frame { base, unit, left }, style, left, as in judge()
+      opt     frame { base, unit, left }, style, left, as in judge(), and
+              hard, as in neat()
 
-    Gives { ok, letters: [{ char, at, strokes, v, n, box }], measures } where v
-    is what judge() says and n what neat() says; or { ok: false, why }:
+    Gives { ok, letters: [{ char, at, strokes, v, n, box }], measures, stops }
+    where v is what judge() says and n what neat() says, and stops how many
+    full stops and commas there should be and are; or { ok: false, why }:
     'joined' if letters hang together, 'few' if some are missing, 'other' if
     it does not look like what it should say.
   */
@@ -143,8 +151,9 @@
     const dotted = chars.filter(q => GL.glyph(q.c).strokes.some(s => s.dot));
     const marks = [], body = [];
     for (const s of all) (isMark(s, all) ? marks : body).push(s);
+    const want = [...text].filter(c => STOPS.includes(c)).length, low = want ? body.filter(s => isStop(s, all)) : [], left = body.length - low.length;
     // A speck of ink, from a pen that brushed the glass, is nobody's.
-    const real = body.filter(s => s.size > 7 || body.length <= chars.length);
+    const real = body.filter(s => !low.includes(s) && (s.size > 7 || left <= chars.length));
     real.sort((a, b) => a.mid - b.mid);
     const wide = chars.map(q => Math.max(GL.glyph(q.c).body.w, 30));
     if (real.length < chars.length) {
@@ -162,13 +171,13 @@
       const strokes = [...l.own, ...(l.dots || [])].sort((a, b) => a.index - b.index);
       l.strokes = strokes.map(s => s.index);
       l.v = J.judge(strokes.map(s => s.pts), l.char, { frame, style: opt.style, left: opt.left });
-      l.n = J.neat(l.v);
+      l.n = J.neat(l.v, opt.hard);
       l.full = GL.boxOf(strokes.map(s => s.pts));
       delete l.own; delete l.dots;
       sum += l.cost;
     }
     if (sum / letters.length > MOST / 2 || letters.some(l => l.cost > MOST)) return { ok: false, why: real.some(s => s.box.w > Math.max(...wide) * 1.7 + 25) ? 'joined' : 'other', letters };
-    return { ok: true, letters, measures: evenness(letters, text) };
+    return { ok: true, letters, measures: evenness(letters, text, opt.hard), stops: { want, got: Math.min(want, low.length) } };
   }
 
   // ── The word as a whole ──────────────────────────────────────────────────
@@ -191,9 +200,12 @@
       size    letters of the same kind are as high as each other
       lean    they lean the same way
       space   they stand evenly apart, neither in each other's way nor adrift
+
+    `hard` is above 1 for somebody who wants it stricter, below 1 for somebody
+    who has just begun.
   */
-  function evenness(letters, text) {
-    const n = letters.filter(l => l.n), grade = (bad, good, poor) => Math.max(0, Math.min(1, 1 - (bad - good) / (poor - good)));
+  function evenness(letters, text, hard = 1) {
+    const n = letters.filter(l => l.n), grade = (bad, good, poor) => Math.max(0, Math.min(1, 1 - (bad * hard - good) / (poor - good)));
     // How much lower than it should be a letter is, for one of a small letter's height; where it stands is another matter.
     const foot = n.map(l => l.n.foot), low = n.map(l => (1 - l.n.size) * GL.X);
     const leans = n.filter(l => l.v.glyph.body.h > 60 && l.v.fit && !'oOöÖsSzZ'.includes(l.char)).map(l => l.v.fit.b / l.v.fit.a);
@@ -234,7 +246,10 @@
     return n <= QUICKEST ? n : 0;
   }
 
-  const api = { read, share, measure, evenness, advice, pace, spread };
+  /** Whether something is still to come: a letter without its bar, its dot or its ring, one that is no letter yet, a full stop. */
+  const unfinished = r => r.stops.got < r.stops.want || r.letters.some(l => l.v.way === 'none' || l.v.faults.some(f => f.kind === 'lost'));
+
+  const api = { STOPS, read, share, measure, evenness, advice, pace, spread, unfinished };
   if (node) module.exports = api;
   root.BK_LINE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

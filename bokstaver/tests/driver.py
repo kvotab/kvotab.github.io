@@ -24,6 +24,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import urllib.request
 
 import websockets
@@ -36,12 +37,14 @@ SHOTS = os.environ.get('BK_SHOTS')
 WAIT = float(os.environ.get('BK_WAIT', '30'))
 FAST = float(os.environ.get('BK_FAST', '5'))
 SLOW = float(os.environ.get('BK_SLOW', '1'))        # a computer so many times slower; Chrome only
+LONGEST = max(90, 3 * WAIT)                         # for the browser to answer at all
 
 STAND_INS = r"""
 (() => {
-  // Every heading of the exercise as well: some stand there for the blink of an eye.
-  const said = window.__said = { printed: [], shared: [], saved: [], heads: [] };
-  document.addEventListener('DOMContentLoaded', () => { const e = document.getElementById('bk-say-head'); if (e) new MutationObserver(() => said.heads.push(e.textContent)).observe(e, { childList: true, characterData: true, subtree: true }); });
+  // Every heading of the exercise as well, and every line that says that something was done: some stand there for the blink of an eye.
+  const said = window.__said = { printed: [], shared: [], saved: [], heads: [], toasts: [] };
+  const watch = (id, list) => { const e = document.getElementById(id); if (e) new MutationObserver(() => list.push(e.textContent)).observe(e, { childList: true, characterData: true, subtree: true }); };
+  document.addEventListener('DOMContentLoaded', () => { watch('bk-say-head', said.heads); watch('bk-toast', said.toasts); });
   window.print = () => { const p = document.getElementById('bk-paper'); said.printed.push({ kind: p.dataset.kind, text: p.textContent, pictures: p.querySelectorAll('svg').length }); };
   try {
     Object.defineProperty(Navigator.prototype, 'share', { value: async o => { said.shared.push((o.files || []).map(f => [f.name, f.type, f.size])); }, configurable: true, writable: true });
@@ -66,7 +69,7 @@ STAND_INS = r"""
     or a list of strokes in the letter's own units.
   */
   window.__pen = (ch, k, how = 'right', opt = {}) => {
-    const s = BK.inspect().stage, pad = s.pad, cell = pad.cells[k], f = cell.f, box = pad.front.getBoundingClientRect(), g = s.glyph(ch);
+    const s = BK.inspect().stage, pad = s.pad, cell = pad.cells[k], f = cell.f, box = pad.front.getBoundingClientRect(), g = s.glyph(ch) || BK_GLYPHS.sign(ch, s.style);
     let runs = Array.isArray(how) ? how.map(r => r.map(q => ({ x: q[0], y: q[1] }))) : g.strokes.map(r => r.points.filter((q, i) => i % 3 === 0 || i === r.points.length - 1).map(q => ({ x: q.x, y: q.y })));
     if (how === 'back') runs = runs.map(r => r.slice().reverse());
     if (how === 'order') runs = runs.reverse();
@@ -148,7 +151,7 @@ class Browser:
         self.pending[self.n] = f
         return f, self.ws.send(json.dumps(msg))
 
-    async def call(self, method, params=None, sid=None, timeout=90):
+    async def call(self, method, params=None, sid=None, timeout=LONGEST):
         f, sent = self.send(method, params, sid)
         await sent
         r = await asyncio.wait_for(f, timeout)
@@ -184,26 +187,42 @@ class Page:
         self.errors = []
         self.boxes = 0
         self.kind = 'pen'
+        self.url = URL      # where it finds the page
+
+    def wrong(self, text):
+        """What the browser told of as an error."""
+        # Firefox says so of what a page was putting away for use without a connection when it was left. (test-offline.py has the worker.)
+        if 'A ServiceWorker intercepted the request and encountered an unexpected error' not in text:
+            self.errors.append(text[:600])
 
     def heard(self, r):
-        m = r['method']
+        m, q = r['method'], r['params']
         if m == 'Runtime.exceptionThrown':
-            d = r['params']['exceptionDetails']
-            self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:600])
-        elif m == 'Runtime.consoleAPICalled' and r['params']['type'] == 'error':
-            self.errors.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:600])
-        elif m == 'Log.entryAdded' and r['params']['entry']['level'] == 'error':
-            e = r['params']['entry']
-            self.errors.append(f"{e['text']} {e.get('url', '')}"[:400])
+            d = q['exceptionDetails']
+            self.wrong(str(d.get('exception', {}).get('description') or d.get('text', '')))
+        elif m == 'Runtime.consoleAPICalled' and q['type'] == 'error':
+            self.wrong(' '.join(str(a.get('value', a.get('description', ''))) for a in q['args']))
+        elif m == 'Log.entryAdded' and q['entry']['level'] == 'error':
+            self.wrong(f"{q['entry']['text']} {q['entry'].get('url', '')}")
         elif m == 'Page.javascriptDialogOpening':
             self.boxes += 1
             asyncio.create_task(self.call('Page.handleJavaScriptDialog', {'accept': True}))
 
-    def call(self, method, params=None, timeout=90):
+    def call(self, method, params=None, timeout=LONGEST):
         return self.browser.call(method, params, self.sid, timeout)
+
+    async def faults(self, but=None):
+        """What has gone wrong in the page; what was meant to go wrong has these words in it (a pattern) and is put aside.
+        Safari's engine tells of an error with its next answer, so it is asked for one."""
+        await self.ev('1')
+        if but:
+            self.errors[:] = [e for e in self.errors if not re.search(but, e)]
+        return self.errors
 
     async def close(self):
         self.browser.pages.pop(self.sid, None)
+        # Chrome shuts a context's pages with it. The stand-in for Safari's engine does not, and each keeps a process going.
+        await self.browser.call('Target.closeTarget', {'targetId': self.tid})
         await self.browser.call('Target.disposeBrowserContext', {'browserContextId': self.ctx})
 
     # ── the window ───────────────────────────────────────────────────────
@@ -221,7 +240,7 @@ class Page:
     async def load(self, writer=None, at=''):
         """The page, with a writer who has been here before if one is given:
         what of the store differs from somebody new."""
-        await self.call('Page.navigate', {'url': f'{URL}{at}'})
+        await self.call('Page.navigate', {'url': f'{self.url}{at}'})
         await self.ready()
         if writer is not None:
             await self.ev("""(w => { const all = BK_STORE.fresh(), n = Object.assign(BK_STORE.writer(w.who || 'Kim', { left: !!w.left, slant: !!w.slant, hook: !!w.hook }), w); all.writers.push(n); all.now = n.id; localStorage.setItem(BK_STORE.KEY, JSON.stringify(all)); })(%s)""" % json.dumps(writer))
@@ -339,7 +358,7 @@ class Page:
                 await sent
                 waits.append(f)
         for f in waits:
-            r = await asyncio.wait_for(f, 60)
+            r = await asyncio.wait_for(f, LONGEST)
             if 'error' in r:
                 raise RuntimeError(r['error'].get('message'))
 

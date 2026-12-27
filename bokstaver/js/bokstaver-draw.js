@@ -242,6 +242,16 @@
     return d + `L${run[run.length - 1].x} ${run[run.length - 1].y}`;
   }
 
+  const edges = page => { const boxes = page.map(r => GL.boxOf(S.unpack(r))); return { x0: Math.min(...boxes.map(b => b.x0)) - 14, x1: Math.max(...boxes.map(b => b.x1)) + 14 }; };
+  /** How wide the rows are that somebody has written: two pages drawn as wide as the wider of them have letters of the same size. */
+  const pageWide = page => { const e = edges(page); return e.x1 - e.x0; };
+  /** Rows that somebody has written (store's page), on their lines and all as large as each other; `wide` when that is to be more than they need. */
+  function pageSvg(page, opt = {}) {
+    const rows = page.map(S.unpack), { x0, x1: to } = edges(page), x1 = Math.max(to, x0 + (opt.wide || 0)), step = GL.CAP + GL.DEEP + 26;
+    return `<svg viewBox="${r1(x0)} ${-GL.CAP - 20} ${r1(x1 - x0)} ${rows.length * step + 4}" class="bk-letter own bk-pagepic${opt.cls ? ' ' + opt.cls : ''}" aria-hidden="true" focusable="false">` +
+      rows.map((r, k) => `<g transform="translate(0 ${k * step})"><path class="line" d="M${r1(x0)} 0H${r1(x1)}"/>${r.map(q => `<path d="${soft(q)}"/>`).join('')}</g>`).join('') + '</svg>';
+  }
+
   // ── Text ─────────────────────────────────────────────────────────────────
 
   const GAP = 24, SPACE = 58, UNDER = 12;
@@ -334,5 +344,5 @@
     return { length: want, at };
   }
 
-  root.BK_DRAW = { palette, newColours, inkOf, shade, lines, letter, guide, track, starts, ink, pen, thick, letterSvg, inkSvg, soft, dOf, view, set, wrap, text, textSvg, replay };
+  root.BK_DRAW = { palette, newColours, inkOf, shade, lines, letter, guide, track, starts, ink, pen, thick, letterSvg, inkSvg, pageSvg, pageWide, soft, dOf, view, set, wrap, text, textSvg, replay };
 })(window);
