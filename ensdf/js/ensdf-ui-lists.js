@@ -1,19 +1,18 @@
 /* ==========================================================================
    ENSDF.HTML, THE PAGE: LISTS OF NUCLIDES
 
-   The Find nuclides view's two ways besides the energy of a line
-   (ensdf-ui-find.js, which keeps which of them is on show): by half-life
-   and decay, and by what differs from another source -- ICRP Publication
-   107, or another database of the page's menu. What is found is
-   ensdf-select.js's. Here are the settings, the list, what is said over and
-   under it, and what the bar's buttons do with it.
+   Two of the Find nuclides view's ways to look (ensdf-ui-find.js, which
+   keeps which of them is on show): by half-life and decay, and by what
+   differs from another source -- ICRP Publication 107, or another database
+   of the page's menu. What is found is ensdf-select.js's. Here are the
+   settings, the list, and what is said over and under it.
 
    What to compare with is read when it is first asked for, and then kept.
    ICRP 107 is the file Radionuclide Decay Chains (rdc.html) draws from. A
    database that was opened is read in a worker of its own, let go as soon as
    its states are here: the page's worker (ensdf-sources.js) holds the
-   details of one database, and has to go on holding those of the one on
-   show. The map of the page's files is in ensdf-ui-core.js.
+   details of the databases last used, and has to go on holding those of the
+   one on show. The map of the page's files is in ensdf-ui-core.js.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -21,18 +20,23 @@
   // What this file uses of the files before it.
   const {
     // ensdf-ui-core.js
-    $, esc, state, saveState, supHtml, statedModes, assumedBranches, download, cell,
+    $, esc, state, supHtml, statedModes, assumedBranches,
+    // ensdf-ui-panel.js
+    signedHtml, lifeHtml,
     // ensdf-ui-find.js
-    LIVES, plural,
+    finder, found, progress, badFields, orderHead, linkTo, settled, whenTyped, notNow, viewOpen, lifeOf, livesHtml, plural, count, series,
   } = ui;
 
   const C = KVOT_ENSDF_CORE;
   const INV = KVOT_ENSDF_INVENTORY;
   const SELECT = KVOT_ENSDF_SELECT;
+  const DERIVE = KVOT_ENSDF_DERIVE;
   const SRC = KVOT_ENSDF_SOURCES;
+  const MENU = KVOT_ENSDF_MENU;
+  const UNITS = KVOT_ENSDF_UNITS;
 
   /* The stamp of the worker is ensdf-sources.js's, and of ICRP 107 rdc.html's. */
-  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261225c';
+  const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261226a';
   const ICRP_URL = './resources/js/rndecaydata.js?v=20260911';
   const ICRP = { key: 'icrp', label: 'ICRP Publication 107', short: 'ICRP 107' };
   /* How many rows a list shows before it asks. */
@@ -42,87 +46,66 @@
   const NO_MODE = ['any', 'all', 'stable'];
   const STATES = { all: ['nuclide or isomer', 'nuclides and isomers'], ground: ['nuclide', 'nuclides'], isomers: ['isomer', 'isomers'] };
 
-  let listed = null;       // the list on show: {rows, cols, by, rev, sum, notes, text, name, csv}
+  let listed = null;       // the list on show: {rows, cols, by, rev, sum, notes, text, name, title, about, table}
   let wholeList = false;
   let turn = 0;            // counts the lists asked for: one still being read is dropped when another is
-  let timer = 0;
 
   /* ---------------------------------------------------------------------
      A list, however it was found
      --------------------------------------------------------------------- */
-  const nucName = (z, a, k) => C.plainName(z, a, k, state.idx.get(z, a));
-  const link = (r) => `<a href="#${esc(C.name(r.z, r.a, r.k, r.nuc).key)}" class="nz-nuc" data-on-click="nz:listGo" data-z="${r.z}" data-a="${r.a}" data-k="${r.k}">${supHtml(nucName(r.z, r.a, r.k))}</a>`;
-  /* A half-life with its uncertainty, small, after the unit, as the panel sets it. */
-  function lifeHtml(st) {
-    const p = C.halfLifeParts(st);
-    if (p.unknown && !p.value) return '<span class="nz-dim">not known</span>';
-    const unc = p.unc || (p.plus ? `+${p.plus}−${p.minus}` : '');
-    return `${supHtml(C.halfLifeText(st))}${unc ? ` <span class="nz-unc">${esc(unc)}</span>` : ''}`;
-  }
-  const series = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+  const link = (r) => linkTo(r.z, r.a, r.k, 'nuclide');
+  const nameOf = (r) => C.name(r.z, r.a, r.k, r.nuc).text;
   /* Names under a list: so many, and the rest counted. */
-  const names = (rows, most = 24) => series(rows.slice(0, most).map(link).concat(rows.length > most ? [`${(rows.length - most).toLocaleString('en')} more`] : []));
-  const NAME = { by: 'name', label: 'Nuclide', text: true, html: (r) => `<span class="nz-lines-nuc">${r.k < 0 ? supHtml(r.o.name) : link(r)}</span>` };
+  const names = (rows, most = 24) => series(rows.slice(0, most).map(link).concat(rows.length > most ? [`${count(rows.length - most)} more`] : []));
+  const NAME = { by: 'name', label: 'Nuclide', text: true, html: (r) => (r.k < 0 ? supHtml(r.o.name) : link(r)) };
 
   /* What a state decays by, as ENSDF states it, and where it does not, as the page takes it to. */
   function modesHtml(st) {
     if (st.st) return '';
     const said = statedModes(st).concat(assumedBranches(st).map((b) => `${C.modeText(b[0])} (inferred)`));
-    return said.length ? supHtml(said.join(', ')) : '<span class="nz-dim">not known</span>';
+    return said.length ? said.map((m) => `<span class="nz-whole">${supHtml(m)}</span>`).join(', ') : '<span class="nz-dim">not known</span>';
   }
 
   /* Nothing to list: a line in its place, or nothing at all. */
   function noList(html) {
     listed = null;
-    $('nzLinesTools').hidden = true;
-    $('nzLinesTable').innerHTML = '';
-    $('nzLinesNote').innerHTML = '';
-    $('nzLinesSum').innerHTML = html || '';
+    found({ sum: html || '' });
   }
 
-  /* A heading a click orders the list by: again turns it round. Names go up, everything else starts with the largest. */
-  function headHtml(c) {
-    const cls = c.text ? ' class="text"' : '';
-    if (!c.by) return `<th${cls}>${c.label}</th>`;
-    const on = listed.by === c.by;
-    const down = (c.by !== 'name') !== listed.rev;
-    return `<th${cls}${on ? ` aria-sort="${down ? 'descending' : 'ascending'}"` : ''}><button type="button" class="nz-th" data-on-click="nz:listSort" data-by="${c.by}">${c.label}</button></th>`;
-  }
+  /* Names go up, everything else starts with the largest. */
+  const headOf = (c) => (c.by ? orderHead(c.label, { by: c.by, now: listed.by, down: (c.by !== 'name') !== listed.rev, action: 'nz:listSort', cls: c.text ? 'text' : '' })
+    : `<th scope="col"${c.text ? ' class="text"' : ''}>${c.label}</th>`);
 
   function drawList(next) {
     listed = next;
-    const { cols, notes, sum } = listed;
+    const { cols } = listed;
     /* A column gone with a setting takes the order it gave with it, and which way round that was. */
     if (!cols.some((c) => c.by === listed.by)) { listed.by = 'life'; listed.rev = false; }
     const rows = listed.rows = SELECT.sorted(listed.rows, listed.by, listed.rev);
     const shown = wholeList ? rows : rows.slice(0, PAGE);
-    $('nzLinesTools').hidden = !rows.length;
-    $('nzFoundOnChart').hidden = !rows.some((r) => r.st);
-    $('nzLinesSum').innerHTML = sum;
-    $('nzLinesTable').innerHTML = !rows.length ? '' : `<table class="nz-table nz-list-table"><thead><tr>${cols.map(headHtml).join('')}</tr></thead><tbody>${
-      shown.map((r) => `<tr>${cols.map((c) => `<td${c.text ? ` class="text${c.wrap ? ' nz-wrap' : ''}"` : ''}>${c.html(r)}</td>`).join('')}</tr>`).join('')}</tbody></table>${
-      shown.length < rows.length ? `<p><button type="button" class="nz-btn secondary" data-on-click="nz:listAll">Show all ${rows.length.toLocaleString('en')}</button></p>` : ''}`;
-    $('nzLinesNote').innerHTML = notes.length ? `<ul class="nz-note">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>` : '';
+    const cell = (c, r) => (c === NAME ? `<th scope="row" class="text nz-lines-nuc">${c.html(r)}</th>` : `<td${c.text ? ` class="text${c.wrap ? ' nz-wrap' : ''}"` : ''}>${c.html(r)}</td>`);
+    const here = rows.filter((r) => r.st), ids = new Set(here.map((r) => r.z * 1000 + r.a));
+    found({
+      sum: listed.sum,
+      table: !rows.length ? '' : `<table class="nz-table nz-list-table"><caption class="nz-sr">${esc(C.spoken(listed.text))}</caption><thead><tr>${cols.map(headOf).join('')}</tr></thead><tbody>${
+        shown.map((r) => `<tr>${cols.map((c) => cell(c, r)).join('')}</tr>`).join('')}</tbody></table>${
+        shown.length < rows.length ? `<p><button type="button" class="nz-btn secondary" data-on-click="nz:listAll" data-rest="The first ${count(shown.length)} of ${count(rows.length)}.">Show all ${count(rows.length)}</button></p>` : ''}`,
+      notes: listed.notes,
+      /* The chart has one cell for a nuclide and its isomers, which the list counts apart. */
+      chart: { ids, text: `${C.asciiText(listed.text)}${ids.size < here.length ? ', an isomer shown by its nuclide' : ''}` },
+      save: rows.length ? { title: listed.title, name: listed.name, about: listed.about, tables: () => [listed.table()] } : null,
+    });
   }
 
   /* The list the settings ask for, looked up again. */
   function renderList() {
     turn += 1;
-    clearTimeout(timer);
-    /* The energy of a line was chosen since: that list is ensdf-ui-find.js's. */
-    if (state.finder === 'lines') return;
     wholeList = false;
-    $('nzLinesEmpty').hidden = true;
     if (!state.idx) { noList(); return; }
     if (state.finder === 'lives') listLives();
     else listDiffs(turn);
   }
-
-  /* The same shortly after the last keystroke. */
-  function renderSoon() {
-    clearTimeout(timer);
-    timer = setTimeout(renderList, 180);
-  }
+  const leave = () => { turn += 1; };
 
   /* ---------------------------------------------------------------------
      By half-life and decay
@@ -143,25 +126,25 @@
     else if (ask.from !== null && L.decay !== 'stable') having.push(`a half-life of ${ask.words[0]} or more`);
     else if (ask.to !== null) having.push(`a half-life of ${ask.words[1]} or less`);
     const of = ask.elements ? ` of ${ask.elements.size > 6 ? `${ask.elements.size} elements` : series([...ask.elements].map((z) => C.ELEMENTS[z][0]))}` : '';
-    const count = `${n ? n.toLocaleString('en') : 'No'} ${kind}${n === 1 || !n ? one : many}`;
-    return [count, `${of}${having.length ? ` with ${series(having)}` : ''}${L.decay === 'all' && ask.from !== null ? ', the stable ones counted' : ''}`];
+    const all = `${n ? count(n) : 'No'} ${kind}${n === 1 || !n ? one : many}`;
+    return [all, `${of}${having.length ? ` with ${series(having)}` : ''}${L.decay === 'all' && ask.from !== null ? ', the stable ones counted' : ''}`];
   }
+
+  /* Why a field cannot be read, and what to write in it: '' for one that can be. */
+  const whyUnread = (f) => (!unread(f) ? '' : f === 'elements' ? `Not read as an element: ${SELECT.elements(state.lives.elements).bad.join(' ')}. Write symbols, names or atomic numbers: Cs Ba, 57-71.`
+    : `Not read as a half-life: ${state.lives[f].trim()}. Write a number and its unit: 30 d, 5.3 h, 2.1 My.`);
 
   function listLives() {
     const L = state.lives;
-    const wrong = [];
-    for (const [f, id] of Object.entries(FIELDS)) {
-      const bad = unread(f);
-      $(id).toggleAttribute('aria-invalid', bad);
-      if (bad) wrong.push(f === 'elements' ? `Not read as an element: ${esc(SELECT.elements(L.elements).bad.join(' '))}. Write symbols, names or atomic numbers: <code>Cs Ba</code>, <code>57-71</code>.` : `Not read as a half-life: ${esc(L[f].trim())}. Write a number and its unit: <code>30 d</code>, <code>5.3 h</code>, <code>2.1 My</code>.`);
-    }
-    if (wrong.length) { noList(wrong.map((w) => `<span class="nz-lines-bad">${w}</span>`).join(' ')); return; }
+    const fields = Object.entries(FIELDS).map(([f, id]) => [$(id), whyUnread(f)]);
+    badFields(fields);
+    if (fields.some(([, why]) => why)) { noList(); return; }
     const ask = { from: SELECT.time(L.from), to: SELECT.time(L.to), elements: SELECT.elements(L.elements).set, share: NO_MODE.includes(L.decay) ? 0 : L.share, words: [SELECT.timeText(L.from), SELECT.timeText(L.to)] };
     /* The longer one typed first is the longer one all the same. */
     if (ask.from !== null && ask.to !== null && ask.from > ask.to) { [ask.from, ask.to] = [ask.to, ask.from]; ask.words.reverse(); }
     const rows = SELECT.select(state.idx, { from: ask.from, to: ask.to, decay: L.decay, share: ask.share, elements: ask.elements, states: L.states });
     const mode = !NO_MODE.includes(L.decay);
-    const partly = (r) => !Number.isNaN(r.energy) && !!(r.st.emitx & 1);
+    const partly = (r) => !Number.isNaN(r.energy) && DERIVE.notAll(r.st);
     const cols = [
       NAME,
       { by: 'life', label: 'T½', text: true, html: (r) => lifeHtml(r.st) },
@@ -169,38 +152,40 @@
     ];
     if (mode) cols.push({ by: 'share', label: 'Share (%)', html: (r) => (Number.isNaN(r.share) ? '?' : supHtml(INV.numText(r.share))) });
     cols.push(
-      { by: 'energy', label: 'MeV per decay', html: (r) => (Number.isNaN(r.energy) ? '' : `${partly(r) ? '≥ ' : ''}${supHtml(INV.numText(r.energy))}`) },
-      { by: 'activity', label: 'Bq/g', html: (r) => (Number.isNaN(r.activity) ? '' : supHtml(INV.numText(r.activity))) },
+      { by: 'energy', label: 'MeV per decay', html: (r) => signedHtml(partly(r) ? '≥' : '', r.energy) },
+      { by: 'activity', label: 'Bq/g', html: (r) => signedHtml(r.aSign, r.activity) },
     );
     const notes = [];
     if (rows.length) {
-      notes.push(`MeV per decay is the energy of the α particles, electrons and photons of the nuclide’s own decay, without its daughters’${rows.some(partly) ? '; “≥” marks one that is not all known' : ''}. Bq/g is the activity of a gram of the nuclide by itself.`);
+      notes.push(`MeV per decay is the energy of the α particles, electrons and photons of the nuclide’s own decay, without its daughters’${rows.some(partly) ? '; “≥” marks one that is not all known, or that leaves out the energy of fission' : ''}. Bq/g is the activity of a gram of the nuclide by itself.`);
       if (mode) notes.push(`The share is of all the decays of the nuclide${L.decay === 'bn' ? ', the ways of giving off one neutron or more taken together' : ''}; “?” is a decay ENSDF names without a share. One with only an upper limit was looked for and not seen, and is not listed.`);
-      if (rows.some((r) => /^[<>~]/.test(String(r.st.t || '')) || /^(LT|GT|LE|GE|AP)/.test(String(r.st.dt || '')))) notes.push('A half-life ENSDF gives only as a limit, or as about so much, counts as that value.');
+      if (rows.some((r) => r.aSign)) notes.push('A half-life ENSDF gives only as a limit, or as about so much, counts as that value. The activity of a gram is then known no better: it is at most so much where the half-life is at least so much.');
     }
-    const [count, asked] = livesText(rows.length, ask);
+    const [all, asked] = livesText(rows.length, ask);
     drawList({
       rows, cols, by: L.by, rev: L.rev, notes,
-      sum: `<b>${esc(count)}</b>${supHtml(asked)}.${rows.length || !(ask.from !== null || ask.to !== null || mode) ? '' : ' <span class="nz-dim">Other bounds, or any decay, may find some.</span>'}`,
-      text: `${count}${asked}`,
-      name: `ensdf-half-lives${mode ? `-${L.decay}` : ''}.csv`,
-      csv: () => livesCsv(`${count}${asked}`, mode),
+      sum: `<b>${esc(all)}</b>${supHtml(asked)}.${rows.length || !(ask.from !== null || ask.to !== null || mode) ? '' : ' <span class="nz-dim">Other bounds, or any decay, may find some.</span>'}`,
+      text: `${all}${asked}`,
+      title: 'Nuclides by half-life and decay',
+      name: `ensdf-half-lives${mode ? `-${L.decay}` : ''}`,
+      about: [['Listed', C.asciiText(`${all}${asked}`)]],
+      table: () => livesTable(mode),
     });
   }
 
-  function livesCsv(asked, mode) {
-    const head = ['nuclide', 'Z', 'A', 'level (keV)', 'half-life', 'uncertainty', 'half-life (s)', 'decays (%)'];
-    if (mode) head.push(`${C.asciiText(decayWords())}, share of the decays (%)`);
-    head.push('energy per decay: alpha particles (MeV)', 'energy per decay: electrons (MeV)', 'energy per decay: photons (MeV)', 'some of that energy is not known', 'specific activity (Bq/g)');
-    const rows = [['ENSDF: nuclides by half-life and decay'], ['release', state.source.label], ['listed', C.asciiText(asked)], [], head];
-    for (const r of listed.rows) {
+  const T = (name, width) => ({ name, width, text: true });
+  function livesTable(mode) {
+    const columns = [T('nuclide'), 'Z', 'A', 'level (keV)', T('half-life'), T('uncertainty'), 'half-life (s)', T('decays (%)', 30)];
+    if (mode) columns.push({ name: `${C.asciiText(decayWords())}, share of the decays (%)`, width: 18 });
+    columns.push({ name: 'energy per decay: alpha particles (MeV)', width: 18 }, { name: 'energy per decay: electrons (MeV)', width: 18 }, { name: 'energy per decay: photons (MeV)', width: 18 }, T('some of that energy is not known or not counted', 18), 'specific activity (Bq/g)', T('the specific activity is', 12));
+    const rows = listed.rows.map((r) => {
       const st = r.st;
-      const line = [C.name(r.z, r.a, r.k, r.nuc).text, r.z, r.a, st.e, st.st ? 'stable' : st.t || '', st.dt || '', st.st ? 'Infinity' : st.ts ?? '', C.asciiText(statedModes(st).join('; '))];
+      const line = [nameOf(r), r.z, r.a, st.e, st.st ? 'stable' : st.t || '', st.dt || '', st.st ? 'Infinity' : st.ts ?? '', C.asciiText(statedModes(st).join('; '))];
       if (mode) line.push(Number.isNaN(r.share) ? '' : r.share);
-      line.push(...(st.emit && !st.st ? st.emit : ['', '', '']), st.emitx & 1 ? 'yes' : '', Number.isNaN(r.activity) ? '' : +r.activity.toPrecision(6));
-      rows.push(line);
-    }
-    return rows;
+      line.push(...(st.emit && !st.st ? st.emit : ['', '', '']), st.emit && !st.st && DERIVE.notAll(st) ? 'yes' : '', Number.isNaN(r.activity) ? '' : +r.activity.toPrecision(6), C.asciiText(r.aSign));
+      return line;
+    });
+    return { name: 'Nuclides', columns, rows };
   }
 
   /* ---------------------------------------------------------------------
@@ -209,7 +194,7 @@
   /* The databases of the page's menu that are to hand, but for the one on show. */
   function databases() {
     const all = state.releases.map((r) => [`b:${r.id}`, r.label]).concat(state.stored.map((r) => [`s:${r.key}`, r.label]));
-    if (state.transient) all.push([state.transient.key, state.transient.label]);
+    for (const t of state.transient) all.push([t.key, t.label]);
     return all.filter(([key]) => !state.source || key !== state.source.key);
   }
 
@@ -259,7 +244,8 @@
   /* What tells one thing to compare with from another. Files of one name and size have one key, and may
      have been changed before they were opened again: then the time they were opened, or what was read of them. */
   function identity(key) {
-    if (state.transient && state.transient.key === key) return state.transient.src;
+    const loose = MENU.unkept(state, key);
+    if (loose) return loose.src;
     const rec = state.stored.find((r) => `s:${r.key}` === key);
     return rec ? `${key} ${rec.opened}` : key;
   }
@@ -279,18 +265,18 @@
   async function readOther(key, label) {
     if (key === ICRP.key) return { ...ICRP, icrp: true, list: SELECT.fromIcrp(await icrpRecords()) };
     let summary;
+    const loose = MENU.unkept(state, key);
     if (key.startsWith('b:')) summary = (await SRC.builtinSource(state.releases.find((r) => `b:${r.id}` === key))).summary;
-    else if (state.transient && state.transient.key === key) summary = state.transient.src.summary;
+    else if (loose) summary = loose.src.summary;
     else {
       const rec = (await SRC.IDB.list()).find((r) => `s:${r.key}` === key);
       if (!rec) throw new Error('it is no longer kept in this browser');
       /* How far it has come is said while the reader waits for it, and not over a list they went on to. */
-      summary = await summaryOf(rec.files, (p) => { if (waitingFor === key && diffsOpen() && !(p.done % 10)) $('nzLinesSum').textContent = `Reading ${label}: ${p.done} of ${p.total} files…`; });
+      summary = await summaryOf(rec.files, (p) => { if (waitingFor === key && viewOpen('diffs') && !(p.done % 10)) progress(`Reading ${label}: ${p.done} of ${p.total} files…`); });
     }
     return { label, short: label, icrp: false, list: SELECT.fromIndex(C.index(summary)) };
   }
   let waitingFor = '';
-  const diffsOpen = () => state.view === 'lines' && state.finder === 'diffs';
 
   /* A difference in per cent: "+74.7 %", "−24.8 %", "+15,200 %". */
   function diffText(d) {
@@ -326,8 +312,9 @@
     const D = state.diffs;
     const src = state.source;
     const { key, label } = fillWith();
+    badFields([[$('nzDiffsLeast'), D.what !== 'only' && $('nzDiffsLeast').getAttribute('aria-invalid') ? PCT_BAD : '']]);
     /* Still what the reader waits for: no other list was asked for since, and no other database is on show. */
-    const wanted = () => my === turn && src === state.source && diffsOpen();
+    const wanted = () => my === turn && src === state.source && viewOpen('diffs');
     $('nzDiffsLeastField').hidden = D.what === 'only';
     let other;
     try {
@@ -337,12 +324,12 @@
       try { other = await otherOf(key, label); } finally { clearTimeout(wait); }
     } catch (e) {
       if (wanted()) noList(`${esc(label)} could not be read: ${esc(e && e.message ? e.message : 'it did not arrive')}. <button type="button" class="nz-link" data-on-click="nz:listAgain">Try again</button>`);
-      reportFailure('ensdf:compare', e);
+      ignoreFailure('ensdf:compare', e);
       return;
     }
     if (!wanted()) return;
     waitingFor = '';
-    const life = LIVES.find((o) => o.id === D.life) || LIVES[0];
+    const life = lifeOf(D.life);
     const res = SELECT.compare(state.idx, other.list, { what: D.what, least: D.least, life: life.s, asIcrp: other.icrp });
     const living = life.s ? ` of ${life.span} or more` : '';
     drawList({ ...(D.what === 'only' ? onlyIn(res, other, living) : apart(res, other, living)), by: D.by, rev: D.rev });
@@ -393,32 +380,33 @@
     const than = `from ${other.label}${by}`;
     const which = living ? (energy ? ` of nuclides with a half-life${living}` : living) : '';
     let sum;
-    if (n) sum = `<b>${n.toLocaleString('en')} of ${plural(of, what, energy ? 'energies per decay' : 'half-lives')}</b>${esc(which)} ${n === 1 ? 'differs' : 'differ'} ${esc(than)}.`;
+    if (n) sum = `<b>${count(n)} of ${plural(of, what, energy ? 'energies per decay' : 'half-lives')}</b>${esc(which)} ${n === 1 ? 'differs' : 'differ'} ${esc(than)}.`;
     else if (of) sum = `<b>No ${what}</b>${esc(which)} differs ${esc(than)}: ${plural(of, 'was', 'were')} compared.`;
     else sum = `<b>Nothing to compare:</b> no ${what}${esc(which)} is given both here and in ${esc(other.label)}.`;
     return {
       rows: res.rows, cols, notes, sum,
       text: `${plural(n, 'nuclide', 'nuclides')} whose ${what} differs ${than}`,
-      name: `ensdf-${energy ? 'energy' : 'half-life'}-differences.csv`,
-      csv: () => apartCsv(other, energy, `${what} differs ${than}${living ? `, half-life${living}` : ''}`),
+      title: 'What differs from another source',
+      name: `ensdf-${energy ? 'energy' : 'half-life'}-differences`,
+      about: [['Compared with', other.label], ['Listed', `${what} differs ${than}${living ? `, half-life${living}` : ''}`]],
+      table: () => apartTable(other, energy),
     };
   }
 
-  function apartCsv(other, energy, asked) {
-    const head = ['nuclide', 'Z', 'A', 'half-life', 'uncertainty', 'half-life (s)', `name in ${other.short}`, `half-life in ${other.short}`, `half-life in ${other.short} (s)`];
-    if (energy) head.push('MeV per decay', `MeV per decay in ${other.short}`);
-    head.push('difference (%)');
-    if (energy) for (const p of ['alpha particles', 'electrons', 'photons']) head.push(`${p} (MeV)`, `${p} in ${other.short} (MeV)`);
-    const rows = [['ENSDF: what differs from another source'], ['release', state.source.label], ['compared with', other.label], ['listed', asked], [], head];
-    for (const r of listed.rows) {
+  function apartTable(other, energy) {
+    const columns = [T('nuclide'), 'Z', 'A', T('half-life'), T('uncertainty'), 'half-life (s)', T(`name in ${other.short}`), T(`half-life in ${other.short}`), `half-life in ${other.short} (s)`];
+    if (energy) columns.push('MeV per decay', `MeV per decay in ${other.short}`);
+    columns.push('difference (%)');
+    if (energy) for (const p of ['alpha particles', 'electrons', 'photons']) columns.push(`${p} (MeV)`, `${p} in ${other.short} (MeV)`);
+    const rows = listed.rows.map((r) => {
       const o = r.o, st = r.st;
-      const line = [C.name(r.z, r.a, r.k, r.nuc).text, r.z, r.a, st.t || '', st.dt || '', st.ts ?? '', C.asciiText(o.name), o.st ? o.st.t || '' : `${o.num} ${o.unit}`, Number.isNaN(o.ts) ? '' : +o.ts.toPrecision(6)];
+      const line = [nameOf(r), r.z, r.a, st.t || '', st.dt || '', st.ts ?? '', C.asciiText(o.name), o.st ? o.st.t || '' : `${o.num} ${o.unit}`, Number.isNaN(o.ts) ? '' : +o.ts.toPrecision(6)];
       if (energy) line.push(+r.here.toPrecision(6), +r.there.toPrecision(6));
       line.push(Number.isFinite(r.d) ? +r.d.toPrecision(5) : '');
       if (energy) for (let i = 0; i < 3; i++) line.push(+r.parts[i].toPrecision(6), +o.emit[i].toPrecision(6));
-      rows.push(line);
-    }
-    return rows;
+      return line;
+    });
+    return { name: 'Differences', columns, rows };
   }
 
   /* The nuclides that only one of the two has. ICRP 107 is of radionuclides, so what is stable is no loss to it. */
@@ -433,74 +421,60 @@
       { label: inOther('T½', other), text: true, html: (r) => (r.o ? thereLife(r) : dash) },
     ];
     if (fresh.length) cols.push({ label: 'Decay', text: true, wrap: true, html: (r) => (r.st ? modesHtml(r.st) : '') });
-    const count = (n) => plural(n, 'nuclide or isomer', 'nuclides and isomers');
+    const all = (n) => plural(n, 'nuclide or isomer', 'nuclides and isomers');
     const having = living ? ` with a half-life${living}` : '';
     const here = esc(state.source.label), there = esc(other.label);
-    const missing = (n, from, to) => (n ? `<b>${count(n)}</b> of ${from}${esc(having)} ${n === 1 ? 'is' : 'are'} not in ${to}.` : `Every nuclide and isomer of ${from}${esc(having)} is in ${to}.`);
+    const missing = (n, from, to) => (n ? `<b>${all(n)}</b> of ${from}${esc(having)} ${n === 1 ? 'is' : 'are'} not in ${to}.` : `Every nuclide and isomer of ${from}${esc(having)} is in ${to}.`);
     return {
       rows: fresh.concat(gone), cols,
       notes: other.icrp ? ['ICRP Publication 107 has 1,252 radionuclides, those of most use in radiation protection. The stable nuclides of ENSDF are not listed.'] : [],
       sum: `${missing(fresh.length, here, there)} ${missing(gone.length, there, here)}`,
-      text: `${count(fresh.length)} of ${state.source.label}${having} not in ${other.label}`,
-      name: 'ensdf-nuclides-only-in-one.csv',
-      csv: () => {
-        const rows = [['ENSDF: nuclides that only one of two sources has'], ['release', state.source.label], ['compared with', other.label], ...(living ? [['listed', `half-life${living}`]] : []), [],
-          ['nuclide', 'Z', 'A', 'half-life', 'half-life (s)', `in ${other.short}`]];
-        for (const r of listed.rows) {
+      text: `${all(fresh.length)} of ${state.source.label}${having} not in ${other.label}`,
+      title: 'Nuclides that only one of two sources has',
+      name: 'ensdf-nuclides-only-in-one',
+      about: [['Compared with', other.label], ...(living ? [['Listed', `half-life${living}`]] : [])],
+      table: () => ({
+        name: 'Nuclides', columns: [T('nuclide'), 'Z', 'A', T('half-life'), 'half-life (s)', T(`in ${other.short}`)],
+        rows: listed.rows.map((r) => {
           const st = r.st;
-          rows.push(st ? [C.name(r.z, r.a, r.k, r.nuc).text, r.z, r.a, st.st ? 'stable' : st.t || '', st.st ? 'Infinity' : st.ts ?? '', 'no']
-            : [C.asciiText(r.o.name), r.z, r.a, r.o.stable ? 'stable' : r.o.st ? r.o.st.t || '' : `${r.o.num} ${r.o.unit}`, r.o.stable ? 'Infinity' : Number.isNaN(r.o.ts) ? '' : +r.o.ts.toPrecision(6), 'only there']);
-        }
-        return rows;
-      },
+          return st ? [nameOf(r), r.z, r.a, st.st ? 'stable' : st.t || '', st.st ? 'Infinity' : st.ts ?? '', 'no']
+            : [C.asciiText(r.o.name), r.z, r.a, r.o.stable ? 'stable' : r.o.st ? r.o.st.t || '' : `${r.o.num} ${r.o.unit}`, r.o.stable ? 'Infinity' : Number.isNaN(r.o.ts) ? '' : +r.o.ts.toPrecision(6), 'only there'];
+        }),
+      }),
     };
-  }
-
-  /* ---------------------------------------------------------------------
-     What is done with a list
-     --------------------------------------------------------------------- */
-  function listCsv() {
-    if (!listed || !listed.rows.length) return;
-    download(listed.name, String.fromCharCode(0xFEFF) + listed.csv().map((r) => r.map(cell).join(',')).join('\r\n'), 'text/csv');
-  }
-
-  /* The nuclides listed, picked out on the chart of nuclides. */
-  function listOnChart() {
-    if (!listed) return;
-    const rows = listed.rows.filter((r) => r.st);
-    const ids = new Set(rows.map((r) => r.z * 1000 + r.a));
-    /* The chart has one cell for a nuclide and its isomers, which the list counts apart. */
-    ui.pickOnChart({ ids, text: `${C.asciiText(listed.text)}${ids.size < rows.length ? ', an isomer shown by its nuclide' : ''}` });
   }
 
   /* ---------------------------------------------------------------------
      Settings
      --------------------------------------------------------------------- */
   const pctText = (v) => String(+v.toPrecision(4));
-  /* Per cent as typed, or NaN: a comma is the decimal mark. */
-  const readPct = (text) => { const s = String(text).trim().replace(',', '.'); return /^(\d+\.?\d*|\.\d+)$/.test(s) ? +s : NaN; };
-  const shareField = () => { $('nzLivesShareField').hidden = NO_MODE.includes(state.lives.decay); };
+  const PCT_BAD = 'The least difference is a number of per cent.';
+  /* Per cent as typed: NaN for what is none. */
+  const readPct = (text) => UNITS.number(text) ?? NaN;
+  const put = (id, value) => { if ($(id).value !== value) $(id).value = value; };
 
-  /* The settings as the state has them: once, as the page starts. */
-  function setupLists() {
-    const L = state.lives, D = state.diffs;
+  function setupLives() {
+    $('nzLivesDecay').innerHTML = SELECT.DECAYS.map(([id, text]) => `<option value="${id}">${esc(C.asciiText(text))}</option>`).join('');
+    $('nzLivesShare').innerHTML = SHARES.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
+  }
+  function livesControls() {
+    const L = state.lives;
     if (!SELECT.DECAYS.some(([id]) => id === L.decay)) L.decay = 'any';
     if (!SHARES.some(([v]) => v === L.share)) L.share = 0;
-    if (!LIVES.some((o) => o.id === D.life)) D.life = LIVES[0].id;
-    for (const [f, id] of Object.entries(FIELDS)) $(id).value = L[f];
-    $('nzLivesDecay').innerHTML = SELECT.DECAYS.map(([id, text]) => `<option value="${id}">${esc(C.asciiText(text))}</option>`).join('');
+    for (const [f, id] of Object.entries(FIELDS)) put(id, L[f]);
     $('nzLivesDecay').value = L.decay;
     $('nzLivesStates').value = L.states;
-    $('nzLivesShare').innerHTML = SHARES.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
     $('nzLivesShare').value = String(L.share);
-    shareField();
+    $('nzLivesShareField').hidden = NO_MODE.includes(L.decay);
+  }
+  function diffsControls() {
+    const D = state.diffs;
     fillWith();
+    D.life = lifeOf(D.life).id;
     $('nzDiffsWhat').value = D.what;
-    $('nzDiffsLeast').value = pctText(D.least);
+    put('nzDiffsLeast', pctText(D.least));
     $('nzDiffsLeastField').hidden = D.what === 'only';
-    $('nzDiffsLife').innerHTML = LIVES.map((o) => `<option value="${esc(o.id)}">${esc(o.text)}</option>`).join('');
     $('nzDiffsLife').value = D.life;
-    KvotInfo.add({ lives: LIVES_TOPIC, diffs: DIFFS_TOPIC });
   }
 
   /* Names are written with a hyphen here: the panel is plain text, which has no superscripts. */
@@ -520,11 +494,11 @@
       ] },
       { heading: 'Elements', text: 'Symbols, names or atomic numbers, and a hyphen from one to another: `Cs Ba`, `57-71`, `U-Cm`.' },
       { heading: 'The columns', list: [
-        '**MeV per decay** is the energy of the α particles, electrons and photons of the nuclide’s own decay, as its Nuclide tab gives it, neutrinos and daughters left out. **≥** marks one that is not all known.',
+        '**MeV per decay** is the energy of the α particles, electrons and photons of the nuclide’s own decay, as its Nuclide tab gives it, neutrinos and daughters left out. **≥** marks one that is not all known, and one of a nuclide that fissions, whose fragments are not counted.',
         '**Bq/g** is the activity of a gram of the nuclide by itself.',
-        'A click on a heading puts the list in that column’s order, and again turns it round.',
+        'A press on a heading puts the list in that column’s order, and again turns it round.',
       ] },
-      { heading: 'On chart and CSV', text: '**On chart** picks the nuclides listed out on the chart of nuclides, the others drawn faint, until **Show all** in the box over the legend. **CSV** saves the list, with the energies of the three kinds of radiation apart.' },
+      { heading: 'Show on chart, and Save', text: '**Show on chart** picks the nuclides listed out on the chart of nuclides, the others drawn faint, until **Show all** in the box over the legend. **Save** has the list as a workbook or a CSV file, with the energies of the three kinds of radiation apart.' },
     ],
     more: { label: 'Finding nuclides', id: 'nzHelpLines' },
   };
@@ -549,35 +523,40 @@
     more: { label: 'Finding nuclides', id: 'nzHelpLines' },
   };
 
+  finder('lives', { setup: setupLives, controls: livesControls, draw: renderList, leave, topic: ['lives', LIVES_TOPIC] });
+  finder('diffs', { setup: () => { $('nzDiffsLife').innerHTML = livesHtml; }, controls: diffsControls, draw: renderList, leave, topic: ['diffs', DIFFS_TOPIC] });
+
   registerActions({
     'nz:livesText': (ev, el) => {
       const f = el.dataset.field;
       state.lives[f] = el.value.slice(0, 100);
-      saveState();
       /* Text on its way to a half-life or an element leaves the list as it was. */
-      clearTimeout(timer);
-      if (unread(f)) return;
-      el.removeAttribute('aria-invalid');
-      renderSoon();
+      if (unread(f)) { notNow(); return; }
+      badFields([[el, '']]);
+      whenTyped(renderList);
     },
-    'nz:livesDone': (ev, el) => { if (unread(el.dataset.field)) renderList(); },
+    'nz:livesDone': (ev, el) => { if (unread(el.dataset.field)) { renderList(); settled(); } },
     'nz:livesSet': (ev, el) => {
       const f = el.dataset.field;
       state.lives[f] = f === 'share' ? +el.value || 0 : el.value;
-      shareField();
+      livesControls();
       renderList();
-      saveState();
+      settled();
     },
-    'nz:diffsSet': (ev, el) => { state.diffs[el.dataset.field] = el.value; renderList(); saveState(); },
+    'nz:diffsSet': (ev, el) => {
+      state.diffs[el.dataset.field] = el.value;
+      diffsControls();
+      renderList();
+      settled();
+    },
     'nz:diffsLeast': (ev, el) => {
       const v = readPct(el.value);
       if (!(v >= 0)) return;
-      el.removeAttribute('aria-invalid');
+      badFields([[el, '']]);
       state.diffs.least = v;
-      renderSoon();
-      saveState();
+      whenTyped(renderList);
     },
-    'nz:diffsLeastDone': (ev, el) => { el.toggleAttribute('aria-invalid', !(readPct(el.value) >= 0)); },
+    'nz:diffsLeastDone': (ev, el) => { if (!(readPct(el.value) >= 0)) badFields([[el, PCT_BAD]]); },
     'nz:listSort': (ev, el) => {
       if (!listed) return;
       const S = state[state.finder];
@@ -585,23 +564,14 @@
       S.rev = listed.by === by ? !listed.rev : false;
       S.by = by;
       drawList({ ...listed, by, rev: S.rev });
-      /* Drawn again, the heading pressed is a new button: the keyboard stays on it. */
-      const again = document.querySelector(`#nzLinesTable .nz-th[data-by="${by}"]`);
-      if (again) again.focus();
-      saveState();
+      settled();
     },
     'nz:listAll': () => { wholeList = true; if (listed) drawList(listed); },
     'nz:listAgain': () => renderList(),
-    /* A nuclide of the list, with what is known of it: the view stays, for the next one. */
-    'nz:listGo': (ev, el) => {
-      ev.preventDefault();
-      state.tab = 'nuclide';
-      ui.select({ z: +el.dataset.z, a: +el.dataset.a, k: +el.dataset.k }, { from: 'panel' });
-    },
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    setupLists, renderList, listOnChart, listCsv,
+    modesHtml,
   });
 }(EnsdfUI));

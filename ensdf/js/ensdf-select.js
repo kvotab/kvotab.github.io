@@ -19,6 +19,8 @@
      compare()    the states that differ, by how much
      elsewhere()  what the site's other two tools call a state
      sorted()     the rows of select() or compare() in the order of a column
+     levels()     the levels of one nuclide by energy, gamma ray, spin or
+                  half-life
 
    One global: KVOT_ENSDF_SELECT (module.exports under Node). Follows decays
    with KVOT_ENSDF_CORE (ensdf-core.js) and reads numbers with KVOT_ENSDF
@@ -35,6 +37,7 @@
   const Y = C.YEAR_S;
   /* Units of time in seconds: as the page writes them, ICRP 107 does, and a hand may. */
   const UNITS = {
+    __proto__: null,
     ps: 1e-12, ns: 1e-9, us: 1e-6, ms: 1e-3, s: 1, m: 60, min: 60, h: 3600, d: 86400,
     y: Y, a: Y, ky: 1e3 * Y, ka: 1e3 * Y, kyr: 1e3 * Y, my: 1e6 * Y, ma: 1e6 * Y, myr: 1e6 * Y, gy: 1e9 * Y, ga: 1e9 * Y, gyr: 1e9 * Y, by: 1e9 * Y, ty: 1e12 * Y, py: 1e15 * Y,
   };
@@ -77,7 +80,8 @@
 
   /**
    * Elements as a reader types them, by symbol, name or atomic number, with a
-   * hyphen between the first and the last of several: "Cs Ba", "57-71", "U-Cm".
+   * hyphen between the first and the last of several: "Cs Ba", "57-71",
+   * "U-Cm". "Co-60" is a nuclide, and is not read as cobalt to neodymium.
    *
    * @returns {{set: Set<number>|null, bad: string[]}} set: their atomic
    *   numbers, or null for any; bad: what could not be read
@@ -91,10 +95,10 @@
       return C.ELEMENTS.findIndex(([sym, name], z) => (z > 0 && sym.toLowerCase() === low) || name.toLowerCase() === low);
     };
     const dash = String.fromCharCode(0x2013);
-    for (const tok of String(text ?? '').replace(new RegExp(`\\s*[-${dash}]\\s*`, 'g'), '-').split(/[\s,;]+/)) {
+    for (const tok of String(text ?? '').replace(/\s+/g, ' ').replace(new RegExp(` ?[-${dash}] ?`, 'g'), '-').split(/[\s,;]+/)) {
       if (!tok) continue;
       const ends = tok.split('-').map(one);
-      if (ends.length > 2 || ends.some((z) => z < 0)) { bad.push(tok); continue; }
+      if (ends.length > 2 || ends.some((z) => z < 0) || (ends.length > 1 && new Set(tok.split('-').map((s) => /^\d/.test(s))).size > 1)) { bad.push(tok); continue; }
       const lo = Math.min(...ends), hi = Math.max(...ends);
       for (let z = lo; z <= hi; z++) set.add(z);
     }
@@ -111,7 +115,8 @@
 
   /**
    * The share of a state's decays that go one way, per cent: NaN where they
-   * do and the share is not known, -1 where they do not. A branch given only
+   * do and the share is not known, as where it is only said to be more than
+   * nothing, -1 where they do not. A branch given only
    * as an upper limit is one that was looked for and not seen.
    */
   function shareOf(st, kind) {
@@ -119,18 +124,22 @@
     for (const b of st.br || []) {
       if (!isKind(b[0], kind) || (b[4] && C.isLimit(b[4]) && /^[<L]/.test(b[4]))) continue;
       any = true;
-      if (b[1] === null) unknown = true; else sum += b[1];
+      if (b[1] === null || (b[1] === 0 && /^[>G]/.test(b[4] || ''))) unknown = true; else sum += b[1];
     }
     return !any ? -1 : unknown && !sum ? NaN : sum;
   }
 
   const emitted = (e) => (e ? e[0] + e[1] + e[2] : NaN);
 
-  /** A state as a row: what the lists show of it and are ordered by. */
+  /** A state as a row: what the lists show of it and are ordered by. aSign is the sign of its activity, Bq/g, '≤' where the half-life is only known to be at least so much. */
   function rowOf(n, k) {
     const st = n.s[k];
-    const life = st.st ? Infinity : st.ts > 0 ? st.ts : NaN;
-    return { key: `${n.z},${n.a},${k}`, z: n.z, a: n.a, k, nuc: n, st, life, activity: st.st || !(st.ts > 0) ? NaN : ((Math.LN2 / st.ts) * C.AVOGADRO) / n.a, energy: st.st ? NaN : emitted(st.emit) };
+    const life = st.st ? Infinity : st.ts > 0 ? st.ts : NaN, some = !st.st && st.ts > 0;
+    return {
+      key: `${n.z},${n.a},${k}`, z: n.z, a: n.a, k, nuc: n, st, life,
+      activity: some ? ((Math.LN2 / st.ts) * C.AVOGADRO) / n.a : NaN, aSign: some ? C.turnedSign(C.lifeSign(st)) : '',
+      energy: st.st ? NaN : emitted(st.emit),
+    };
   }
 
   /**
@@ -258,6 +267,9 @@
     return { pairs, alone, fresh };
   }
 
+  /* Two values less than this apart, per cent, are the same one, turned into seconds from two units. */
+  const SAME = 1e-6;
+  const differs = (d, least) => Math.abs(d) >= least && Math.abs(d) > SAME;
   /* Below this an energy per decay, MeV, is as good as none, and a difference of it says nothing. */
   const LEAST_ENERGY = 0.001;
 
@@ -293,7 +305,7 @@
         if (!(row.life > 0) || !(o.ts > 0)) continue;
         compared += 1;
         const d = 100 * (row.life / o.ts - 1);
-        if (Math.abs(d) >= least && d !== 0) rows.push({ ...row, o, turned, here: row.life, there: o.ts, d });
+        if (differs(d, least)) rows.push({ ...row, o, turned, here: row.life, there: o.ts, d });
         continue;
       }
       if (row.st.st || o.stable || !o.emit) continue;
@@ -306,7 +318,7 @@
       if (!(Math.max(here, there) >= LEAST_ENERGY)) continue;
       compared += 1;
       const d = there > 0 ? 100 * (here / there - 1) : Infinity;
-      if (Math.abs(d) >= least && d !== 0) rows.push({ ...row, o, turned, here, there, d, parts: own.v });
+      if (differs(d, least)) rows.push({ ...row, o, turned, here, there, d, parts: own.v });
     }
     return { rows, compared, stable, turned: turnedRound, partly, alone: alone.filter((o) => lives(null, o)), fresh: fresh.filter((row) => lives(row, null)) };
   }
@@ -340,16 +352,14 @@
    * What the site's other two tools call a state of the site's own release,
    * null where they do not have it: Radionuclide Decay Chains lists the
    * states whose half-life is known, by the names of the chart; Dose
-   * Coefficients those of ICRP 107, whose second isomer is n. An isomer
-   * without a number that is its alone -- one the chart calls by its energy,
-   * or two that the database flags alike -- is not looked for.
+   * Coefficients those of ICRP 107, whose second isomer is n. An isomer that
+   * the chart calls by the energy of its level is not looked for.
    *
    * @returns {{chains: string|null, dose: string|null}}
    */
   function elsewhere(nuc, k) {
     const st = nuc.s[k], iso = C.isomerLabel(nuc, k);
-    const own = !k || (/^m\d*$/.test(iso) && !nuc.s.some((s, i) => i !== k && C.isomerLabel(nuc, i) === iso));
-    if (!nuc.z || !own || st.st || !(st.ts > 0)) return { chains: null, dose: null };
+    if (!nuc.z || iso.startsWith('(') || st.st || !(st.ts > 0)) return { chains: null, dose: null };
     const name = `${C.ELEMENTS[nuc.z][0]}-${nuc.a}${iso}`;
     return {
       chains: (st.br || []).length ? name : null,
@@ -381,5 +391,62 @@
     return has.concat(lacks.sort(byName));
   }
 
-  return { DECAYS, INTAKE, RENAMED, UNKNOWN, time, timeText, unitOf, elements, shareOf, select, fromIcrp, fromIndex, pair, compare, elsewhere, sorted };
+  /* ---------------------------------------------------------------------
+     The levels of a nuclide
+     --------------------------------------------------------------------- */
+  /* The spins a level may have, each with its parity where the file gives one: "(9/2,7/2)-" is 9/2- or 7/2-. One that is
+     given only by another, "J+2", has none here. */
+  function spinsOf(j) {
+    const t = String(j || '').replace(/\(([+-])\)/g, '$1');
+    if (/[A-Z]/i.test(t)) return [];
+    const after = /\)([+-])$/.exec(t);
+    return [...t.matchAll(/(\d+(?:\/2)?)([+-]?)/g)].map((m) => [m[1], m[2] || (after ? after[1] : '')]);
+  }
+
+  const MINUSES = new RegExp(`[${String.fromCharCode(0x2212, 0x2013)}]`, 'g');
+  /**
+   * The levels of a nuclide that a text picks out: "1332" those at that
+   * energy or with a gamma ray of it, to a keV or to the last figure typed;
+   * "500-600" those between; "2+" or "9/2" those that may have the spin;
+   * "1 ns" those that live as long or longer, and "< 1 ns" shorter.
+   *
+   * @param {Object} det - the nuclide in its detail file: {lv, gm}
+   * @param {string} text
+   * @returns {{levels: Set<number>, gammas: Set<number>}|null} the places of
+   *   the levels and of the gamma rays that the text is of; null for a text
+   *   that cannot be read. An empty one picks out every level.
+   */
+  function levels(det, text) {
+    const t = String(text ?? '').trim().replace(MINUSES, '-');
+    const out = { levels: new Set(), gammas: new Set() };
+    const all = det.lv || [], rays = det.gm || [];
+    if (!t) { all.forEach((l, i) => out.levels.add(i)); return out; }
+    const spin = /^\(?(\d{1,3}(?:\/2)?)\)? *([+-]?)\)?$/.exec(t);
+    if (spin && (spin[2] || /\/2$/.test(spin[1]))) {
+      all.forEach((l, i) => { if (spinsOf(l[2]).some(([j, p]) => j === spin[1] && (!spin[2] || p === spin[2]))) out.levels.add(i); });
+      return out;
+    }
+    const life = /^([<>]?)=? *(.+)$/.exec(t.replace(/^≥/, '>').replace(/^≤/, '<'));
+    if (/\d *[^\d\s.,]+$/.test(life[2]) && time(life[2]) > 0 && !/[km]ev$/i.test(t)) {
+      const s = time(life[2]);
+      all.forEach((l, i) => {
+        const has = /^STABLE/i.test(l[3] || '') ? Infinity : P.halfLife(l[3]).s;
+        if (has !== null && (life[1] === '<' ? has <= s : has >= s)) out.levels.add(i);
+      });
+      return out;
+    }
+    const e = /^(\d+(?:[.,]\d*)?)(?: *- *(\d+(?:[.,]\d*)?))? *(k|m)?(?:ev)?$/i.exec(t);
+    if (!e) return null;
+    const mev = /m/i.test(e[3] || '') ? 1000 : 1;
+    const num = (x) => Number(x.replace(',', '.')) * mev;
+    /* To a keV, or to the last figure typed where there are decimals: 661.7 is 661.657 too. */
+    const off = e[2] ? 0 : mev * (/[.,]\d/.test(e[1]) ? 10 ** -e[1].split(/[.,]/)[1].length : 1);
+    const lo = num(e[1]) - off - 1e-9, hi = num(e[2] || e[1]) + off + 1e-9;
+    const at = (x) => { const v = P.num(x); return v >= Math.min(lo, hi) && v <= Math.max(lo, hi); };
+    all.forEach((l, i) => { if (at(l[0])) out.levels.add(i); });
+    rays.forEach((g, i) => { if (at(g[1])) { out.gammas.add(i); if (all[g[0]]) out.levels.add(g[0]); } });
+    return out;
+  }
+
+  return { levels, DECAYS, INTAKE, RENAMED, UNKNOWN, time, timeText, unitOf, elements, shareOf, select, fromIcrp, fromIndex, pair, compare, elsewhere, sorted };
 });

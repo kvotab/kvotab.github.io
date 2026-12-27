@@ -54,6 +54,8 @@
   const nearRay = (e) => Math.max(1, 0.0015 * e);
   const lastRay = (e) => 1 + 0.001 * e;
   const nearLevel = (e) => Math.max(1.5, 0.001 * e);
+  /* A level that lives as long as this, s, breaks a cascade: a detector tells what leaves it from what came before. */
+  const LATE_S = 1e-6;
 
   /**
    * A level's energy as the file writes it: "1332.508", or with an offset
@@ -269,10 +271,12 @@
    * @returns {{levels: Array, rays: Array, feeds: Array, loose: Array, lost: number, start: number, relative: boolean, shares: boolean}}
    *   levels, lowest first: {text, e, off, j, t, dt, k, feeds, out, in}, k the
    *     number of the state it is among the daughter's states, or -1; feeds,
-   *     out and in are places in the lists below
-   *   rays: {row, e, i, from, to}, row the data set's own, i % of the parent's
-   *     decays (or relative), NaN where it gives none, `upper` where it is
-   *     only a limit
+   *     out and in are places in the lists below; and late, whether it lives
+   *     so long that what leaves it does not come with what led to it
+   *   rays: {row, e, i, cc, from, to}, row the data set's own, i % of the
+   *     parent's decays (or relative), NaN where it gives none, `upper` where
+   *     it is only a limit; cc the adopted conversion coefficient, NaN where
+   *     there is none
    *   feeds: {kind, row, to, i}, kind 'b' β⁻, 'ec' ε and β⁺, 'a' α, 'p' a particle
    *   loose: rows of gamma rays the data set does not place at a level
    *   lost: how many it places whose final level nothing settles
@@ -348,6 +352,17 @@
       return to ? level(to.lv[0]) : null;
     };
 
+    /* The conversion coefficient the adopted data have for a ray of a level: how many of its transitions give an electron for each that gives the ray. */
+    const ccOf = (from, e) => {
+      const own = adoptedOf(from);
+      let best = null;
+      for (const g of (own && gammas.get(own.i)) || []) {
+        const d = Math.abs(num(g[1]) - e);
+        if (d <= nearRay(e) && (!best || d < best.d)) best = { d, cc: num(g[8]) };
+      }
+      return best ? best.cc : NaN;
+    };
+
     const rays = [];
     let lost = 0;
     for (const { row, from } of placed) {
@@ -355,7 +370,7 @@
       const to = Number.isFinite(e) ? endOf(from, e) : null;
       if (!to) { lost += 1; continue; }
       const upper = UPPER.has(String(row[3] || '').toUpperCase());
-      rays.push({ row, e, i: num(row[2]), upper, a: from, b: to });
+      rays.push({ row, e, i: num(row[2]), upper, cc: ccOf(from, e), a: from, b: to });
     }
 
     levels.sort((p, q) => (p.e - q.e) || (p.off < q.off ? -1 : p.off > q.off ? 1 : 0));
@@ -389,9 +404,13 @@
     };
     const out = {
       levels, loose, lost, start: startOf(), relative: !!rad.grel, shares: rad.grel === 2,
-      rays: rays.map((r, i) => { r.a.out.push(i); r.b.in.push(i); return { row: r.row, e: r.e, i: r.i, upper: r.upper, from: r.a.at, to: r.b.at }; }),
+      rays: rays.map((r, i) => { r.a.out.push(i); r.b.in.push(i); return { row: r.row, e: r.e, i: r.i, upper: r.upper, cc: r.cc, from: r.a.at, to: r.b.at }; }),
       feeds: feeds.map((f, i) => { f.level.feeds.push(i); return { kind: f.kind, row: f.row, i: f.i, to: f.level.at }; }),
     };
+    for (const l of levels) {
+      const s = l.t ? P.halfLife(l.t).s : null;
+      l.late = s ? s >= LATE_S : l.k > 0;
+    }
     return out;
   }
 
@@ -482,8 +501,8 @@
   /**
    * The gamma rays that can be given off in the same decay as one of them:
    * those that lead to the level it leaves, and those that lead on from the
-   * level it ends in. A state that lives breaks the cascade: what leaves it
-   * comes later.
+   * level it ends in. A level that lives a microsecond or more breaks the
+   * cascade: what leaves it comes later.
    *
    * @param {Object} s - scheme()
    * @param {number} i - a place in s.rays
@@ -494,7 +513,7 @@
       const out = new Set(), seen = new Set(), todo = [start];
       while (todo.length) {
         const at = todo.pop();
-        if (seen.has(at) || s.levels[at].k > 0) continue;
+        if (seen.has(at) || s.levels[at].late) continue;
         seen.add(at);
         for (const j of s.levels[at][rays]) { out.add(j); todo.push(s.rays[j][end]); }
       }

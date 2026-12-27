@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
-  ensdf.html: a decay as a scheme of levels, a nuclide's lines as a chart, and
-  how an evaluation is cited.
+  ensdf.html: a decay as a scheme of levels, a nuclide's lines as a chart,
+  how an evaluation is cited, and the names of the data sets written out.
 
       node ensdf/tests/test-scheme.js
 
@@ -22,7 +22,9 @@
        the daughters it carries, at their share of its decays, or of one
        data set.
     4. ensdf-cite.js: authors in the ways ENSDF writes them, where an
-       evaluation was printed, and the database itself.
+       evaluation was printed, and the database itself. And the names of the
+       data sets, "177HF(N,G) E=TH", as nuclides and reactions are written:
+       of each form one, and then every name of the release.
 
   Exit status 0 when every check passes.
 */
@@ -92,8 +94,8 @@ const with500 = S.cascade(s, 0), with700 = S.cascade(s, 1);
 check('cascade: with the 500 keV ray come those that lead to the level it leaves', [names(with500.before), names(with500.after)], [[700.1, 1500], []]);
 check('... and not the one before the isomer, which breaks the cascade', names(with500.before).includes(799.9), false);
 check('... with a ray that leaves the isomer, only those after it', [names(with700.before), names(with700.after)], [[], [500]]);
-const free = S.scheme(rad(), { ...DAUGHTER, lv: DAUGHTER.lv.map((l) => l.slice(0, 8)) });
-check('... with no isomer there, the whole cascade', [...S.cascade(free, 0).before].map((i) => free.rays[i].e).sort((p, q) => p - q), [700.1, 799.9, 1500]);
+const free = S.scheme(rad(), { ...DAUGHTER, lv: DAUGHTER.lv.map((l) => l.map((v, i) => (i === 3 || i === 4 ? '' : v)).slice(0, 8)) });
+check('... with no isomer there, nor a half-life of a microsecond or more, the whole cascade', [...S.cascade(free, 0).before].map((i) => free.rays[i].e).sort((p, q) => p - q), [700.1, 799.9, 1500]);
 
 const what = (sc, opt) => { const v = S.shown(sc, opt); return [v.rays.map((i) => sc.rays[i].e), v.levels.map((i) => sc.levels[i].text)]; };
 check('shown: a few rays are all drawn', what(s, {})[0].length, 6);
@@ -386,6 +388,30 @@ check('what cannot be drawn is counted: a limit, a line with no intensity, one o
 const onlyRelative = L.spectrum({ z: 1, a: 5, k: 0 }, [], () => ({ nuc: { 1: { rad: [made.rad[1]] } } }), 'g');
 check('... and a state that has only relative intensities is drawn by them, and says so', [onlyRelative.lines.length, onlyRelative.relative], [1, true]);
 
+/* A decay that is in the database twice over is counted once, and so are its positrons. */
+const byMode = (...sets) => L.once(sets.map(([decay, e, n = e.length]) => ({ decay, e, n }))).map((c) => sets.findIndex(([, e]) => e === c.e));
+check('once: of two data sets of a decay that have a line in common the one with the most lines counts, of two with as many the later one', [byMode(['B-', [100, 200]], ['B-', [102, 300, 400]]), byMode(['B-', [100]], ['B-', [100]]), byMode(['B-', [100, 200], 0], ['B-', [100], 1])], [[1, 1], [1, 1], [1, 1]]);
+check('... both count with none in common, and those of two decays', [byMode(['B-', [100]], ['B-', [103]]), byMode(['B-', [100]], ['IT', [100]]), byMode(['B-', []], ['B-', [5]])], [[0, 1], [0, 1], [0, 1]]);
+const itself = (z, a, k = 0, kind = 'g') => L.spectrum({ z, a, k }, [], detail, kind), twins = (s) => s.twice.map((t) => `${t.rad.dsid} > ${t.by.dsid}`);
+const na20 = itself(11, 20);
+check('20Na: 200 photons of 511 keV in 100 decays and its 1633.6 keV line once, though two groups have measured it', [na20.lines.filter((l) => l.made).map((l) => +l.i.toFixed(1)), na20.lines.filter((l) => Math.abs(l.e - 1633.6) < 0.5).map((l) => l.i), twins(na20)], [[200], [79.3], ['20NA B+ DECAY:1 > 20NA B+ DECAY:2']]);
+check('46K by the data set with the most lines; 26F, 45mSc, 159Sm and 213mRa by the one named after the adopted half-life, their α particles too',
+  [itself(19, 46), itself(9, 26), itself(21, 45, 1), itself(62, 159), itself(88, 213, 1), itself(88, 213, 1, 'a')].map((s) => twins(s).join()),
+  ['46K B- DECAY: DATA SET #2 > 46K B- DECAY: DATA SET #1', '26F B- DECAY (9.7 MS) > 26F B- DECAY (8.2 MS)', '45SC IT DECAY (318 MS) > 45SC IT DECAY (325.8 MS)', '159SM B- DECAY > 159SM B- DECAY (11.37 S)', '213RA A DECAY (2.15 MS) > 213RA A DECAY (2.18 MS)', '213RA A DECAY (2.15 MS) > 213RA A DECAY (2.18 MS)']);
+check('137I has one for its γ rays and one for its neutrons, which have no line in common: both count', [twins(itself(53, 137)), new Set(itself(53, 137).lines.map((l) => l.rad.dsid)).size], [[], 2]);
+check('80Br’s 677.0 keV, figure for figure in the data sets of both its decays, is one line; 131mTe’s two of 182.25 keV, of unlike intensity, are two', [itself(35, 80).lines.filter((l) => l.e === 677).length, itself(52, 131, 1).lines.filter((l) => l.e === 182.25).length], [1, 2]);
+const twoSets = L.spectrum({ z: 1, a: 5, k: 0 }, [], () => ({ nuc: { 1: { rad: [20, 30].map((i, n) => ({ s: 0, mode: 'EC', g: [g(700 + n, 5, '')], ec: [['', String(i), '1', '', '', '', '0', '']] })).concat({ s: 0, mode: 'B+P', ec: [['', '4', '1', '', '', '', '0', '']] }) } } }), 'g').lines.find((l) => l.made);
+check('of two data sets of one decay the one with the most positrons counts, and those of another decay besides: 30 and 4 of 100, two photons for each', [twoSets.i, twoSets.over], [68, undefined]);
+check('110Sb, 150Tb and 205At have the photons of their positrons in the file, as a γ ray of 511 keV: none is made beside it', [[51, 110], [65, 150], [85, 205]].map(([z, a]) => itself(z, a).lines.filter((l) => Math.abs(l.e - 511) < 0.5).map((l) => [!!l.made, l.i])), [[[false, 183.2]], [[false, 44.9]], [[false, 6.8]]]);
+check('... 77Rb has a γ ray there that leaves a level, and its positrons besides', itself(37, 77).lines.filter((l) => Math.abs(l.e - 511) < 0.5).map((l) => !!l.made).sort(), [false, true]);
+const cu56 = itself(29, 56).lines.find((l) => l.made);
+check('56Cu’s positrons add up to 128 % in the file: one is counted in each decay, and what they add up to is told', [cu56.i, +cu56.over.toFixed(1)], [200, 128.2]);
+{
+  let made = 0, most = 0, twice = 0;
+  for (const n of idx.list) n.s.forEach((st, k) => { if (st.st) return; const s = itself(n.z, n.a, k); twice += s.twice.length; for (const l of s.lines) if (l.made) { made += 1; most = Math.max(most, l.i); } });
+  check(`${REL}: 669 states have the line made, of none more than two photons a decay; nine have a decay of γ rays twice over`, [made, most, twice], [669, 200, 9]);
+}
+
 /* The lines of one data set, in place of those of the state by itself. */
 const g1 = { s: -1, mode: 'EC', grel: 1, g: [g(700, 30, '')], ec: [['', '5', '', '1', '', '', '0.0', '']] }, g2 = { ...g1, grel: 2 }, g0 = { ...g1, grel: undefined };
 const ofSet = (set, kind = 'g') => L.spectrum({ z: 1, a: 5, k: 0 }, [], () => ({ nuc: { 1: made } }), kind, set);
@@ -417,6 +443,33 @@ const cited = idx.list.filter((n) => n.ev).map((n) => ({ n, text: CITE.evaluatio
 check(`${REL}: most evaluations were printed, and each of those is cited with an author, a volume, a page and a year`,
   [cited.filter((c) => c.text).length / cited.length > 0.8, cited.filter((c) => c.text && !/^[^\d{}()+~#*]*\p{Lu}[^\d{}()+~#*]*, Nucl\. (Data Sheets|Phys\.) A?\d+, \d+ \((19|20)\d\d\)\.$/u.test(c.text)).map((c) => c.text)], [true, []]);
 check('... with no name left in capitals', cited.filter((c) => /\b\p{Lu}{3,}\b/u.test(c.text)).map((c) => c.text), []);
+
+/* The raised figures are made here as the module makes them, so that the lines below can be read. */
+const raised = (t) => t.replace(/\^(\d+)/g, (m, n) => C.sup(n));
+for (const [what, sets] of Object.entries({
+  'a decay, with the half-life it is told from others by': { '226RA A DECAY (1603 Y)': '^226Ra α decay (1603 y)', '34CL IT DECAY (31.99 M)': '^34Cl IT decay (31.99 min)', '54V IT DECAY (0.9 US)': '^54V IT decay (0.9 µs)', '13B B-N DECAY:17.30 MS': '^13B β⁻n decay: 17.30 ms' },
+  'the decays by more than one particle, and by a heavy one': { '9C B+P DECAY': '^9C β⁺p decay', '48CA 2B- DECAY': '^48Ca 2β⁻ decay', '223RA 14C DECAY': '^223Ra ^14C decay' },
+  'the decay of two nuclides, of the neutron, and of an element by its number': { '248CM,252CF SF DECAY': '^248Cm, ^252Cf SF decay', '1NN B- DECAY (613.9 S)': '^1n β⁻ decay (613.9 s)', '26710 A DECAY': '^267Ds α decay' },
+  'a reaction, and its energy': { '177HF(N,G) E=TH': '^177Hf(n,γ) E=thermal', '20NE(3HE,D) E=25.83 MEV': '^20Ne(^3He,d) E=25.83 MeV', '40K(G,G):MOSSBAUER': '^40K(γ,γ): Mössbauer', "31P(P,P')": '^31P(p,p′)' },
+  'several reactions, on one target or on two': { '36AR(A,PG),(A,P)': '^36Ar(α,pγ), (α,p)', '12C(MU-,9C),14N(MU-,9C)': '^12C(μ⁻,^9C), ^14N(μ⁻,^9C)' },
+  'heavy ions, a target of the natural element, and a polarized beam': { '(HI,XNG):SD': '(HI,xnγ): SD', 'PB(17NE,17NE)': 'Pb(^17Ne,^17Ne)', '1H(P,P),(POL P,P)': '^1H(p,p), (pol p,p)' },
+  'words': { 'ADOPTED LEVELS, GAMMAS': 'Adopted levels, gammas', 'COULOMB EXCITATION': 'Coulomb excitation', 'COULOMB EXCITATION: HI': 'Coulomb excitation: HI', COMMENTS: 'Comments' },
+  'what is none of these, as it stands': { '163DY[+66] B- DECAY (48 D)': '163DY[+66] B- DECAY (48 D)', '(HI,XNYPG)': '(HI,XNYPG)', '': '' },
+})) check(`a data set’s name: ${what}`, Object.keys(sets).map(CITE.setName), Object.values(sets).map(raised));
+const dsids = new Set();
+for (let a = 1; a < 320; a++) for (const n of Object.values((detail(a) || { nuc: {} }).nuc)) for (const d of n.ds || []) dsids.add(d[1]);
+const written = [...dsids].map((t) => [t, CITE.setName(t)]);
+check(`${REL}: every data set’s name is written out but four, of atoms without their electrons and of a particle that is none`, [dsids.size > 14000, written.filter(([t, w]) => t === w).map(([t]) => t).sort()], [true, ['(HI,XNYPG)', '163DY[+66] B- DECAY (48 D)', '183HF{+71+} IT DECAY', '187RE[+75] B- DECAY (32.9 Y)']]);
+check('... with no more left out or put in than the case of its letters and its blanks', written.filter(([t, w]) => t !== w && /DECAY/.test(t) !== /decay/.test(w)).map(([t]) => t), []);
+check('... and no two of one nuclide by one name', (() => {
+  const twice = [];
+  for (let a = 1; a < 320; a++) for (const n of Object.values((detail(a) || { nuc: {} }).nuc)) {
+    const by = new Map();
+    for (const d of n.ds || []) { const w = CITE.setName(d[1]); if (by.has(w) && by.get(w) !== d[1]) twice.push([by.get(w), d[1]]); by.set(w, d[1]); }
+  }
+  return twice;
+})(), []);
+check('a day of the file’s, as the page writes one', ['14-NOV-2012', '1-Jan-2010', '01-SEPT-1999', '2012', '', null].map(CITE.day), ['14 Nov 2012', '1 Jan 2010', '1 Sep 1999', '2012', '', '']);
 
 console.log(`\n${checks - failures.length} of ${checks} checks pass`);
 if (failures.length) {

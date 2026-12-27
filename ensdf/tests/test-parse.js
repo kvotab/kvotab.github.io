@@ -40,6 +40,8 @@ function check(label, got, want) {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${label}${ok ? '' : `: ${JSON.stringify(got)}${typeof want === 'function' ? '' : ` (expected ${JSON.stringify(want)})`}`}`);
 }
 const near = (x, tol) => (v) => Math.abs(v - x) <= tol;
+/* Milliseconds this program itself has worked since: what else the computer is doing is no fault of the page's. */
+const worked = (since) => { const c = process.cpuUsage(since); return (c.user + c.system) / 1000; };
 
 /* ---------------------------------------------------------------- 1 */
 check('NUCID 60CO', P.parseNucid(' 60CO'), { a: 60, z: 27 });
@@ -465,6 +467,21 @@ check('... and it is no longer a member', members('Mo', 99, { minIsomerS: C.YEAR
 check('isomers >= 1 h: 234Th -> 234U 99.69 % via 234mPa, 234Pa directly and through its IT', routes('Th', 234, { minIsomerS: 3600 }), { '234Pa': 0.3101, '234Pa (through 234mPa)': 0.1598, '234U via 234mPa': 99.69 });
 check('with no threshold 234mPa is drawn', members('Th', 234, {}).includes('234mPa'), true);
 check('a branch of a left-out isomer below the smallest branch is left out too', routes('Mo', 99, { minIsomerS: C.YEAR_S, minBranch: 0.1 })['99Ru via 99mTc'], undefined);
+{
+  /* What the smallest branch leaves out is counted, so that the page can say that there is more. */
+  const under = (z, a, least) => C.branchesUnder(idx.get(z, a).s[0], least);
+  check('branches left out by the smallest one: the fission of 238U and the 14C of 226Ra, and none where it is 0', [under(92, 238, 1e-6), under(92, 238, 0.001), under(88, 226, 1e-6), under(88, 226, 0), under(83, 212, 1), under(83, 212, 50)], [0, 1, 1, 0, 0, 1]);
+  check('... of a state that is not known, or is stable, none', [C.branchesUnder(null, 1), under(82, 206, 1)], [0, 0]);
+}
+{
+  /* Several nuclides that decay side by side: a mixture. */
+  const all = (start, opt) => C.buildChain(idx, ...start, opt).nodes.map((n) => C.name(n.z, n.a, n.k, n.nuc).text);
+  const both = all([55, 137, 0], { also: [[27, 60, 0]] });
+  check('chains of more than one start: 137Cs and 60Co, each with its own daughters', both.slice().sort(), all([55, 137, 0]).concat(all([27, 60, 0])).sort());
+  check('... each member after all that come to it', ['137Cs 137mBa', '137mBa 137Ba', '60Co 60Ni'].every((p) => both.indexOf(p.split(' ')[0]) < both.indexOf(p.split(' ')[1])), true);
+  const year = { minHalfLifeS: C.YEAR_S };
+  check('... a start is there however short it lives, and a member that is a start as well is there once', [all([92, 238, 0], { ...year, also: [[86, 222, 0]] }).filter((m) => m === '222Rn').length, all([92, 238, 0], year).includes('222Rn'), all([92, 238, 0], { ...year, also: [[88, 226, 0]] })], [1, false, all([92, 238, 0], year)]);
+}
 check('members >= 1 y: 238U goes to 234U via 234Th and 234mPa', routes('U', 238, { minHalfLifeS: C.YEAR_S }), { SF: 5.45e-5, '234U via 234Th,234mPa': 100 });
 check('... 226Ra to 210Pb via 222Rn to 214Po', routes('Ra', 226, { minHalfLifeS: C.YEAR_S })['210Pb via 222Rn,218Po,214Pb,214Bi,214Po'], 100);
 check('... 210Pb to 206Pb via 210Bi and 210Po', routes('Pb', 210, { minHalfLifeS: C.YEAR_S }), { '206Pb via 210Bi,210Po': 100 });
@@ -484,9 +501,9 @@ check('the start stays however short it lives: 218Po (3 min) to 210Pb at 1 y', r
 }
 {
   /* Worked out once per left-out state, not route by route. */
-  const t0 = Date.now();
+  const t0 = process.cpuUsage();
   for (const n of idx.list) if (!n.hidden && n.s.length && !n.s[0].st) C.buildChain(idx, n.z, n.a, 0, { minHalfLifeS: 1000 * C.YEAR_S });
-  check('every chain at 1000 y in under 5 s', Date.now() - t0, (ms) => ms < 5000);
+  check('every chain at 1000 y in under 5 s of the processor’s time', worked(t0), (ms) => ms < 5000);
 }
 
 /* Parents: the states that decay to a state, and the chain built going up. */
@@ -518,8 +535,8 @@ check('the start stays however short it lives: 218Po (3 min) to 210Pb at 1 y', r
   /* Going up and going down agree: a member's share of decays that reach the
      start is the start's share in the member's own chain, and every arrow is
      the same arrow. Every pair, at three settings -- or, with
-     --every-setting, at all 55 the page offers, as its About tab says (20 s;
-     run it when a release is installed). */
+     --every-setting, at all 55 the page offers (20 s; run it when a release
+     is installed). */
   const Y = C.YEAR_S;
   const lives = [{}, { minIsomerS: 1 }, ...[1e-3, 1, 60, 3600, 86400, Y, 10 * Y, 100 * Y, 1000 * Y].map((s) => ({ minHalfLifeS: s }))];
   const settings = process.argv.includes('--every-setting')
@@ -561,9 +578,9 @@ check('the start stays however short it lives: 218Po (3 min) to 210Pb at 1 y', r
   console.log(`up against down: ${pairs} pairs, ${arrows} arrows in ${Date.now() - t0} ms`);
   check('going up and going down give the same share for every pair of start and member', [pairs > 30000, differ], [true, 0]);
   check('... and the same arrows', [arrows > 40000, arrowsDiffer], [true, 0]);
-  const t1 = Date.now();
+  const t1 = process.cpuUsage();
   for (const n of idx.list) for (let k = 0; k < n.s.length; k++) C.buildChain(idx, n.z, n.a, k, { minIsomerS: 1, up: true });
-  check('the parents of every state, as the page draws them, in under 3 s', Date.now() - t1, (ms) => ms < 3000);
+  check('the parents of every state, as the page draws them, in under 3 s of the processor’s time', worked(t1), (ms) => ms < 3000);
 
   /* Every state that feeds a member is a member: what a member of the parents
      holds is what it would hold in any chain the same amounts start. */
@@ -585,14 +602,53 @@ check('plain text for a <select>', C.asciiText('²³⁸U · 5.45×10⁻⁵ %'), 
 check('names: 99mTc from "99mTc"', C.parseQuery('99mTc'), { z: 43, a: 99, iso: 'm' });
 check('names: "99Mo" is molybdenum, not an isomer of oxygen', C.parseQuery('99Mo'), { z: 42, a: 99, iso: '' });
 check('names: Tc-99m, cobalt-60, 178m2Hf', [C.parseQuery('Tc-99m').a, C.parseQuery('cobalt-60').z, C.parseQuery('178m2Hf').iso], [99, 27, 'm2']);
+check('numbers are set in one way, however the file writes them',
+  ['1.0E-5', '8.E-5', '31.E+2', '-9.E2', '.0277', '-.036', '.20E+3', '980.', '-17.', '0.', '12.50', '108+X', 'S(N)+.5', ''].map((v) => C.asciiText(C.valueParts(v, '').value)),
+  ['1.0E-5', '8E-5', '31E2', '-9E2', '0.0277', '-0.036', '0.20E3', '980', '-17', '0', '12.50', '108+X', 'S(N)+.5', '']);
+check('... and an energy without a power of ten that only moves its point', ['8355734E-9', '980.', '31.E+2', '.5', '1332.508', '108+X'].map((v) => C.energyText(v)),
+  ['0.008355734', '980', '3100', '0.5', '1332.508', '108+X']);
+{
+  const near = { s: [{ e: '0' }, { e: '100.0', ms: 'M' }, { e: '100.6', ms: 'M' }] };
+  check('names: ... of two levels within a keV of the energy the nearer one is meant, and none that is further off', ['(100.4)', '(100.1)', '(101.5)', '(102)', '(97)'].map((e) => C.stateForLabel(near, e)), [2, 1, 2, -1, -1]);
+}
 check('names: a lone isomer is m even when flagged M1', C.name(91, 234, 1, idx.get(91, 234)).text, '234mPa');
 check('names: 178m2Hf', C.name(72, 178, 2, idx.get(72, 178)).text, '178m2Hf');
+/* The evaluators flag two isomers of 69Ge and three of 144Tb as M, and those of 124Sn as nothing and M1. */
+{
+  const of = (z, a) => idx.get(z, a).s.map((st, k) => C.name(z, a, k, idx.get(z, a)));
+  check('names: one that would share its label with another isomer goes by the energy of its level', [of(32, 69), of(65, 144), of(50, 124)].map((list) => list.map((n) => n.text)),
+    [['69Ge', '69mGe', '69Ge (397.96)'], ['144Tb', '144mTb', '144Tb (476.2)', '144Tb (517.1)'], ['124Sn', '124Sn (2325.01)', '124m1Sn']]);
+  check('names: ... with superscripts too, and with a key without a blank', [C.plainName(50, 124, 1, idx.get(50, 124)), of(50, 124)[1].key, of(50, 124)[1].long], ['¹²⁴Sn (2325.01)', '124Sn(2325.01)', 'tin-124 (2325.01)']);
+  const lost = [], twice = [];
+  let states = 0;
+  for (const n of idx.list) {
+    const seen = new Set();
+    n.s.forEach((st, k) => {
+      states += 1;
+      const nm = C.name(n.z, n.a, k, n);
+      if (seen.has(nm.text)) twice.push(nm.text);
+      seen.add(nm.text);
+      for (const said of [nm.key, nm.text, nm.long]) { const p = C.findState(idx, said); if (!p || p.z !== n.z || p.a !== n.a || p.k !== k) lost.push(said); }
+    });
+  }
+  check('names: no two states have the same, and each is found by its key, its text and its long name', [states, twice, lost], [4972, [], []]);
+  const at = (q) => { const p = C.findState(idx, q); return p && [p.z, p.a, p.k].join(); };
+  check('names: the energy of a level may be up to 1 keV off, with a decimal comma, a unit or a blank for the plus', [at('Sn-124 (2324.6)'), at('124Sn (2325,01 keV)'), at('136Pm(70.0 Y)'), at('136Pm (70.0+Y)')], ['50,124,1', '50,124,1', '61,136,2', '61,136,2']);
+  check('names: ... and one that no isomer lies at is none', [at('124Sn (1200)'), at('124Sn ()'), at('124mSn (2325)'), at('Sn (2325.01)'), at('60Co (58.59)')], [null, null, null, null, '27,60,1']);
+}
 check('percent: 5.45e-5', C.pctText(5.45e-5), '5.45×10⁻⁵ %');
 check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
 
-/* The ICRP 107 cross-check, as the page's About tab states it: isomers under
-   a minute that only decay by IT passed through, as ICRP does. */
+/* The ICRP 107 cross-check, as the page's Help states it: isomers under a
+   minute that only decay by IT passed through, as ICRP does. What the Help
+   says of it is held to what comes out here. */
 {
+  const help = (() => {
+    const page = fs.readFileSync(path.join(ROOT, 'ensdf.html'), 'utf8');
+    const topic = page.slice(page.indexOf('id="help-checks"'), page.indexOf('id="help-access"'));
+    return topic.replace(/<\/(?:p|li|h4|ul)>/g, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  })();
+  const said = (words) => check(`the Help: ${words}`, help.includes(words), true);
   const src = fs.readFileSync(path.join(ROOT, 'resources/js/rndecaydata.js'), 'utf8');
   const decaydata = new Function(src + '; return decaydata;')();
   const symZ = {};
@@ -606,7 +662,8 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
     return bd < 0.2 ? best : -1;
   };
   const byName = new Map(decaydata.map((d) => [d.name, d]));
-  let agree = 0, total = 0;
+  let agree = 0, total = 0, stable = 0;
+  const differ = [];       // the names of the radionuclides whose branches are not the same
   for (const d of decaydata) {
     const p = parse(d.name);
     const n = p && idx.get(p.z, p.a);
@@ -636,13 +693,23 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
       return Math.abs(x - y) <= 0.02 || Math.abs(x - y) <= 0.1 * Math.max(x, y);
     });
     if (ok) agree++;
+    if (!(d.Halflife_y > 0)) stable++;          // stable there: it is not one of the radionuclides
+    else if (!ok) differ.push(d.name);
   }
-  console.log(`ICRP 107: ${agree} of ${total} nuclides agree`);
+  console.log(`ICRP 107: ${agree} of ${total} nuclides agree, ${stable} of them stable there; not these radionuclides: ${differ.join(', ')}`);
   check('ICRP 107: at least 1460 of the 1508 nuclides give the same branches', agree >= 1460 && total >= 1500, true);
+  /* The Help counts radionuclides alone: that stable nuclides are stable in both says nothing of the branches. */
+  const radio = total - stable, count = (n) => String(n).replace(/(\d)(\d{3})$/, '$1,$2');
+  said(`${count(radio - differ.length)} of ${count(radio)} radionuclides of ${idx.summary.release.label} have the same daughters, each with a share within 2 percentage points or 10 %`);
+  said(`The other ${differ.length} differ for one of these reasons`);
+  check('... and those it names as differing do', ['V-50', 'Zr-93', 'Pu-232', 'Ag-100m', 'Nd-134', 'Rb-81'].filter((n) => !differ.includes(n)), []);
+  check('... all of which the Help has', ['50V', '93Zr', '232Pu', '100mAg', '134Nd', '81Rb'].filter((n) => !new RegExp(`(?<!\\d)${n}\\b`).test(help)), []);
+  said('Some nuclides that ICRP counts as stable have a decay here: 209Bi and 130Te are two');
+  check('... and they do', [['Bi-209', 83, 209], ['Te-130', 52, 130]].map(([name, z, a]) => [byName.get(name).Halflife, (idx.get(z, a).s[0].br || []).length > 0]), [['Stable', true], ['Stable', true]]);
 
   /* Emitted energy per decay against ICRP 107, with isomers under a minute
      counted with their parents (secular equilibrium) as ICRP counts them. */
-  let eTotal = 0, eOk = 0, aOk = 0, eN = 0;
+  let eTotal = 0, eOk = 0, aOk = 0, eN = 0, eNear = 0;
   for (const d of decaydata) {
     const p = parse(d.name);
     const n = p && idx.get(p.z, p.a);
@@ -656,12 +723,15 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
     const T = v[0] + v[1] + v[2];
     eN++;
     if (Math.abs(T - R) <= 0.05 * R || Math.abs(T - R) < 0.001) eOk++;
+    if (Math.abs(T - R) <= 0.1 * R || Math.abs(T - R) < 0.001) eNear++;
     if (Math.abs(v[0] - ref[0]) <= 0.05 * ref[0] || Math.abs(v[0] - ref[0]) < 0.002) aOk++;
     eTotal++;
   }
-  console.log(`ICRP 107 energies: total within 5 % for ${eOk} of ${eN}, alpha for ${aOk}`);
+  console.log(`ICRP 107 energies: total within 5 % for ${eOk} of ${eN}, within 10 % for ${eNear}, alpha for ${aOk}`);
   check('ICRP 107: the energy given off per decay within 5 % for at least 1040 of the ~1260 nuclides', eOk >= 1040 && eN >= 1200, true);
   check('... and the alpha energy (with the recoil) for at least 1250', aOk >= 1250, true);
+  said('the total energy per decay is within 5 % for four nuclides in five, and within 10 % for nine in ten');
+  check('... and it is', [eOk / eN >= 0.8, eNear / eN >= 0.9], [true, true]);
 }
 
 /* Energies of particular nuclides, MeV per decay: [alpha, electrons, photons]. */
@@ -785,6 +855,110 @@ check('percent: 0.0037', C.pctText(0.0037), '0.0037 %');
     worst = Math.max(worst, Math.abs(((s * h) / 3) / rd.D[1][i] - 1));
   });
   check('... every member\'s decays in 10^10 y as its activity integrated by Simpson\'s rule (6000 steps in ln t), to 1e-9', worst, (v) => v < 1e-9);
+}
+
+/* Little left of much: gone to in steps (decayAt()'s opt.fine), each value is
+   right by itself, where the way there in one is only right beside the
+   largest. Held against the sum of the exponentials, worked in whole numbers
+   of 10^-160. */
+{
+  const P10 = 160, ONE = 10n ** BigInt(P10);
+  const big = (x) => { const [m, e] = x.toExponential(16).split('e'), d = BigInt(m.replace('.', '')), k = P10 + Number(e) - 16; return k >= 0 ? d * 10n ** BigInt(k) : d / 10n ** BigInt(-k); };
+  const mul = (a, b) => (a * b) / ONE, div = (a, b) => (a * ONE) / b;
+  const number = (a) => { const s = (a < 0n ? -a : a).toString(); return (a < 0n ? -1 : 1) * Number(`${s[0]}.${s.slice(1, 18) || '0'}e${s.length - 1 - P10}`); };
+  /* e to the power -x: of x halved ten times and more by its series, and then squared as often. */
+  const expOf = (x) => {
+    if (x > 400n * ONE) return 0n;
+    let y = x, k = 0, term = ONE, s = ONE;
+    while (y > ONE / 1024n) { y /= 2n; k++; }
+    for (let i = 1n; i < 60n && term; i++) { term = -mul(term, y) / i; s += term; }
+    for (; k; k--) s = mul(s, s);
+    return s;
+  };
+  /* Every member's atoms after t: each is a sum of the exponentials of what leads to it, and of its own. */
+  const exact = (sys, n0, t) => {
+    const X = [...sys.lambda].map((v) => mul(big(v), big(t))), ex = X.map(expOf), c = [];
+    return X.map((x, i) => {
+      const row = new Map();
+      let s = 0n, v = 0n;
+      for (const [j, f] of sys.rows[i]) for (const [k, q] of c[j]) row.set(k, (row.get(k) || 0n) + mul(mul(big(f), X[j]), q));
+      for (const [k, q] of row) { row.set(k, div(q, x - X[k])); s += row.get(k); }
+      row.set(i, big(n0[i]) - s);
+      c.push(row);
+      for (const [k, q] of row) v += mul(q, ex[k]);
+      return number(v);
+    });
+  };
+  const start = (list) => {
+    const at = list.map(([name]) => C.findState(idx, name)), ch = C.buildChain(idx, at[0].z, at[0].a, at[0].k, { minIsomerS: 1, also: at.slice(1).map((s) => [s.z, s.a, s.k]) });
+    const sys = C.decaySystem(ch), n0 = new Float64Array(sys.members.length);
+    list.forEach(([, bq], q) => { const i = sys.members.findIndex((m) => m.key === `${at[q].z},${at[q].a},${at[q].k}`); n0[i] = bq / sys.lambda[i]; });
+    return { sys, n0, i: (name) => { const s = C.findState(idx, name); return sys.members.findIndex((m) => m.key === `${s.z},${s.a},${s.k}`); } };
+  };
+  let worst = 0, atOnce = 0, values = 0;
+  for (const [list, years] of [
+    [[['137Cs', 1e15]], [1, 100, 1500, 3000, 8000]],
+    [[['131I', 1e12]], [0.01, 1, 2, 5]],
+    [[['222Rn', 1e15], ['226Ra', 1]], [1e-6, 0.1, 0.3, 1, 3, 100, 1e4]],
+    [[['99Mo', 1e12]], [1e-4, 1e-2, 0.3, 2]],
+    [[['238U', 1000]], [1, 1e4, 1e9, 1e12]],
+  ]) {
+    const m = start(list), times = years.map((y) => y * C.YEAR_S), most = Math.max(...m.n0);
+    const got = C.decayAt(m.sys, m.n0, times, { fine: true }).N, once = C.decayAt(m.sys, m.n0, times).N;
+    times.forEach((t, q) => exact(m.sys, m.n0, t).forEach((v, i) => {
+      if (!(v > 1e-60 * most)) return;
+      values++;
+      worst = Math.max(worst, Math.abs(got[q][i] / v - 1));
+      atOnce = Math.max(atOnce, Math.abs(once[q][i] / v - 1));
+    }));
+  }
+  console.log(`in steps: ${values} values, ${worst.toExponential(1)} off at the most; at once ${atOnce.toExponential(1)}`);
+  check('in steps, every member down to 10^-60 of what there was is right to eight figures, of 137Cs, 131I, 99Mo, 238U and of 222Rn beside a little 226Ra', [values > 200, worst < 5e-9], [true, true]);
+  check('... as it is not when the way is gone at once', atOnce > 1, true);
+  const cs = start([['137Cs', 1e15]]), life = Math.LN2 / cs.sys.lambda[0], long = [299 * life, 301 * life];
+  check('1 PBq of 137Cs is 0.973 Bq after 1500 years', C.decayAt(cs.sys, cs.n0, [1500 * C.YEAR_S], { fine: true }).A[0][cs.i('137Cs')], near(0.973, 0.002));
+  check('... and after 300 half-lives nothing, while its daughter is all there', C.decayAt(cs.sys, cs.n0, long, { fine: true }).N.map((N) => [N[0] > 0, +(N[cs.i('137Ba')] / cs.n0[0]).toPrecision(9)]), [[true, 1], [false, 1]]);
+  const back = [1500, 3, 700].map((y) => y * C.YEAR_S);
+  check('... and times out of order are each as they would be alone', C.decayAt(cs.sys, cs.n0, back, { fine: true }).A.every((A, q) => near(1, 1e-10)(A[0] / C.decayAt(cs.sys, cs.n0, [back[q]], { fine: true }).A[0][0])), true);
+}
+
+/* What is only a limit counts as far as the other ways leave room, and what
+   has no percentage as what they leave, where it is alone: no state has more
+   than all of its decays. */
+{
+  const share = (name, opt = { minIsomerS: 0 }) => {
+    const s = C.findState(idx, name), sys = C.decaySystem(C.buildChain(idx, s.z, s.a, s.k, opt)), i = sys.members.findIndex((m) => m.key === `${s.z},${s.a},${s.k}`);
+    const to = sys.members.flatMap((m, q) => sys.rows[q].filter(([j]) => j === i).map(([, f]) => `${m.kind === 'fission' ? 'fission' : C.asciiText(C.plainName(m.z, m.a, m.k, m.nuc))} ${+(100 * f).toFixed(3)}`));
+    return [+(100 * sys.kept[i]).toFixed(4), ...to.sort()];
+  };
+  let states = 0, less = 0;
+  const over = [];
+  for (const n of idx.list) {
+    n.s.forEach((st, k) => {
+      if (st.st || !(st.ts > 0) || !(st.br || []).length) return;
+      const kept = C.buildChain(idx, n.z, n.a, k, { minIsomerS: 0, maxNodes: 30 }).root.out.reduce((sum, e) => sum + e.counts, 0);
+      states++;
+      if (kept > 100 + 1e-7) over.push([C.asciiText(C.name(n.z, n.a, k, n).text), kept]);
+      if (kept < 99.5) less++;
+    });
+  }
+  console.log(`branches that count: ${states} states, ${less} of them with less than 99.5 % of their decays`);
+  check('no state sends its daughters more than all of its decays', [states > 4000, over], [true, []]);
+  check('... and all but one in thirty no less', less < states / 30, true);
+  check('91mY, IT about 100 % and β- under 1.5 %: every decay is to 91Y', share('91mY'), [100, '91Y 100']);
+  check('187mTl, two ways under 99.9 % each beside alpha of 0.15 %: they share what it leaves', share('187mTl'), [100, '183Au 0.15', '187Hg 49.925', '187Tl 49.925']);
+  check('290Fl, electron capture of about 100 % and two upper limits of 50 %: the limits are nothing', share('290Fl'), [100, '290Nh 100']);
+  check('185Pb, alpha 34 % and electron capture with no figure: that has the rest', share('185Pb'), [100, '181Hg 34', '185Tl 66']);
+  check('258mMd, electron capture 85 % and alpha under 1.2 %: the rest is told of nowhere', share('258mMd'), [86.2, '254Es 1.2', '258Fm 85']);
+  check('257Es, two ways and no figure for either: nothing is followed', share('257Es'), [0]);
+  check('60Co and 252Cf, whose ways are all given', [share('60Co'), share('252Cf')], [[100, '60Ni 100'], [100, '248Cm 96.898', 'fission 3.102']]);
+  /* One mole of 187mTl is one mole for ever, though its two limits alone say two. */
+  const tl = C.findState(idx, '187mTl'), sys = C.decaySystem(C.buildChain(idx, tl.z, tl.a, tl.k, { minIsomerS: 0 })), n0 = new Float64Array(sys.members.length);
+  n0[sys.members.findIndex((m) => m.key === `${tl.z},${tl.a},${tl.k}`)] = 1;
+  check('1 mol of 187mTl stays 1 mol', C.decayAt(sys, n0, [1, 60, 3600, 1e12]).N.map((N) => +N.reduce((sum, v) => sum + v, 0).toPrecision(10)), [1, 1, 1, 1]);
+  /* The drawing says what the database does: a limit is the limit. */
+  const y = C.findState(idx, '91mY'), beta = C.buildChain(idx, y.z, y.a, y.k, { minIsomerS: 0 }).root.out.find((e) => e.mode === 'B-');
+  check('... and an arrow still has the limit as it is given', [beta.pct, beta.limit, beta.counts], [1.5, '<', 0]);
 }
 
 console.log(`\n${checks - failures.length} of ${checks} checks pass`);

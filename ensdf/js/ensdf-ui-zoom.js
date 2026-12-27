@@ -36,12 +36,14 @@
   /**
    * A drawing's place in its view, and the ways of moving it.
    *
-   * @param {{view: string, pane: Element, scroll: Element, svg: SVGElement, largest?: number}} at
+   * @param {{view: string, pane: Element, scroll: Element, svg: SVGElement, largest?: number, type?: number, onSmall?: function(boolean)}} at
    *   view is the name state.view has while it is open, and pane the view;
    *   scroll is the box in it that scrolls down, and svg the drawing, in a
    *   box of its own that scrolls across; largest the scale a small drawing
-   *   opens at
-   * @returns {{fit: function, zoomIn: function, zoomOut: function, whole: function, setup: function}}
+   *   opens at; type the size of its smallest writing, in px at its own size,
+   *   and onSmall what is told whether that is too small to read while the
+   *   whole drawing is in view
+   * @returns {{fit: function, zoomIn: function, zoomOut: function, whole: function, readable: function, setup: function}}
    */
   function drawingZoom(at) {
     const { view, pane, scroll, svg } = at;
@@ -62,9 +64,16 @@
       return Math.max(0.01, Math.min(largest, (draw.clientWidth - 2) / size.width, (scroll.clientHeight - top - 2) / size.height));
     }
 
+    /* Writing under 7.5 px cannot be read without effort; in use, a little more, so that what tells of it does not come
+       and go with the width it takes itself. */
+    let small = false;
     function setScale(to, size) {
       svg.setAttribute('width', Math.round(size.width * to));
       svg.setAttribute('height', Math.round(size.height * to));
+      if (!at.onSmall) return;
+      const now = scale === null && to * at.type < (small ? 8.5 : 7.5);
+      small = now;
+      at.onSmall(now);
     }
 
     /* A drawing opens with the whole of it in view, and stays so as the view
@@ -114,10 +123,23 @@
     function whole() {
       const size = DOM.drawnSize(svg);
       if (!size || !svg.firstChild || state.view !== view) return;
-      setScale(wholeScale(size), size);
       scale = null;
+      setScale(wholeScale(size), size);
       draw.scrollLeft = 0;
       scroll.scrollTop = 0;
+    }
+
+    /* As large as its writing can be read at, with a place of the drawing, {x, y} at its own size, in view: in the
+       middle across, and a third of the way down. */
+    function readable(place) {
+      const size = DOM.drawnSize(svg);
+      if (!size || !svg.firstChild || state.view !== view) return;
+      scale = Math.min(MOST, Math.max(1, 11 / at.type));
+      setScale(scale, size);
+      const top = svg.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
+      const now = +svg.getAttribute('width') / size.width;
+      draw.scrollLeft = place.x * now - draw.clientWidth / 2;
+      scroll.scrollTop = top + place.y * now - scroll.clientHeight / 3;
     }
 
     /* A drag moves the drawing, as on the chart: across in its own box and
@@ -176,12 +198,12 @@
         });
       }).observe(scroll);
       /* + and − zoom and 0 shows all of it, as on the chart, from anywhere in
-         the view or from nowhere in particular -- not from a field, and not
-         with Ctrl or Cmd, which zoom the page. */
+         the view, and from nowhere in particular where the reader has such keys
+         on -- not from a field, and not with Ctrl or Cmd, which zoom the page. */
       document.addEventListener('keydown', (ev) => {
         if (state.view !== view || ev.ctrlKey || ev.metaKey || ev.altKey) return;
         const t = ev.target;
-        if (t !== document.body && !pane.contains(t)) return;
+        if (t === document.body ? !state.oneKey || document.querySelector('dialog[open]') : !pane.contains(t)) return;
         if (t.matches && t.matches('input, select, textarea, [contenteditable]')) return;
         const k = ev.key;
         if (k === '+' || k === '=') by(STEP);
@@ -201,7 +223,7 @@
       setupDrag();
     }
 
-    return { fit, zoomIn: () => by(STEP), zoomOut: () => by(1 / STEP), whole, setup };
+    return { fit, zoomIn: () => by(STEP), zoomOut: () => by(1 / STEP), whole, readable, setup };
   }
 
   // What the files after this one use of it.

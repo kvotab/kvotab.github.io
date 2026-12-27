@@ -413,7 +413,7 @@ function decaySystem(names, getRecord) {
     records.forEach(function (rec, j) {
         if (!(lambda[j] > 0)) return;
         var shares = (rec.Progenies || []).map(function (progeny) {
-            var share = Number(progeny.br);
+            var share = Number(progeny.counts === undefined ? progeny.br : progeny.counts);
             return Number.isFinite(share) && share >= 0 ? share : 0;
         });
         var total = shares.reduce(function (sum, share) { return sum + share; }, 0);

@@ -5,9 +5,9 @@
    DOM in it, so the browser test and Node can both call it:
 
      index()        the summary as lookups by Z and A
-     names          60Co, 99mTc, 178m2Hf; "cobalt-60"
+     names          60Co, 99mTc, 178m2Hf; "cobalt-60"; tritium
      formatting     half-lives, uncertainties in the NDS way, decay modes,
-                    percentages
+                    percentages, and the same in words that can be spoken
      colours        the half-life ramp, the decay-mode set and the continuous
                     scales, per theme
      buildChain()   the decay chain below a state, or the states above it
@@ -58,22 +58,28 @@
   /**
    * The isomer label of state k: the evaluator's metastable flag when there
    * is one (M, M1, M2 -> m, m1, m2), otherwise 'm' for a nuclide with one
-   * isomer and 'm' + its place among the states for one with several.
+   * isomer and 'm' + its place among the states for one with several. One
+   * whose label another state has already, as 69Ge has two that are flagged M,
+   * goes by the energy of its level: '(397.96)'. So no two of a nuclide's
+   * states have the same.
    */
   function isomerLabel(nuc, k) {
     if (!k || !nuc || !nuc.s || !nuc.s[k]) return '';
     const st = nuc.s[k];
     if (nuc.s.length === 2) return 'm';
-    const flag = /^M(\d?)$/i.exec(st.ms || '');
-    if (flag) return 'm' + flag[1];
-    const label = 'm' + k;
-    const clash = nuc.s.some((x, i) => i !== k && i > 0 && /^M(\d)$/i.test(x.ms || '') && 'm' + x.ms.slice(1) === label);
-    return clash ? `(${st.e})` : label;
+    const flagOf = (x) => { const m = /^M(\d?)$/i.exec(x.ms || ''); return m ? `m${m[1]}` : ''; };
+    const flag = flagOf(st), label = flag || `m${k}`;
+    /* Of two with one flag the lower has the label, and a flag goes before a place. */
+    const taken = nuc.s.some((x, i) => i > 0 && (flag ? i < k : i !== k) && flagOf(x) === label);
+    return taken ? `(${st.e})` : label;
   }
 
   /**
-   * @returns {{mass: string, sym: string, text: string, long: string, key: string}}
-   *   mass '99m', sym 'Tc', text '99mTc', long 'technetium-99m', key '99mTc'
+   * @returns {{mass: string, sym: string, tail: string, text: string, long: string, key: string}}
+   *   mass '99m', sym 'Tc', tail '', text '99mTc', long 'technetium-99m', key
+   *   '99mTc'; of an isomer that goes by its energy, mass '124', sym 'Sn',
+   *   tail ' (2325.01)', text '124Sn (2325.01)', key '124Sn(2325.01)'. The
+   *   key is what findState() leads back to the state from.
    */
   function name(z, a, k, nuc) {
     const el = ELEMENTS[z] ? ELEMENTS[z][0] : `Z${z}`;
@@ -82,8 +88,8 @@
     const energy = iso.startsWith('(');
     const mass = energy ? String(a) : `${a}${iso}`;
     const text = energy ? `${a}${el} ${iso}` : `${mass}${el}`;
-    if (z === 0 && a === 1) return { mass: '', sym: 'n', text: 'n', long: 'neutron', key: '1n' };
-    return { mass, sym: el, text, long: `${elName}-${a}${energy ? ' ' + iso : iso}`, key: `${a}${energy ? '' : iso}${el}` };
+    if (z === 0 && a === 1) return { mass: '', sym: 'n', tail: '', text: 'n', long: 'neutron', key: '1n' };
+    return { mass, sym: el, tail: energy ? ` ${iso}` : '', text, long: `${elName}-${a}${energy ? ' ' + iso : iso}`, key: energy ? `${a}${el}${iso}` : `${a}${iso}${el}` };
   }
 
   /*
@@ -119,18 +125,29 @@
   /** Superscripted, for text that cannot carry markup: ⁹⁹ᵐTc. */
   const plainName = (z, a, k, nuc) => {
     const n = name(z, a, k, nuc);
-    return n.mass ? sup(n.mass) + n.sym : n.sym;
+    return (n.mass ? sup(n.mass) : '') + n.sym + n.tail;
   };
+
+  /* Nuclides that go by a name of their own: [name, Z, A], and the letters that stand for two of them, which are no
+     element's symbol. */
+  const OWN_NAMES = [['deuterium', 1, 2], ['tritium', 1, 3], ['radiocarbon', 6, 14], ['thoron', 86, 220], ['actinon', 86, 219]];
+  const OWN_LETTERS = { d: 'deuterium', t: 'tritium' };
 
   /**
    * What a reader types for a nuclide: 60Co, Co60, Co-60, co 60, cobalt-60,
-   * 99mTc, Tc-99m, 178m2Hf, U238, n, 1n. Returns {z, a, iso} with iso the
-   * isomer label ('', 'm', 'm2'), or an element {z} alone, or null.
+   * 99mTc, Tc-99m, 178m2Hf, 124Sn (2325.01), U238, n, 1n, tritium. Returns
+   * {z, a, iso} with iso the isomer label ('', 'm', 'm2', '(2325.01)'), or an
+   * element {z} alone, or null.
    */
   function parseQuery(q) {
     const t = String(q || '').trim().toLowerCase().replace(/[‐-―]/g, '-');
     if (!t) return null;
     if (t === 'n' || t === '1n' || t === 'neutron') return { z: 0, a: 1, iso: '' };
+    /* "(2325.01)", "(70.0+Y)", "(X)", "(2325 keV)", and no other words. */
+    const level = /^([^(]+)\(\s*((?:\d[\d.,]*)?(?:[\s+]*[a-z]\b)?)(?:\s*kev)?\s*\)$/.exec(t);
+    if (level) { const p = level[2] && parseQuery(level[1]); return p && p.a !== undefined && !p.iso ? { ...p, iso: `(${level[2]})` } : null; }
+    const own = OWN_NAMES.find(([word]) => word === (OWN_LETTERS[t] || t));
+    if (own) return { z: own[1], a: own[2], iso: '' };
     /* '99mo' is molybdenum-99, not an isomer of oxygen: the reading without
        an isomer is tried first. */
     let m = /^(\d{1,3})\s*-?\s*([a-z]+)$/.exec(t);
@@ -149,10 +166,19 @@
    * The state index an isomer label points at, or -1. A bare 'm' on a nuclide
    * with several isomers means the longest-lived one: "177mLu" is the 160-day
    * isomer (flagged M4), not the 133 ns one below it, and "178mHf" the 31-year
-   * one.
+   * one. The energy of a level in brackets is that isomer, also where a
+   * release has it up to 1 keV off.
    */
   function stateForLabel(nuc, iso) {
     if (!iso) return 0;
+    if (iso.startsWith('(')) {
+      /* In an address a plus sign is a blank: 70.0+Y may come as "70.0 Y". */
+      const plain = (e) => String(e).toLowerCase().replace(/[\s+()]/g, '').replace(',', '.'), said = plain(iso);
+      const off = (k) => (plain(nuc.s[k].e) === said ? 0 : Math.abs(nuc.s[k].e - said));
+      let best = -1;
+      for (let k = 1; k < nuc.s.length; k++) if (off(k) <= 1 && !(best > 0 && off(best) <= off(k))) best = k;
+      return best;
+    }
     for (let k = 1; k < nuc.s.length; k++) if (isomerLabel(nuc, k) === iso) return k;
     if (iso === 'm' && nuc.s.length > 1) {
       let best = 1;
@@ -164,6 +190,37 @@
     return -1;
   }
 
+  /**
+   * The state of a database that a name stands for, as parseQuery() reads it.
+   * "99mo" is molybdenum and "16mN" nitrogen, though the letters are alike: of
+   * the two readings, the first that the database has.
+   *
+   * @param {Object} idx - index()
+   * @param {string} q
+   * @param {boolean} [alone] - whether an element will do without a mass
+   *   number. It stands for its stable isotope that is the best studied, by
+   *   the number of data sets, which stands in for the abundance that ENSDF
+   *   does not record; or, where none is stable, for the longest lived.
+   * @returns {{z: number, a: number, k: number}|null}
+   */
+  function findState(idx, q, alone) {
+    const t = String(q || '').trim(), first = parseQuery(t);
+    if (first && first.a === undefined) {
+      const all = alone ? idx.list.filter((n) => n.z === first.z && n.s.length && !n.hidden) : [];
+      if (!all.length) return null;
+      const rank = (n) => (n.s[0].st ? [1, n.nd || 0] : [0, n.s[0].ts || 0]);
+      const [best] = all.map((n) => [n, rank(n)]).sort(([, x], [, y]) => (y[0] - x[0]) || (y[1] - x[1]));
+      return { z: first.z, a: best[0].a, k: 0 };
+    }
+    const more = /^\d{1,3}m[a-z]{1,2}$/i.test(t) ? parseQuery(t.replace(/m/i, 'm-')) : null;
+    const neutrons = /^(\d{1,2})n$/i.exec(t);
+    for (const p of [first, more, neutrons && { z: 0, a: +neutrons[1], iso: '' }]) {
+      const nuc = p && idx.get(p.z, p.a), k = nuc ? stateForLabel(nuc, p.iso) : -1;
+      if (k >= 0) return { z: p.z, a: p.a, k };
+    }
+    return null;
+  }
+
   /* ---------------------------------------------------------------------
      Numbers as NDS prints them
      --------------------------------------------------------------------- */
@@ -171,9 +228,13 @@
   const QUALIFIER = { LT: '<', GT: '>', LE: '≤', GE: '≥', AP: '≈', CA: '', SY: '' };
   const QUALIFIER_NOTE = { CA: 'calculated', SY: 'from systematics' };
 
+  /** A number as it is read: ".0277" is 0.0277, and "980." and "8.E-5" need no point. (It says there that the figures are all
+      known; beside a unit it is the end of a sentence.) */
+  const pointed = (s) => String(s).trim().replace(/^([-+]?)\.(?=\d)/, (_, sign) => `${sign}0.`).replace(/^([-+]?\d+)\.(?=$|E)/i, '$1');
+
   /** 1.0E-5 -> 1.0×10⁻⁵, as the Nuclear Data Sheets would set it. */
   function expText(s) {
-    return String(s).replace(/(\d)E([+-]?)(\d+)/gi, (_, d, sign, e) => `${d}×10${sup((sign === '-' ? '-' : '') + String(+e))}`);
+    return pointed(s).replace(/(\d)E([+-]?)(\d+)/gi, (_, d, sign, e) => `${d}×10${sup((sign === '-' ? '-' : '') + String(+e))}`);
   }
 
   /**
@@ -203,7 +264,7 @@
   function energyText(text, unc) {
     const t = String(text === undefined || text === null ? '' : text).trim();
     const m = /^(\d+)(?:\.(\d*))?E([+-]?\d+)$/i.exec(t);
-    if (!m) return t;
+    if (!m) return pointed(t);
     const digits = m[1] + (m[2] || ''), at = m[1].length + Number(m[3]);
     if (at < -5 || (unc && Number(m[3]) > 0)) return t;
     if (at <= 0) return `0.${'0'.repeat(-at)}${digits}`;
@@ -234,6 +295,33 @@
     return Object.assign(parts, { unit, doubtful: !!m[4] });
   }
 
+  /* The sign of what is the less the larger a value is, its share or its inverse: of a limit, the other way round. */
+  const TURNED = { '<': '>', '>': '<', '≤': '≥', '≥': '≤', '≈': '≈' };
+  const turnedSign = (sign) => TURNED[sign] || '';
+
+  /**
+   * How the half-life of a state in seconds is known, as the sign before it:
+   * '>' for one that is only known to be more, and '' for one that is given
+   * as a number. A level's width is the less the longer the level lives: one
+   * of less than 300 keV is a half-life of more than 1.5E-21 s.
+   */
+  function lifeSign(st) {
+    const { q } = halfLifeParts(st);
+    return st && st.w ? turnedSign(q) : q;
+  }
+
+  /**
+   * The uncertainty of a half-life as a part of it: 0.003 for "30.08 Y" with
+   * "9". The larger of two that are not alike, and NaN where the file gives
+   * none in figures.
+   */
+  function halfLifeError(st) {
+    const m = /^(\d*\.?\d*(?:E[+-]?\d+)?)\s/i.exec(String((st && st.t) || '').trim());
+    const u = m && P.uncertainty(m[1], st.dt), v = m ? Number(m[1]) : NaN;
+    const abs = u ? u.abs ?? Math.max(u.plus, u.minus) : NaN;
+    return v > 0 && abs >= 0 ? abs / v : NaN;
+  }
+
   /** '1925.28 d' in plain text, uncertainty after it: for tooltips, cells and CSV. */
   function halfLifeText(st, withUnc) {
     const p = halfLifeParts(st);
@@ -252,7 +340,7 @@
     if (!st || st.st || !(st.ts > 0)) return '';
     const s = st.ts;
     const f = (x) => String(+x.toPrecision(4));
-    if (st.w) return `T½ ≈ ${expText(s.toExponential(2))} s from the width`;
+    if (st.w) return `T½ ${lifeSign(st) || '≈'} ${expText(s.toExponential(2))} s from the width`;
     if (s >= YEAR_S) return `${expText(f(s / YEAR_S))} y`;
     if (s >= 86400) return `${f(s / 86400)} d`;
     if (s >= 3600) return `${f(s / 3600)} h`;
@@ -298,28 +386,72 @@
     return m;
   }
 
-  /** What a mode means, for a tooltip. */
+  /** What a mode means, in words. */
   const MODE_MEANING = {
     'B-': 'beta-minus decay', 'EC+B+': 'electron capture and beta-plus decay together', EC: 'electron capture',
     'B+': 'beta-plus decay', A: 'alpha decay', IT: 'isomeric transition (gamma decay or internal conversion)',
     SF: 'spontaneous fission', P: 'proton emission', '2P': 'two-proton emission', N: 'neutron emission',
-    '2N': 'two-neutron emission', '2B-': 'double beta-minus decay', '2EC': 'double electron capture',
+    '2N': 'two-neutron emission', '2B-': 'double beta-minus decay', '2B+': 'double beta-plus decay', '2EC': 'double electron capture',
+    D: 'deuteron emission', '3H': 'triton emission', '3HE': 'helium-3 emission',
   };
+  /* What comes out after a beta decay, by its letter, and how many of them by the figure before it. */
+  const DELAYED = { N: 'neutron', P: 'proton', A: 'alpha', D: 'deuteron', T: 'triton', '3H': 'triton' };
+  const COUNT_WORDS = { 2: 'two-', 3: 'three-', 4: 'four-', 5: 'five-', 6: 'six-', 7: 'seven-' };
   function modeMeaning(mode) {
     const m = String(mode || '').toUpperCase();
     if (MODE_MEANING[m]) return MODE_MEANING[m];
     const sh = P.modeShift(m);
-    if (sh && sh.delayed) return `${sh.family === 'B-' ? 'beta-minus' : 'electron-capture'}-delayed ${m.replace(/^(EC\+B\+|B-|B\+|EC)/, '').toLowerCase()} emission`;
+    if (sh && sh.delayed) {
+      const what = /^(EC\+B\+|B-|B\+|EC)(.*)$/.exec(m) || [m, '', ''];
+      const after = { 'B-': 'beta-minus', 'B+': 'beta-plus' }[what[1]] || 'electron-capture';
+      if (sh.fission) return `fission after ${{ 'B-': 'beta-minus decay', 'B+': 'beta-plus decay' }[what[1]] || 'electron capture'}`;
+      /* "2N" is two neutrons, "NA" a neutron and an alpha particle. */
+      const parts = [];
+      for (let rest = what[2]; rest;) {
+        const r = /^(3H|(\d?)([NPADT]))/.exec(rest);
+        if (!r) return `${after}-delayed emission`;
+        parts.push(r[1] === '3H' ? DELAYED['3H'] : `${COUNT_WORDS[r[2]] || ''}${DELAYED[r[3]]}`);
+        rest = rest.slice(r[0].length);
+      }
+      return `${after}-delayed ${parts.join(' and ')} emission`;
+    }
     if (sh && !sh.fission) return 'cluster emission';
     return '';
   }
 
+  /* ---------------------------------------------------------------------
+     Spoken
+     --------------------------------------------------------------------- */
+  /*
+    A screen reader reads a raised figure as one on the line, "10 9 y", or
+    not at all: a name for it says the power in words, and the signs and
+    units with it.
+  */
+  const UNIT_WORDS = { y: 'year', d: 'day', h: 'hour', min: 'minute', s: 'second', ms: 'millisecond', 'µs': 'microsecond', ns: 'nanosecond', ps: 'picosecond', fs: 'femtosecond', as: 'attosecond' };
+  const figures = (up) => up.split('').map((c) => (SUP_PLAIN[c] === '−' ? 'minus ' : SUP_PLAIN[c])).join('');
+  /** A text of this module in words: "> 10⁹ y" is "more than 10 to the 9 years", "β⁻ 100 %" "beta minus 100 %". */
+  function spoken(text) {
+    return String(text ?? '')
+      .replace(/\s*×\s*10([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)/g, (_, e) => ` times 10 to the ${figures(e)}`)
+      .replace(/10([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)/g, (_, e) => `10 to the ${figures(e)}`)
+      .replace(/β⁻/g, 'beta minus ').replace(/β⁺/g, 'beta plus ').replace(/α/g, 'alpha ').replace(/γ/g, 'gamma ').replace(/ε/g, 'electron capture ')
+      .replace(/T½/g, 'half-life').replace(/Jπ/g, 'spin and parity ')
+      .replace(/≥/g, 'at least').replace(/≤/g, 'at most').replace(/</g, 'less than ').replace(/>/g, 'more than ').replace(/≈/g, 'about ')
+      .replace(/ – /g, ' to ').replace(/−/g, 'minus ')
+      .replace(/(\d\+?) (y|d|h|min|s|ms|µs|ns|ps|fs|as)(?![\p{L}\d])/gu, (_, n, u) => `${n} ${UNIT_WORDS[u]}s`)
+      .replace(/(^|[^\d.])1 (\w+)s(?!\w)/g, (m, before, u) => (Object.values(UNIT_WORDS).includes(u) ? `${before}1 ${u}` : m))
+      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ᵐ]/g, (c) => (SUP_PLAIN[c] === '−' ? '-' : SUP_PLAIN[c]))
+      .replace(/ {2,}/g, ' ').replace(/ ([,;.)])/g, '$1').trim();
+  }
+
   const LIMIT_OPS = new Set(['<', '>', '<=', '>=', 'LT', 'GT', 'LE', 'GE']);
   const isLimit = (op) => !!op && LIMIT_OPS.has(op);
-  const LIMIT_SIGN = { '<': '<', '>': '>', '<=': '≤', '>=': '≥', LT: '<', GT: '>', LE: '≤', GE: '≥', '~': '≈' };
+  const SIGN = { __proto__: null, '<': '<', '>': '>', '<=': '≤', '>=': '≥', LT: '<', GT: '>', LE: '≤', GE: '≥', '~': '≈', AP: '≈' };
+  /** How a share is known, "LT" or "<=" as the file and the reader have it, as the sign before it: '' for one given as a number. */
+  const signOf = (op) => SIGN[op] || '';
   /** A branch share with the sign of its limit, if it is one: "≤ 20 %". */
   function sharePct(p, op) {
-    const sign = op ? LIMIT_SIGN[op] || '' : '';
+    const sign = signOf(op);
     return `${sign ? sign + ' ' : ''}${pctText(p)}`;
   }
 
@@ -338,7 +470,7 @@
     const head = modeText(mode);
     if (value === '?' || value === '') return { mode: head, rel: '', value: '?', unc: '' };
     const parts = valueParts(value, unc);
-    const rel = op === '=' ? '' : (op === 'AP' ? '≈' : op === 'LT' ? '<' : op === 'GT' ? '>' : op === 'LE' ? '≤' : op === 'GE' ? '≥' : op);
+    const rel = op === '=' ? '' : signOf(op) || op;
     return { mode: head, rel, value: parts.value, unc: parts.unc || (parts.plus ? `+${parts.plus}−${parts.minus}` : '') };
   }
 
@@ -397,7 +529,7 @@
       stable: '#13171c', unknown: '#c2c9d1', missing: '#dbe0e6',
       /* decay modes: the documented categorical slots, assigned by search over
          the pairs that touch on the chart; see the note in ensdf.css */
-      mode: { stable: '#13171c', bm: '#2a78d6', ec: '#e87ba4', a: '#eda100', sf: '#008300', p: '#4a3aa7', n: '#1baf7a', it: '#eb6834', other: '#eb6834', unknown: '#c2c9d1' },
+      mode: { stable: '#13171c', bm: '#2975d2', ec: '#e87ba4', a: '#eda100', sf: '#008300', p: '#4a3aa7', n: '#1baf7a', it: '#eb6834', other: '#eb6834', unknown: '#c2c9d1' },
       seq: ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#256abf', '#1c5cab', '#104281', '#0d366b'],
       /* Diverging arms run from the midpoint outwards: blue steps 250/400/550/700
          of the documented ramp, and a red arm matched to them step for step in
@@ -467,20 +599,50 @@
     const [r, g, b] = [1, 3, 5].map((i) => s2l(parseInt(h.slice(i, i + 2), 16) / 255));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   }
-  const inkOn = (fill) => (luminance(fill) > 0.28 ? '#13171c' : '#ffffff');
+  /* Text on a fill: the page's ink or white, whichever stands out the more; and black for the few fills in the middle on
+     which neither has the 4.5 to 1 that small text is to have. */
+  const INK = '#13171c', PAPER = '#ffffff', INK_L = luminance(INK);
+  function inkOn(fill) {
+    const l = luminance(fill);
+    const ink = (l + 0.05) / (INK_L + 0.05), paper = 1.05 / (l + 0.05);
+    if (Math.max(ink, paper) < 4.5) return '#000000';
+    return ink > paper ? INK : PAPER;
+  }
+  /**
+   * The colour of an edge about a fill that stands out from its ground by
+   * less than 3 to 1: the fill's own, darker on a light ground and lighter on
+   * a dark one, as far as it takes. '' for a fill that needs none.
+   */
+  function edgeOn(fill, ground) {
+    const g = /^#[\da-f]{6}$/i.test(ground) ? luminance(ground) : 1;
+    const apart = (c) => { const l = luminance(c); return (Math.max(l, g) + 0.05) / (Math.min(l, g) + 0.05); };
+    if (apart(fill) >= 3) return '';
+    const to = g > 0.18 ? '#000000' : '#ffffff';
+    for (let t = 0.1; t < 1; t += 0.05) { const c = along([fill, to], t); if (apart(c) >= 3) return c; }
+    return to;
+  }
 
   /* ---------------------------------------------------------------------
      Colour modes of the chart. Each gives a value per nuclide (ground
      state), a colour for it and a legend.
      --------------------------------------------------------------------- */
   const num = (s) => P.num(s);
+  /* A value of the nuclide's own, unless ensdf-derive.js has found that it cannot be right; and one that follows from
+     its neighbours', which that file works out. */
+  const ownQ = (field, i) => (n) => (n.q && !(n.off && n.off.has(field)) ? num(n.q[i]) : NaN);
+  const fromNear = (field) => (n) => (n.dv && n.dv[field] !== undefined ? n.dv[field] : NaN);
   const COLOUR_MODES = {
     halflife: { label: 'Half-life', kind: 'class' },
     mode: { label: 'Decay mode', kind: 'category' },
-    qb: { label: 'Q(β⁻)', unit: 'keV', kind: 'diverging', get: (n) => (n.q ? num(n.q[0]) : NaN), note: 'Energy released in beta-minus decay of the ground state; negative where beta-minus decay cannot happen.' },
-    qa: { label: 'Q(α)', unit: 'keV', kind: 'diverging', get: (n) => (n.q ? num(n.q[6]) : NaN), note: 'Energy released in alpha decay of the ground state; positive where alpha decay is energetically possible.' },
-    sn: { label: 'S(n)', unit: 'keV', kind: 'diverging', get: (n) => (n.q ? num(n.q[2]) : NaN), note: 'Neutron separation energy; negative beyond the neutron drip line.' },
-    sp: { label: 'S(p)', unit: 'keV', kind: 'diverging', get: (n) => (n.q ? num(n.q[4]) : NaN), note: 'Proton separation energy; negative beyond the proton drip line.' },
+    qb: { label: 'Q(β⁻)', unit: 'keV', kind: 'diverging', get: ownQ('qb', 0), q: true, note: 'Energy released in beta-minus decay of the ground state; negative where beta-minus decay cannot happen.' },
+    qe: { label: 'Q(ε)', unit: 'keV', kind: 'diverging', get: fromNear('qe'), q: true, note: 'Energy released in electron capture of the ground state; negative where it cannot happen. Beta-plus decay needs 1022 keV of it.' },
+    qa: { label: 'Q(α)', unit: 'keV', kind: 'diverging', get: ownQ('qa', 6), q: true, note: 'Energy released in alpha decay of the ground state; positive where alpha decay is energetically possible.' },
+    q2b: { label: 'Q(2β⁻)', unit: 'keV', kind: 'diverging', get: fromNear('q2b'), q: true, note: 'Energy released in two beta-minus decays, one after the other or both at once.' },
+    qbn: { label: 'Q(β⁻n)', unit: 'keV', kind: 'diverging', get: fromNear('qbn'), q: true, note: 'Energy left over for a neutron after beta-minus decay; positive where delayed neutrons can be given off.' },
+    sn: { label: 'S(n)', unit: 'keV', kind: 'diverging', get: ownQ('sn', 2), q: true, note: 'Neutron separation energy; negative beyond the neutron drip line.' },
+    sp: { label: 'S(p)', unit: 'keV', kind: 'diverging', get: ownQ('sp', 4), q: true, note: 'Proton separation energy; negative beyond the proton drip line.' },
+    s2n: { label: 'S(2n)', unit: 'keV', kind: 'diverging', get: fromNear('s2n'), q: true, note: 'Energy it takes to remove two neutrons. It falls where a neutron shell is filled: past N = 50, 82 and 126.' },
+    s2p: { label: 'S(2p)', unit: 'keV', kind: 'diverging', get: fromNear('s2p'), q: true, note: 'Energy it takes to remove two protons. It falls where a proton shell is filled: past Z = 28, 50 and 82.' },
     e2: { label: 'E(2⁺₁)', unit: 'keV', kind: 'log', get: (n) => (n.e2 ? num(n.e2) : NaN), note: 'Energy of the first 2⁺ level, for even-even nuclides.' },
     year: { label: 'Evaluation date', unit: '', kind: 'linear', get: (n) => (n.ev && /^\d{6}$/.test(n.ev[1]) ? +n.ev[1].slice(0, 4) + (+n.ev[1].slice(4) - 0.5) / 12 : NaN), note: 'When the adopted data set was last entered in ENSDF.' },
   };
@@ -536,17 +698,63 @@
   */
   const ASSUMED = 1;
 
+  /* A limit that a share is at least, and not one that it is at most. */
+  const isLower = (op) => /^(>|G)/.test(op || '');
+
+  /*
+    What each branch of a state counts as where decays are counted, in
+    percent: all of them together never more than all decays. A percentage is
+    itself. One that is only a limit is no measurement of a share: it counts
+    as far as the others leave room, the lower limits before the upper ones,
+    so that 91mY's "< 1.5 %" of beta-minus decay beside 100 % of isomeric
+    transition is nothing. What is then left goes the one way that has no
+    percentage, or no more than a lower limit, where there is one such alone:
+    185Pb, alpha 34 % and electron capture with no figure. Of two, which of
+    them has how much nobody has said, and what they would have is counted
+    nowhere.
+  */
+  function branchCounts(br) {
+    const given = br.reduce((t, b) => t + (b[1] === null || isLimit(b[4]) ? 0 : b[1]), 0);
+    const scale = given > 100 ? 100 / given : 1;
+    const out = br.map((b) => (b[1] === null || isLimit(b[4]) ? 0 : b[1] * scale));
+    let left = Math.max(0, 100 - given);
+    for (const lower of [true, false]) {
+      const some = br.map((b, i) => i).filter((i) => br[i][1] > 0 && isLimit(br[i][4]) && isLower(br[i][4]) === lower);
+      const sum = some.reduce((t, i) => t + br[i][1], 0), k = sum > left ? left / sum : 1;
+      for (const i of some) out[i] = br[i][1] * k;
+      left = Math.max(0, left - sum);
+    }
+    const open = br.map((b, i) => i).filter((i) => br[i][1] === null || isLower(br[i][4]));
+    if (open.length === 1) out[open[0]] += left;
+    return out;
+  }
+
+  /**
+   * The ways a state decays by whose percentage is not given as a value: only
+   * a limit, or none at all.
+   *
+   * @returns {Array<{mode: string, stated: number|null, op: string, counts: number}>}
+   *   stated: the limit in percent, or null; op: which limit; counts: the
+   *   percentage it counts as where decays are counted
+   */
+  function countedAs(st) {
+    const br = (st && st.br) || [], counts = branchCounts(br);
+    return br.map((b, i) => ({ mode: b[0], stated: b[1], op: b[4] || '', counts: counts[i] })).filter((b) => b.stated === null || isLimit(b.op));
+  }
+
   /* The branches of a state as [mode, percent or null, targets, inferred,
-     limit]. Branches that add up to more than 100 % are scaled down to it
-     -- but only the ones given as values: "%A=100, %SF<=20" is alpha at
-     least 80 %, not 83 %, and the limit stays a limit. Those under
+     limit, counts]. Branches that add up to more than 100 % are scaled down
+     to it -- but only the ones given as values: "%A=100, %SF<=20" is alpha
+     at least 80 %, not 83 %, and the limit stays a limit. counts is what the
+     branch counts as in a calculation (branchCounts()). Those under
      minBranch are dropped. */
   function stateBranches(st, minBranch) {
     const br = st.br || [];
+    const counts = branchCounts(br);
     const total = br.reduce((t, b) => t + (b[1] === null || isLimit(b[4]) ? 0 : b[1]), 0);
     const scale = total > 100 ? 100 / total : 1;
     const out = [];
-    for (const [mode, pct, targets, mark, op] of br) {
+    for (const [i, [mode, pct, targets, mark, op]] of br.entries()) {
       const limit = isLimit(op) ? op : '';
       const p = pct === null ? null : (limit ? pct : pct * scale);
       if (p !== null && minBranch && p < minBranch) continue;
@@ -554,10 +762,12 @@
          miss 1 by a little would lose decays (234Th's add up to 0.99999957). */
       const sum = targets.reduce((t, x) => t + x[3], 0);
       const tg = sum !== 1 && Math.abs(sum - 1) < 1e-3 ? targets.map((x) => [x[0], x[1], x[2], x[3] / sum]) : targets;
-      out.push([mode, p, tg, mark === ASSUMED, limit]);
+      out.push([mode, p, tg, mark === ASSUMED, limit, counts[i]]);
     }
     return out;
   }
+  /** How many of a state's branches minBranch leaves out of a chain. */
+  const branchesUnder = (st, minBranch) => (st && st.br ? st.br.length - stateBranches(st, minBranch).length : 0);
 
   /*
     The branches the other way round: for every state, the states whose
@@ -628,11 +838,13 @@
    * @param {number} z
    * @param {number} a
    * @param {number} k - state index of the start
-   * @param {{minHalfLifeS?: number, minIsomerS?: number, minBranch?: number, maxNodes?: number, up?: boolean}} [opt]
+   * @param {{minHalfLifeS?: number, minIsomerS?: number, minBranch?: number, maxNodes?: number, up?: boolean, also?: Array<[number, number, number]>}} [opt]
    *   the shortest half-life, in seconds, a member (any member, or isomers
    *   alone) must have to be drawn, 0 for all; minBranch is a percentage of
    *   the parent's decays below which a branch is left out; up for the
-   *   states above the start instead of below it.
+   *   states above the start instead of below it. also: more states to
+   *   start from, going down, each [z, a, k]: what several nuclides decay to,
+   *   put together, where a `cum` has no meaning. None of them is left out.
    * @returns {{nodes: Array, edges: Array, root: Object, truncated: boolean, up: boolean,
    *   leftOut: Array}} nodes in the order the decays run; leftOut, going up,
    *   every state above the start that the half-life setting left out
@@ -671,11 +883,12 @@
     }
 
     const branches = (st) => stateBranches(st, minBranch);
+    const starts = new Set([key(z, a, k), ...(opt.also || []).map((s) => key(...s))]);
 
     /* A state the chain leaves out, as {nuc, st}, or null for one it draws.
        A half-life that is not known does not reach the threshold. */
     function leftOut(zz, aa, kk) {
-      if (zz === z && aa === a && kk === k) return null;
+      if (starts.has(key(zz, aa, kk))) return null;
       const nuc = idx.get(zz, aa);
       const st = nuc && kk >= 0 ? nuc.s[kk] : null;
       if (!st || st.st || !(st.br || []).length) return null;
@@ -694,9 +907,10 @@
       nuclides, each with its beta-delayed neutrons, the routes run to
       millions.
 
-      Entries {to, f, more, it, steps, main, mainF, limit, inferred}: to is
-      the state reached ({z, a, k}), null for fission; f the fraction of the
-      left-out state's decays known to get there, and more whether some of
+      Entries {to, f, c, more, it, steps, main, mainF, limit, inferred}: to
+      is the state reached ({z, a, k}), null for fission; f the fraction of
+      the left-out state's decays known to get there, c the one that counts
+      in a calculation (branchCounts()), and more whether some of
       the way has no percentage, so that it may be more -- 131mSn's IT is
       listed without one, and must not make all of 131In's decays to 131Sn
       unknown; it whether every step was an IT, so that the route stays in
@@ -718,31 +932,32 @@
         const y = out.get(mk);
         if (!y) { out.set(mk, x); return; }
         y.f += x.f;
+        y.c += x.c;
         y.more = y.more || x.more;
         for (const s of x.steps) if (!y.steps.some((t) => t.key === s.key)) y.steps.push(s);
         if (x.mainF > y.mainF) { y.main = x.main; y.mainF = x.mainF; }
         y.limit = y.limit || x.limit;
         y.inferred = y.inferred || x.inferred;
       };
-      for (const [mode, p, targets, inf, lim] of branches(lo.st)) {
+      for (const [mode, p, targets, inf, lim, counts] of branches(lo.st)) {
         /* A branch with no percentage adds nothing known, and makes it "more". */
-        const fp = p === null ? 0 : p / 100;
+        const fp = p === null ? 0 : p / 100, cp = counts / 100;
         const unknown = p === null;
         const step = { key: skey, name: plainName(zz, aa, kk, lo.nuc), t: halfLifeShort(lo.st), e: lo.st.e, mode, inferred: inf };
         const turned = mode !== 'IT' && inf;
         if (!targets.length) {
-          put({ to: null, f: fp, more: unknown, it: false, steps: [step], main: [step], mainF: fp, limit: lim, inferred: turned });
+          put({ to: null, f: fp, c: cp, more: unknown, it: false, steps: [step], main: [step], mainF: fp, limit: lim, inferred: turned });
           continue;
         }
         for (const [z2, a2, k2, g] of targets) {
           const lo2 = leftOut(z2, a2, k2);
           if (!lo2) {
-            put({ to: { z: z2, a: a2, k: k2 }, f: fp * g, more: unknown, it: mode === 'IT', steps: [step], main: [step], mainF: fp * g, limit: lim, inferred: turned });
+            put({ to: { z: z2, a: a2, k: k2 }, f: fp * g, c: cp * g, more: unknown, it: mode === 'IT', steps: [step], main: [step], mainF: fp * g, limit: lim, inferred: turned });
             continue;
           }
           for (const x of exits(z2, a2, k2, lo2)) {
             put({
-              to: x.to, f: fp * g * x.f, more: unknown || x.more, it: mode === 'IT' && x.it,
+              to: x.to, f: fp * g * x.f, c: cp * g * x.c, more: unknown || x.more, it: mode === 'IT' && x.it,
               steps: [step, ...x.steps.filter((t) => t.key !== skey)], main: [step, ...x.main], mainF: fp * g * x.mainF,
               limit: lim || x.limit, inferred: turned || x.inferred,
             });
@@ -758,20 +973,20 @@
     root.cum = 1;
     const leftOutAbove = [];
     if (!up) {
-      const queue = [root];
-      const seen = new Set([root.key]);
+      const queue = [root, ...(opt.also || []).map((s) => node(...s))].filter((nd, i, all) => all.indexOf(nd) === i);
+      const seen = new Set(starts);
       while (queue.length) {
         const nd = queue.shift();
         const st = nd.st;
         if (!st || st.st || nd.kind !== 'state') continue;
-        for (const [mode, p, targets, inferred, limit] of branches(st)) {
+        for (const [mode, p, targets, inferred, limit, counts] of branches(st)) {
           if (!targets.length) {
-            addEdge(nd, fission(nd), mode, p, 1, inferred, null, limit);
+            addEdge(nd, fission(nd), mode, p, 1, counts, inferred, null, limit);
             continue;
           }
           for (const [z2, a2, k2, g] of targets) {
             const lo = leftOut(z2, a2, k2);
-            for (const x of lo ? exits(z2, a2, k2, lo) : [{ to: { z: z2, a: a2, k: k2 }, f: 1, more: false, limit: '' }]) {
+            for (const x of lo ? exits(z2, a2, k2, lo) : [{ to: { z: z2, a: a2, k: k2 }, f: 1, c: 1, more: false, limit: '' }]) {
               let to;
               if (!x.to) to = fission(nd);
               else {
@@ -779,7 +994,7 @@
                 to = node(x.to.z, x.to.a, x.to.k);
                 if (!seen.has(to.key)) { seen.add(to.key); queue.push(to); }
               }
-              addEdge(nd, to, mode, p, g * x.f, inferred, lo ? x : null, limit || x.limit, g);
+              addEdge(nd, to, mode, p, g * x.f, counts * g * x.c, inferred, lo ? x : null, limit || x.limit, g);
             }
           }
         }
@@ -820,13 +1035,13 @@
       }
       for (const nd of [...nodes.values()]) {
         if (nd === root) continue;
-        for (const [mode, p, targets, inferred, limit] of branches(nd.st)) {
+        for (const [mode, p, targets, inferred, limit, counts] of branches(nd.st)) {
           for (const [z2, a2, k2, g] of targets) {
             if (!above.has(key(z2, a2, k2))) continue;
             const lo = leftOut(z2, a2, k2);
-            for (const x of lo ? exits(z2, a2, k2, lo) : [{ to: { z: z2, a: a2, k: k2 }, f: 1, more: false, limit: '' }]) {
+            for (const x of lo ? exits(z2, a2, k2, lo) : [{ to: { z: z2, a: a2, k: k2 }, f: 1, c: 1, more: false, limit: '' }]) {
               const to = x.to && nodes.get(key(x.to.z, x.to.a, x.to.k));
-              if (to) addEdge(nd, to, mode, p, g * x.f, inferred, lo ? x : null, limit || x.limit, g);
+              if (to) addEdge(nd, to, mode, p, g * x.f, counts * g * x.c, inferred, lo ? x : null, limit || x.limit, g);
             }
           }
         }
@@ -851,14 +1066,15 @@
       100 % although a fifth of it passes through 234mU, for which ENSDF
       gives no decay. A share is the sum of what is known; `more` says that
       part of the arrow had no percentage, so that the share is at least
-      that, and it is null only where none of it is known.
+      that, and it is null only where none of it is known. `counts` is the
+      share that decays are counted by, in percent (branchCounts()).
     */
-    function addEdge(from, to, mode, p, f, branchInferred, x, limit, g = 1) {
+    function addEdge(from, to, mode, p, f, counts, branchInferred, x, limit, g = 1) {
       const jump = !!x && !x.it;
       const ekey = `${from.key}>${to.key}>${jump ? 'via' : mode}`;
       let e = edges.get(ekey);
       if (!e) {
-        e = { key: ekey, from, to, mode, pct: 0, more: false, inferred: false, via: [], skipped: [], skippedPct: 0, skippedMore: false, limit: '', mainPct: -1 };
+        e = { key: ekey, from, to, mode, pct: 0, counts: 0, more: false, inferred: false, via: [], skipped: [], skippedPct: 0, skippedMore: false, limit: '', mainPct: -1 };
         edges.set(ekey, e);
         from.out.push(e);
         to.in.push(e);
@@ -866,6 +1082,7 @@
       const share = p === null ? 0 : p * f;
       const unknown = p === null || !!(x && x.more);
       e.pct += share;
+      e.counts += counts;
       e.more = e.more || unknown;
       if (x) {
         e.skippedPct += share;
@@ -896,8 +1113,9 @@
       decay of the drawn state brings that share of the left-out state's
       decays -- and of the energy they give off -- with it. The shares are
       pushed down the left-out states in the order the decays run (each
-      state's share is complete before it is passed on), and one with no
-      percentage on the way is marked `more`.
+      state's share is complete before it is passed on), a branch that is
+      only a limit by what it counts as, and one with no percentage on the
+      way is marked `more`.
     */
     const parseKey = (s) => s.split(',').map(Number);
     function carriedBy(st) {
@@ -907,8 +1125,9 @@
         const x = flux.get(kk);
         if (x) { x.f += f; x.more = x.more || more; } else flux.set(kk, { key: kk, z: z2, a: a2, k: k2, f, more });
       };
-      for (const [, p, targets] of branches(st)) {
-        for (const [z2, a2, k2, g] of targets) if (leftOut(z2, a2, k2)) add(z2, a2, k2, p === null ? 0 : (p / 100) * g, p === null);
+      const known = (p, counts) => (p === null ? 0 : counts / 100);
+      for (const [, p, targets, , , counts] of branches(st)) {
+        for (const [z2, a2, k2, g] of targets) if (leftOut(z2, a2, k2)) add(z2, a2, k2, known(p, counts) * g, p === null);
       }
       if (!flux.size) return [];
       const order = [];
@@ -925,8 +1144,8 @@
         const x = flux.get(order[i]);
         const lo = x && leftOut(x.z, x.a, x.k);
         if (!lo) continue;
-        for (const [, p, targets] of branches(lo.st)) {
-          for (const [z2, a2, k2, g] of targets) if (leftOut(z2, a2, k2)) add(z2, a2, k2, p === null ? 0 : x.f * (p / 100) * g, x.more || p === null);
+        for (const [, p, targets, , , counts] of branches(lo.st)) {
+          for (const [z2, a2, k2, g] of targets) if (leftOut(z2, a2, k2)) add(z2, a2, k2, x.f * known(p, counts) * g, x.more || p === null);
         }
       }
       return [...flux.values()];
@@ -941,8 +1160,8 @@
        members that reach it. */
     const indeg = new Map([...nodes.values()].map((n) => [n.key, n.in.length]));
     const order = [];
-    const ready = up ? [...nodes.values()].filter((n) => !n.in.length) : [root];
-    if (!up) indeg.set(root.key, 0);
+    const ready = up || opt.also ? [...nodes.values()].filter((n) => !n.in.length) : [root];
+    if (!up && !opt.also) indeg.set(root.key, 0);
     while (ready.length) {
       const nd = ready.shift();
       order.push(nd);
@@ -989,7 +1208,10 @@
     microseconds to billions of years is as easy as any other, at any time,
     with no steps to take and no tolerance to set. What has decayed away
     comes out as a remnant of about 2e-16 of what fed it, so anything below
-    1e-13 of the largest value is noise.
+    1e-13 of the largest value is noise. Where little is what is asked for --
+    1 PBq of 137Cs fifteen hundred years on is 1 Bq -- the way there is gone
+    in steps short enough that each leaves enough of what it began with
+    (decayAt()'s opt.fine).
   */
   const CRAM_THETA = [
     [-10.843917078696988026, 19.277446167181652284], [-5.2649713434426468895, 16.220221473167927305],
@@ -1005,31 +1227,37 @@
   ];
   const CRAM_ALPHA0 = 2.1248537104952237488e-16;
   const AVOGADRO = 6.02214076e23;
+  /* In steps: none of them is longer than so many half-lives of anything that is still there to be told, and after so many
+     half-lives, at a part in 10^90 of what there was, it is none. What goes all the way in one is given four. */
+  const STEP_LIVES = 12, MOST_LIVES = 300, LAST_STEPS = 4;
 
   /**
    * A chain set up for decay: its members in the order the decays run, each
    * one's decay constant, and who feeds whom.
    *
    * @param {Object} chain - buildChain()
-   * @returns {{members: Array, lambda: Float64Array, rows: Array}} members
+   * @returns {{members: Array, lambda: Float64Array, rows: Array, kept: Float64Array}} members
    *   are the chain's nodes. A stable member, a nuclide not in the database,
    *   fission, and a member whose half-life is not known do not decay (lambda
    *   0); they collect what reaches them -- fission counts fissions. rows[i]
-   *   lists [j, share of j's decays that reach i].
+   *   lists [j, share of j's decays that reach i]; kept is the part of each
+   *   one's decays that reaches a member at all: less than 1 where the
+   *   database does not say where they go, or the chain leaves it out.
    */
   function decaySystem(chain) {
     const members = chain.nodes;
     const at = new Map(members.map((nd, i) => [nd.key, i]));
     const lambda = new Float64Array(members.length);
     members.forEach((nd, i) => { if (nd.kind === 'state' && nd.st && !nd.st.st && nd.st.ts > 0) lambda[i] = Math.LN2 / nd.st.ts; });
-    const rows = members.map(() => []);
+    const rows = members.map(() => []), kept = new Float64Array(members.length);
     for (const e of chain.edges) {
-      const i = at.get(e.to.key), j = at.get(e.from.key);
+      const i = at.get(e.to.key), j = at.get(e.from.key), share = (e.counts ?? e.pct) / 100;
       /* The order is the order the decays run: nothing feeds an earlier member. */
-      if (i === undefined || j === undefined || j >= i || e.pct === null || !(lambda[j] > 0)) continue;
-      rows[i].push([j, e.pct / 100]);
+      if (i === undefined || j === undefined || j >= i || !(share > 0) || !(lambda[j] > 0)) continue;
+      rows[i].push([j, share]);
+      kept[j] += share;
     }
-    return { members, lambda, rows };
+    return { members, lambda, rows, kept };
   }
 
   /**
@@ -1046,10 +1274,15 @@
    * come after every member and feed nothing, so the members come out the
    * same, to the last bit, with them or without.
    *
+   * With opt.fine, each value is right by itself, to eight figures, however
+   * little of what there was is left; without it, to 1e-13 of the largest.
+   * The times are then best given in order: each is gone to from the one
+   * before it.
+   *
    * @param {Object} sys - decaySystem()
    * @param {ArrayLike<number>} n0 - atoms of each member at t = 0
    * @param {number[]} times - seconds
-   * @param {{decays?: boolean}} [opt]
+   * @param {{decays?: boolean, fine?: boolean}} [opt]
    * @returns {{A: Float64Array[], N: Float64Array[], D?: Float64Array[]}}
    *   for each time, each member's activity (Bq) and atoms, and with
    *   opt.decays its decays since t = 0 (0 for a member that does not decay)
@@ -1070,31 +1303,34 @@
     const y0 = new Float64Array(m);
     for (let i = 0; i < n; i++) y0[i] = lambda[i] > 0 ? lambda[i] * n0[i] : n0[i];
     const xr = new Float64Array(m), xi = new Float64Array(m);
+    /* What `from` has become after a time t. */
+    const after = (from, t) => {
+      const y = new Float64Array(m);
+      for (let i = 0; i < m; i++) y[i] = CRAM_ALPHA0 * from[i];
+      for (let k = 0; k < 8; k++) {
+        const [tr, ti] = CRAM_THETA[k], [ar, ai] = CRAM_ALPHA[k];
+        /* (M t - theta) x = from, forward: M is lower triangular. */
+        for (let i = 0; i < m; i++) {
+          let sr = from[i], si = 0;
+          const li = lambda[i];
+          for (const [j, f] of rows[i]) {
+            const mt = (li > 0 ? li * f : f) * t;
+            sr -= mt * xr[j];
+            si -= mt * xi[j];
+          }
+          const dr = -li * t - tr, di = -ti;
+          const den = dr * dr + di * di;
+          xr[i] = (sr * dr + si * di) / den;
+          xi[i] = (si * dr - sr * di) / den;
+        }
+        for (let i = 0; i < m; i++) y[i] += 2 * (ar * xr[i] - ai * xi[i]);
+      }
+      return y;
+    };
+    const steps = opt.fine ? inSteps(lambda, rows, y0, after) : null;
     const outA = [], outN = [], outD = [];
     for (const t of times) {
-      const y = new Float64Array(m);
-      if (!(t > 0)) y.set(y0);
-      else {
-        for (let i = 0; i < m; i++) y[i] = CRAM_ALPHA0 * y0[i];
-        for (let k = 0; k < 8; k++) {
-          const [tr, ti] = CRAM_THETA[k], [ar, ai] = CRAM_ALPHA[k];
-          /* (M t - theta) x = y0, forward: M is lower triangular. */
-          for (let i = 0; i < m; i++) {
-            let sr = y0[i], si = 0;
-            const li = lambda[i];
-            for (const [j, f] of rows[i]) {
-              const mt = (li > 0 ? li * f : f) * t;
-              sr -= mt * xr[j];
-              si -= mt * xi[j];
-            }
-            const dr = -li * t - tr, di = -ti;
-            const den = dr * dr + di * di;
-            xr[i] = (sr * dr + si * di) / den;
-            xi[i] = (si * dr - sr * di) / den;
-          }
-          for (let i = 0; i < m; i++) y[i] += 2 * (ar * xr[i] - ai * xi[i]);
-        }
-      }
+      const y = !(t > 0) ? y0 : steps ? steps(t) : after(y0, t);
       const A = new Float64Array(n), N = new Float64Array(n);
       for (let i = 0; i < n; i++) {
         const v = y[i] > 0 ? y[i] : 0;
@@ -1109,6 +1345,43 @@
       }
     }
     return opt.decays ? { A: outA, N: outN, D: outD } : { A: outA, N: outN };
+  }
+
+  /*
+    decayAt()'s way to a time in steps (opt.fine): a function of the time,
+    which goes on from where it was last. How fast a member goes in the end
+    is how fast the slowest of what leads to it goes, itself included; one
+    that nothing reaches has no pace, and one that does not decay keeps what
+    it has got.
+  */
+  function inSteps(lambda, rows, y0, after) {
+    const m = lambda.length, pace = new Float64Array(m).fill(Infinity);
+    for (let i = 0; i < m; i++) {
+      let slowest = y0[i] > 0 ? lambda[i] : Infinity;
+      for (const [j] of rows[i]) if (pace[j] < Infinity) slowest = Math.min(slowest, pace[j], lambda[i]);
+      pace[i] = slowest;
+    }
+    const lives = (i, t) => (lambda[i] * t) / Math.LN2;
+    let now = 0, y = y0;
+    return (t) => {
+      if (t < now) { now = 0; y = y0; }
+      if (t > now) {
+        let k = 1;
+        for (let i = 0; i < m; i++) {
+          if (!(lambda[i] > 0) || pace[i] === Infinity) continue;
+          const a = lives(i, now), b = lives(i, t);
+          if (b <= MOST_LIVES) k = Math.max(k, Math.ceil((b - a) / STEP_LIVES));
+          else if (a < MOST_LIVES / 4) k = Math.max(k, LAST_STEPS);
+        }
+        const dt = (t - now) / k;
+        for (let s = 0; s < k; s++) {
+          y = after(y, dt);
+          for (let i = 0; i < m; i++) if (!(y[i] > 0) || pace[i] * (now + dt * (s + 1)) > MOST_LIVES * Math.LN2) y[i] = 0;
+        }
+        now = t;
+      }
+      return y;
+    };
   }
 
   /**
@@ -1167,18 +1440,18 @@
      buildChain()'s minBranch. The value is the option's, as written. */
   const BRANCH_OPTIONS = [
     { value: '0', text: 'all branches' },
-    { value: '1e-6', text: 'branches ≥ 1e-6 %' },
+    { value: '1e-6', text: 'branches ≥ 0.000001 %' },
     { value: '0.001', text: 'branches ≥ 0.001 %' },
     { value: '0.1', text: 'branches ≥ 0.1 %' },
     { value: '1', text: 'branches ≥ 1 %' },
   ];
 
   return {
-    ELEMENTS, index, name, plainName, sup, supRuns, asciiText, isomerLabel, parseQuery, stateForLabel, chainEmission, parentsOf,
-    decaySystem, decayAt, AVOGADRO, LIFE_OPTIONS, DEFAULT_LIFE, BRANCH_OPTIONS,
-    expText, valueParts, energyText, uncertaintyText, halfLifeParts, halfLifeText, halfLifeAlt, halfLifeShort,
-    modeText, modeMeaning, modeStated, pctText, sharePct, isLimit, primaryMode,
-    HALF_LIFE_CLASSES, PALETTE, MODE_LEGEND, halfLifeClass, halfLifeColour, inkOn,
+    ELEMENTS, OWN_NAMES, index, name, plainName, sup, supRuns, asciiText, spoken, isomerLabel, parseQuery, stateForLabel, findState, chainEmission, parentsOf, branchesUnder,
+    decaySystem, decayAt, countedAs, AVOGADRO, LIFE_OPTIONS, DEFAULT_LIFE, BRANCH_OPTIONS,
+    expText, valueParts, energyText, uncertaintyText, halfLifeParts, turnedSign, lifeSign, halfLifeError, halfLifeText, halfLifeAlt, halfLifeShort,
+    modeText, modeMeaning, modeStated, pctText, sharePct, signOf, isLimit, primaryMode,
+    HALF_LIFE_CLASSES, PALETTE, MODE_LEGEND, halfLifeClass, halfLifeColour, inkOn, edgeOn,
     COLOUR_MODES, scaleDomain, scaleColour, nuclideColour, buildChain, YEAR_S,
   };
 });

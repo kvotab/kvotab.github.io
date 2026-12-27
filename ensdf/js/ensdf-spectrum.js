@@ -7,12 +7,14 @@
    as there is room for. Pointing picks out the line nearest the pointer, a
    strong one before a weak one beside it, and the page is told which; a
    click is told as well. A drag across the chart shows that part of it
-   alone. The lines can be of several kinds -- of a nuclide and its
-   daughters, or of its ways of decay -- each in a colour of its own, and one
-   kind can be picked out.
+   alone. With the keyboard on the chart, the arrow keys go from line to line
+   and to the stronger and the weaker, and + and - to a part and back. The
+   lines can be of several kinds -- of a nuclide and its daughters, or of its
+   ways of decay -- each in a colour of its own, and one kind can be picked
+   out.
 
-   SVG, drawn from the page's theme tokens when it is drawn, so that a saved
-   copy carries plain colours.
+   SVG, drawn from the page's theme tokens when it is drawn. What only a
+   pointer needs is marked data-screen, and is not in a saved picture.
 
    One global: KVOT_ENSDF_SPECTRUM.
    ========================================================================== */
@@ -44,9 +46,11 @@
    *   the pointer, or null when there is none
    * @param {function(Object|null)} [opt.onPick] - a click on a line, or beside every line
    * @param {function(Array|null)} [opt.onRange] - the part shown, [from, to] in keV, or null for all of it
+   * @param {number} [opt.width] - of a chart for a picture, which has no width to fill and no keys
    */
   function createSpectrum(host, opt = {}) {
-    const svg = el('svg', { class: 'nz-spec-svg', role: 'img' });
+    const svg = el('svg', opt.width ? { class: 'nz-spec-svg' } : { class: 'nz-spec-svg', role: 'application', 'aria-roledescription': 'chart', tabindex: 0 });
+    if (!opt.width) svg.addEventListener('keydown', onKey);
     host.appendChild(svg);
     let data = null;
     let geo = null;
@@ -77,7 +81,7 @@
       groups = new Map();
       const d = data;
       const col = colours();
-      const W = Math.max(260, Math.round(host.clientWidth || 400));
+      const W = opt.width || Math.max(260, Math.round(host.clientWidth || 400));
       const H = Math.round(Math.max(180, Math.min(320, W * 0.48)));
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.setAttribute('width', W);
@@ -161,12 +165,12 @@
       }
       groups.set('names', names);
 
-      marks = el('g', { class: 'nz-spec-mark', 'pointer-events': 'none' }, svg);
+      marks = el('g', { class: 'nz-spec-mark', 'pointer-events': 'none', 'data-screen': 1 }, svg);
       geo.colour = colour;
       geo.ink = col.ink;
       geo.bg = col.bg;
-      const brush = el('rect', { class: 'nz-spec-brush', x: 0, y: m.t, width: 0, height: ph, fill: col.accent, 'fill-opacity': 0.18, visibility: 'hidden' }, svg);
-      const hit = el('rect', { class: 'nz-spec-hit', x: m.l, y: 0, width: pw, height: base, fill: 'transparent' }, svg);
+      const brush = el('rect', { class: 'nz-spec-brush', 'data-screen': 1, x: 0, y: m.t, width: 0, height: ph, fill: col.accent, 'fill-opacity': 0.18, visibility: 'hidden' }, svg);
+      const hit = el('rect', { class: 'nz-spec-hit', 'data-screen': 1, x: m.l, y: 0, width: pw, height: base, fill: 'transparent' }, svg);
       listen(hit, brush);
       paintOnly();
       paintMark();
@@ -269,55 +273,45 @@
       if (opt.onRange) opt.onRange(range);
     }
 
-    /**
-     * The chart as a stand-alone SVG file, which says itself what it is.
-     *
-     * @param {string[]} words - lines of text for its foot
-     * @param {Array<{color: string, label: string}>} [kinds] - what its colours are, where there are several
-     * @returns {{text: string, width: number, height: number}}
-     */
-    function file(words, kinds = []) {
-      const { W, H } = geo;
-      const col = colours();
-      /* The legend set in rows of the chart's width. */
-      const rows = [];
-      let x = 8;
-      for (const k of kinds) {
-        const w = 18 + textWidth(k.label, 11) + 14;
-        if (!rows.length || x + w > W - 8) { rows.push([]); x = 8; }
-        rows[rows.length - 1].push({ ...k, x });
-        x += w;
-      }
-      /* What it says of itself, broken to that width too: the tab may be a narrow one. */
-      const said = words.flatMap((t) => {
-        const out = [''];
-        for (const w of t.split(' ')) {
-          const more = out[out.length - 1] ? `${out[out.length - 1]} ${w}` : w;
-          if (out[out.length - 1] && textWidth(more, 9.5) > W - 16) out.push(w); else out[out.length - 1] = more;
-        }
-        return out;
-      });
-      const height = H + rows.length * 16 + said.length * 13 + 8;
-      const text = DOM.svgFile(svg, (copy) => {
-        copy.querySelectorAll('.nz-spec-hit, .nz-spec-brush, .nz-spec-mark').forEach((e) => e.remove());
-        copy.querySelectorAll('[class]').forEach((e) => e.removeAttribute('class'));
-        copy.removeAttribute('class');
-        copy.setAttribute('height', height);
-        copy.setAttribute('viewBox', `0 0 ${W} ${height}`);
-        copy.querySelector('rect').setAttribute('height', height);
-        rows.forEach((r, i) => r.forEach((k) => {
-          const y = H + 12 + i * 16;
-          el('path', { d: `M${k.x},${y - 4}h13`, stroke: k.color, 'stroke-width': 3 }, copy);
-          richText(el('text', { x: k.x + 18, y, 'font-size': 11, fill: col.ink }, copy), k.label, 11);
-        }));
-        said.forEach((t, i) => richText(el('text', { x: 8, y: H + rows.length * 16 + 11 + i * 13, 'font-size': 9.5, fill: col.muted }, copy), t, 9.5));
-      });
-      return { text, width: W, height };
+    /*
+      The keyboard on the chart: to the next line up or down in energy with
+      the arrow keys to the sides, to the next stronger or weaker with those
+      up and down, Home and End to the first and the last, each picked as by
+      a click. + shows the part about the line picked, - one twice as wide,
+      and 0 all of it. Escape lets go of the line, and then of the part.
+    */
+    function onKey(ev) {
+      if (!data || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const lines = geo.drawn.filter((l) => !only || only.has(l.key));
+      const to = (l) => { if (l) { picked = l; hot = null; paintMark(); if (opt.onPick) opt.onPick(l); } };
+      const on = lines.indexOf(picked);
+      const byStrength = () => lines.slice().sort((p, q) => q.i - p.i || p.e - q.e);
+      /* The strongest is where to begin. */
+      const step = (list, by) => { const i = list.indexOf(picked); return i < 0 ? byStrength()[0] : list[i + by]; };
+      const about = (f) => {
+        const [lo, hi] = [data.lines[0].e, data.lines[data.lines.length - 1].e];
+        const mid = on >= 0 ? picked.e : (geo.x0 + geo.x1) / 2, half = ((geo.x1 - geo.x0) / 2) * f;
+        const next = [Math.max(0, mid - half), mid + half];
+        if (next[0] <= lo && next[1] >= hi) setRange(null);
+        else if (half > 0.5 && data.lines.some((l) => l.e >= next[0] && l.e <= next[1])) setRange(next);
+      };
+      if (ev.key === 'ArrowRight') to(step(lines, 1));
+      else if (ev.key === 'ArrowLeft') to(step(lines, -1));
+      else if (ev.key === 'ArrowUp') to(step(byStrength(), -1));
+      else if (ev.key === 'ArrowDown') to(step(byStrength(), 1));
+      else if (ev.key === 'Home') to(lines[0]);
+      else if (ev.key === 'End') to(lines[lines.length - 1]);
+      else if (ev.key === '+' || ev.key === '=') about(0.5);
+      else if (ev.key === '-' || ev.key === '_') { if (range) about(2); }
+      else if (ev.key === '0') setRange(null);
+      else if (ev.key === 'Escape' && (picked || range)) { if (picked) { picked = null; paintMark(); if (opt.onPick) opt.onPick(null); } else setRange(null); }
+      else return;
+      ev.preventDefault();
+      ev.stopPropagation();
     }
 
     return {
       render,
-      file,
       setRange,
       /** Drawn again at the width its host has now. */
       resize() { if (data) draw(); },

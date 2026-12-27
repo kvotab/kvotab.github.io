@@ -118,10 +118,29 @@
    *   'technetium-99m', life the half-life in short or 'stable'
    */
   function suggest(idx, text, limit = 8) {
-    const out = [];
-    if (!idx) return out;
     const t = String(text || '').trim().toLowerCase().replace(/[‐-―]/g, '-').replace(/[\s-]+/g, '');
-    if (!t) return out;
+    if (!idx || !t) return [];
+    /* A name of its own stands first once it is whole; begun, after what the letters are else the start of. */
+    const own = namedSo(idx, t).slice(0, limit);
+    const rest = listFor(idx, t, limit - own.length).filter((r) => !own.some((o) => o.z === r.z && o.a === r.a && o.k === r.k));
+    return own.some((o) => o.whole) ? own.concat(rest) : rest.concat(own);
+  }
+
+  /* The nuclides that have a name besides their element's, by it: tritium, or its letter T; and "thor", which may be on its
+     way to thoron. */
+  function namedSo(idx, t) {
+    const out = [];
+    for (const [name, z, a] of C.OWN_NAMES) {
+      const n = idx.get(z, a), whole = name === t || (t.length === 1 && a < 4 && name[0] === t);
+      if (!n || !n.s || !n.s.length || !(whole || (t.length > 2 && name.startsWith(t)))) continue;
+      const r = row(n, 0);
+      out.push({ ...r, long: `${name}, ${r.long}`, whole });
+    }
+    return out;
+  }
+
+  function listFor(idx, t, limit) {
+    const out = [];
     const seen = new Set();
     const add = (n, k) => {
       const id = `${n.z},${n.a},${k}`;
@@ -134,6 +153,14 @@
     /* The neutron is a name of its own, and the search reads "n" as it. */
     const neutron = idx.get(0, 1);
     if (neutron && neutron.s && neutron.s.length && (t === 'n' || t === '1n' || (t.length > 1 && 'neutron'.startsWith(t)))) add(neutron, 0);
+
+    /* An isomer by the energy of its level, or the start of that: 124Sn (2325.01). */
+    const level = /^([^(]+)\(([^()]*)\)?$/.exec(t);
+    if (level) {
+      const p = C.parseQuery(level[1]), n = p && p.a !== undefined && !p.iso && idx.get(p.z, p.a);
+      if (n) n.s.forEach((st, k) => { if (k && String(st.e).toLowerCase().startsWith(level[2])) add(n, k); });
+      return out;
+    }
 
     /* A mass number alone: every nuclide that has it. */
     if (/^\d{1,3}$/.test(t)) {
@@ -177,7 +204,7 @@
     /* The first element's own, with room kept for a few of the others, one
        nuclide each: "c" is carbon, and may be on its way to Ca, Cs or cobalt. */
     const others = Math.min(OTHERS, lists.length - 1);
-    const room = limit - others;
+    const room = Math.max(1, limit - others);
     for (const n of lists[0].list) {
       const whole = digits && String(n.a) === digits;
       for (const k of statesFor(n, label || '', whole)) if (out.length < room) add(n, k);

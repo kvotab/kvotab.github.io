@@ -115,7 +115,7 @@
       const out = {
         name, Z: r.Z, A: r.A, Halflife_y: r.Halflife_y, Mass: mass.get(`${r.Z},${r.A}`) || r.A,
         Alpha_energy: r.Alpha_energy || 0, Electron_energy: r.Electron_energy || 0, Photon_energy: r.Photon_energy || 0,
-        Progenies: (r.Progenies || []).map((p) => ({ name: p.name === 'SF' ? 'SF' : nameFor(p.name), br: p.br })),
+        Progenies: (r.Progenies || []).map((p) => ({ name: p.name === 'SF' ? 'SF' : nameFor(p.name), br: p.counts ?? p.br })),
       };
       if (r.energyKnown === false && Number(r.Halflife_y) > 0) {
         /* ICRP 107's energies for the state, where it has it under the same name or the inventory's. */
