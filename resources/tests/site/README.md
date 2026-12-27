@@ -2034,7 +2034,7 @@ which opens its About page, and the next press never returns.
 
 Kompartment's checks on a model and its run, in the page.
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-checks.py    # expect 49/49
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-checks.py    # expect 51/51
 
 Eight things a reader does to check a model or read its run. A model edited and
 then replaced by an example is put aside first: the line above the tabs names it
@@ -2940,7 +2940,6 @@ it was; `/` puts the keyboard in the box and is typed when the box has it; and
 the (i) beside the box, which has no tooltip, opens the panel that says the
 rules and reads on at the Guide's section on the Help tab.
 
-**The Table's order** (`sortHead` in `kompartment/src/ui/app.js`, `sortedRows`
 **The Help's links** (`leadsTo`, `visit`, `placeNow` and `putPlace` in
 `help.js`). A section named in the text, by its address or in italics and in
 either document, is gone to by a press and by Enter, its heading at the top
@@ -2962,6 +2961,7 @@ At 1,280 px the list has its column, the top is one row for either document,
 and the button is there at *Full* only, where a press on the text or a Tab out
 of the list puts it away.
 
+**The Table's order** (`sortHead` in `kompartment/src/ui/app.js`, `sortedRows`
 and `nextSort` in `tableviews.js`). In the peaks layout no heading has a
 tooltip; a press on the Peak heading puts the largest first, the rows
 themselves unchanged, the heading saying which way and keeping the keyboard,
@@ -3020,24 +3020,34 @@ parts, to run those alone. `REPORT_KEEP=DIR` keeps the files `report` saves. A
 scripted press is not one of the reader's to a browser, so a save dialog cannot be
 opened out of it: the tests take the way of a browser that has none.
 
-## test-chrome-kompartment-generated-copy.py
-## Thirteen for Kompartment that share a driver
+## Twenty-four for Kompartment that share a driver
 
 Each says at its top what it holds, step by step, and takes names of its steps:
 
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-drafts.py    # expect 83/83
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-faults.py    # expect 172/172
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-stopping.py    # expect 97/97
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-commands.py    # expect 96/96
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-drafts.py    # expect 99/99
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-faults.py    # expect 194/194
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-stopping.py    # expect 98/98
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-commands.py    # expect 136/136
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-start.py    # expect 81/81
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-tabs.py    # expect 39/39
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-inputs.py    # expect 89/89
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sweep.py    # expect 173/173
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-inputs.py    # expect 109/109
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sweep.py    # expect 180/180
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-verify.py    # expect 261/261
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-names.py    # expect 441/441
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-names.py    # expect 444/444
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-windows.py    # expect 77/77
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-table.py    # expect 107/107
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-keyboard.py    # expect 197/197
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-table.py    # expect 125/125
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-keyboard.py    # expect 254/254
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sight.py    # expect 583/583
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-waits.py    # expect 192/192
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-visitor.py    # expect 615/615
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-sensitivity.py    # expect 40/40
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-files.py    # expect 118/118
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-answers.py    # expect 99/99
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-boxes.py    # expect 87/87
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-astray.py    # expect 58/58
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-halfway.py    # expect 50/50
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rules.py    # expect 48/48
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-contrast.py    # expect 468/468
 
 | `test-chrome-kompartment-…` | What it holds |
 | --- | --- |
@@ -3054,8 +3064,20 @@ Each says at its top what it holds, step by step, and takes names of its steps:
 | `windows.py` | where the keyboard is when a window opens, what ⌘Enter and Escape do in one, and that a list in it stays where it is, and the keyboard where it was, when the window is drawn again |
 | `table.py` | Copy and the CSV file have the table on the screen, whole and with every digit, however it is laid out and whichever run or realisations it is of |
 | `keyboard.py` | ⌘Enter runs and ⌘S saves what is being typed, from wherever the keyboard is, and does nothing else; the keyboard is where it was afterwards; and text on the JSON tab that is not applied is not lost |
+| `sight.py` | what the keyboard comes to lies wholly in sight: in every window and tab, on a desk, in a low window and on a phone, also behind a block's settings |
+| `waits.py` | what waits for an answer goes by what it was asked of: an example, a file, a run or a sample that comes late does nothing to the model opened since |
+| `visitor.py` | a visitor who presses and types at random, by a seed: no error, no window without a way out, no lost keyboard |
+| `sensitivity.py` | the charts over time of the sensitivity windows, on the Chart's own time axis |
+| `files.py` | which file a model belongs to: saved, saved twice, put aside, brought back, dropped, and an archive under another name |
+| `answers.py` | what a sample, a tornado and a design are said to be of, and that a row run again is the one that is then shown |
+| `boxes.py` | a number read whole or refused with a word, an emptied box, a table pasted from a spreadsheet |
+| `astray.py` | where the keyboard is after something has gone: a row, a block, a tab, a part of an app |
+| `halfway.py` | what is typed and not yet taken when its window is closed, in any way |
+| `rules.py` | the units of what states none, the scenarios as a list, a flux kept to a part, and what is switched off |
+| `contrast.py` | every text can be read against its ground, in both themes |
 
-**The driver** (`kompartment_driver.py`) gives each step a browser context of its own,
+`kompartment_files.py` holds back a file, a write or an answer until a test lets it go, `kompartment_runs.py` has the runs and
+`kompartment_places.py` every window and tab there is to come to. **The driver** (`kompartment_driver.py`) gives each step a browser context of its own,
 so that nothing is kept from one step to the next and three can run at the same time
 (`SITE_LANES`; 1 where the browser cannot). Nothing is given a length of time to
 happen in: `wait` asks the page until the answer is yes, for `SITE_LIMIT` seconds at the
@@ -3080,6 +3102,7 @@ Firefox (`pylab/tests/firefox.py`, the same way). Its remote control makes no do
 press and gives a second window no keyboard, so what needs either fails there: a check
 or two of `drafts`, `faults`, `start` and `sweep`.
 
+## test-chrome-kompartment-generated-copy.py
 
 Kompartment: Copy on the Generated code tab.
 
