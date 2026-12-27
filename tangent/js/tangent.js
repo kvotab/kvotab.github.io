@@ -1,9 +1,12 @@
 /* ==========================================================================
    TANGENT - THE PAGE
 
-   tangent-game.js plays the game and tangent-book.js keeps what is kept
-   about the players; this file seats the players, takes their taps, draws
-   the arena and runs the rounds and the menus.
+   tangent-game.js plays the game, tangent-steps.js teaches it,
+   tangent-book.js keeps what is kept about the players and their match,
+   tangent-words.js has the words, tangent-sound.js the sounds and
+   tangent-offline.js the copy for playing without a connection. This file
+   seats the players, takes their taps, draws the arena and runs the rounds
+   and the menus.
 
    One button each:
      a touch screen   each player taps the edge of the screen where they
@@ -29,6 +32,15 @@
    and every word that comes up during a round are drawn under them, and
    where no one has a seat the score has a strip of its own over the arena.
 
+   What is shown is one of four (mode): the waiting room, where those who
+   have joined try their buttons, or computers play while no one has; the
+   first steps; a match; and its end. Who flies in it is the cast: the
+   players, those computers, or the learner.
+
+   Nothing is lost by a wrong press or a closed page: a match is kept as
+   each round of it begins, and can be gone on with. The browser's Back
+   pauses it. An error in a round starts that round over.
+
    For the tests, TG.inspect() tells what is on the screen and TG.test
    holds a few levers.
    ========================================================================== */
@@ -39,346 +51,15 @@ const TG = (() => {
   const G = TG_GAME;
   const S = TG_SOUND;
   const B = TG_BOOK;
+  const T = TG_STEPS;
+  const O = TG_OFFLINE;
   const root = document.documentElement;
   const byId = (id) => document.getElementById(id);
   const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
   /* ── Words ───────────────────────────────────────────────────────────── */
 
-  const WORDS = {
-    en: {
-      leadTouch: 'Tap the edge of the screen where you sit: that spot is your button.',
-      leadKeys: 'Press any key, or click any mouse button: that key or button is yours.',
-      noPlayers: 'No players yet.',
-      addBot: 'Computer',
-      addBotLabel: 'Add a computer player',
-      start: 'Start',
-      enterStarts: 'or press Enter',
-      firstTo: 'First to',
-      needTwo: 'Two players at least, or add the computer.',
-      full: 'Eight players is the most.',
-      noRoom: 'No room there: tap a little further along the edge.',
-      remove: 'Remove {name}',
-      levelLabel: '{name}, the computer, plays {level}: tap to change',
-      // no one there yet
-      samePlayers: 'Same players as last time',
-      playNow: 'Play now, against computers',
-      soloKeys1: 'Your button: {a}', soloKeys2: 'Your buttons: {a} for left, {b} for right',
-      soloTouch1: 'Your button: at the bottom edge', soloTouch2: 'Your two buttons: at the bottom edge',
-      // one player: the name in the list opens it
-      nameLabel: '{name}: name, colour and more', nameLabelShield: '{name}, with a shield: name, colour and more',
-      whoName: 'Name', whoKnown: 'Names used before', whoLevel: 'How well the computer plays', whoColour: 'Colour and shape',
-      shield: 'Shield', shieldWhy: 'The first hit in each round does nothing, in Last ship and Light trails: for someone who needs a little help.',
-      removeIt: 'Remove',
-      colourLabel: '{colour}, {shape}', colourSwap: '{colour}, {shape}: swap with {name}',
-      shape_circle: 'Circle', shape_square: 'Square', shape_triangle: 'Triangle', shape_diamond: 'Diamond',
-      shape_star: 'Star', shape_hexagon: 'Hexagon', shape_plus: 'Plus', shape_cross: 'Cross',
-      cups: 'Matches won: {n}',
-      easy: 'easy', normal: 'normal', hard: 'hard',
-      key: 'key {k}', touch: 'touch', bot: 'computer', pad: 'gamepad {n}, {b}',
-      mouse0: 'left mouse button', mouse1: 'middle mouse button', mouse2: 'right mouse button',
-      mouse3: 'back mouse button', mouse4: 'forward mouse button', mouseN: 'mouse button {n}',
-      space: 'space', left: 'left', right: 'right',
-      click0: 'left click', click1: 'middle click', click2: 'right click', click3: 'back button', click4: 'forward button',
-      round: 'Round {n}',
-      go: 'Go!',
-      roundWin: '{name} takes the round',
-      roundDraw: 'No one left: no point',
-      matchWin: '{name} wins!',
-      again: 'Play again',
-      players: 'Players',
-      paused: 'Paused',
-      resume: 'Play on',
-      endMatch: 'End the match',
-      soundOn: 'Sound: on', soundOff: 'Sound: off',
-      closing: 'The walls are closing in',
-      pause: 'Pause',
-      ffWhy: 'Only computer players left', ffGo: 'Fast forward', ffStop: 'Normal speed',
-      help: 'How to play',
-      settings: 'Settings',
-      sound: 'Sound',
-      language: 'Language',
-      fullscreen: 'Full screen',
-      leaveFullscreen: 'Leave full screen',
-      done: 'Done',
-      close: 'Close',
-      arena: 'The arena: each player’s ship circles and throws spheres of its colour',
-      pointsOne: '1 point', pointsMany: '{n} points',
-      say_join: '{name} joined ({how})',
-      say_leave: '{name} left',
-      modeLabel: 'Game',
-      balls: 'Balls', extras: 'Extras',
-      teamName0: 'Red team', teamName1: 'Blue team',
-      teamLabel: '{name}: move to the {team}',
-      needTeams: 'Each team needs a player: the arrows by a name move that player to the other team.',
-      goalFor: '{team} scores!',
-      teamWins: '{team} wins!',
-      goalsOne: '1 goal', goalsMany: '{n} goals',
-      say_team: '{name} now plays for the {team}',
-      pickGame: 'Choose a game',
-      mode_ships: 'Last ship', mode_ball: 'Football', mode_paint: 'Paint', mode_tag: 'Tag', mode_collect: 'Collect',
-      mode_king: 'King of the circle', mode_coop: 'Together', mode_trails: 'Light trails', mode_race: 'Race', mode_mix: 'Mixed',
-      desc_ships: 'Spray spheres and dodge: the last ship left takes the round.',
-      desc_ball: 'Two teams bounce balls into each other\u2019s goal.',
-      desc_paint: 'Paint the floor in your colour: the most when the time is up wins.',
-      desc_tag: 'Pass \u201cit\u201d on at a touch: whoever holds it when the fuse burns out is out.',
-      desc_collect: 'Fly through the stars: the first to ten takes the round.',
-      desc_king: 'Stay in the circle as it moves: alone your time runs at full speed.',
-      desc_coop: 'Everyone together against the cannon: how long can you last?',
-      desc_trails: 'Every trail destroys, your own too, so no one can circle for ever. The last ship left takes the round.',
-      desc_race: 'Three laps through the checkpoints, round the island.',
-      desc_mix: 'Another game each round, in an order no one knows.',
-      teamsLabel: 'Teams',
-      needOne: 'One player at least.',
-      teamRound: '{team} takes the round',
-      drawTie: 'A draw: no point',
-      coopOver: 'You lasted {time}', coopOver1: 'You lasted {time}',
-      coopBest: 'Best so far: {time}', coopNewBest: 'A new best!',
-      spare: 'A spare ship! {n} left', spareLast: 'The last spare ship!',
-      // the match: what is being played, and what comes up by a ship
-      firstToN: 'first to {n}', bestIs: 'best {time}',
-      up_shield: 'Shield!', up_triple: 'Three at a time!', up_sweep: 'Swept clean!', up_saved: 'The shield took it!',
-      // its end: what each did, and the rounds
-      another: 'Another game', roundsLabel: 'Round by round', roundBy: 'Round {n}: {name}', roundNone: 'Round {n}: no one',
-      did_hits1: '1 hit', did_hits: '{n} hits',
-      did_passes1: 'passed it on once', did_passes: 'passed it on {n} times',
-      did_stars1: '1 star', did_stars: '{n} stars',
-      did_floor1: 'at best {n} % of the floor', did_floor: 'at best {n} % of the floor',
-      did_circle1: '{n} second in the circle', did_circle: '{n} seconds in the circle',
-      did_lap1: 'best lap {n} s', did_lap: 'best lap {n} s',
-      did_goals1: '1 goal', did_goals: '{n} goals', did_own1: '1 own goal', did_own: '{n} own goals',
-      did_shot1: '1 sphere shot down', did_shot: '{n} spheres shot down',
-      // the settings
-      setSpeed: 'Speed of the game', speed_slow: 'Slow', speed_normal: 'Normal', speed_fast: 'Fast',
-      ctl_slow: 'Slow speed.', ctl_fast: 'Fast speed.',
-      namesKept: 'Names people have played under are kept in this browser.', forget: 'Forget the names',
-      // the buttons: the settings, the waiting room
-      setButtons: 'Buttons per player', buttons1: 'One: every ship turns the same way', buttons2: 'Two: one turns left, the other right',
-      setSpin: 'With one button, the ships turn', spinCw: 'Clockwise', spinCcw: 'Anticlockwise',
-      setPress: 'Pressing', pressTap: 'Tap to turn, tap again to fly straight on', pressHold: 'Hold to turn, let go to fly straight on',
-      leadTouch2: 'Tap the edge of the screen where you sit: that spot is your two buttons, the left half turning left and the right half right.',
-      leadKeys2: 'Press a key, or click a mouse button, for turning left, then another for turning right: they are yours.',
-      ctl1tap: 'One button each: tap to circle {way}, tap again to fly straight on.',
-      ctl1hold: 'One button each: hold to circle {way}, let go to fly straight on.',
-      ctl2tap: 'Two buttons each: tap one to turn that way, the same one again to fly straight on.',
-      ctl2hold: 'Two buttons each: hold one to turn that way, let go to fly straight on.',
-      ctlLabel: '{text} Change it in the settings.',
-      wayCw: 'clockwise', wayCcw: 'anticlockwise',
-      pair: 'left: {a}; right: {b}', pairWait: 'left: {a}; right: press one',
-      sayPair: '{name} turns right with {how}',
-      needPair: '{name}: press a key or button for turning right.',
-    },
-    sv: {
-      leadTouch: 'Tryck vid skärmkanten där du sitter: där blir din knapp.',
-      leadKeys: 'Tryck på valfri tangent, eller klicka med valfri musknapp: den tangenten eller knappen blir din.',
-      noPlayers: 'Inga spelare än.',
-      addBot: 'Datorn',
-      addBotLabel: 'Lägg till en datorspelare',
-      start: 'Starta',
-      enterStarts: 'eller tryck Enter',
-      firstTo: 'Först till',
-      needTwo: 'Minst två spelare, eller lägg till datorn.',
-      full: 'Högst åtta spelare.',
-      noRoom: 'Ingen plats där: tryck lite längre bort längs kanten.',
-      remove: 'Ta bort {name}',
-      levelLabel: '{name}, datorn, spelar {level}: tryck för att ändra',
-      samePlayers: 'Samma spelare som sist',
-      playNow: 'Spela nu, mot datorer',
-      soloKeys1: 'Din knapp: {a}', soloKeys2: 'Dina knappar: {a} för vänster, {b} för höger',
-      soloTouch1: 'Din knapp: vid nederkanten', soloTouch2: 'Dina två knappar: vid nederkanten',
-      nameLabel: '{name}: namn, färg och annat', nameLabelShield: '{name}, med sköld: namn, färg och annat',
-      whoName: 'Namn', whoKnown: 'Namn från förut', whoLevel: 'Hur bra datorn spelar', whoColour: 'Färg och form',
-      shield: 'Sköld', shieldWhy: 'Den första träffen i varje omgång gör ingenting, i Sista skeppet och Ljusspår: för den som behöver lite hjälp.',
-      removeIt: 'Ta bort',
-      colourLabel: '{colour}, {shape}', colourSwap: '{colour}, {shape}: byt med {name}',
-      shape_circle: 'Cirkel', shape_square: 'Kvadrat', shape_triangle: 'Triangel', shape_diamond: 'Romb',
-      shape_star: 'Stjärna', shape_hexagon: 'Sexhörning', shape_plus: 'Plus', shape_cross: 'Kryss',
-      cups: 'Vunna matcher: {n}',
-      easy: 'lätt', normal: 'lagom', hard: 'svårt',
-      key: 'tangent {k}', touch: 'pekskärm', bot: 'datorn', pad: 'handkontroll {n}, {b}',
-      mouse0: 'vänster musknapp', mouse1: 'mittre musknappen', mouse2: 'höger musknapp',
-      mouse3: 'musens bakåtknapp', mouse4: 'musens framåtknapp', mouseN: 'musknapp {n}',
-      space: 'mellanslag', left: 'vänster', right: 'höger',
-      click0: 'vänsterklick', click1: 'mittenklick', click2: 'högerklick', click3: 'bakåtknapp', click4: 'framåtknapp',
-      round: 'Omgång {n}',
-      go: 'Kör!',
-      roundWin: '{name} tar omgången',
-      roundDraw: 'Ingen kvar: ingen poäng',
-      matchWin: '{name} vinner!',
-      again: 'Spela igen',
-      players: 'Spelarna',
-      paused: 'Paus',
-      resume: 'Spela vidare',
-      endMatch: 'Avsluta matchen',
-      soundOn: 'Ljud: på', soundOff: 'Ljud: av',
-      closing: 'Väggarna kryper närmare',
-      pause: 'Paus',
-      ffWhy: 'Bara datorspelare kvar', ffGo: 'Spola fram', ffStop: 'Vanlig fart',
-      help: 'Så spelar man',
-      settings: 'Inställningar',
-      sound: 'Ljud',
-      language: 'Språk',
-      fullscreen: 'Helskärm',
-      leaveFullscreen: 'Lämna helskärm',
-      done: 'Klar',
-      close: 'Stäng',
-      arena: 'Arenan: varje spelares skepp cirklar och kastar klot i sin färg',
-      pointsOne: '1 poäng', pointsMany: '{n} poäng',
-      say_join: '{name} är med ({how})',
-      say_leave: '{name} gick',
-      modeLabel: 'Spel',
-      balls: 'Bollar', extras: 'Bonusar',
-      teamName0: 'Röda laget', teamName1: 'Blå laget',
-      teamLabel: '{name}: flytta till {team}',
-      needTeams: 'Båda lagen behöver en spelare: pilarna vid ett namn flyttar spelaren till det andra laget.',
-      goalFor: '{team} gör mål!',
-      teamWins: '{team} vinner!',
-      goalsOne: '1 mål', goalsMany: '{n} mål',
-      say_team: '{name} spelar nu i {team}',
-      pickGame: 'Välj spel',
-      mode_ships: 'Sista skeppet', mode_ball: 'Fotboll', mode_paint: 'Måla', mode_tag: 'Kull', mode_collect: 'Samla',
-      mode_king: 'Kung i ringen', mode_coop: 'Tillsammans', mode_trails: 'Ljusspår', mode_race: 'Race', mode_mix: 'Blandat',
-      desc_ships: 'Spruta klot och väj: det sista skeppet kvar tar omgången.',
-      desc_ball: 'Två lag studsar bollar in i varandras mål.',
-      desc_paint: 'Måla golvet i din färg: mest när tiden är ute vinner.',
-      desc_tag: 'Ge bort den med en knuff: den som har den när stubinen brunnit ut åker ut.',
-      desc_collect: 'Flyg genom stjärnorna: först till tio tar omgången.',
-      desc_king: 'Stanna i ringen när den flyttar sig: ensam går din tid fortast.',
-      desc_coop: 'Alla tillsammans mot kanonen: hur länge håller ni?',
-      desc_trails: 'Alla spår förstör, ditt eget också, så ingen kan cirkla för evigt. Det sista skeppet kvar tar omgången.',
-      desc_race: 'Tre varv genom kontrollerna, runt ön.',
-      desc_mix: 'Ett nytt spel varje omgång, i en ordning ingen vet.',
-      teamsLabel: 'Lag',
-      needOne: 'Minst en spelare.',
-      teamRound: '{team} tar omgången',
-      drawTie: 'Oavgjort: ingen poäng',
-      coopOver: 'Ni höll i {time}', coopOver1: 'Du höll i {time}',
-      coopBest: 'Bästa hittills: {time}', coopNewBest: 'Nytt rekord!',
-      spare: 'Ett reservskepp! {n} kvar', spareLast: 'Sista reservskeppet!',
-      firstToN: 'först till {n}', bestIs: 'bästa {time}',
-      up_shield: 'Sköld!', up_triple: 'Tre åt gången!', up_sweep: 'Bortsopat!', up_saved: 'Skölden tog den!',
-      another: 'Ett annat spel', roundsLabel: 'Omgång för omgång', roundBy: 'Omgång {n}: {name}', roundNone: 'Omgång {n}: ingen',
-      did_hits1: '1 träff', did_hits: '{n} träffar',
-      did_passes1: 'gav bort den en gång', did_passes: 'gav bort den {n} gånger',
-      did_stars1: '1 stjärna', did_stars: '{n} stjärnor',
-      did_floor1: 'som mest {n} % av golvet', did_floor: 'som mest {n} % av golvet',
-      did_circle1: '{n} sekund i ringen', did_circle: '{n} sekunder i ringen',
-      did_lap1: 'bästa varv {n} s', did_lap: 'bästa varv {n} s',
-      did_goals1: '1 mål', did_goals: '{n} mål', did_own1: '1 självmål', did_own: '{n} självmål',
-      did_shot1: 'sköt ner 1 klot', did_shot: 'sköt ner {n} klot',
-      setSpeed: 'Spelets fart', speed_slow: 'Långsam', speed_normal: 'Vanlig', speed_fast: 'Snabb',
-      ctl_slow: 'Långsam fart.', ctl_fast: 'Snabb fart.',
-      namesKept: 'Namn som spelare har haft sparas i den här webbläsaren.', forget: 'Glöm namnen',
-      setButtons: 'Knappar per spelare', buttons1: 'En: alla skepp svänger åt samma håll', buttons2: 'Två: en svänger vänster, den andra höger',
-      setSpin: 'Med en knapp svänger skeppen', spinCw: 'Medurs', spinCcw: 'Moturs',
-      setPress: 'Tryck', pressTap: 'Tryck för att svänga, tryck igen för att flyga rakt fram', pressHold: 'Håll inne för att svänga, släpp för att flyga rakt fram',
-      leadTouch2: 'Tryck vid skärmkanten där du sitter: där blir dina två knappar, den vänstra halvan svänger vänster och den högra höger.',
-      leadKeys2: 'Tryck på en tangent, eller klicka med en musknapp, för att svänga vänster, sedan på en till för att svänga höger: de blir dina.',
-      ctl1tap: 'En knapp var: tryck för att cirkla {way}, tryck igen för att flyga rakt fram.',
-      ctl1hold: 'En knapp var: håll inne för att cirkla {way}, släpp för att flyga rakt fram.',
-      ctl2tap: 'Två knappar var: tryck på en för att svänga åt det hållet, samma igen för att flyga rakt fram.',
-      ctl2hold: 'Två knappar var: håll inne en för att svänga åt det hållet, släpp för att flyga rakt fram.',
-      ctlLabel: '{text} Ändra i inställningarna.',
-      wayCw: 'medurs', wayCcw: 'moturs',
-      pair: 'vänster: {a}; höger: {b}', pairWait: 'vänster: {a}; höger: tryck på en',
-      sayPair: '{name} svänger höger med {how}',
-      needPair: '{name}: tryck på en tangent eller knapp för att svänga höger.',
-    },
-  };
-
-  /* How to play, in both languages: headings and points; **x** is bold. */
-  const HELP = {
-    en: [
-      ['Playing', [
-        'Every player has **one button**, or two if chosen in the settings.',
-        'Your ship **circles**. **Tap**: it leaves its circle along the tangent and flies straight on. **Tap again**: it starts a new circle, turning the same way (clockwise, or anticlockwise if chosen in the settings).',
-        '**Two buttons** each: one turns your ship left (anticlockwise), the other right (clockwise). Tap one: a circle that way. The same one again: straight on. The other one: a circle the other way, through the same point.',
-        '**Hold to turn**, in the settings: your ship circles while your button is held and flies straight on when you let go. When a round starts every ship does as its button says, and a ship knocked off its circle while the button is held circles again a moment later.',
-        'Ships bounce off the walls; a ship that hits a wall or another ship is knocked off its circle.',
-        'Each round\u2019s winner gets a point, and the first to the points chosen wins the match.',
-        'By each name, or on each player\u2019s seat, stand the points and, while a round goes on, how each is doing in it: how much of the floor, how many stars, seconds or laps.',
-        '**Speed**, in the settings: slow for a first try or for small hands, fast when everyone has got the hang of it.',
-      ]],
-      ['The games', [
-        '**Last ship**: while it circles, your ship throws spheres of your colour. A sphere of another colour destroys your ship, and two colours destroy each other, so your spray also protects you. After a while the walls close in. With **Extras** on, things to fly through come up on the floor: a shield that takes one hit, three spheres at a time for a while, and a sweep that clears the others\u2019 spheres round about.',
-        '**Football**: two teams and one to three balls. A ship that meets a ball sends it off; bounce the balls into the other team\u2019s goal. Each goal has the colour of the team that defends it.',
-        '**Paint**: ships paint the floor under them, and the blobs they throw paint where they land. After 40 seconds the most of the floor takes the round.',
-        '**Tag**: \u201cit\u201d is passed on at a touch, never straight back, and flies a little faster. Whoever holds it when the fuse burns out is out; the last one left takes the round.',
-        '**Collect**: fly through the stars. The first to 10 takes the round (a team needs 15).',
-        '**King of the circle**: be in the circle, which moves now and then. Alone your time runs at full speed, with others there at half speed; 15 seconds take the round. Spheres knock others away but hurt no one.',
-        '**Together**: everyone on one side against the cannon in the middle and bursts from the walls, and your spheres destroy theirs. A ship that is hit comes back while anyone still flies; when the last one is hit, a spare ship brings everyone back, twice. How long you last is the score. One player can play alone.',
-        '**Light trails**: every ship leaves a trail, and a trail destroys any ship that touches it, your own too once it is a second old: go round your circle and you meet it before the turn is done, so keep moving. Trails fade after five seconds, the walls close in, and the last ship left takes the round.',
-        '**Race**: fly through the checkpoints in turn, round the island. The first to three laps takes the round.',
-        '**Mixed**: another game each round, out of Last ship, Paint, Tag, Collect, King of the circle, Light trails and Race, each once before any comes again. The name and the rule of the next one are shown before it starts.',
-        'Last ship, Paint, Collect and King of the circle can be played in two teams: choose **Teams** under the game. In Last ship a team\u2019s spheres do its own ships no harm, and the last team with a ship left takes the round.',
-      ]],
-      ['Players', [
-        '**Names and colours**: tap a name in the list to change it, to choose a colour and shape, or to take the player out. Choosing a colour someone else has swaps the two. Names used before are offered again.',
-        '**Shield**, in the same place, for someone who needs a little help: the first hit in each round does nothing, in Last ship and Light trails.',
-        '**Computer players** make up the numbers: tap a computer\u2019s level in the list to change how well it plays.',
-        '**Teams**: the arrows by a name move that player to the other team.',
-        'When no one is there yet, **Same players as last time** brings back everyone who played the last match, on the same buttons, and **Play now** starts a match against three computers at once.',
-      ]],
-      ['Buttons', [
-        '**Touch screen** (iPad, iPhone): lay it flat between you. Each player taps the edge where they sit, and that spot becomes their button. During play, a tap counts for the nearest button. With two buttons each, a seat has two halves: the left half turns left, the right half right.',
-        '**Keyboard**: each player presses a key of their own (with two buttons each, first the key for left, then the one for right). Many keyboards cannot tell many keys at once: pick keys far apart.',
-        '**Mouse**: the left, middle and right buttons can be three players, or with two buttons each the left and right buttons one player.',
-        '**Gamepads**: every button can be a player; Start starts and pauses.',
-        '**Esc**, or the pause button, pauses, and so does leaving the window or the full screen. Playing on starts with a short count.',
-      ]],
-      ['Good to know', [
-        'On an iPad with many hands on it, the four- and five-finger gestures can pull the game away: they can be turned off in the iPad’s settings, under multitasking and gestures.',
-        'No sound on an iPhone or iPad? The silent switch mutes the game too.',
-        'When only computer players are left in a round, **Fast forward** in the middle of the screen plays the rest of it quicker.',
-        'Nothing is sent anywhere: the game runs on this device only. Names, settings and the best times are kept in this browser; **Forget the names** is in the settings.',
-      ]],
-    ],
-    sv: [
-      ['Så spelar man', [
-        'Varje spelare har **en knapp**, eller två om det valts i inställningarna.',
-        'Ditt skepp **cirklar**. **Tryck**: det lämnar cirkeln längs tangenten och flyger rakt fram. **Tryck igen**: det börjar en ny cirkel och svänger åt samma håll (medurs, eller moturs om det valts i inställningarna).',
-        '**Två knappar** var: en svänger ditt skepp vänster (moturs), den andra höger (medurs). Tryck på en: en cirkel åt det hållet. Samma igen: rakt fram. Den andra: en cirkel åt andra hållet, genom samma punkt.',
-        '**Håll inne för att svänga**, i inställningarna: ditt skepp cirklar medan knappen hålls inne och flyger rakt fram när du släpper. När en omgång börjar gör varje skepp som knappen säger, och ett skepp som knuffats ur sin cirkel medan knappen hålls inne cirklar igen en stund senare.',
-        'Skepp studsar mot väggarna, och ett skepp som träffar en vägg eller ett annat skepp åker ur sin cirkel.',
-        'Den som vinner en omgång får en poäng, och den som först når poängen som valts vinner matchen.',
-        'Vid varje namn, eller på varje spelares plats, står poängen och, medan en omgång pågår, hur det går för var och en: hur mycket av golvet, hur många stjärnor, sekunder eller varv.',
-        '**Fart**, i inställningarna: långsam för ett första försök eller för små händer, snabb när alla kan det.',
-      ]],
-      ['Spelen', [
-        '**Sista skeppet**: medan det cirklar kastar ditt skepp klot i din färg. Ett klot i en annan färg förstör ditt skepp, och två färger förstör varandra, så dina klot skyddar dig också. Efter en stund kryper väggarna närmare. Med **Bonusar** på dyker det upp saker på golvet att flyga igenom: en sköld som tar en träff, tre klot åt gången en stund, och en sopning som tar bort de andras klot runt omkring.',
-        '**Fotboll**: två lag och en till tre bollar. Ett skepp som träffar en boll skickar iväg den; studsa bollarna in i det andra lagets mål. Varje mål har färgen på laget som försvarar det.',
-        '**Måla**: skeppen målar golvet under sig, och klickarna de kastar målar där de landar. Efter 40 sekunder tar den som målat mest omgången.',
-        '**Kull**: den går vidare vid en beröring, aldrig direkt tillbaka, och den som har den flyger lite fortare. Den som har den när stubinen brunnit ut åker ut; den sista kvar tar omgången.',
-        '**Samla**: flyg genom stjärnorna. Först till 10 tar omgången (ett lag behöver 15).',
-        '**Kung i ringen**: var i ringen, som flyttar sig då och då. Ensam går din tid för fullt, med andra där i halv fart; 15 sekunder tar omgången. Klot knuffar bort andra men skadar ingen.',
-        '**Tillsammans**: alla på samma sida mot kanonen i mitten och skurar från väggarna, och era klot förstör deras. Ett skepp som träffas kommer tillbaka så länge någon flyger; när det sista träffas tar ett reservskepp tillbaka alla, två gånger. Hur länge ni håller är poängen. En spelare kan spela ensam.',
-        '**Ljusspår**: varje skepp lämnar ett spår, och ett spår förstör varje skepp som rör det, ditt eget också när det är en sekund gammalt: åker du runt din cirkel möter du det innan varvet är klart, så håll dig i rörelse. Spåren bleknar efter fem sekunder, väggarna kryper närmare, och det sista skeppet kvar tar omgången.',
-        '**Race**: flyg genom kontrollerna i tur och ordning, runt ön. Först till tre varv tar omgången.',
-        '**Blandat**: ett nytt spel varje omgång, bland Sista skeppet, Måla, Kull, Samla, Kung i ringen, Ljusspår och Race, vart och ett en gång innan något kommer igen. Namnet på nästa och hur det går till visas innan det börjar.',
-        'Sista skeppet, Måla, Samla och Kung i ringen kan spelas i två lag: välj **Lag** under spelet. I Sista skeppet gör ett lags klot inte de egna skeppen något, och det sista laget som har ett skepp kvar tar omgången.',
-      ]],
-      ['Spelarna', [
-        '**Namn och färger**: tryck på ett namn i listan för att ändra det, välja färg och form eller ta bort spelaren. Väljer man en färg som någon annan har byter de två färg med varandra. Namn från förut erbjuds igen.',
-        '**Sköld**, på samma ställe, för den som behöver lite hjälp: den första träffen i varje omgång gör ingenting, i Sista skeppet och Ljusspår.',
-        '**Datorspelare** fyller ut: tryck på datorns nivå i listan för att ändra hur bra den spelar.',
-        '**Lag**: pilarna vid ett namn flyttar spelaren till det andra laget.',
-        'När ingen är där än tar **Samma spelare som sist** tillbaka alla som spelade den senaste matchen, på samma knappar, och **Spela nu** startar en match mot tre datorer på en gång.',
-      ]],
-      ['Knapparna', [
-        '**Pekskärm** (iPad, iPhone): lägg den platt mellan er. Varje spelare trycker vid kanten där hen sitter, och där blir hens knapp. Under spelet räknas ett tryck till närmaste knapp. Med två knappar var har en plats två halvor: den vänstra halvan svänger vänster, den högra höger.',
-        '**Tangentbord**: varje spelare trycker på en egen tangent (med två knappar var först tangenten för vänster, sedan den för höger). Många tangentbord klarar inte många tangenter samtidigt: välj tangenter långt ifrån varandra.',
-        '**Mus**: vänster, mittre och höger musknapp kan vara tre spelare, eller med två knappar var vänster och höger musknapp en spelare.',
-        '**Handkontroller**: varje knapp kan vara en spelare; Start startar och pausar.',
-        '**Esc**, eller pausknappen, pausar, och det gör också att lämna fönstret eller helskärmen. När ni spelar vidare räknas det kort ner.',
-      ]],
-      ['Bra att veta', [
-        'På en iPad med många händer på kan gesterna med fyra och fem fingrar dra iväg spelet: de går att stänga av i iPadens inställningar, under multitasking och gester.',
-        'Inget ljud på iPhone eller iPad? Ljudlös-knappen tystar spelet också.',
-        'När bara datorspelare är kvar i en omgång spelar **Spola fram** mitt på skärmen resten av den fortare.',
-        'Inget skickas någonstans: spelet körs bara på den här enheten. Namn, inställningar och bästa tider sparas i den här webbläsaren; **Glöm namnen** finns i inställningarna.',
-      ]],
-    ],
-  };
+  const { WORDS, HELP, HELP_PARTS } = TG_WORDS;
 
   let lang = 'en';
   function t(key, vars) {
@@ -495,11 +176,14 @@ const TG = (() => {
   const TARGETS = [3, 5, 7, 10];
   // spin: the way one button turns the ships (1 clockwise, -1 anticlockwise);
   // buttons: 1 or 2 a player; hold: a button held turns, let go flies straight;
+  // mixed: the games mixed plays, none named for all of them; calm: no shaking,
+  // blinking or confetti; learnt: the first steps have been gone through;
   // names: those people have played under; last: the players of the last match
-  const settings = {
-    lang: '', sound: true, target: 5, mode: 'ships', balls: 1, teams: false, extras: false, speed: 'normal',
-    spin: 1, buttons: 1, hold: false, best: {}, names: [], last: [],
+  const DEFAULTS = {
+    lang: '', sound: true, volume: 80, calm: false, target: 5, mode: 'ships', balls: 1, teams: false, extras: false, mixed: [], speed: 'normal',
+    spin: 1, buttons: 1, hold: false, learnt: false, best: {}, names: [], last: [],
   };
+  const settings = JSON.parse(JSON.stringify(DEFAULTS));
   const SPEEDS = { slow: 0.75, normal: 1, fast: 1.25 };   // how fast the game goes
 
   function loadSettings() {
@@ -507,7 +191,9 @@ const TG = (() => {
       const o = JSON.parse(localStorage.getItem(STORE) || 'null');
       if (o && typeof o === 'object') {
         if (o.lang === 'en' || o.lang === 'sv') settings.lang = o.lang;
-        if (typeof o.sound === 'boolean') settings.sound = o.sound;
+        for (const k of ['sound', 'calm', 'learnt']) if (typeof o[k] === 'boolean') settings[k] = o[k];
+        if (Number.isInteger(o.volume) && o.volume >= 0 && o.volume <= 100) settings.volume = o.volume;
+        settings.mixed = cleanMixed(o.mixed);
         if (TARGETS.includes(o.target)) settings.target = o.target;
         if (G.MODES.includes(o.mode)) settings.mode = o.mode;
         if ([1, 2, 3].includes(o.balls)) settings.balls = o.balls;
@@ -529,7 +215,13 @@ const TG = (() => {
       }
     } catch (e) { /* storage unavailable or rubbish: the defaults */ }
   }
-  const readRoster = (raw) => B.cleanRoster(raw, { levels: G.LEVELS, colours: COLOURS.length, max: G.MAX_PLAYERS, touch: touchy });
+  const HOW = () => ({ levels: G.LEVELS, colours: COLOURS.length, max: G.MAX_PLAYERS, touch: touchy, modes: G.MODES, targets: TARGETS, speeds: Object.keys(SPEEDS) });
+  const readRoster = (raw) => B.cleanRoster(raw, HOW());
+  /* The games chosen for mixed: two at least, or none named, which is all. */
+  function cleanMixed(raw) {
+    const out = Array.isArray(raw) ? G.MIXED.filter(k => raw.includes(k)) : [];
+    return out.length < 2 || out.length === G.MIXED.length ? [] : out;
+  }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* for this visit only */ }
   }
@@ -539,15 +231,20 @@ const TG = (() => {
   // lw, lh: the stage as laid out (CSS px); angle: how far the browser has
   // turned its picture from the device's natural orientation; pw, ph: the
   // stage in the device's natural orientation; rb: a seat's radius; strip:
-  // how high the score's strip over the arena is, 0 where there are seats
+  // how high the strip over the arena is, the score's (0 where there are
+  // seats) or, in the first steps, what is to be done
   const F = { lw: 1, lh: 1, angle: 0, pw: 1, ph: 1, dpr: 1, rb: 36, strip: 0 };
   const STRIP = 48;
 
+  /* The degrees the device is turned anticlockwise from upright. That is what
+     window.orientation says on every phone and tablet; screen.orientation says
+     the same, but not on an iPad, where it counts from the long side and the
+     other way round. */
   function angleNow() {
     let a = 0;
     try {
-      if (screen.orientation && typeof screen.orientation.angle === 'number') a = screen.orientation.angle;
-      else if (typeof window.orientation === 'number') a = window.orientation;
+      if (typeof window.orientation === 'number') a = window.orientation;
+      else if (screen.orientation && typeof screen.orientation.angle === 'number') a = screen.orientation.angle;
     } catch (e) { a = 0; }
     a = Math.round(a / 90) * 90;
     return ((a % 360) + 360) % 360;
@@ -586,12 +283,12 @@ const TG = (() => {
     F.rb = clamp(Math.min(F.pw, F.ph) * 0.075, 27, 46);
     const w = Math.round(F.lw * F.dpr), h = Math.round(F.lh * F.dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    F.strip = mode !== 'lobby' && !seated() ? STRIP : 0;
+    F.strip = mode === 'learn' ? (L && L.done ? 0 : Math.ceil(byId('tg-learn').offsetHeight) || STRIP) : mode !== 'lobby' && !seated() ? STRIP : 0;
     // the cards keep clear of the edge where there are seats, or may come to be
     stage.style.setProperty('--tg-edge', (touchy || seated() ? Math.round(F.rb + 14) : 22) + 'px');
     placePause();
   }
-  const seated = () => players.some(p => p.seat);
+  const seated = () => cast.some(p => p.seat);
 
   /* The arena's box on the natural screen; seats overlap its rim, and the
      score's strip lies along what is the top as the screen is held. */
@@ -627,8 +324,10 @@ const TG = (() => {
   /* ── Players and seats ───────────────────────────────────────────────── */
 
   // { id, name, colour, kind: touch | key | mouse | pad | bot, control, seat,
-  //   info, level, team, shield, wins, flash }
+  //   info, level, team, shield, aim, away, wins, flash }
+  // aim: a line ahead of their ship; away: a computer plays for them for now
   const players = [];
+  let cast = players;      // who flies in what is shown (see the head of this file)
   let nextId = 1;
 
   const touchy = (navigator.maxTouchPoints || 0) > 0;
@@ -637,14 +336,14 @@ const TG = (() => {
   /* Teams (football always; the last ship, paint, collect and king when
      chosen) are Red and Blue, in the first two colours; each player keeps
      their own shape. */
-  const teamsNow = () => G.TEAMS[settings.mode] === 'always' || (G.TEAMS[settings.mode] === 'optional' && settings.teams);
+  const teamsNow = () => mode !== 'learn' && (G.TEAMS[settings.mode] === 'always' || (G.TEAMS[settings.mode] === 'optional' && settings.teams));
   const teamColour = (team) => COLOURS[team ? 1 : 0][themeDark ? 'dark' : 'light'];
   const colourOf = (p) => (teamsNow() ? teamColour(p.team) : COLOURS[p.colour][themeDark ? 'dark' : 'light']);
   /* A player's own name, or without one the colour's; in teams, where two
      colours are shared, the shape's. */
   const nameOf = (p) => p.name || (teamsNow() ? t('shape_' + COLOURS[p.colour].shape) : COLOURS[p.colour][lang]);
   /* A unit's colour in a match: a team's, or a player's. */
-  const unitColour = (u) => (sim && sim.teamsOn ? teamColour(u) : players[u] ? colourOf(players[u]) : COL.wall);
+  const unitColour = (u) => (sim && sim.teamsOn ? teamColour(u) : cast[u] ? colourOf(cast[u]) : COL.wall);
   const clock = (sec) => { const v = Math.max(0, Math.floor(sec)); return Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0'); };
 
   /* A new player's team: on a touch screen the one whose goal is on the
@@ -744,6 +443,7 @@ const TG = (() => {
   /* The player and button (0: the one, or the left; 1: the right) that a
      key, mouse button or gamepad button is: { p, b }, or null. */
   function controlOf(control) {
+    if (mode === 'learn') return learnt.has(control) ? { p: cast[0], b: learnt.get(control) } : null;
     for (const p of players) {
       if (p.control === control) return { p, b: 0 };
       if (settings.buttons === 2 && p.control2 === control) return { p, b: 1 };
@@ -851,18 +551,26 @@ const TG = (() => {
     return { x: clamp((x - box.x - (box.w - w) / 2) / w, 0, 1), y: clamp((y - box.y - (box.h - h) / 2) / h, 0, 1) };
   }
 
-  /* A new player; `more`: what is known already of one who comes back. */
-  function join(kind, control, info, seat, more) {
-    if (players.length >= G.MAX_PLAYERS) { note(t('full')); return null; }
-    const p = Object.assign({
-      id: nextId++, name: '', colour: -1, kind, control, seat: seat || null, info: info || {}, level: 'normal', team: -1, shield: false,
-      wins: 0, flash: 0, flashB: 0,
+  /* A player as the page has one; `more`: what is known of them already. */
+  function newPlayer(kind, control, info, seat, more) {
+    return Object.assign({
+      id: 0, name: '', colour: -1, kind, control, seat: seat || null, info: info || {}, level: 'normal', team: -1,
+      shield: false, aim: false, away: false, wins: 0, flash: 0, flashB: 0,
       control2: null, kind2: null, info2: null,   // with two buttons each, the right one
     }, more);
+  }
+
+  /* A new player; `more`: what is known already of one who comes back. The
+     one who was taken out and presses the same button again is the same. */
+  const gone = new Map();    // the button of a player who left -> what they were
+  function join(kind, control, info, seat, more) {
+    if (players.length >= G.MAX_PLAYERS) { note(t('full')); return null; }
+    const p = newPlayer(kind, control, info, seat, Object.assign({ id: nextId++ }, more || (control && gone.get(control))));
     if (p.colour < 0 || players.some(q => q.colour === p.colour)) p.colour = freeColour();
     if (p.team < 0) p.team = defaultTeam(p);
     players.push(p);
-    if (sim && sim.practice) G.addPlayer(sim, matchPlayer(p));
+    if (demoOn()) buildPractice();                // the room was the computers'
+    else if (sim && sim.practice) G.addPlayer(sim, matchPlayer(p));
     p.flash = performance.now();
     S.play('latch', players.length - 1);
     renderPlayers();
@@ -872,14 +580,16 @@ const TG = (() => {
     return p;
   }
 
-  /* The players of the last match again, on the buttons they had. */
+  /* A player read back from what was kept, on the buttons they had. */
+  function cameBack(q) {
+    const { kind, control, info, seat, name, colour, level, team, shield, aim, control2, kind2, info2 } = q;
+    return newPlayer(kind, control, info, seat, Object.assign({ id: nextId++, name, colour, level, team, shield, aim }, settings.buttons === 2 ? { control2, kind2, info2 } : {}));
+  }
+
+  /* The players of the last match again. */
   function samePlayers() {
     if (mode !== 'lobby' || players.length) return;
-    for (const q of readRoster(settings.last)) {
-      const { kind, control, info, seat, name, colour, level, team, shield, control2, kind2, info2 } = q;
-      const two = settings.buttons === 2 ? { control2, kind2, info2 } : {};
-      join(kind, control, info, seat, Object.assign({ name, colour, level, team, shield }, two));
-    }
+    for (const q of readRoster(settings.last)) { const p = cameBack(q); join(p.kind, p.control, p.info, p.seat, p); }
     if (seated()) { respace(); buildPractice(); }
   }
 
@@ -917,19 +627,23 @@ const TG = (() => {
     const i = players.indexOf(p);
     if (i < 0) return;
     players.splice(i, 1);
+    if (p.control) gone.set(p.control, { name: p.name, colour: p.colour, shield: p.shield, aim: p.aim });
     if (sim && sim.practice) G.removePlayer(sim, i);
     trails.splice(i, 1);
     for (const c of [p.control, p.control2]) if (c) held.delete(c);
     for (const [id, f] of [...fingers]) if (f.id === p.id) fingers.delete(id);
     renderPlayers();
+    if (!players.length) { stir(); buildPractice(); }
     say(t('say_leave', { name: nameOf(p) }));
   }
 
   /* ── The game being shown ────────────────────────────────────────────── */
 
-  let sim = null;            // TG_GAME's match: the waiting room's practice, or a match
-  let mode = 'lobby';        // lobby | play | over
+  let sim = null;            // TG_GAME's match: the waiting room's practice, or the computers' there, the first steps', or a match
+  let mode = 'lobby';        // lobby | learn | play | over
   let paused = false;
+  let why = null;            // why it is paused, where the players did not ask for it: [a text's key, its words]
+  let early = false;         // the end card is of a match ended before its time
   let countIn = 0;           // seconds left of the short count before a paused match goes on
   let stats = null;          // what each player has done in the match (TG_BOOK)
   let nextSeed = null;       // the tests may fix the next match's seed
@@ -938,11 +652,14 @@ const TG = (() => {
   const FF = 5;              // ... this many times as fast
   const inputs = [];         // buttons down and up, for the next step: { id, b, down, quiet }
   const held = new Set();    // keys, mouse and gamepad buttons down, as the game was told
+  const learnt = new Map();  // in the first steps: such a button down -> which of the learner's it is
   const fingers = new Map(); // pointerId -> { id, b }: a finger down on a seat, as the game was told
+
+  const plays = (p) => p.kind !== 'bot' && !p.away;   // someone at a button of their own
 
   /* A player as TG_GAME takes one. */
   function matchPlayer(p) {
-    return { id: p.id, bot: p.kind === 'bot' ? p.level : null, start: p.seat ? seatStart(p.seat) : null, team: p.team, shield: p.shield };
+    return { id: p.id, bot: p.kind === 'bot' ? p.level : p.away ? 'normal' : null, start: p.seat ? seatStart(p.seat) : null, team: p.team, shield: p.shield };
   }
 
   /* The buttons as TG_GAME takes them: with two each, the ships start
@@ -950,13 +667,23 @@ const TG = (() => {
   function controls() {
     return { spin: settings.buttons === 2 ? 1 : settings.spin, buttons: settings.buttons, hold: settings.hold };
   }
+  /* The game as it is chosen, as TG_GAME takes it. */
+  function chosen() {
+    return Object.assign({ mode: settings.mode, balls: settings.balls, teams: settings.teams, extras: settings.extras, mixed: settings.mixed }, controls());
+  }
 
+  /* The waiting room: those who have joined try their buttons, with no
+     spheres and no points; or while no one has, computers play. */
   function buildPractice() {
+    cast = players;
+    if (wantsDemo()) { buildDemo(); return; }
     const box = arenaBox();
-    sim = G.createMatch(Object.assign({
-      practice: true, aspect: box.w / box.h, seed: 7, mode: settings.mode, balls: settings.balls, teams: settings.teams,
-      players: players.map(matchPlayer),
-    }, controls()));
+    sim = G.createMatch(Object.assign({ practice: true, aspect: box.w / box.h, seed: 7, players: players.map(matchPlayer) }, chosen()));
+    settleIn();
+  }
+
+  /* A game new on the screen: nothing left of the one before it. */
+  function settleIn() {
     sim.events.length = 0;
     inputs.length = 0;
     heldAgain();
@@ -967,14 +694,157 @@ const TG = (() => {
      start, say), so that held buttons are followed from its first step. */
   function heldAgain() {
     for (const c of held) {
-      const hit = controlOf(c), i = hit ? players.indexOf(hit.p) : -1;
+      const hit = controlOf(c), i = hit ? cast.indexOf(hit.p) : -1;
       if (i >= 0 && i < sim.ships.length) G.press(sim, i, hit.b, true);
     }
     for (const f of fingers.values()) {
-      const i = players.findIndex(p => p.id === f.id);
+      const i = cast.findIndex(p => p.id === f.id);
       if (i >= 0 && i < sim.ships.length) G.press(sim, i, f.b, true);
     }
   }
+
+  /* ── While no one is there ───────────────────────────────────────────── */
+
+  /* Computers play the chosen game behind the card, with no sound and no
+     words, where there is room beside the card to see them; not for someone
+     who wants calm. They rest when nothing has been touched for a while: a
+     page that is forgotten keeps no computer busy. */
+  const CREW = ['normal', 'hard', 'easy', 'normal'];
+  const REST = 75;           // seconds
+  const ROOM = 360;          // pixels beside the card, or above and below it
+  let demoMay = true;        // off once they have failed, or for the tests
+  let stirred = 0;           // when anything was last touched, or changed its look
+  const demoOn = () => mode === 'lobby' && cast !== players;
+  const resting = (now) => demoOn() && now - stirred > REST * 1000;
+  function stir() { stirred = performance.now(); }
+
+  function wantsDemo() {
+    if (mode !== 'lobby' || players.length || !demoMay || calmNow()) return false;
+    const card = byId('tg-lobby');
+    return Math.max(F.lw - card.offsetWidth, F.lh - card.offsetHeight) >= ROOM;
+  }
+  function buildDemo() {
+    const crew = CREW.slice(0, settings.mode === 'coop' ? 3 : 4).map((level, k) => newPlayer('bot', null, {}, null, { id: -1 - k, colour: k, team: k % 2, level }));
+    cast = crew;
+    const box = arenaBox();
+    sim = G.createMatch(Object.assign({ aspect: box.w / box.h, target: 99, seed: (Math.random() * 4294967296) >>> 0, players: crew.map(matchPlayer) }, chosen()));
+    settleIn();
+  }
+  /* Their rounds follow close on each other, and their match begins again. */
+  function tendDemo() {
+    if (sim.phase === 'countdown') sim.countdown = Math.min(sim.countdown, 1);
+    else if (sim.phase === 'matchEnd' && sim.t > 2) buildPractice();
+  }
+
+  /* ── The first steps ─────────────────────────────────────────────────── */
+
+  let L = null;              // TG_STEPS' state, while someone learns
+  let learnSays = null;      // a word in place of the task, for a moment: { key, until }
+  let learnLeft = -1;        // what the strip says is left of the step
+
+  /* For one who is new: a few small tasks with the button, in the game
+     itself (tangent-steps.js). Any key, click or finger is the button; with
+     two, those to the left and those to the right. */
+  function startLearn() {
+    if (mode === 'play') return;
+    S.unlock();
+    closeDialogs();
+    liftAll();
+    mode = 'learn';
+    paused = false; early = false; stats = null; learnSays = null; learnLeft = -1;
+    cast = [newPlayer('key', null, {}, null, { id: -10, colour: 0, team: 0, aim: true }), newPlayer('bot', null, {}, null, { id: -11, colour: 1, team: 1, level: 'easy' })];
+    root.classList.add('tg-playing');
+    letGo();
+    L = T.start(Object.assign({ aspect: F.lw / Math.max(1, F.lh - 90), seed: nextSeed != null ? nextSeed : (Math.random() * 4294967296) >>> 0 }, controls()));
+    nextSeed = null;
+    sim = L.m;
+    showCards();
+    learnRoom();
+    renderLearn();
+    measure();
+    const box = arenaBox();
+    L = T.start(Object.assign({}, L.opts, { aspect: box.w / box.h }));
+    sim = L.m;
+    settleIn();
+    wantBack(true);
+    wake(true);
+  }
+
+  /* The way a button is said, by what there is to press. */
+  const learnHow = () => (touchy && !fine ? 'Touch' : touchy ? 'Both' : 'Keys');
+  function learnTask(what) {
+    const by = learnHow(), key = what === 'straight' && settings.hold ? 'let' : what;
+    return t('st_' + key, { do: t('do' + by), hold: t('hold' + by), left: t('left' + by), right: t('right' + by), n: T.LAST });
+  }
+
+  /* The strip is as high as the longest of all it will have to say, laid out
+     unseen in the same place: the arena under it stays where it is. */
+  function learnRoom() {
+    const box = byId('tg-learn-words');
+    box.querySelectorAll('.tg-learn-room').forEach(el => el.remove());
+    for (const s of L.steps.map(learnTask).concat(t('hitAgain'), t('lostAgain'))) box.appendChild(make('span', 'tg-learn-text tg-learn-room', s));
+  }
+
+  function renderLearn() {
+    if (!L) return;
+    const what = T.now(L), text = byId('tg-learn-text'), dots = byId('tg-learn-dots');
+    byId('tg-learn-of').textContent = t('learnOf', { n: L.k + 1, all: L.steps.length });
+    dots.textContent = '';
+    L.steps.forEach((s, k) => dots.appendChild(make('span', k < L.k || L.done ? 'tg-dot-done' : k === L.k ? 'tg-dot-now' : '')));
+    text.textContent = learnSays ? t(learnSays.key) : learnTask(what);
+    byId('tg-learn').classList.toggle('tg-learn-good', !!learnSays && learnSays.good === true);
+    renderLeft();
+  }
+  function renderLeft() {
+    const n = L.praise > 0 || (T.now(L) === 'spheres' && sim.phase !== 'play') ? 0 : T.left(L);
+    if (n === learnLeft) return;
+    learnLeft = n;
+    byId('tg-learn-left').textContent = !n ? '' : t(T.now(L) === 'stars' ? 'leftStars' : 'leftSec', { n });
+  }
+
+  function tickLearn(now) {
+    applyInputs();
+    if (sim.players[1]) G.botPlay(sim, 1);
+    const e = T.step(L);
+    if (sim.events.length) drain();
+    if (sim !== L.m) { sim = L.m; settleIn(); }
+    if (learnSays && !learnSays.good && now > learnSays.until) { learnSays = null; renderLearn(); }
+    if (e) onStep(e);
+    renderLeft();
+  }
+  function onStep(e) {
+    if (!e) return;
+    learnSays = null;
+    if (e.type === 'good') { learnSays = { key: 'good_' + e.what, good: true }; S.play('extra'); }
+    else if (e.type === 'hit' || e.type === 'lost') learnSays = { key: e.type === 'hit' ? 'hitAgain' : 'lostAgain', until: performance.now() + 2600 };
+    if (sim !== L.m) { sim = L.m; settleIn(); }
+    renderLearn();
+    if (e.type !== 'done') return;
+    settings.learnt = true;
+    saveSettings();
+    S.play('round', true);
+    byId('tg-learnt-play').hidden = players.length > 0;
+    showCards();
+    measure();                           // (the strip is gone)
+    fresh(byId('tg-learnt'));
+    byId(players.length ? 'tg-learnt-back' : 'tg-learnt-play').focus({ preventScroll: true });
+  }
+  function endLearn(play) {
+    if (mode !== 'learn') return;
+    toLobby();
+    if (play) playNow();
+  }
+
+  /* A card that has just come up takes no press for a moment: one that was
+     meant for the game must not start the next thing. */
+  let freshUntil = 0;
+  function fresh(card) {
+    freshUntil = performance.now() + 700;
+    card.classList.add('tg-fresh');
+    setTimeout(() => card.classList.remove('tg-fresh'), 700);
+  }
+
+  /* ── A match ─────────────────────────────────────────────────────────── */
 
   function teamsReady() {
     return [0, 1].every(team => players.some(p => p.team === team));
@@ -984,9 +854,12 @@ const TG = (() => {
     return players.length >= (settings.mode === 'coop' ? 1 : 2);
   }
 
-  /* A match with the players there are: true when it starts, or a word why
-     it cannot. */
-  function startMatch() {
+  const letGo = () => { const f = document.activeElement; if (f && f !== document.body && f.blur) f.blur(); };
+
+  /* A match with the players there are, or one that was put aside (`from`,
+     as TG_BOOK reads it back): true when it starts, or a word why it
+     cannot. */
+  function startMatch(from) {
     if (!enoughPlayers()) { note(t(settings.mode === 'coop' ? 'needOne' : 'needTwo')); return false; }
     if (teamsNow() && !teamsReady()) { note(t('needTeams')); return false; }
     const w = waitingForSecond();
@@ -996,41 +869,51 @@ const TG = (() => {
     settings.last = B.packRoster(players);
     saveSettings();
     mode = 'play';
-    paused = false;
+    paused = false; why = null; early = false; mended = 0;
     countIn = 0;
+    cast = players;
     root.classList.add('tg-playing');
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    letGo();
     measure();
     const box = arenaBox();
     const seed = nextSeed != null ? nextSeed : (Math.random() * 4294967296) >>> 0;
     nextSeed = null;
+    stats = from ? from.stats : B.newStats(players.length);
+    kept = null;                         // (its own rounds are kept from here on, not an earlier match's)
     sim = G.createMatch(Object.assign({
-      aspect: box.w / box.h, target: settings.target, seed, mode: settings.mode, balls: settings.balls, teams: settings.teams, extras: settings.extras,
-      players: players.map(matchPlayer),
-    }, controls()));
-    stats = B.newStats(players.length);
+      aspect: box.w / box.h, target: settings.target, seed, players: players.map(matchPlayer),
+      from: from ? { round: from.round, scores: from.scores, teams: from.teamScores, mode: from.mode, bag: from.bag } : null,
+    }, chosen()));
     resetEffects();
     confetti = [];
     setFf(false);
     inputs.length = 0;
     heldAgain();
+    pressedAt = roundFrom = performance.now();
     showCards();
+    wantBack(true);
     wake(true);
     return true;
   }
 
   function toLobby() {
     mode = 'lobby';
-    paused = false;
+    paused = false; why = null; early = false;
     countIn = 0;
-    stats = null;
+    stats = null; L = null; learnSays = null;
     confetti = [];
+    liftAll();
+    learnt.clear();
+    for (const p of players) p.away = false;
     setFf(false);
     root.classList.remove('tg-playing');
-    measure();
-    buildPractice();
     showCards();
+    renderKept();
     renderPlayers();
+    measure();
+    stir();
+    buildPractice();
+    wantBack(false);
     wake(false);
   }
 
@@ -1043,17 +926,103 @@ const TG = (() => {
     if (!startMatch()) toLobby();
   }
 
-  /* Fast forward is offered while a round goes on with only computer
-     players in it: every other player is out of the round (the last ship,
-     tag, light trails, where a ship that is gone stays gone), or no one
-     else plays at all. */
+  /* ── A match that is not finished ────────────────────────────────────── */
+
+  /* As each round begins, and after each goal of football, the match is put
+     away as it stands: for whoever closes the page, goes back to the players
+     or drops the phone, and for a round that has to start over because
+     something went wrong. One that has come nowhere yet does not take the
+     place of an earlier one (and together, which is one round, never has). */
+  const MATCH = 'tangent.match';
+  let kept = null;           // the match as its round began
+  function keepMatch() {
+    kept = B.packMatch(sim, stats, players, { speed: settings.speed }, Date.now());
+    if (kept.round < 2 && !kept.scores.concat(kept.teamScores).some(Boolean)) return;
+    try { localStorage.setItem(MATCH, JSON.stringify(kept)); } catch (e) { /* for this visit only */ }
+  }
+  function forgetMatch() {
+    kept = null;
+    try { localStorage.removeItem(MATCH); } catch (e) { /* none was kept */ }
+  }
+  function keptMatch() {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(MATCH) || 'null'); } catch (e) { /* none, or rubbish */ }
+    return B.cleanMatch(raw || kept, HOW(), Date.now());
+  }
+
+  /* The match put aside, with its players, its game and its settings. */
+  function goOnMatch() {
+    const m = keptMatch();
+    if (!m || mode === 'play') { renderKept(); return false; }
+    liftAll();
+    Object.assign(settings, { mode: m.game, target: m.target, balls: m.balls, extras: m.extras, mixed: cleanMixed(m.mixed), speed: m.speed, buttons: m.buttons, hold: m.hold });
+    if (G.TEAMS[m.game] === 'optional') settings.teams = m.teams;
+    if (m.buttons === 1) settings.spin = m.spin;
+    players.length = 0;
+    for (const q of m.players) players.push(Object.assign(cameBack(q), { wins: q.wins, away: q.away }));
+    renderControls();
+    renderTargets();
+    renderPlayers();
+    return startMatch(m);
+  }
+
+  /* The line of the waiting room that offers it: the game, and how it
+     stands. */
+  function renderKept() {
+    const m = mode === 'lobby' ? keptMatch() : null, b = byId('tg-goon');
+    b.hidden = !m;
+    if (!m) return;
+    const name = t('mode_' + m.game), who = byId('tg-goon-who');
+    byId('tg-goon-what').textContent = t('goOn') + ': ' + (m.game === 'ball' ? name : t('goOnRound', { game: name, n: m.round }));
+    who.textContent = '';
+    const one = (sign, name, n) => { const el = make('span', 'tg-quick-one'); el.append(sign, make('span', '', name + ' ' + n)); who.appendChild(el); };
+    if (m.teams || m.game === 'ball') for (const team of [0, 1]) one(teamSign(team), t('teamName' + team), m.teamScores[team]);
+    else m.players.map((p, i) => ({ p, n: m.scores[i] })).sort((a, b) => b.n - a.n)
+      .forEach(({ p, n }) => one(shapeSvg(COLOURS[p.colour].shape, COLOURS[p.colour][themeDark ? 'dark' : 'light']), p.name || COLOURS[p.colour][lang], n));
+  }
+
+  /* ── The browser's Back ──────────────────────────────────────────────── */
+
+  /* A swipe from the screen's edge, a mouse's side button or the browser's
+     own Back must not throw a match away. While one goes on (or the first
+     steps, or the end card) the page has an entry of its own in the
+     browser's history: Back takes that, and the match is paused; once more
+     leaves the page, and the match is kept. Going back is not done at once:
+     what is wanted meanwhile waits for it. */
+  const trail = { has: false, want: false, going: false };
+  function wantBack(on) { trail.want = on; settleBack(); }
+  function settleBack() {
+    if (trail.going || trail.has === trail.want) return;
+    try {
+      if (trail.want) { history.pushState({ tangent: 1 }, ''); trail.has = true; } else {
+        trail.going = true;
+        history.back();
+        setTimeout(() => { if (trail.going) { trail.going = false; trail.has = false; settleBack(); } }, 3000);
+      }
+    } catch (e) { trail.going = false; /* no history here: Back leaves the page */ }
+  }
+  function onPop(e) {
+    const had = trail.has;
+    trail.has = !!(e.state && e.state.tangent);
+    if (trail.going) { trail.going = false; settleBack(); return; }
+    if (!had || trail.has) { if (mode === 'lobby') settleBack(); return; }
+    if (mode === 'play') pause(true, ['why_back']);
+    else if (mode !== 'lobby') toLobby();
+  }
+
+  /* ── Fast forward ────────────────────────────────────────────────────── */
+
+  /* It is offered while a round goes on with only computer players in it:
+     every other player is out of the round (the last ship, tag, light
+     trails, where a ship that is gone stays gone), or no one else plays at
+     all. */
   const OUT_FOR_THE_ROUND = new Set(['ships', 'tag', 'trails']);
   function onlyBotsLeft() {
     if (!sim || sim.practice || mode !== 'play' || sim.phase !== 'play') return false;
     let bots = 0;
     for (let i = 0; i < players.length && i < sim.ships.length; i++) {
       if (OUT_FOR_THE_ROUND.has(sim.mode) && !sim.ships[i].alive) continue;
-      if (players[i].kind !== 'bot') return false;
+      if (plays(players[i])) return false;
       bots++;
     }
     return bots > 0;
@@ -1079,29 +1048,86 @@ const TG = (() => {
     if (show) say(t('ffWhy'));
   }
 
+  /* ── The pause ───────────────────────────────────────────────────────── */
+
   /* A match put aside, or going on again: after a short count while someone
-     is flying, so that no one is taken by surprise. */
+     is flying, so that no one is taken by surprise. `reason`: why, where no
+     one asked for it. */
   const COUNT_IN = 1.5;
-  function pause(on) {
+  let pausedAt = 0;
+  function pause(on, reason) {
     if (mode !== 'play') return;
     const was = paused;
     paused = !!on;
+    if (paused) pausedAt = performance.now();
+    why = paused ? reason || null : null;
     countIn = was && !paused && sim.phase === 'play' && !onlyBotsLeft() ? COUNT_IN : 0;
     if (countIn) S.play('count');
+    if (paused) renderPause();
     showCards();
     if (paused) {
-      const b = byId('tg-resume');
-      if (b) b.focus({ preventScroll: true });
-    } else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      byId('tg-resume').focus({ preventScroll: true });
+      if (why) say(byId('tg-pause-why').textContent);
+    } else {
+      letGo();
+      pressedAt = performance.now();
+      wantBack(true);
+    }
   }
   /* The game stands still: paused, or counting in again. */
   const still = () => mode === 'play' && (paused || countIn > 0);
 
   /* Nobody at the buttons (the window left for another, or the full screen
      by Esc or a swipe): a match with people in it waits for them. */
-  function pauseForPeople() {
-    if (mode === 'play' && !paused && players.some(p => p.kind !== 'bot')) pause(true);
+  function pauseForPeople(reason) {
+    if (mode === 'play' && !paused && players.some(plays)) pause(true, reason);
   }
+
+  /* A whole round without a press from anyone who has a button (three
+     quarters of a minute of it at least): they have gone, and the next round
+     waits for them. In football, which is one long round, after a goal. */
+  const IDLE = { round: 45, ball: 90 };
+  let pressedAt = 0, roundFrom = 0;   // the last press of anyone's, and when the round began
+  function pauseIfGone() {
+    const quiet = (performance.now() - pressedAt) / 1000;
+    if (quiet > (sim.mode === 'ball' ? IDLE.ball : IDLE.round)) pauseForPeople(['why_idle']);
+  }
+
+  /* What is paused, why, how it stands, and for each player with a button of
+     their own a switch: a computer plays for them while they are away. */
+  function renderPause() {
+    const line = byId('tg-pause-why'), list = byId('tg-pause-list');
+    byId('tg-pause-pic').setAttribute('href', '#tg-pic-' + sim.mode);
+    byId('tg-pause-line').textContent = matchLine();
+    byId('tg-pause-rule').textContent = t('desc_' + sim.mode);
+    line.textContent = why ? t(why[0], why[1]) : '';
+    rebuilt(list, () => {
+      list.textContent = '';
+      standingsInto(list, true);
+    });
+    byId('tg-pause-stand').hidden = players.every(p => p.kind === 'bot');
+    calmDown();
+  }
+  function setAway(p, on) {
+    p.away = on;
+    G.standIn(sim, players.indexOf(p), on ? 'normal' : null);
+    renderPause();
+  }
+
+  /* A button that asks once more before it does what cannot be undone: its
+     words change, and for a few seconds the next press does it. */
+  const asks = new Map();    // the button -> the timer that takes the question back
+  function asking(b, key, act) {
+    const back = () => { clearTimeout(asks.get(b)); asks.delete(b); b.classList.remove('tg-sure'); b.textContent = t(key); };
+    b.addEventListener('click', () => {
+      if (asks.has(b)) { back(); act(); return; }
+      b.classList.add('tg-sure');
+      b.textContent = t('sure');
+      asks.set(b, setTimeout(back, 3500));
+    });
+    b.calm = back;
+  }
+  function calmDown() { for (const b of [...asks.keys()]) b.calm(); }
 
   /* ── The match's end ─────────────────────────────────────────────────── */
 
@@ -1127,7 +1153,7 @@ const TG = (() => {
   }
   const pointsText = (n) => (sim.mode === 'ball' ? (n === 1 ? t('goalsOne') : t('goalsMany', { n })) : (n === 1 ? t('pointsOne') : t('pointsMany', { n })));
 
-  /* A line of the end card: a sign, a name over what was done, the matches
+  /* A line of the standings: a sign, a name over what was done, the matches
      won before, and the points. */
   function standing(cls, sign, name, did, cups, score) {
     const li = make('li', cls);
@@ -1140,42 +1166,108 @@ const TG = (() => {
     return li;
   }
 
+  /* How the match stands, or stood when it was over: the players, or the two
+     teams with their players under them, the first first. On the pause card
+     (`now`) without what each did, and with the switch of each person. */
+  function standingsInto(list, now) {
+    const did = (i, team) => (now ? '' : didText(i, team)), cups = (p) => (now ? null : cupsOf(p));
+    const line = (p, i, cls, score) => {
+      const li = standing(cls, signOf(p), nameOf(p), now && p.away ? t('away') : did(i), cups(p), score);
+      if (now && p.kind !== 'bot') {
+        const b = listButton('tg-away', 'away-' + p.id, t(p.away ? 'standBack' : 'standIn', { name: nameOf(p) }), () => setAway(p, !p.away));
+        b.setAttribute('aria-pressed', String(!!p.away));
+        b.append(picSvg('bot'), make('span', '', t('standInShort')));
+        li.appendChild(b);
+      }
+      list.appendChild(li);
+    };
+    if (sim.mode === 'coop') players.forEach((p, i) => line(p, i, '', null));
+    else if (sim.teamsOn) {
+      const first = sim.champTeam >= 0 ? sim.champTeam : B.leader(sim) === 1 ? 1 : 0;
+      for (const team of [first, 1 - first]) {
+        list.appendChild(standing('tg-st-team' + (team === first && B.leader(sim) >= 0 ? ' tg-st-first' : ''), teamSign(team), t('teamName' + team), did(team, true), null, pointsText(sim.teams[team].score)));
+        players.forEach((p, i) => { if (p.team === team) line(p, i, 'tg-st-of', null); });
+      }
+    } else {
+      const lead = B.leader(sim);
+      players.map((p, i) => ({ p, i, score: sim.players[i].score })).sort((a, b) => b.score - a.score || a.i - b.i)
+        .forEach(({ p, i, score }) => line(p, i, i === lead ? 'tg-st-first' : '', pointsText(score)));
+    }
+  }
+
   const bestKey = () => players.length + { slow: 's', normal: '', fast: 'f' }[settings.speed];
 
-  function showOver() {
+  /* The end card: who won, how it went, and what a few of the players did
+     more of than the others; or, of a match ended before its time (`soFar`),
+     how it stood, and it can still be played on. */
+  function showOver(soFar) {
     if (mode !== 'play') return;
     mode = 'over';
-    const coop = sim.mode === 'coop', n = players.length;
-    const list = byId('tg-standings'), title = byId('tg-over-title'), sign = byId('tg-over-sign'), rounds = byId('tg-rounds');
-    list.textContent = ''; sign.textContent = ''; rounds.textContent = ''; title.textContent = '';
-    const champ = sim.champion >= 0 ? players[sim.champion] : null;
-    const won = coop ? [] : sim.teamsOn ? players.filter(p => p.team === sim.champTeam) : champ ? [champ] : [];
+    early = !!soFar;
+    paused = false; why = null; countIn = 0;
+    const coop = sim.mode === 'coop', n = players.length, title = byId('tg-over-title'), sign = byId('tg-over-sign'), list = byId('tg-standings');
+    for (const id of ['tg-over-title', 'tg-over-sign', 'tg-standings']) byId(id).textContent = '';
+    const champ = !early && sim.champion >= 0 ? players[sim.champion] : null, champTeam = early ? -1 : sim.champTeam;
+    const won = coop || early ? [] : sim.teamsOn ? players.filter(p => p.team === champTeam) : champ ? [champ] : [];
     for (const p of won) p.wins += 1;
 
-    if (coop) {
+    if (early) {
+      const lead = B.leader(sim);
+      title.textContent = t('soFar') + ': ' + (lead < 0 ? t('even') : t('leads', { name: sim.teamsOn ? t('teamName' + lead) : nameOf(players[lead]) }));
+    } else if (coop) {
       // rounded down, as the clock is: 3.96 s kept as 4 would be read as 0:04 from then on
       const key = bestKey(), old = settings.best[key] || 0, time = Math.floor(sim.survived * 100) / 100;
       if (time > old) { settings.best[key] = time; saveSettings(); }
       title.textContent = t(n === 1 ? 'coopOver1' : 'coopOver', { time: clock(time) });
       list.appendChild(make('li', 'tg-st-coop', old > 0 && time > old ? t('coopNewBest') : t('coopBest', { time: clock(Math.max(old, time)) })));
-      players.forEach((p, i) => list.appendChild(standing('', signOf(p), nameOf(p), didText(i), null, null)));
       if (old > 0 && time > old) party(players.map(colourOf));
-    } else if (sim.teamsOn) {
-      const first = sim.champTeam === 1 ? 1 : 0;
-      if (sim.champTeam >= 0) { title.textContent = t('teamWins', { team: t('teamName' + sim.champTeam) }); sign.appendChild(teamSign(sim.champTeam)); }
-      for (const team of [first, 1 - first]) {
-        list.appendChild(standing('tg-st-team' + (team === first ? ' tg-st-first' : ''), teamSign(team), t('teamName' + team), didText(team, true), null, pointsText(sim.teams[team].score)));
-        players.forEach((p, i) => { if (p.team === team) list.appendChild(standing('tg-st-of', signOf(p), nameOf(p), didText(i), cupsOf(p), null)); });
-      }
-    } else {
-      if (champ) { title.textContent = t('matchWin', { name: nameOf(champ) }); sign.appendChild(signOf(champ)); }
-      players.map((p, i) => ({ p, i, score: sim.players[i].score })).sort((a, b) => b.score - a.score || a.i - b.i)
-        .forEach(({ p, i, score }, k) => list.appendChild(standing(k ? '' : 'tg-st-first', signOf(p), nameOf(p), didText(i), cupsOf(p), pointsText(score))));
-    }
+    } else if (champTeam >= 0) { title.textContent = t('teamWins', { team: t('teamName' + champTeam) }); sign.appendChild(teamSign(champTeam)); }
+    else if (champ) { title.textContent = t('matchWin', { name: nameOf(champ) }); sign.appendChild(signOf(champ)); }
+    standingsInto(list, false);
     if (won.length) party(won.map(colourOf));
+    if (!early) forgetMatch();
 
-    // round by round: who took it (and in mixed, which game it was)
-    const mixed = sim.game === 'mix';
+    renderTitles();
+    renderRounds();
+    byId('tg-again').textContent = t(early ? 'resume' : 'again');
+    showCards();
+    wantBack(true);         // (paused by Back and then ended, the match has no entry left)
+    say(title.textContent);
+    // the next match is not started by a press meant for this one
+    if (!early) fresh(byId('tg-over'));
+    byId('tg-again').focus({ preventScroll: true });
+  }
+  /* Its first button: the same again, or on with the one that was ended. */
+  function again() {
+    if (!early) { startMatch(); return; }
+    mode = 'play'; early = false; paused = true;
+    pause(false);
+  }
+  /* A match ended from the pause: how it stood, where there is anything to
+     say, and the players. */
+  function endEarly() {
+    if (mode !== 'play') return;
+    if (sim.mode !== 'coop' && stats.rounds.length) showOver(true); else toLobby();
+  }
+
+  /* What a few of them did more of than anyone else. */
+  function renderTitles() {
+    const box = byId('tg-titles');
+    box.textContent = '';
+    if (early) return;
+    for (const { i, what, n } of B.titles(stats, sim)) {
+      const p = players[i], li = make('li'), text = make('span', 'tg-ti-text'), title = t('ti_' + what), reason = t('tw_' + what, { n });
+      li.style.setProperty('--tg-c', colourOf(p));
+      text.append(make('b', '', title), make('span', '', nameOf(p) + ': ' + reason));
+      li.append(signOf(p), text);
+      box.appendChild(li);
+    }
+  }
+
+  /* Round by round: who took it (and in mixed, which game it was). */
+  function renderRounds() {
+    const rounds = byId('tg-rounds'), mixed = sim.game === 'mix';
+    rounds.textContent = '';
     rounds.classList.toggle('tg-rounds-mixed', mixed);
     stats.rounds.forEach((r, k) => {
       const li = document.createElement('li');
@@ -1187,22 +1279,72 @@ const TG = (() => {
       li.appendChild(mixed ? picSvg(r.mode) : r.unit < 0 ? make('span', 'tg-rd-none') : sim.teamsOn ? teamSign(r.unit) : signOf(p));
       rounds.appendChild(li);
     });
-
-    showCards();
-    say(title.textContent);
-    // the next match is not started by a press meant for this one
-    const card = byId('tg-over');
-    card.classList.add('tg-fresh');
-    setTimeout(() => card.classList.remove('tg-fresh'), 700);
-    byId('tg-again').focus({ preventScroll: true });
   }
 
   function showCards() {
+    const done = mode === 'learn' && !!L && L.done;
     byId('tg-lobby').hidden = mode !== 'lobby';
+    byId('tg-learn').hidden = mode !== 'learn';
+    byId('tg-learn').classList.toggle('tg-learn-done', done);
+    byId('tg-learnt').hidden = !done;
     byId('tg-pause').hidden = !(mode === 'play' && paused);
     byId('tg-over').hidden = mode !== 'over';
     byId('tg-pausebtn').hidden = !(mode === 'play' && !paused);
     placePause();
+    // a button that is gone keeps no keyboard: Enter is the game's again (not
+    // every browser sees to it)
+    const f = document.activeElement;
+    if (f && f !== document.body && f.closest('[hidden]')) f.blur();
+  }
+
+  /* ── When something goes wrong ───────────────────────────────────────── */
+
+  /* An error is told to the console, and the game goes on as well as it can:
+     a round starts over from where the match was kept, and if that does not
+     help the players are back in the waiting room, where the match can be
+     gone on with. In the waiting room the computers' game is left off. What
+     the page can do nothing about is said over it (tg-oops). */
+  let mended = 0;            // the round that has been started over for an error
+  let faults = 0, drawFaults = 0;
+  const seen = [];           // the errors, for a letter about them
+
+  let toldAt = -Infinity;
+  function tellError(e) {
+    const text = String((e && e.message) || e).slice(0, 200), again = seen[seen.length - 1] === text && performance.now() - toldAt < 10000;
+    toldAt = performance.now();
+    if (again) return;                 // (once is enough of what happens at every step)
+    seen.push(text);
+    if (seen.length > 5) seen.shift();
+    if (typeof reportFailure === 'function') reportFailure('tangent', e); else console.error(e);
+  }
+  function oops(key) {
+    if (window.tangentOops) window.tangentOops(t(key), true);
+  }
+  function upset(e) {
+    tellError(e);
+    faults += 1;
+    try {
+      if (mode === 'play' && kept && mended !== kept.round) {
+        const from = B.cleanMatch(Object.assign({}, kept, { at: Date.now() }), HOW(), Date.now()), round = kept.round;
+        if (!startMatch(from)) throw new Error('the round did not start over');
+        mended = round;
+        notice = { text: t('oopsRound'), until: performance.now() + 5000 };
+        say(notice.text);
+      } else if (mode !== 'lobby') {
+        toLobby();
+        note(t(keptMatch() ? 'oopsMatch' : 'oopsStop'), 12000);
+      } else if (faults < 5) {
+        demoMay = false;
+        buildPractice();
+      } else { sim = null; oops('oopsPage'); }
+    } catch (e2) { sim = null; tellError(e2); oops('oopsPage'); }
+  }
+  /* A picture that could not be drawn is one picture: the next one may be. */
+  function drawUpset(e) {
+    if (!drawFaults) tellError(e);
+    drawFaults += 1;
+    canvas.width = canvas.width;       // (what an error left set goes with it)
+    if (drawFaults === 90) oops('oopsPage');
   }
 
   /* The pause button sits in the widest gap between the seats, so that no
@@ -1247,7 +1389,8 @@ const TG = (() => {
      of the player waiting for one. The press that seats a player is only
      kept as held, not played. */
   function buttonDown(p, b, quiet) {
-    if (!quiet) { p.flash = performance.now(); p.flashB = b; }
+    if (!quiet) { p.flash = performance.now(); p.flashB = b; if (mode === 'lobby') lightUp(p); }
+    pressedAt = performance.now();
     inputs.push({ id: p.id, b, down: true, quiet: !!quiet });
   }
   function buttonUp(p, b) {
@@ -1257,14 +1400,21 @@ const TG = (() => {
   function applyInputs() {
     while (inputs.length) {
       const e = inputs.shift();
-      const i = players.findIndex(p => p.id === e.id);
-      if (!sim || i < 0 || i >= sim.ships.length) continue;
+      const i = cast.findIndex(p => p.id === e.id);
+      if (!sim || i < 0 || i >= sim.ships.length || cast[i].away) continue;
       if (e.down) G.press(sim, i, e.b, e.quiet); else G.release(sim, i, e.b);
     }
   }
 
   function press(control, kind, info) {
     if (held.has(control)) return;
+    if (mode === 'learn') {
+      if (L.done) return;
+      held.add(control);
+      learnt.set(control, learnSide(kind, info));
+      buttonDown(cast[0], learnt.get(control), false);
+      return;
+    }
     const hit = controlOf(control);
     if (mode === 'lobby') {
       held.add(control);
@@ -1284,6 +1434,16 @@ const TG = (() => {
     if (!held.delete(control)) return;
     const hit = controlOf(control);
     if (hit) buttonUp(hit.p, hit.b);
+    learnt.delete(control);
+  }
+
+  /* In the first steps, with two buttons: whether a key, a mouse button or a
+     gamepad's button is the left one (0) or the right one (1). */
+  const LEFT = new Set(['ArrowLeft', 'KeyA', 'KeyQ', 'KeyZ', 'ShiftLeft', 'Digit1', 'Numpad4']);
+  function learnSide(kind, info) {
+    if (settings.buttons !== 2) return 0;
+    const left = kind === 'key' ? LEFT.has(info.code) : kind === 'mouse' ? info.button === 0 : [2, 4, 6, 14].includes(info.button);
+    return left ? 0 : 1;
   }
 
   /* Fingers: each one down on a seat is a press of its button (the half
@@ -1302,7 +1462,7 @@ const TG = (() => {
     if (!f) return;
     fingers.delete(pointerId);
     if (fingerOn(f.id, f.b)) return;
-    const p = players.find(q => q.id === f.id);
+    const p = cast.find(q => q.id === f.id);
     if (p) buttonUp(p, f.b);
   }
 
@@ -1316,6 +1476,10 @@ const TG = (() => {
   function touchAt(pointerId, clientX, clientY) {
     const r = stage.getBoundingClientRect();
     const n = toNatural(clientX - r.left, clientY - r.top);
+    if (mode === 'learn') {
+      if (!L.done) fingerDown(pointerId, cast[0], settings.buttons === 2 && clientX - r.left >= F.lw / 2 ? 1 : 0, false);
+      return;
+    }
     if (mode === 'lobby') {
       const near = nearestSeat(n.x, n.y);
       if (near.p && near.d < F.rb * 1.5) { fingerDown(pointerId, near.p, seatButton(near.p.seat, n.x, n.y), false); return; }
@@ -1331,7 +1495,22 @@ const TG = (() => {
     if (near.p && near.d <= Math.max(2.4 * F.rb, 0.22 * Math.min(F.pw, F.ph))) fingerDown(pointerId, near.p, seatButton(near.p.seat, n.x, n.y), still());
   }
 
-  const UI = 'button, a, input, select, textarea, label, summary, dialog, .tg-card';
+  /* A finger that stays down on its player's seat in the waiting room slides
+     the seat along, round the corners too, to wherever there is room. */
+  const SLIDE = 14;          // pixels a finger moves before it is a slide and no press
+  function touchMoved(pointerId, clientX, clientY) {
+    const f = fingers.get(pointerId);
+    if (mode !== 'lobby' || !f) return;
+    const p = players.find(q => q.id === f.id), r = stage.getBoundingClientRect(), n = toNatural(clientX - r.left, clientY - r.top);
+    if (!p || !p.seat) return;
+    if (!f.from) f.from = n;
+    if (!f.slides && Math.hypot(n.x - f.from.x, n.y - f.from.y) < SLIDE) return;
+    f.slides = true;
+    const seat = seatFrom(n.x, n.y);
+    if (seatFits(seat, p)) p.seat = seat;
+  }
+
+  const UI = 'button, a, input, select, textarea, label, summary, dialog, .tg-card, .tg-learn';
 
   /* Fingers and pens by pointer events; the mouse by its own events, which
      come for every button (a pointer event comes only for the first button
@@ -1345,6 +1524,9 @@ const TG = (() => {
   }
   function onPointerUp(e) {
     if (e.pointerType !== 'mouse') fingerUp(e.pointerId);
+  }
+  function onPointerMove(e) {
+    if (e.pointerType !== 'mouse' && fingers.has(e.pointerId)) touchMoved(e.pointerId, e.clientX, e.clientY);
   }
   function onMouseDown(e) {
     S.unlock();
@@ -1384,12 +1566,14 @@ const TG = (() => {
     const onControl = tgt && tgt.closest && tgt.closest('button, a, summary');
     if (e.key === 'Escape') {
       if (mode === 'play') { e.preventDefault(); pause(!paused); }
-      else if (mode === 'over') { e.preventDefault(); toLobby(); }
+      else if (mode !== 'lobby') { e.preventDefault(); toLobby(); }
       return;
     }
+    // (a card that has just come up takes no key either)
+    if (onControl && (e.key === 'Enter' || e.key === ' ') && performance.now() < freshUntil) { e.preventDefault(); return; }
     if (e.key === 'Enter' && !onControl && !e.repeat) {
       if (mode === 'lobby') { e.preventDefault(); startMatch(); }
-      else if (mode === 'over') { e.preventDefault(); startMatch(); }
+      else if (mode === 'over') { e.preventDefault(); again(); }
       else if (mode === 'play' && paused) { e.preventDefault(); pause(false); }
       return;
     }
@@ -1398,15 +1582,15 @@ const TG = (() => {
     const known = !!controlOf(control);
     // Space is the focused button's own key; but in a match, paused or at its
     // end, a player's key is the player's: it never plays on or starts again
-    if (onControl && e.key === ' ' && (mode === 'lobby' || !known)) return;
-    if (mode === 'lobby' || known) e.preventDefault();
+    if (onControl && e.key === ' ' && (mode === 'lobby' || mode === 'learn' || !known)) return;
+    if (mode === 'lobby' || mode === 'learn' || known) e.preventDefault();
     if (e.repeat) return;
     press(control, 'key', { code: e.code || '', key: e.key || '' });
   }
 
   function onKeyUp(e) {
     const control = 'k:' + (e.code || e.key);
-    if (mode !== 'lobby' && !dialogOpen() && controlOf(control)) e.preventDefault();   // (some browsers press a button as Space comes up)
+    if (mode !== 'lobby' && !dialogOpen() && (controlOf(control) || performance.now() < freshUntil)) e.preventDefault();   // (some browsers press a button as Space comes up)
     lift(control);
   }
 
@@ -1432,10 +1616,24 @@ const TG = (() => {
     if (gp.mapping === 'standard' && k === 9) {
       if (mode === 'lobby') startMatch();
       else if (mode === 'play') pause(!paused);
-      else startMatch();
+      else if (performance.now() < freshUntil) return;
+      else if (mode === 'learn') { if (L.done) endLearn(!players.length); }
+      else again();
       return;
     }
     press('p:' + gp.index + ':' + k, 'pad', { pad: gp.index + 1, button: k });
+  }
+
+  /* A gamepad gone (its battery, its cable), and someone plays on it: the
+     match waits, and says so; when it is there again that is said too. */
+  function padGone(e) {
+    for (const id of Object.keys(padDown)) if (id.startsWith(e.gamepad.index + ':')) { delete padDown[id]; lift('p:' + id); }
+    const n = e.gamepad.index, on = (c) => typeof c === 'string' && c.startsWith('p:' + n + ':');
+    const whose = players.filter(p => plays(p) && (on(p.control) || on(p.control2)));
+    if (whose.length) pauseForPeople(['why_pad', { n: n + 1, names: whose.map(nameOf).join(', ') }]);
+  }
+  function padBack(e) {
+    if (mode === 'play' && paused && why && why[0] === 'why_pad' && why[1].n === e.gamepad.index + 1) { why = ['why_padBack', { n: why[1].n }]; renderPause(); }
   }
 
   /* ── Effects ─────────────────────────────────────────────────────────── */
@@ -1447,13 +1645,18 @@ const TG = (() => {
   let confetti = [];         // falling round the card that shows who won
   let shake = 0;
   let banner = null;         // { text, colour, shape, until }
+  let notice = null;         // { text, until }: said over the arena, whatever else is there
   let closingAt = -1;
-  const reduced = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // no shaking, no blinking, no confetti: chosen here, or on the device
+  const reduced = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  const calmNow = () => settings.calm || reduced.matches;
 
   function resetEffects() {
     trails = (sim ? sim.ships : []).map(() => []);
     bits = []; rings = []; words = []; shake = 0; banner = null; closingAt = -1;
   }
+
+  function jolt(sec) { if (!calmNow()) shake = sec; }
 
   function burst(x, y, colour, n, speed, life, size) {
     for (let k = 0; k < n; k++) {
@@ -1471,7 +1674,7 @@ const TG = (() => {
 
   /* Confetti in the winners' colours and gold, over the whole stage. */
   function party(colours) {
-    if (reduced) return;
+    if (calmNow()) return;
     for (let k = 0; k < 120; k++) {
       confetti.push({
         x: Math.random() * F.lw, y: -20 - Math.random() * F.lh * 0.6, vx: (Math.random() - 0.5) * 60, vy: 130 + Math.random() * 130,
@@ -1484,17 +1687,28 @@ const TG = (() => {
   /* While fast forwarding only a ship's end and a round's or the match's
      end are heard, not a din of everything else five times over. */
   const LOUD = new Set(['die', 'round', 'match']);
-  function sound(name, arg) { if (!ff || LOUD.has(name)) S.play(name, arg); }
+  function sound(name, arg) { if (!demoOn() && (!ff || LOUD.has(name))) S.play(name, arg); }
+  /* Words that come up are a match's: in the first steps the strip has them,
+     and the computers of the waiting room play without. */
+  function tell(b) {
+    if (mode === 'lobby' || mode === 'learn') return;
+    banner = b;
+    say(b.text);
+  }
 
   function drain() {
-    const now = performance.now();
+    const now = performance.now(), match = mode === 'play' && !sim.practice;
     for (const e of sim.events) {
-      const p = e.i != null && e.i >= 0 ? players[e.i] : null;
-      if (stats && !sim.practice) B.note(stats, e, sim);
+      const p = e.i != null && e.i >= 0 ? cast[e.i] : null;
+      if (stats && match) B.note(stats, e, sim);
       switch (e.type) {
         case 'round':
           resetEffects();
-          if (sim.game === 'mix' && !sim.practice) say(t('round', { n: sim.round }) + ': ' + t('mode_' + sim.mode) + '. ' + t('desc_' + sim.mode));
+          if (!match) break;
+          keepMatch();
+          if (pressedAt < roundFrom) pauseIfGone();
+          roundFrom = now;
+          if (sim.game === 'mix') say(t('round', { n: sim.round }) + ': ' + t('mode_' + sim.mode) + '. ' + t('desc_' + sim.mode));
           break;
         case 'count': sound('count'); break;
         case 'tick': sound('tick', e.n); break;
@@ -1505,8 +1719,7 @@ const TG = (() => {
         case 'bump': sound('bump'); burst(e.x, e.y, COL.ink, 6, 12, 0.3, 0.45); break;
         case 'pop':
           sound('pop');
-          if (players[e.a]) burst(e.x, e.y, colourOf(players[e.a]), 3, 10, 0.35, 0.45);
-          if (players[e.b]) burst(e.x, e.y, colourOf(players[e.b]), 3, 10, 0.35, 0.45);
+          for (const k of [e.a, e.b]) if (cast[k]) burst(e.x, e.y, colourOf(cast[k]), 3, 10, 0.35, 0.45);
           break;
         case 'die':
           sound('die');
@@ -1514,7 +1727,7 @@ const TG = (() => {
             burst(e.x, e.y, colourOf(p), 26, 34, 0.9, 0.8);
             rings.push({ x: e.x, y: e.y, r: G.SHIP_R, life: 0.5, max: 0.5, colour: colourOf(p) });
           }
-          if (!reduced) shake = 0.35;
+          jolt(0.35);
           break;
         case 'shield':
           sound('shield');
@@ -1540,29 +1753,26 @@ const TG = (() => {
           sound('goal');
           burst(e.x, e.y, col, 40, 40, 1.0, 0.8);
           rings.push({ x: e.x, y: e.y, r: G.BALL_R, life: 0.6, max: 0.6, colour: col });
-          if (!reduced) shake = 0.3;
-          if (!sim.practice && sim.phase === 'play') {
-            banner = { text: t('goalFor', { team: t('teamName' + e.team) }), colour: col, shape: null, until: now + 1700 };
-            say(banner.text);
-          }
+          jolt(0.3);
+          if (match) keepMatch();
+          if (!sim.practice && sim.phase === 'play') tell({ text: t('goalFor', { team: t('teamName' + e.team) }), colour: col, shape: null, until: now + 1700 });
+          if (match) pauseIfGone();
           break;
         }
         case 'roundEnd': {
           const tie = ['ships', 'tag', 'trails'].includes(sim.mode) ? t('roundDraw') : t('drawTie');
           if (e.coop) {
             sound('round', false);
-            banner = { text: t(players.length === 1 ? 'coopOver1' : 'coopOver', { time: clock(e.time) }), colour: COL.warn, shape: null };
+            tell({ text: t(cast.length === 1 ? 'coopOver1' : 'coopOver', { time: clock(e.time) }), colour: COL.warn, shape: null });
           } else if (e.team != null) {
             sound('round', e.team >= 0);
-            banner = e.team < 0 ? { text: tie, colour: COL.wall, shape: null }
-              : { text: t(sim.mode === 'ball' ? 'teamWins' : 'teamRound', { team: t('teamName' + e.team) }), colour: teamColour(e.team), shape: null };
+            tell(e.team < 0 ? { text: tie, colour: COL.wall, shape: null }
+              : { text: t(sim.mode === 'ball' ? 'teamWins' : 'teamRound', { team: t('teamName' + e.team) }), colour: teamColour(e.team), shape: null });
           } else {
-            const w = e.i >= 0 ? players[e.i] : null;
-            sound('round', !!w);
-            banner = w ? { text: t('roundWin', { name: nameOf(w) }), colour: colourOf(w), shape: COLOURS[w.colour].shape }
-              : { text: tie, colour: COL.wall, shape: null };
+            const w = e.i >= 0 ? cast[e.i] : null;
+            if (mode !== 'learn') sound('round', !!w);
+            tell(w ? { text: t('roundWin', { name: nameOf(w) }), colour: colourOf(w), shape: COLOURS[w.colour].shape } : { text: tie, colour: COL.wall, shape: null });
           }
-          say(banner.text);
           break;
         }
         case 'splat': sound('splat'); if (p) burst(e.x, e.y, colourOf(p), 4, 8, 0.25, 0.5); break;
@@ -1576,8 +1786,7 @@ const TG = (() => {
           break;
         case 'spare':
           sound('spare');
-          banner = { text: e.left > 0 ? t('spare', { n: e.left }) : t('spareLast'), colour: COL.warn, shape: null, until: now + 1800 };
-          say(banner.text);
+          tell({ text: e.left > 0 ? t('spare', { n: e.left }) : t('spareLast'), colour: COL.warn, shape: null, until: now + 1800 });
           break;
         case 'gate':
           sound(e.done || (e.k === G.CHECKPOINTS - 1) ? 'lap' : 'gate');
@@ -1617,6 +1826,7 @@ const TG = (() => {
     }
     groundKey = '';
     renderPlayers();
+    renderKept();
   }
 
   const FONT = '"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -1646,6 +1856,7 @@ const TG = (() => {
      drawn over it, so that no ship is ever hidden; only between rounds do
      words lie over everything. */
   function draw(now) {
+    if (breaks.draw) { breaks.draw -= 1; throw new Error(breaks.word); }
     setLayout();
     ctx.fillStyle = COL.bg;
     ctx.fillRect(0, 0, F.lw, F.lh);
@@ -1654,7 +1865,7 @@ const TG = (() => {
     setNatural();
     drawGround();
     drawWalls();
-    const jolt = () => (shake > 0 ? (Math.random() - 0.5) * shake * 2.4 : 0), sx = jolt(), sy = jolt();
+    const off = () => (shake > 0 ? (Math.random() - 0.5) * shake * 2.4 : 0), sx = off(), sy = off();
     inWorld(sx, sy, drawFloor);
     drawSeats(now);
     setLayout();
@@ -1831,10 +2042,10 @@ const TG = (() => {
     ctx.lineWidth = 0.35;
     ctx.setLineDash([1.2, 1.2]);
     sim.ships.forEach((s, i) => {
-      if (!s.alive || !players[i]) return;
+      if (!s.alive || !cast[i]) return;
       const q = G.nextCheck(sim, i);
       ctx.globalAlpha = 0.3;
-      ctx.strokeStyle = colourOf(players[i]);
+      ctx.strokeStyle = colourOf(cast[i]);
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
       ctx.lineTo(q.x, q.y);
@@ -1872,7 +2083,7 @@ const TG = (() => {
   function drawTrails() {
     const pts = sim.trail;
     if (!pts.length) return;
-    const n = players.length, now = sim.clock, AGES = [0.4 * G.TRAIL_LIFE, 0.7 * G.TRAIL_LIFE, Infinity], ALPHA = [0.9, 0.55, 0.25];
+    const n = cast.length, now = sim.clock, AGES = [0.4 * G.TRAIL_LIFE, 0.7 * G.TRAIL_LIFE, Infinity], ALPHA = [0.9, 0.55, 0.25];
     const paths = [], last = new Array(n).fill(null);
     for (let o = 0; o < n; o++) paths.push(AGES.map(() => new Path2D()));
     for (const q of pts) {
@@ -1891,7 +2102,7 @@ const TG = (() => {
     ctx.lineJoin = 'round';
     ctx.lineWidth = G.TRAIL_R * 2;
     for (let o = 0; o < n; o++) {
-      ctx.strokeStyle = colourOf(players[o]);
+      ctx.strokeStyle = colourOf(cast[o]);
       for (let b = 2; b >= 0; b--) { ctx.globalAlpha = ALPHA[b]; ctx.stroke(paths[o][b]); }
     }
     ctx.restore();
@@ -1940,7 +2151,7 @@ const TG = (() => {
       ctx.save();
       ctx.translate(q.x, q.y);
       ctx.rotate((F.angle * Math.PI) / 180);
-      if (G.EXTRA_LIFE - q.age < 2 && Math.floor(now / 150) % 2) ctx.globalAlpha = 0.35;
+      if (G.EXTRA_LIFE - q.age < 2) ctx.globalAlpha = calmNow() ? 0.55 : Math.floor(now / 150) % 2 ? 0.35 : 1;
       ctx.fillStyle = COL.star;
       ctx.strokeStyle = COL.ballink;
       ctx.lineWidth = R * 0.12;
@@ -1987,7 +2198,7 @@ const TG = (() => {
     // each circle's track, faintly, and where a flying ship's next circle would be
     ctx.lineWidth = 0.35;
     for (let i = 0; i < ships.length; i++) {
-      const s = ships[i], p = players[i];
+      const s = ships[i], p = cast[i];
       if (!s.alive || !p) continue;
       ctx.strokeStyle = colourOf(p);
       if (s.mode === 'orbit') {
@@ -2016,12 +2227,13 @@ const TG = (() => {
       }
     }
     ctx.globalAlpha = 1;
+    for (let i = 0; i < ships.length; i++) if (ships[i].alive && cast[i] && aims(cast[i])) drawAim(ships[i], colourOf(cast[i]));
 
     // trails
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (let i = 0; i < ships.length; i++) {
-      const s = ships[i], p = players[i];
+      const s = ships[i], p = cast[i];
       if (!p) continue;
       // the last quarter second of the ship's path, by the game's clock
       const tr = trails[i] || (trails[i] = []);
@@ -2042,7 +2254,7 @@ const TG = (() => {
     ctx.globalAlpha = 1;
 
     // spheres, one path per colour, fading ones apart
-    const n = players.length;
+    const n = cast.length;
     for (let pass = 0; pass < (themeDark ? 3 : 2); pass++) {
       for (let o = 0; o < n; o++) {
         ctx.beginPath();
@@ -2058,7 +2270,7 @@ const TG = (() => {
           any = true;
         }
         if (!any) continue;
-        ctx.fillStyle = colourOf(players[o]);
+        ctx.fillStyle = colourOf(cast[o]);
         ctx.globalAlpha = pass === 0 ? 1 : pass === 1 ? 0.45 : 0.16;
         ctx.fill();
       }
@@ -2090,10 +2302,10 @@ const TG = (() => {
 
     // ships
     for (let i = 0; i < ships.length; i++) {
-      const s = ships[i], p = players[i];
+      const s = ships[i], p = cast[i];
       if (!s.alive || !p) continue;
       let a = 1;
-      if (s.safe > 0 && sim.phase === 'play' && !sim.practice && ['ships', 'coop', 'trails'].includes(sim.mode)) a = Math.floor(now / 90) % 2 ? 0.35 : 1;
+      if (s.safe > 0 && sim.phase === 'play' && !sim.practice && ['ships', 'coop', 'trails'].includes(sim.mode)) a = calmNow() ? 0.55 : Math.floor(now / 90) % 2 ? 0.35 : 1;
       const fl = flashOf(p, now);
       ctx.globalAlpha = a;
       ctx.save();
@@ -2113,6 +2325,7 @@ const TG = (() => {
       ctx.lineWidth = 0.45;
       ctx.strokeStyle = COL.arena;
       ctx.stroke();
+      drawNose();
       ctx.restore();
       if (s.shield || s.triple > 0) {
         ctx.save();
@@ -2145,7 +2358,7 @@ const TG = (() => {
         ctx.translate(s.x, s.y);
         ctx.strokeStyle = COL.warn;
         ctx.lineWidth = 0.7;
-        ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 120);
+        ctx.globalAlpha = calmNow() ? 0.9 : 0.6 + 0.4 * Math.sin(now / 120);
         ctx.beginPath();
         ctx.arc(0, 0, G.SHIP_R * 2.1, 0, Math.PI * 2);
         ctx.stroke();
@@ -2176,6 +2389,47 @@ const TG = (() => {
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
+  }
+
+  /* The way a ship is heading, on the ship itself: most of the shapes look
+     the same whichever way they go. */
+  function drawNose() {
+    const r = G.SHIP_R;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.92, 0);
+    ctx.lineTo(r * 0.12, r * 0.44);
+    ctx.lineTo(r * 0.34, 0);
+    ctx.lineTo(r * 0.12, -r * 0.44);
+    ctx.closePath();
+    ctx.fillStyle = COL.arena;
+    ctx.fill();
+  }
+
+  /* The tangent: from a ship that circles, the line it flies along if it
+     leaves its circle now, as far as the wall, fading. For the learner, and
+     for whoever has been given it. */
+  const AIM = 44;
+  const aims = (p) => p.aim && p.kind !== 'bot' && !p.away;
+  function drawAim(s, colour) {
+    if (s.mode !== 'orbit') return;
+    const v = Math.hypot(s.vx, s.vy) || 1, ux = s.vx / v, uy = s.vy / v, w = sim.walls;
+    const toWall = Math.min(ux > 0 ? (w.x1 - s.x) / ux : ux < 0 ? (w.x0 - s.x) / ux : Infinity, uy > 0 ? (w.y1 - s.y) / uy : uy < 0 ? (w.y0 - s.y) / uy : Infinity);
+    const from = G.SHIP_R * 1.7, to = Math.min(AIM, toWall - 0.5);
+    if (to <= from + 1) return;
+    const line = ctx.createLinearGradient(s.x + ux * from, s.y + uy * from, s.x + ux * AIM, s.y + uy * AIM);
+    line.addColorStop(0, colour);
+    line.addColorStop(1, 'transparent');
+    ctx.save();
+    ctx.strokeStyle = line;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 0.7;
+    ctx.lineCap = 'round';
+    ctx.setLineDash([1.5, 1.7]);
+    ctx.beginPath();
+    ctx.moveTo(s.x + ux * from, s.y + uy * from);
+    ctx.lineTo(s.x + ux * to, s.y + uy * to);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function flashOf(p, now) {
@@ -2344,7 +2598,7 @@ const TG = (() => {
      the round. */
   function drawSeats(now) {
     const two = settings.buttons === 2;
-    players.forEach((p, i) => {
+    cast.forEach((p, i) => {
       if (!p.seat) return;
       const q = seatXY(p.seat), ship = sim.ships[i];
       const dim = mode !== 'lobby' && sim.phase === 'play' && ship && !ship.alive ? 0.4 : 1;
@@ -2573,7 +2827,7 @@ const TG = (() => {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     lastChips = null;
-    if (mode !== 'lobby') {
+    if (mode === 'play' || mode === 'over') {
       if (sim.mode === 'ball') {
         // football: each team's goals, large and faint, in the half it defends
         const ax = sim.axis === 'x', L = ax ? sim.w : sim.h, C = ax ? sim.h : sim.w;
@@ -2599,7 +2853,7 @@ const TG = (() => {
       ctx.globalAlpha = 1;
     }
     drawWords(now);
-    if (sim.practice || sim.phase !== 'play') return;
+    if (sim.practice || sim.phase !== 'play' || mode === 'lobby') return;
 
     if (sim.t < 0.7) {
       ctx.globalAlpha = 1 - sim.t / 0.7;
@@ -2610,7 +2864,7 @@ const TG = (() => {
     // paint: the last seconds, large on the floor
     const left = sim.mode === 'paint' ? G.PAINT_TIME - sim.roundTime : 0;
     if (left > 0 && left <= G.PAINT_TICKS) {
-      ctx.globalAlpha = 0.16 + 0.3 * (left - Math.floor(left));
+      ctx.globalAlpha = calmNow() ? 0.3 : 0.16 + 0.3 * (left - Math.floor(left));
       ctx.font = '600 ' + Math.round(big * 1.5) + 'px ' + FONT;
       ctx.fillStyle = COL.ink;
       ctx.fillText(String(Math.ceil(left)), cx, cy);
@@ -2686,7 +2940,9 @@ const TG = (() => {
     const cx = F.lw / 2, cy = F.lh / 2, big = bigSize();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (sim.phase === 'countdown') drawCountdown(cx, cy, big);
+    if (sim.phase === 'countdown' && mode !== 'lobby') drawCountdown(cx, cy, big);
+    if (notice && now >= notice.until) notice = null;
+    if (notice) drawBanner({ text: notice.text, colour: COL.warn, shape: null }, cx, F.lh * 0.86);
     if (banner && !banner.until && mode === 'play' && (sim.phase === 'roundEnd' || sim.phase === 'matchEnd')) drawBanner(banner, cx, cy);
 
     // playing on after a pause: a short count
@@ -2727,10 +2983,19 @@ const TG = (() => {
     return pictures[key];
   }
 
+  /* Those who are so many points from winning the match, by name; none in a
+     match of a single point, or while no one has any. */
+  function pointsFrom(k) {
+    if (mode !== 'play' || sim.mode === 'coop' || sim.target < 2) return [];
+    if (sim.teamsOn) return [0, 1].filter(q => sim.teams[q].score === sim.target - k).map(q => t('teamName' + q));
+    return players.filter((p, i) => sim.players[i] && sim.players[i].score === sim.target - k).map(nameOf);
+  }
+
   /* While a round counts down: which game and round, how it is played (at
      the match's start, and in mixed each time), who is who, and the count. */
   function drawCountdown(cx, cy, big) {
     const left = sim.countdown - sim.t, n = Math.max(1, Math.ceil(left)), mixed = sim.game === 'mix';
+    if (mode === 'learn' && n > G.COUNTDOWN) return;       // (the strip says what comes)
     const name = t('mode_' + sim.mode);
     const title = sim.mode === 'ball' || sim.mode === 'coop' ? name : name + ' \u00b7 ' + t('round', { n: sim.round });
     ctx.fillStyle = COL.ink;
@@ -2744,10 +3009,19 @@ const TG = (() => {
       const img = pictureOf(sim.mode), a = big * 0.98;
       if (img.complete && img.naturalWidth) ctx.drawImage(img, cx - a / 2, cy - a / 2, a, a);
     }
-    const room = Math.min(F.lw - 24, 640);
-    fitFont(title, 600, Math.round(big * (mixed ? 0.32 : 0.25)), room, 12);
+    if (mode === 'learn') return;
+    const room = Math.min(F.lw - 24, 640), size = Math.round(big * (mixed ? 0.32 : 0.25));
+    fitFont(title, 600, size, room, 12);
     ctx.fillStyle = mixed ? COL.ink : COL.muted;
     ctx.fillText(title, cx, cy - big * 0.74);
+    // whoever is a single point from winning, for the others to know
+    const near = pointsFrom(1);
+    if (near.length) {
+      const text = t('matchPoint', { names: near.join(', ') });
+      fitFont(text, 600, clamp(big * 0.17, 13, 20), room, 11);
+      ctx.fillStyle = COL.warn;
+      ctx.fillText(text, cx, cy - big * 0.74 - size * 0.95);
+    }
     if (sim.round === 1 || mixed) {
       const fs = Math.round(clamp(big * 0.16, 14, 21)), lh = Math.round(fs * 1.35);
       ctx.font = '500 ' + fs + 'px ' + FONT;
@@ -2761,7 +3035,7 @@ const TG = (() => {
     }
     ctx.font = '600 ' + clamp(V.k * 3.4, 12, 18) + 'px ' + FONT;
     sim.ships.forEach((s, i) => {
-      const p = players[i], key = p ? tagOf(p) : '';
+      const p = cast[i], key = p ? tagOf(p) : '';
       const tag = !p ? '' : p.name && key ? p.name + ' \u00b7 ' + key : p.name || key;
       if (!tag) return;
       const q = worldToLayout(s.cx, s.cy), w = ctx.measureText(tag).width + 14, h = 24;
@@ -2778,11 +3052,24 @@ const TG = (() => {
 
   let last = 0, acc = 0;
 
+  const breaks = { step: 0, draw: 0, word: 'a fault for the tests' };   // the tests may have so many steps or pictures fail
+  let asleep = false;        // the waiting room's computers rest: their picture stands
+
+  /* A picture: the game goes on by the time since the last one, and is
+     drawn. An error in either is met (see upset), and never stops the
+     loop. */
   function loop(now) {
     requestAnimationFrame(loop);
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0, rests = resting(now);
     last = now;
-    pollPads();
+    try { pollPads(); if (!rests) goOn(dt); } catch (e) { upset(e); }
+    if (rests && asleep) return;
+    asleep = rests;
+    try { draw(now); drawFaults = 0; } catch (e) { drawUpset(e); }
+  }
+
+  function goOn(dt) {
+    if (breaks.step) { breaks.step -= 1; throw new Error(breaks.word); }
     if (countIn > 0 && !paused) countOn(dt * warp);
     else if (sim && !still()) {
       const slow = sim.phase === 'roundEnd' && sim.t < 0.45 ? 0.3 : 1;
@@ -2796,13 +3083,13 @@ const TG = (() => {
         // the round over, the rest of the frame at the normal speed; and a
         // slow device fast forwards as fast as it can, never in long frames
         if (wasFf && (!ff || performance.now() - t0 > 12)) { acc = 0; break; }
+        if (still()) { acc = 0; break; }      // (no one is there, and it was paused for them)
       }
       if (acc >= G.STEP) acc = 0;
       if (mode === 'play' && sim.phase === 'matchEnd' && sim.t > 0.9) showOver();
     }
     renderFf();
     tickEffects(dt);
-    try { draw(now); } catch (e) { setLayout(); throw e; }
   }
 
   /* The short count before a paused match goes on. */
@@ -2814,13 +3101,15 @@ const TG = (() => {
   }
 
   function tick() {
+    if (mode === 'learn') { tickLearn(performance.now()); return; }
     applyInputs();
-    for (let i = 0; i < players.length && i < sim.ships.length; i++) {
-      if (players[i].kind === 'bot') G.botPlay(sim, i);
+    for (let i = 0; i < cast.length && i < sim.ships.length; i++) {
+      if (cast[i].kind === 'bot' || cast[i].away) G.botPlay(sim, i);
     }
     G.step(sim);
     if (ff && sim.phase !== 'play') setFf(false);   // the round's end at the normal speed, and heard
     if (sim.events.length) drain();
+    if (demoOn()) tendDemo();
   }
 
   /* ── The waiting room ────────────────────────────────────────────────── */
@@ -2857,6 +3146,7 @@ const TG = (() => {
      after one that moves them to the other team. */
   function playerItem(p) {
     const li = make('li', 'tg-player' + (teamsNow() ? ' tg-t' + p.team : '')), name = nameOf(p);
+    li.setAttribute('data-player', p.id);
     li.style.setProperty('--tg-c', colourOf(p));
 
     const who = make('span', 'tg-pl-who');
@@ -2903,7 +3193,7 @@ const TG = (() => {
     rebuilt(list, () => {
       list.textContent = '';
       list.classList.toggle('tg-teamed', teams);
-      if (!players.length) list.appendChild(make('li', 'tg-none', t('noPlayers')));
+      if (!players.length) list.appendChild(make('li', 'tg-none tg-sr', t('noPlayers')));
       else if (!teams) for (const p of players) list.appendChild(playerItem(p));
       else for (const team of [0, 1]) {
         const head = make('li', 'tg-teamhead tg-t' + team, t('teamName' + team));
@@ -2914,15 +3204,40 @@ const TG = (() => {
     });
     byId('tg-start').setAttribute('aria-disabled', !enoughPlayers() || (teams && !teamsReady()) || waitingForSecond() ? 'true' : 'false');
     byId('tg-addbot').disabled = players.length >= G.MAX_PLAYERS;
+    renderLeads();
     renderQuick();
   }
 
-  /* While no one is there: the players of the last match, by name, and a
-     match at once against computers. */
+  /* The player's line in the list answers their button, as their ship does:
+     behind the card the ship may not be seen. */
+  function lightUp(p) {
+    const el = document.querySelector('[data-player="' + p.id + '"]');
+    if (el && el.animate) el.animate([{ backgroundColor: 'color-mix(in srgb, ' + colourOf(p) + ' 48%, transparent)' }, {}], { duration: 450, easing: 'ease-out' });
+  }
+
+  /* What there is to do: to join, and once someone has, to try one's button
+     while the others come. */
+  function renderLeads() {
+    const two = settings.buttons === 2, some = players.some(p => p.kind !== 'bot');
+    for (const [id, how] of [['tg-lead-touch', 'Touch'], ['tg-lead-keys', 'Keys']]) {
+      const el = byId(id);
+      el.setAttribute('data-t', (some ? 'leadTry' : 'lead') + how + (two ? '2' : ''));
+      el.textContent = t(el.getAttribute('data-t'));
+    }
+  }
+
+  /* While no one is there: the players of the last match, by name, a match
+     at once against computers, and the first steps, which come first for
+     someone who has not been here before. */
   function renderQuick() {
-    byId('tg-quick').hidden = players.length > 0;
+    const box = byId('tg-quick');
+    box.hidden = players.length > 0;
     if (players.length) return;
     const last = readRoster(settings.last), who = byId('tg-same-who'), solo = soloButtons(), two = settings.buttons === 2;
+    const isNew = !last.length && !settings.learnt;
+    const learn = byId('tg-learnbtn');
+    learn.classList.toggle('tg-quick-first', isNew);
+    if (isNew !== (box.firstElementChild === learn)) { if (isNew) box.prepend(learn); else box.append(learn); }
     byId('tg-same').hidden = !last.length;
     who.textContent = '';
     for (const p of last) {
@@ -2970,6 +3285,8 @@ const TG = (() => {
     byId('tg-who-levels').hidden = !bot;
     document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute('data-level') === p.level)));
     byId('tg-who-shield').checked = p.shield;
+    byId('tg-who-aim').checked = p.aim;
+    byId('tg-who-aimrow').hidden = bot;
 
     // the names used before, but for those in use
     const known = byId('tg-who-known'), used = new Set(players.map(q => q.name.toLowerCase()));
@@ -3023,16 +3340,34 @@ const TG = (() => {
     if (whoByKey) focusOn('name-' + p.id);
   }
 
-  /* The settings' line about the names kept, while there are any. */
+  /* What is kept in this browser, and that it can be forgotten: the names
+     alone, while there are any, or all of it, as if the page were new. */
   function renderNames() {
-    byId('tg-set-names').hidden = !settings.names.length && !settings.last.some(p => p.name);
+    byId('tg-forget').hidden = !settings.names.length && !settings.last.some(p => p.name);
   }
   function forgetNames() {
     settings.names = [];
     settings.last = settings.last.map(p => Object.assign({}, p, { name: '' }));
     saveSettings();
+    forgetMatch();                       // (it has them too)
     renderNames();
     renderQuick();
+    renderKept();
+  }
+  function forgetAll() {
+    const lang0 = settings.lang;
+    Object.assign(settings, JSON.parse(JSON.stringify(DEFAULTS)), { lang: lang0 });
+    try { localStorage.removeItem(STORE); } catch (e) { /* nothing was kept */ }
+    if (lang0) saveSettings();
+    forgetMatch();
+    gone.clear();
+    for (const p of players) Object.assign(p, { name: '', wins: 0, control2: null, kind2: null, info2: null });
+    respace();
+    applyLang();
+    measure();
+    buildPractice();
+    say(t('forgotten'));
+    byId('tg-forgotten').textContent = t('forgotten');
   }
 
   /* ── The game ────────────────────────────────────────────────────────── */
@@ -3051,7 +3386,11 @@ const TG = (() => {
     byId('tg-balls').hidden = m !== 'ball';
     byId('tg-teams').hidden = G.TEAMS[m] !== 'optional';
     byId('tg-teams').setAttribute('aria-pressed', String(settings.teams));
-    byId('tg-extras').hidden = !HAS_EXTRAS.has(m);
+    const all = G.MIXED.length, k = settings.mixed.length || all;
+    byId('tg-mixbtn').hidden = m !== 'mix';
+    byId('tg-mixbtn-text').textContent = k === all ? t('mixAll', { n: all }) : t('mixSome', { k, n: all });
+    renderMixed();
+    byId('tg-extras').hidden = !HAS_EXTRAS.has(m) || (m === 'mix' && k < all && !settings.mixed.includes('ships'));
     byId('tg-extras').setAttribute('aria-pressed', String(settings.extras));
     byId('tg-modepic').setAttribute('href', '#tg-pic-' + m);
     byId('tg-modename').textContent = t('mode_' + m);
@@ -3075,6 +3414,36 @@ const TG = (() => {
     }
   }
 
+  /* The games mixed plays, each with a box to tick; the last two that are
+     left cannot be left out. */
+  function renderMixed() {
+    const box = byId('tg-mixlist'), on = new Set(settings.mixed.length ? settings.mixed : G.MIXED);
+    rebuilt(box, () => {
+      box.textContent = '';
+      for (const m of G.MIXED) {
+        const row = make('label', 'tg-check tg-mixitem'), tick = make('input');
+        tick.type = 'checkbox';
+        tick.value = m;
+        tick.checked = on.has(m);
+        tick.disabled = on.size <= 2 && on.has(m);
+        tick.setAttribute('data-id', 'mix-' + m);
+        tick.addEventListener('change', () => {
+          if (tick.checked) on.add(m); else on.delete(m);
+          setMixed([...on]);
+        });
+        row.append(tick, picSvg(m), make('span', '', t('mode_' + m)));
+        box.appendChild(row);
+      }
+    });
+    byId('tg-mix-all').disabled = on.size === G.MIXED.length;
+  }
+  function setMixed(names) {
+    settings.mixed = cleanMixed(names);
+    saveSettings();
+    renderTargets();
+    if (mode === 'lobby') buildPractice();
+  }
+
   function setMode(m) {
     if (!G.MODES.includes(m)) return;
     settings.mode = m;
@@ -3085,12 +3454,12 @@ const TG = (() => {
   }
 
   let noteTimer = 0;
-  function note(text) {
+  function note(text, ms) {
     const el = byId('tg-note');
     if (!el) return;
     el.textContent = text;
     clearTimeout(noteTimer);
-    if (text) noteTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+    if (text) noteTimer = setTimeout(() => { el.textContent = ''; }, ms || 4000);
   }
 
   function say(text) {
@@ -3101,6 +3470,7 @@ const TG = (() => {
   /* ── Words on the page ───────────────────────────────────────────────── */
 
   function applyLang() {
+    calmDown();
     root.lang = lang;
     document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.getAttribute('data-t')); });
     document.querySelectorAll('[data-t-label]').forEach(el => {
@@ -3120,37 +3490,154 @@ const TG = (() => {
     renderTargets();
     renderPlayers();
     renderNames();
+    renderKept();
+    renderLearn();
+    renderApp();
     setFf(ff);
+    byId('tg-forgotten').textContent = '';
     document.querySelectorAll('[name="tg-lang"]').forEach(r => { r.checked = r.value === lang; });
   }
 
+  /* ── How to play ─────────────────────────────────────────────────────── */
+
+  /* A text whose **words** are bold, into an element. */
+  function rich(el, text) {
+    text.split(/\*\*(.+?)\*\*/).forEach((part, k) => { if (part) el.appendChild(k % 2 ? make('b', '', part) : document.createTextNode(part)); });
+    return el;
+  }
+  const button = (cls, text, act) => { const b = make('button', cls, text); b.type = 'button'; b.addEventListener('click', act); return b; };
+
+  /* Its parts under each other, and their names over them to go to one by. */
   function renderHelp() {
-    const body = byId('tg-help-body');
-    if (!body) return;
+    const body = byId('tg-help-body'), nav = byId('tg-help-nav'), H = HELP[lang];
     body.textContent = '';
-    for (const [head, items] of HELP[lang]) {
-      const h = document.createElement('h3');
-      h.textContent = head;
-      const ul = document.createElement('ul');
-      for (const item of items) {
-        const li = document.createElement('li');
-        item.split(/\*\*(.+?)\*\*/).forEach((part, k) => {
-          if (!part) return;
-          if (k % 2) { const b = document.createElement('b'); b.textContent = part; li.appendChild(b); }
-          else li.appendChild(document.createTextNode(part));
-        });
-        ul.appendChild(li);
-      }
-      body.append(h, ul);
+    nav.textContent = '';
+    for (const id of HELP_PARTS) {
+      const q = H[id], part = make('section', 'tg-hp'), head = make('h3', '', q.head);
+      part.id = 'tg-hp-' + id;
+      head.id = 'tg-hh-' + id;
+      head.tabIndex = -1;
+      part.setAttribute('aria-labelledby', head.id);
+      part.appendChild(head);
+      if (q.pics) part.append(helpPictures(q.pics), button('tg-btn tg-btn-go', t('learn'), startLearn));
+      if (q.games) for (const m of G.MODES) part.appendChild(helpGame(m, q.games[m]));
+      if (q.items) { const ul = make('ul'); for (const s of q.items) ul.appendChild(rich(make('li'), s)); part.appendChild(ul); }
+      if (q.asks) { const dl = make('dl'); for (const [what, then] of q.asks) dl.append(make('dt', '', what), rich(make('dd'), then)); part.appendChild(dl); }
+      if (id === 'about') part.appendChild(helpAbout());
+      body.appendChild(part);
+      const name = button('', q.head, () => {
+        body.scrollTop = part.offsetTop - 14;
+        head.focus({ preventScroll: true });
+        markPart();
+      });
+      name.setAttribute('data-part', id);
+      nav.appendChild(name);
+    }
+    markPart();
+  }
+  /* The one thing to know, in three pictures, by how the buttons are set. */
+  function helpPictures(pics) {
+    const row = make('div', 'tg-hsteps');
+    pics[(settings.hold ? 'hold' : 'tap') + settings.buttons].forEach((text, k) => {
+      const one = make('figure');
+      one.append(picSvg('step' + (k + 1)), make('figcaption', '', text));
+      one.firstChild.setAttribute('viewBox', '0 0 96 64');
+      row.appendChild(one);
+    });
+    return row;
+  }
+  function helpGame(m, [how, tip]) {
+    const box = make('div', 'tg-hgame'), text = make('div'), hint = make('p', 'tg-htip');
+    box.id = 'tg-hg-' + m;
+    box.tabIndex = -1;
+    hint.append(make('b', '', t('tip') + ' '), document.createTextNode(tip));
+    text.append(make('h4', '', t('mode_' + m)), make('p', 'tg-hgoal', t('desc_' + m)), rich(make('p'), how), hint);
+    box.append(picSvg(m), text);
+    return box;
+  }
+  function openHelp(m) {
+    openDialog('tg-help');
+    const body = byId('tg-help-body'), at = m ? byId('tg-hg-' + m) : null;
+    body.scrollTop = at ? at.offsetTop - 8 : 0;
+    if (at) at.focus({ preventScroll: true });
+    markPart();
+  }
+  /* The name of the part that is read now is marked: at the end of the text
+     the last one, which is too short to come to the top. */
+  function markPart() {
+    const body = byId('tg-help-body'), nav = byId('tg-help-nav'), top = body.scrollTop;
+    let now = HELP_PARTS[0];
+    if (top > 0 && top >= body.scrollHeight - body.clientHeight - 2) now = HELP_PARTS[HELP_PARTS.length - 1];
+    else for (const id of HELP_PARTS) if (byId('tg-hp-' + id).offsetTop <= top + 60) now = id;
+    for (const b of nav.children) {
+      const on = b.getAttribute('data-part') === now;
+      if (on === (b.getAttribute('aria-current') === 'true')) continue;
+      if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      if (on) nav.scrollLeft = b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2;
     }
   }
 
+  /* Which version it is (its files' addresses tell), who to write to, and
+     the facts such a letter needs. */
+  const version = () => [...document.querySelectorAll('script[src], link[href]')].map(e => /\/tangent\/.*[?&]v=(\d{8}[a-z]?)/.exec(e.src || e.href)).filter(Boolean).map(m => m[1]).sort().pop() || '';
+  function helpAbout() {
+    const box = make('div', 'tg-habout'), links = make('p'), said = make('span', 'tg-hsaid');
+    // As HTML: where the page stands alone, in a repository of its own, such
+    // a link goes to the page on kvotab.se (scripts/tool-repos/build.py).
+    links.innerHTML = '<a href="./privacy.html" target="_blank" rel="noopener"></a><a></a>';
+    links.firstChild.textContent = t('privacy');
+    links.lastChild.textContent = t('writeUs');
+    links.lastChild.href = 'mailto:pa@kvotab.se?subject=' + encodeURIComponent('Tangent ' + version());
+    said.setAttribute('role', 'status');
+    const row = make('p', 'tg-hcopy');
+    row.append(button('tg-btn', t('copyFacts'), () => {
+      const done = (ok) => { said.textContent = t(ok ? 'copied' : 'copyFailed'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(facts()).then(() => done(true), () => done(false)); else done(false);
+    }), said);
+    box.append(make('p', '', t('version', { v: version() })), links, make('p', 'tg-hwhy', t('copyWhy')), row);
+    return box;
+  }
+  function facts() {
+    const own = Object.keys(DEFAULTS).filter(k => !['names', 'last', 'best', 'lang'].includes(k) && String(settings[k]) !== String(DEFAULTS[k])).map(k => k + ' ' + settings[k]);
+    return ['Tangent ' + version(), navigator.userAgent,
+      'window ' + window.innerWidth + ' x ' + window.innerHeight + ' at ' + window.devicePixelRatio + ', turned ' + F.angle + ', ' + (touchy ? 'touch' : 'no touch') + ', ' + (themeDark ? 'dark' : 'light') + ', ' + lang + ', ' + (O.installed() ? 'an app' : 'in the browser'),
+      mode + (sim ? ', ' + sim.mode : '') + ', players: ' + (players.map(p => p.kind).join(' ') || 'none'),
+      'settings: ' + (own.join(', ') || 'as they come'), 'faults: ' + (seen.join(' | ') || 'none')].join('\n');
+  }
+
+  /* ── Sound and picture ───────────────────────────────────────────────── */
+
   function renderSound() {
     const b = byId('tg-pause-sound');
-    if (b) { b.textContent = settings.sound ? t('soundOn') : t('soundOff'); b.setAttribute('aria-pressed', String(settings.sound)); }
-    const c = byId('tg-sound');
-    if (c) c.checked = settings.sound;
+    b.textContent = settings.sound ? t('soundOn') : t('soundOff');
+    b.setAttribute('aria-pressed', String(settings.sound));
+    byId('tg-sound').checked = settings.sound;
+    byId('tg-calm').checked = settings.calm;
+    document.querySelectorAll('.tg-volume').forEach(r => {
+      if (Number(r.value) !== settings.volume) r.value = settings.volume;
+      r.disabled = !settings.sound;
+      r.style.setProperty('--v', String(settings.volume / 100));
+      r.setAttribute('aria-valuetext', t('volumeOf', { n: settings.volume }));
+    });
+    root.classList.toggle('tg-calm', calmNow());
     S.setOn(settings.sound);
+    S.setVolume(settings.volume);
+  }
+  function setSound(on) { settings.sound = on; saveSettings(); renderSound(); }
+  let heardAt = 0;
+  function setVolume(v) {
+    settings.volume = clamp(Math.round(v), 0, 100);
+    saveSettings();
+    renderSound();
+    // how loud it now is, not oftener than it can be told apart
+    if (performance.now() - heardAt > 140) { heardAt = performance.now(); S.play('latch', 2); }
+  }
+  function setCalm(on) {
+    settings.calm = on;
+    saveSettings();
+    renderSound();
+    if (calmNow()) { confetti = []; shake = 0; }
+    if (mode === 'lobby') buildPractice();
   }
 
   /* The buttons: the settings' choices, the waiting room's words, and a
@@ -3162,11 +3649,7 @@ const TG = (() => {
     document.querySelectorAll('[name="tg-hold"]').forEach(r => { r.checked = (r.value === '1') === settings.hold; });
     document.querySelectorAll('[name="tg-speed"]').forEach(r => { r.checked = r.value === settings.speed; });
     byId('tg-set-spin').disabled = two;
-    for (const [id, key] of [['tg-lead-touch', 'leadTouch'], ['tg-lead-keys', 'leadKeys']]) {
-      const el = byId(id);
-      el.setAttribute('data-t', two ? key + '2' : key);
-      el.textContent = t(el.getAttribute('data-t'));
-    }
+    renderLeads();
     const text = t('ctl' + settings.buttons + (settings.hold ? 'hold' : 'tap'), { way: t(settings.spin === -1 ? 'wayCcw' : 'wayCw') })
       + (settings.speed === 'normal' ? '' : ' ' + t('ctl_' + settings.speed));
     const ctl = byId('tg-ctl');
@@ -3191,8 +3674,34 @@ const TG = (() => {
     }
     renderControls();
     renderPlayers();
+    renderHelp();                         // (its pictures say how the buttons are set)
     measure();
     if (mode === 'lobby') buildPractice();
+  }
+
+  /* ── As an app, and without a connection ─────────────────────────────── */
+
+  let offlineIs = 'offlineSoon';
+  function renderApp() {
+    const way = O.way(), app = O.installed();
+    byId('tg-app-how').textContent = app ? t('appIs') : way === 'ios' ? t('appIos') : way === 'mac' ? t('appMac') : '';
+    byId('tg-app-help').hidden = app || !way;
+    byId('tg-app-go').hidden = way !== 'ask';
+    byId('tg-offline').textContent = t(O.ready() ? offlineIs : 'offlineNo');
+  }
+  function startOffline() {
+    O.onWay(renderApp);
+    O.register().then(whole => { if (whole) { offlineIs = 'offlineYes'; renderApp(); } }).catch(() => { offlineIs = 'offlineNo'; renderApp(); });
+  }
+  /* A page left open for days (an app is) says when the site has a newer
+     version: looked for as it is come back to, half an hour after the last
+     time at the soonest, and never in the middle of a match. */
+  const LOOK = { ms: 30 * 60e3 };
+  let lookedAt = Date.now();
+  function lookForNewer() {
+    if (Date.now() - lookedAt < LOOK.ms || location.protocol === 'file:') return;
+    lookedAt = Date.now();
+    O.newer().then(yes => { byId('tg-newer').hidden = !yes; }).catch(() => { lookedAt = -Infinity; /* no network: at the next return */ });
   }
 
   /* ── Full screen, and the screen kept awake ──────────────────────────── */
@@ -3219,12 +3728,46 @@ const TG = (() => {
     }
   }
 
-  let lock = null;
+  /* An iPad in full screen says that it is upright again, but not that it has
+     been turned from there: the page only becomes as wide as the screen is
+     high. Seats and arena would then be laid out for a screen that lies the
+     other way. Out of full screen it says so at once: the page goes there, and
+     a match waits.
+     Only there: other tablets tell of every turn, though a slow one may have
+     its size a good while after its angle.
+     `asTurned`: whether being as wide as the screen's longer side goes with an
+     angle of 90 or 270 here, as on what is built upright, or without one; null
+     where the page has only a part of the screen, until it has the whole. */
+  let asTurned = null, unsaid = 0;
+  function turnGoesWithAngle() {
+    const a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height), w = window.innerWidth;
+    return { whole: Math.min(Math.abs(w - a), Math.abs(w - b)) <= 2, fits: (Math.abs(w - b) < Math.abs(w - a)) === (angleNow() % 180 === 90) };
+  }
+  function watchTurn() {
+    clearTimeout(unsaid);
+    if (!touchy || !/^Apple/.test(navigator.vendor)) return;
+    const now = turnGoesWithAngle();
+    if (!fsElement()) asTurned = now.whole ? now.fits : null;
+    else if (!now.whole) return;                 // (a part of the screen, or on its way to the whole of it)
+    else if (asTurned === null) asTurned = now.fits;
+    // (angle and size do not come in the same moment where both do)
+    else if (now.fits !== asTurned) unsaid = setTimeout(() => { if (fsElement() && turnGoesWithAngle().fits !== asTurned) leaveTurned(); }, 400);
+  }
+  function leaveTurned() {
+    if (mode === 'play' && players.some(plays)) pause(true, ['why_turned']);
+    else if (mode === 'lobby') note(t('why_turned'), 9000);
+    toggleFullscreen();
+  }
+
+  let lock = null, awake = false;        // the lock, and whether one is wanted
   async function wake(on) {
+    awake = on;
     try {
       if (on && !lock && navigator.wakeLock && document.visibilityState === 'visible') {
-        lock = await navigator.wakeLock.request('screen');
-        lock.addEventListener('release', () => { lock = null; });
+        const l = await navigator.wakeLock.request('screen');
+        if (!awake || lock) { await l.release(); return; }     // (no longer wanted by now, or asked for twice)
+        lock = l;
+        l.addEventListener('release', () => { if (lock === l) lock = null; });
       } else if (!on && lock) {
         const l = lock;
         lock = null;
@@ -3264,11 +3807,22 @@ const TG = (() => {
 
     stage.addEventListener('pointerdown', onPointerDown);
     stage.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
+    // where the players sit, a finger that slides in from the screen's edge
+    // must not take Safari a page back
+    stage.addEventListener('touchstart', (e) => { if (e.cancelable && !(e.target.closest && e.target.closest(UI))) e.preventDefault(); }, { passive: false });
+    window.addEventListener('gamepaddisconnected', padGone);
+    window.addEventListener('gamepadconnected', padBack);
+    window.addEventListener('popstate', onPop);
+    // anything that is touched wakes the computers of the waiting room
+    for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) window.addEventListener(type, stir, { capture: true, passive: true });
+    canvas.addEventListener('contextrestored', () => { groundKey = ''; stir(); });
+    watchFaults();
     // a finger, a key or a mouse button let go anywhere, or the window left
     for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, onPointerUp, true);
     window.addEventListener('mouseup', onMouseUp, true);
     window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', () => { liftAll(); pauseForPeople(); });
+    window.addEventListener('blur', () => { liftAll(); pauseForPeople(['why_window']); });
     stage.addEventListener('contextmenu', (e) => { if (!(e.target.closest && e.target.closest('.tg-card'))) e.preventDefault(); });
     // the mouse's side buttons go back and forward a page: not here
     for (const type of ['mouseup', 'pointerup', 'auxclick']) {
@@ -3293,7 +3847,7 @@ const TG = (() => {
     }));
     for (const type of ['touchend', 'pointerup', 'click']) window.addEventListener(type, () => S.unlock(), true);
 
-    byId('tg-start').addEventListener('click', startMatch);
+    byId('tg-start').addEventListener('click', () => startMatch());
     byId('tg-addbot').addEventListener('click', () => {
       const p = join('bot', null, {}, null);
       if (p) p.level = 'normal';
@@ -3323,9 +3877,18 @@ const TG = (() => {
       saveSettings();
       renderTargets();
     });
+    byId('tg-mixbtn').addEventListener('click', () => openDialog('tg-mixes'));
+    byId('tg-mix-all').addEventListener('click', () => setMixed([]));
     // while no one is there yet
     byId('tg-same').addEventListener('click', samePlayers);
     byId('tg-solo').addEventListener('click', playNow);
+    byId('tg-goon').addEventListener('click', goOnMatch);
+    // the first steps
+    byId('tg-learnbtn').addEventListener('click', startLearn);
+    byId('tg-learn-skip').addEventListener('click', () => { if (mode === 'learn') onStep(T.skip(L)); });
+    byId('tg-learn-stop').addEventListener('click', () => endLearn(false));
+    byId('tg-learnt-play').addEventListener('click', () => endLearn(true));
+    byId('tg-learnt-back').addEventListener('click', () => endLearn(false));
     // one player: name, level, colour, shield
     byId('tg-who-name').setAttribute('maxlength', B.NAME_LENGTH);
     byId('tg-who-name').addEventListener('input', (e) => {
@@ -3346,6 +3909,7 @@ const TG = (() => {
       toPractice(p);
       renderPlayers();
     });
+    byId('tg-who-aim').addEventListener('change', (e) => { const p = whoNow(); if (p) p.aim = e.target.checked; });
     byId('tg-who-remove').addEventListener('click', () => {
       const p = whoNow();
       whoId = 0;
@@ -3359,7 +3923,8 @@ const TG = (() => {
       renderTargets();
       buildPractice();
     }));
-    byId('tg-helpbtn').addEventListener('click', () => openDialog('tg-help'));
+    byId('tg-helpbtn').addEventListener('click', () => openHelp());
+    byId('tg-help-body').addEventListener('scroll', markPart, { passive: true });
     byId('tg-setbtn').addEventListener('click', () => openDialog('tg-settings'));
     byId('tg-fsbtn').addEventListener('click', toggleFullscreen);
     byId('tg-pause-fs').addEventListener('click', toggleFullscreen);
@@ -3367,12 +3932,17 @@ const TG = (() => {
     byId('tg-pausebtn').addEventListener('click', () => pause(true));
     byId('tg-ffbtn').addEventListener('click', () => setFf(!ff));
     byId('tg-resume').addEventListener('click', () => pause(false));
-    byId('tg-endmatch').addEventListener('click', toLobby);
-    byId('tg-again').addEventListener('click', startMatch);
+    byId('tg-endmatch').addEventListener('click', endEarly);
+    byId('tg-pause-help').addEventListener('click', () => openHelp(sim.mode));
+    asking(byId('tg-startover'), 'startOver', () => startMatch());
+    byId('tg-again').addEventListener('click', again);
     byId('tg-another').addEventListener('click', () => openDialog('tg-modes'));
     byId('tg-toplayers').addEventListener('click', toLobby);
-    byId('tg-pause-sound').addEventListener('click', () => { settings.sound = !settings.sound; saveSettings(); renderSound(); });
-    byId('tg-sound').addEventListener('change', (e) => { settings.sound = e.target.checked; saveSettings(); renderSound(); });
+    byId('tg-pause-sound').addEventListener('click', () => setSound(!settings.sound));
+    byId('tg-sound').addEventListener('change', (e) => setSound(e.target.checked));
+    document.querySelectorAll('.tg-volume').forEach(r => r.addEventListener('input', () => setVolume(Number(r.value))));
+    byId('tg-calm').addEventListener('change', (e) => setCalm(e.target.checked));
+    if (reduced.addEventListener) reduced.addEventListener('change', () => setCalm(settings.calm));
     document.querySelectorAll('[name="tg-lang"]').forEach(r => r.addEventListener('change', () => {
       if (!r.checked) return;
       lang = r.value;
@@ -3386,7 +3956,12 @@ const TG = (() => {
     document.querySelectorAll('[name="tg-hold"]').forEach(r => r.addEventListener('change', () => { if (r.checked) setControls({ hold: r.value === '1' }); }));
     document.querySelectorAll('[name="tg-speed"]').forEach(r => r.addEventListener('change', () => { if (r.checked) { settings.speed = r.value; saveSettings(); renderControls(); } }));
     byId('tg-forget').addEventListener('click', forgetNames);
+    asking(byId('tg-forgetall'), 'forgetAll', forgetAll);
     byId('tg-ctl').addEventListener('click', () => openDialog('tg-settings'));
+    // the page as an app, and a newer version of it
+    byId('tg-app-go').addEventListener('click', () => { O.install(); });
+    byId('tg-newer-go').addEventListener('click', () => location.reload());
+    byId('tg-newer-no').addEventListener('click', () => { byId('tg-newer').hidden = true; });
     document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d) d.close(); }));
     // a click outside a dialog closes it; not a drag that only ends there, as
     // when the letters of a name are selected
@@ -3400,11 +3975,15 @@ const TG = (() => {
     for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, () => {
       renderFs();
       restack();
-      if (!fsElement()) pauseForPeople();
+      if (fsElement()) return;
+      // (on its way out of full screen an iPad leaves the window too, a moment earlier)
+      if (paused && why && why[0] === 'why_window' && performance.now() - pausedAt < 2000) pause(true, ['why_fullscreen']);
+      else pauseForPeople(['why_fullscreen']);
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') { liftAll(); if (mode === 'play' && !paused) pause(true); }
-      else if (mode !== 'lobby') wake(true);
+      if (document.visibilityState === 'hidden') { liftAll(); if (mode === 'play' && !paused) pause(true, ['why_window']); return; }
+      stir();
+      if (mode !== 'lobby') wake(true); else { renderKept(); lookForNewer(); }
     });
 
     // the theme: the page's colours are CSS variables, read again on a switch
@@ -3413,23 +3992,40 @@ const TG = (() => {
     let lastAspect = 0;
     const onResize = () => {
       measure();
+      stir();
       if (mode === 'lobby') {
         const box = arenaBox(), a = box.w / box.h;
-        if (!sim || Math.abs(a - lastAspect) / a > 0.02) { lastAspect = a; buildPractice(); }
+        if (!sim || Math.abs(a - lastAspect) / a > 0.02 || demoOn() !== wantsDemo()) { lastAspect = a; buildPractice(); }
       }
+      watchTurn();
     };
     new ResizeObserver(() => onResize()).observe(stage);
     window.addEventListener('orientationchange', () => setTimeout(onResize, 60));
     if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', onResize);
 
     applyLang();
-    renderTargets();
     readColours();
     measure();
+    showCards();
+    stir();
     buildPractice();
     lastAspect = (() => { const b = arenaBox(); return b.w / b.h; })();
-    showCards();
+    // (loaded again in the middle of a match, the page is on the entry it
+    // had made in the browser's history: that one goes)
+    try { trail.has = !!(history.state && history.state.tangent); } catch (e) { trail.has = false; }
+    wantBack(false);
     requestAnimationFrame(loop);
+    startOffline();
+  }
+
+  /* What goes wrong outside the game's own loop: a press that does nothing,
+     say. The console has been told (kvot-errors.js); the page says it once. */
+  let oopsed = false;
+  function watchFaults() {
+    const ours = (where) => /\/tangent\/js\//.test(where || '');
+    const meet = (e, where) => { if (!ours(where)) return; seen.push(String((e && e.message) || e).slice(0, 200)); if (!oopsed) { oopsed = true; oops('oopsPage'); } };
+    window.addEventListener('error', (e) => meet(e.error || e.message, e.filename));
+    window.addEventListener('unhandledrejection', (e) => meet(e.reason, e.reason && e.reason.stack));
   }
 
   /* ── For the tests ───────────────────────────────────────────────────── */
@@ -3438,6 +4034,10 @@ const TG = (() => {
     const r = stage.getBoundingClientRect();
     return {
       mode, paused, countIn, lang, touchy, game: settings.mode, balls: settings.balls, teams: settings.teams, extras: settings.extras,
+      why: why ? why[0] : null, early, fresh: performance.now() < freshUntil, notice: notice ? notice.text : null, calm: settings.calm, volume: settings.volume, mixed: settings.mixed.slice(), learnt: settings.learnt,
+      demo: demoOn(), resting: resting(performance.now()), back: Object.assign({}, trail), seen: seen.slice(), offline: offlineIs,
+      learn: L ? { step: T.now(L), k: L.k, steps: L.steps.slice(), done: L.done, praise: L.praise > 0, left: T.left(L), says: learnSays ? learnSays.key : null, tries: L.tries } : null,
+      kept: (() => { const m = keptMatch(); return m ? { game: m.game, mode: m.mode, round: m.round, scores: m.scores, teamScores: m.teamScores } : null; })(),
       speed: settings.speed, best: Object.assign({}, settings.best), names: settings.names.map(q => Object.assign({}, q)), last: settings.last.length,
       ff, ffShown, ffSpeed: ff ? FF : 1, waiting: inputs.length,
       controls: { spin: settings.spin, buttons: settings.buttons, hold: settings.hold },
@@ -3457,13 +4057,14 @@ const TG = (() => {
           waiting: waitingForSecond() === p,
           level: p.level, how: howOf(p), team: p.team, seat: p.seat ? { edge: p.seat.edge, f: p.seat.f } : null,
           seatAt: at ? { x: at.x + r.left, y: at.y + r.top } : null, halves,
-          score: sim && !sim.practice && sim.players[i] ? sim.players[i].score : 0,
-          held: sim && sim.players[i] ? sim.players[i].held : 0,
+          aim: p.aim, away: p.away,
+          score: sim && !sim.practice && cast === players && sim.players[i] ? sim.players[i].score : 0,
+          held: sim && cast === players && sim.players[i] ? sim.players[i].held : 0,
         };
       }),
       sim: sim ? {
         practice: sim.practice, phase: sim.phase, round: sim.round, roundTime: sim.roundTime, t: sim.t, countdown: sim.countdown,
-        game: sim.mode, chosen: sim.game, extrasOn: sim.extrasOn, extras: sim.extras.map(q => ({ kind: q.kind, x: q.x, y: q.y })), axis: sim.axis, teams: sim.teams.map(q => q.score), winTeam: sim.winTeam, champTeam: sim.champTeam,
+        game: sim.mode, chosen: sim.game, extrasOn: sim.extrasOn, extras: sim.extras.map(q => ({ kind: q.kind, x: q.x, y: q.y, age: q.age })), axis: sim.axis, teams: sim.teams.map(q => q.score), winTeam: sim.winTeam, champTeam: sim.champTeam,
         teamsOn: sim.teamsOn, tally: Array.from(sim.tally), it: sim.it, fuse: sim.fuse, spares: sim.spares, survived: sim.survived,
         stars: sim.stars.map(q => ({ live: q.live, x: q.x, y: q.y })), zone: sim.zone ? { x: sim.zone.x, y: sim.zone.y, holder: sim.zone.holder } : null,
         prog: Array.from(sim.prog), trail: sim.trail.length, hazards: sim.bullets.filter(b => b.unit === -1).length,
@@ -3490,6 +4091,14 @@ const TG = (() => {
   const test = {
     seed(n) { nextSeed = n >>> 0; },
     warp(k) { warp = clamp(Number(k) || 1, 0.1, 50); },
+    /* the waiting room's computers off, or on again */
+    demo(on) { demoMay = !!on; if (mode === 'lobby') buildPractice(); },
+    /* nothing touched for so many seconds: the page has been left alone */
+    alone(sec) { stirred -= sec * 1000; pressedAt -= sec * 1000; roundFrom -= sec * 1000 - 1; },
+    /* the next n steps of the game, or pictures of it, fail */
+    fail(what, n, word) { breaks[what] = n; if (word) breaks.word = word; },
+    /* how long after the last look for a newer version the page looks again */
+    look(ms) { LOOK.ms = ms; },
     /* the round ends now: every ship but the i'th is gone (and it is not) */
     finishRound(i) {
       if (!sim || sim.practice || !sim.ships[i]) return false;

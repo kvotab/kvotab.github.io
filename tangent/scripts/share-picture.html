@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- The picture that a link to the game is shown with (images/tangent-share.png): gen-share-picture.py photographs this page
+     at 1200 x 630. The game's arena in the dark, drawn as tangent.js draws it, with the game's own sizes (tangent-game.js):
+     three ships circle and throw their spheres, and the red one has left its circle and flies along the tangent. No words but
+     the name and two lines, as the game is in two languages. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>The game's share picture</title>
+  <meta name="robots" content="noindex">
+  <link rel="stylesheet" href="../../resources/css/kvot.css">
+  <style>
+    html, body { margin: 0; }
+    body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #07090c; color: #e9ecef; font-family: 'IBM Plex Sans', sans-serif; }
+    canvas { position: absolute; inset: 0; width: 1200px; height: 630px; }
+    .words { position: absolute; top: 118px; left: 78px; }
+    .words img { display: block; width: 128px; height: 128px; margin-left: -14px; }
+    h1 { margin: 22px 0 14px; font-size: 104px; font-weight: 700; line-height: 1; letter-spacing: -0.01em; }
+    p { margin: 0; color: #b6c0cb; font-size: 36px; line-height: 1.35; }
+  </style>
+</head>
+<body>
+  <canvas id="picture" width="1200" height="630"></canvas>
+  <div class="words">
+    <img src="../../resources/images/tangent-icon.svg" alt="">
+    <h1>Tangent</h1>
+    <p>One button each, up to<br>eight players on one screen</p>
+  </div>
+  <script src="../js/tangent-game.js"></script>
+  <script>
+    const c = document.getElementById('picture').getContext('2d'), K = 11.2, R = TG_GAME.SHIP_R * K, O = TG_GAME.ORBIT_R * K, B = TG_GAME.BULLET_R * K;
+    const SHAPES = {
+      circle: null,
+      square: [[0.88, 0.88], [-0.88, 0.88], [-0.88, -0.88], [0.88, -0.88]],
+      triangle: [[1.25, 0], [-0.8, 0.95], [-0.8, -0.95]],
+      diamond: [[1.3, 0], [0, 0.85], [-1.1, 0], [0, -0.85]],
+    };
+    const FLOOR = '#10141a';
+
+    c.fillStyle = FLOOR;
+    c.fillRect(16, 16, 1168, 598);
+    c.fillStyle = '#242b34';
+    for (let x = 16 + 5 * K; x < 1180; x += 5 * K) for (let y = 16 + 5 * K; y < 612; y += 5 * K) c.fillRect(x - 1.5, y - 1.5, 3, 3);
+    c.strokeStyle = '#3d4856';
+    c.lineWidth = 2;
+    c.strokeRect(16, 16, 1168, 598);
+
+    // a ship at (x, y), its nose turned by `a`
+    function ship(x, y, a, shape, colour) {
+      c.save();
+      c.translate(x, y);
+      c.rotate(a);
+      c.beginPath();
+      if (SHAPES[shape]) SHAPES[shape].forEach(([u, v], k) => c[k ? 'lineTo' : 'moveTo'](u * R, v * R)); else c.arc(0, 0, R, 0, 2 * Math.PI);
+      c.closePath();
+      c.strokeStyle = FLOOR;
+      c.lineWidth = 8;
+      c.stroke();
+      c.fillStyle = colour;
+      c.fill();
+      c.beginPath();
+      for (const [k, [u, v]] of [[0.92, 0], [0.12, 0.44], [0.34, 0], [0.12, -0.44]].entries()) c[k ? 'lineTo' : 'moveTo'](u * R, v * R);
+      c.closePath();
+      c.fillStyle = FLOOR;
+      c.fill();
+      c.restore();
+    }
+    function sphere(x, y, colour) {
+      c.fillStyle = colour;
+      c.globalAlpha = 0.2;
+      c.beginPath(); c.arc(x, y, B * 2.1, 0, 2 * Math.PI); c.fill();
+      c.globalAlpha = 1;
+      c.beginPath(); c.arc(x, y, B, 0, 2 * Math.PI); c.fill();
+    }
+    function circle(x, y, colour, dashed) {
+      c.save();
+      c.strokeStyle = colour;
+      c.globalAlpha = dashed ? 0.32 : 0.36;
+      c.lineWidth = 3;
+      c.setLineDash(dashed ? [14, 12] : []);
+      c.beginPath(); c.arc(x, y, O, 0, 2 * Math.PI); c.stroke();
+      c.restore();
+    }
+    // one that circles about (x, y), at the angle `at`; its spheres have gone
+    // out as the hands of a clock, each a little further than the next
+    function round(x, y, at, shape, colour, spheres) {
+      circle(x, y, colour);
+      c.save();
+      c.strokeStyle = colour;
+      c.globalAlpha = 0.42;
+      c.lineWidth = 15;
+      c.lineCap = 'round';
+      c.beginPath(); c.arc(x, y, O, at - 0.62, at); c.stroke();
+      c.restore();
+      for (const [turn, far] of spheres) sphere(x + Math.cos(at + turn) * far, y + Math.sin(at + turn) * far, colour);
+      ship(x + O * Math.cos(at), y + O * Math.sin(at), at + Math.PI / 2, shape, colour);
+    }
+
+    round(1052, 158, -0.6, 'square', '#5f9fff', [[-1.5, 112], [-4.6, 150]]);
+    round(1050, 484, 0.5, 'diamond', '#4fcf7a', [[-2.6, 124], [-3.9, 178]]);
+    round(700, 500, 2.6, 'triangle', '#f4c62f', [[-2.4, 122], [-3.7, 146]]);
+
+    // the red one: round its circle, and off
+    const x = 706, y = 214, at = -1.22, ux = -Math.sin(at), uy = Math.cos(at), far = 158;
+    const from = [x + O * Math.cos(at), y + O * Math.sin(at)], to = [from[0] + ux * far, from[1] + uy * far];
+    circle(x, y, '#ff6b57', true);
+    c.save();
+    c.strokeStyle = '#ff6b57';
+    c.lineCap = 'round';
+    c.lineWidth = 15;
+    c.globalAlpha = 0.42;
+    c.beginPath(); c.arc(x, y, O, at - 1.1, at); c.lineTo(to[0], to[1]); c.stroke();
+    c.restore();
+    c.save();
+    const fade = c.createLinearGradient(to[0], to[1], to[0] + ux * 250, to[1] + uy * 250);
+    fade.addColorStop(0, '#ff6b57');
+    fade.addColorStop(1, 'rgba(255, 107, 87, 0)');
+    c.strokeStyle = fade;
+    c.lineWidth = 6;
+    c.lineCap = 'round';
+    c.setLineDash([15, 13]);
+    c.beginPath(); c.moveTo(to[0] + ux * R * 1.6, to[1] + uy * R * 1.6); c.lineTo(to[0] + ux * 250, to[1] + uy * 250); c.stroke();
+    c.restore();
+    ship(to[0], to[1], Math.atan2(uy, ux), 'circle', '#ff6b57');
+    document.fonts.ready.then(() => { document.documentElement.dataset.ready = 'yes'; });
+  </script>
+</body>
+</html>

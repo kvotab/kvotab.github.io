@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""tangent.html in Safari's engine, on macOS: the parts of test-ui.py that can
-be played there, with the same checks.
+"""tangent.html in Safari's engine, on macOS: the parts of test-ui.py and
+test-ui-more.py that can be played there, with the same checks.
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
@@ -30,19 +30,20 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location('tgtest', os.path.join(HERE, 'test-ui.py'))
-T = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(T)
+spec = importlib.util.spec_from_file_location('tgmore', os.path.join(HERE, 'test-ui-more.py'))
+MORE = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(MORE)        # (with test-ui.py in it, as T)
+T = MORE.T
 T.JOBS = int(os.environ.get('TG_JOBS', '3'))
 
 # not in Safari's engine here: desktop and controls want a real mouse's
 # buttons, fullscreen a window that can fill a screen, visits a browser's
-# languages and a storage that refuses
-LEFT_OUT = ('desktop', 'controls', 'fullscreen', 'visits')
+# languages and a storage that refuses; back, offline and missing a page
+# that is no frame of another's
+LEFT_OUT = ('desktop', 'controls', 'fullscreen', 'visits', 'back', 'offline', 'missing')
 
 WINDOW = (1920, 1080)   # the largest screen asked for
 
@@ -76,7 +77,8 @@ BEFORE = r"""(() => {
   window.matchMedia = (q) => (q in known ? { media: q, matches: known[q], addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : media(q));
   Object.defineProperty(Navigator.prototype, 'languages', { get: () => SCREEN.languages });
   Object.defineProperty(Navigator.prototype, 'language', { get: () => SCREEN.languages[0] });
-  Object.defineProperty(screen, 'orientation', { value: { get angle() { return parent.__angle || 0; }, type: 'any', addEventListener() {}, removeEventListener() {} } });
+  Object.defineProperty(screen, 'orientation', { configurable: true, value: { get angle() { return parent.__angle || 0; }, type: 'any', addEventListener() {}, removeEventListener() {} } });
+  Object.defineProperty(window, 'orientation', { configurable: true, get() { const a = parent.__angle || 0; return a > 180 ? a - 360 : a; } });
 
   // the same for the styles, once they are there: their rules for a finger or a mouse
   window.__screen = () => {
@@ -105,8 +107,9 @@ BEFORE = r"""(() => {
   const down = new Map();
   window.__hands = {
     touch(points) { for (const p of points) { const el = at(p.x, p.y); down.set(p.id, { el, p }); finger('pointerdown', el, p, { buttons: 1 }); } },
+    draw(points) { for (const p of points) { const d = down.get(p.id); if (d) { d.p = p; d.drawn = true; finger('pointermove', d.el, p, { buttons: 1 }); } } },
     lift() {
-      const alone = down.size === 1;   // a tap of one finger is a click too
+      const alone = down.size === 1 && ![...down.values()][0].drawn;   // a tap of one finger is a click too
       for (const [id, { el, p }] of [...down]) {
         down.delete(id);
         finger('pointerup', el.isConnected ? el : document.body, p, { buttons: 0 });
@@ -144,6 +147,7 @@ BEFORE = r"""(() => {
       if (key === 'Enter') { if (on) fire(el, MouseEvent, 'click', { detail: 0 }); else if (field && field.form) field.form.requestSubmit(); }
       else if (key === 'Escape') { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); }
       else if (field && text) this.write(text);
+      else if (el.type === 'range' && /^Arrow(Left|Right)$/.test(key)) { if (key === 'ArrowLeft') el.stepDown(); else el.stepUp(); fire(el, Event, 'input'); }
     },
   };
 })();"""
@@ -286,6 +290,9 @@ class Safari(T.Page):
     async def touch_down(self, points):
         await self.do(f"touch({json.dumps([{'x': x, 'y': y, 'id': k} for k, (x, y) in enumerate(points)])})")
 
+    async def touch_move(self, points):
+        await self.do(f"draw({json.dumps([{'x': x, 'y': y, 'id': k} for k, (x, y) in enumerate(points)])})")
+
     async def touch_up(self):
         await self.do('lift()')
 
@@ -315,7 +322,7 @@ async def close_page(page):
 
 
 if __name__ == '__main__':
-    T.open_page, T.close_page = open_page, close_page
-    T.PARTS = [q for q in T.PARTS if q.__name__ not in LEFT_OUT]
+    T.open_page, T.close_page, MORE.FRAMED, MORE.STILL = open_page, close_page, True, True
+    T.PARTS = [q for q in MORE.BOTH if q.__name__ not in LEFT_OUT]
     build()
     asyncio.run(T.main())

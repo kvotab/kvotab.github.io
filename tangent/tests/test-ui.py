@@ -28,8 +28,9 @@ parts do not see what the others keep in the browser and can run at once
 happen in: the page is asked until it is so, and what was pressed is given
 the page's own frames to be played in. TG_SLOW=<n> slows the page n times,
 to see that this holds. TG_URL is another address of the page (a copy with a
-fault put into it, say), and TG_SHOTS=<folder> saves screenshots. Exit
-status is 0 when every check passes.
+fault put into it, say), with TG_STOP=1 the first check that fails ends it
+all, and TG_SHOTS=<folder> saves screenshots. Exit status is 0 when every
+check passes.
 """
 import asyncio
 import base64
@@ -51,6 +52,7 @@ URL = os.environ.get('TG_URL', f'http://127.0.0.1:{HTTP}/tangent.html')
 SHOTS = os.environ.get('TG_SHOTS')
 SLOW = float(os.environ.get('TG_SLOW', '1'))
 JOBS = int(os.environ.get('TG_JOBS', '5'))
+STOP = bool(os.environ.get('TG_STOP'))
 
 failures = []
 checks = 0
@@ -64,6 +66,8 @@ def check(label, got, want=True):
     lines.get().append(f'{"ok  " if ok else "FAIL"}  {label}' + ('' if ok else f': {got!r} (expected {want!r})'))
     if not ok:
         failures.append(label)
+        if STOP:
+            raise SystemExit(f'caught by: {label}: {got!r} (expected {want!r})')
 
 
 # In every page the test opens: a clock that can be slowed, for what stands on
@@ -158,8 +162,9 @@ class Page:
         """How long it takes until `done` is true (`took` in it: so far), in the
         page's own seconds: a frame of more than a tenth counts as a tenth, as it
         does for the game, so that a computer busy with other work measures the
-        same. And a value before and after."""
-        return await self.js(f'new Promise(r => {{ let last = 0, took = 0; const was = {value}, f = (now) => {{ if (last) took += Math.min(0.1, (now - last) / 1000); last = now;'
+        same. And a value before and after, each read as the page has drawn a
+        frame: what goes on before the first is not in `took`."""
+        return await self.js(f'new Promise(r => {{ let last = 0, took = 0, was; const f = (now) => {{ if (last) took += Math.min(0.1, (now - last) / 1000); else was = {value}; last = now;'
                              f' if ({done}) r({{ took, was, now: {value} }}); else requestAnimationFrame(f); }}; requestAnimationFrame(f); }})')
 
     async def frames(self, n=2):
@@ -287,6 +292,11 @@ class Page:
     async def touch_down(self, points):
         """Fingers put down and kept there."""
         await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y, 'id': k} for k, (x, y) in enumerate(points)]})
+        await self.frames()
+
+    async def touch_move(self, points):
+        """The fingers that are down, drawn to these places."""
+        await self.call('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': y, 'id': k} for k, (x, y) in enumerate(points)]})
         await self.frames()
 
     async def touch_up(self):
@@ -417,7 +427,28 @@ async def win_match(page, u=0, rounds=3):
         f" if ({OVER}) {{ TG.test.warp(1); r(true); return; }} if (Date.now() - t0 > {min(50, 10 + 5 * rounds) * 1000 * max(1, SLOW / 2)}) {{ TG.test.warp(1); r(false); return; }}"
         f" const goes = s.mode === 'play' && q.phase === 'play', no = q.game === 'ball' ? 'goals ' + q.teams[{u}] : 'round ' + q.round;"
         f" if (goes && won < {rounds} && no !== at && (q.game !== 'ball' || q.balls.some(b => b.live))) {{ at = no; won++; TG.test.shield(true); TG.test.win({u}); }}"
-        " TG.test.warp(12); requestAnimationFrame(f); }; f(); })")
+        " TG.test.warp(12); requestAnimationFrame(f); }; f(); })") and await ready(page)
+
+
+async def ready(page):
+    """The card that has come up takes presses (for its first moment it takes
+    none: one meant for the game must not start the next thing)."""
+    return await page.until('!TG.inspect().fresh', 5)
+
+
+async def ended(page):
+    """The end card there, hurried to, and taking presses."""
+    return await page.hurried(OVER, 10) and await ready(page)
+
+
+async def end_match(page, touch=False):
+    """The paused match ended, and back to the players: at once in its first
+    round, and after that by way of the card that says how it stood."""
+    press = page.tap_on if touch else page.click_on
+    await press('#tg-endmatch')
+    if (await page.state())['mode'] == 'over':
+        await ready(page)
+        await press('#tg-toplayers')
 
 
 async def fly_lap(page, sec, i=0):
@@ -626,7 +657,7 @@ async def desktop():
         s = await p.state()
         check('Enter plays again, from nothing', [s['mode'], s['sim']['round'], [q['score'] for q in s['players']]], ['play', 1, [0] * 6])
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         s = await p.state()
         check('"End the match" goes back to the players, who stay', [s['mode'], s['sim']['practice'], len(s['players'])], ['lobby', True, 6])
         check('... with the site\'s header back', await p.js(shown('body > header')), [True])
@@ -637,12 +668,12 @@ async def desktop():
         s = await p.state()
         check('Space on the focused Start starts (and joins no one)', [s['mode'], len(s['players'])], ['play', 6])
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
 
         # help, settings, language
         await p.click_on('#tg-helpbtn')
-        check('help opens, in five parts', [await p.js(opened('tg-help')), await p.js("[...document.querySelectorAll('#tg-help-body h3')].map(h => h.textContent)")],
-              [True, ['Playing', 'The games', 'Players', 'Buttons', 'Good to know']])
+        check('help opens, in seven parts', [await p.js(opened('tg-help')), await p.js("[...document.querySelectorAll('#tg-help-body h3')].map(h => h.textContent)")],
+              [True, ['In short', 'The games', 'Buttons', 'Players', 'During a match', 'Something not working?', 'About the game']])
         await p.key('KeyQ', 'q', 'q')
         check('keys go to the open dialog, not the game', len((await p.state())['players']), 6)
         await p.click_on('#tg-help [data-close]')
@@ -657,8 +688,8 @@ async def desktop():
         await p.reload()
         check('... and still does after a reload', [await p.js('document.documentElement.lang'), await p.js(text('tg-start'))], ['sv', 'Starta'])
         await p.click_on('#tg-helpbtn')
-        check('help in Swedish, in five parts too', await p.js("[...document.querySelectorAll('#tg-help-body h3')].map(h => h.textContent)"),
-              ['Så spelar man', 'Spelen', 'Spelarna', 'Knapparna', 'Bra att veta'])
+        check('help in Swedish, in seven parts too', await p.js("[...document.querySelectorAll('#tg-help-body h3')].map(h => h.textContent)"),
+              ['I korthet', 'Spelen', 'Knapparna', 'Spelarna', 'Under matchen', 'Fungerar något inte?', 'Om spelet'])
         await p.shot('d8-swedish')
         await p.escape()
         await p.click_on('#tg-setbtn')
@@ -738,7 +769,7 @@ async def visits():
               await p.js("['[data-target]', '[data-balls]'].map(q => [...document.querySelectorAll(q + '[aria-pressed=\"true\"]')].map(b => b.textContent).join())"), await p.js("['tg-teams', 'tg-extras'].map(q => document.getElementById(q).getAttribute('aria-pressed'))")],
               ['paint', 3, True, True, 'slow', {'spin': -1, 'buttons': 2, 'hold': True}, 'paint', ['7', '3'], ['true', 'true']])
         await p.click_on('#tg-setbtn')
-        check('... and the settings show it, and that names are kept', [await p.js(CHOSEN), await p.js("document.getElementById('tg-sound').checked"), await p.js(hidden('tg-set-names'))], [['tg-buttons=2', 'tg-spin=-1', 'tg-hold=1', 'tg-speed=slow', 'tg-lang=en'], False, False])
+        check('... and the settings show it, and that names are kept', [await p.js(CHOSEN), await p.js("document.getElementById('tg-sound').checked"), await p.js(hidden('tg-forget'))], [['tg-buttons=2', 'tg-spin=-1', 'tg-hold=1', 'tg-speed=slow', 'tg-lang=en'], False, False])
         await p.click_on(DONE)
         await p.click_on('#tg-same')
         check('the same players: names, colours, buttons, levels and teams', [[q[k] for k in ('name', 'colour', 'how', 'level', 'team')] for q in (await p.state())['players']],
@@ -829,6 +860,12 @@ async def ipad():
         await p.tap_on('#tg-pausebtn')
         check('the pause button, tapped, pauses', (await p.state())['paused'], True)
         await p.shot('i3-paused')
+        # (the strips that an iPad in full screen, and a phone with a notch, keep for themselves are painted with <html>)
+        strips = "[document.documentElement, document.querySelector('.tg-stage')].map(e => getComputedStyle(e).backgroundColor)"
+        light = await p.js(strips)
+        await p.js("(document.documentElement.setAttribute('data-theme', 'dark'), 1)")
+        dark = await p.js(strips)
+        check('the floor round the arena goes on beside the page, light and dark', [light[0] == light[1], dark[0] == dark[1], light != dark], [True, True, True])
         check('iPad: no errors', p.errors, [])
     finally:
         await close_page(p)
@@ -836,7 +873,117 @@ async def ipad():
 
 # ── An iPad turned under the seats ──────────────────────────────────────────
 
+# What an iPad says of itself: window.orientation as every device, but screen.orientation from its long side, and the other way round.
+IPAD = """Object.defineProperty(screen, 'orientation', { configurable: true, value: { get angle() { return (450 - window.orientation) % 360; }, type: 'any',
+  addEventListener() {}, removeEventListener() {} } });"""
+
+# and its full screen: there it says only that it is upright again, its screen
+# is as wide and as high for the page however it lies, and on the way out the
+# window is left first
+IPAD_FULL = """(() => {
+  const its = (k) => { const d = Object.getOwnPropertyDescriptor(window, k) || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), k); return () => (d.get ? d.get.call(window) : d.value); };
+  const turned = its('orientation'), wide = its('innerWidth');
+  const real = () => (window.__says === undefined ? turned() : window.__says);
+  let full = null, said = 0;
+  const now = (o, k, get) => Object.defineProperty(o, k, { configurable: true, get }), tell = (o, k) => o.dispatchEvent(new Event(k));
+  now(window, 'orientation', () => { if (!full || real() === 0) said = real(); return said; });
+  now(screen, 'width', () => 768); now(screen, 'height', () => 1024); now(window, 'innerWidth', () => window.__wide || wide());
+  now(document, 'fullscreenEnabled', () => true); now(document, 'fullscreenElement', () => full); now(navigator, 'vendor', () => window.__vendor || 'Apple Computer, Inc.');
+  Element.prototype.requestFullscreen = function () { real(); full = this; setTimeout(() => tell(document, 'fullscreenchange')); return Promise.resolve(); };
+  document.exitFullscreen = () => { tell(window, 'blur'); full = null; setTimeout(() => { tell(window, 'orientationchange'); tell(document, 'fullscreenchange'); }); return Promise.resolve(); };
+})();"""
+STAYS = "new Promise(r => setTimeout(() => r(!!document.fullscreenElement), 900))"      # (0.4 s after a turn that was not told it is left)
+
+
+async def turned_in_full_screen():
+    """Part of `turning`: an iPad in full screen, turned."""
+    p = await open_page()
+    try:
+        await p.device(768, 1024, touch=True, angle=0)
+        await p.before(IPAD_FULL)
+        await p.go()
+        await p.touch([(150, 1022)])
+        await p.touch([(2, 600)])
+        before = [q['seatAt'] for q in (await p.state())['players']]
+        await p.tap_on('#tg-fsbtn')
+        await p.until('!!document.fullscreenElement')
+        await p.device(768, 600, touch=True, angle=0)
+        check('full screen on an iPad: a keyboard on the screen is not taken for a turn', await p.js(STAYS), True)
+        await p.device(768, 1024, touch=True, angle=0)
+        await p.until('TG.inspect().frame.lh === 1024')
+        await p.device(1024, 768, touch=True, angle=90)
+        left = await p.until('!document.fullscreenElement && TG.inspect().frame.angle === 90', 6)
+        at = [q['seatAt'] for q in (await p.state())['players']]
+        # the same spot of the glass, as the page lies now: (x, y) -> (y, 768 - x)
+        check('turned there, which it does not say: full screen is left, and the seats stay under the fingers',
+              [left, [round(dist(a, {'x': b['y'], 'y': 768 - b['x']})) for a, b in zip(at, before)]], [True, [0, 0]])
+        check('... and why', await p.js(text('tg-note')), 'The screen was turned. In full screen the browser does not say which way, so full screen was left.')
+        await p.shot('t4-left')
+
+        # in a match: upright again is said, and played on; the other side is not
+        await p.tap_on('#tg-fsbtn')
+        await p.tap_on('#tg-start')
+        await to_play(p)
+        # (the angle comes a moment before the size)
+        await p.js("(() => { __says = 0; __wide = 1024; dispatchEvent(new Event('orientationchange')); setTimeout(() => { __wide = 768; dispatchEvent(new Event('orientationchange')); }, 120); return 1; })()")
+        stays = [await p.js(STAYS)]
+        await p.device(768, 1024, touch=True, angle=0)
+        await p.js('(delete window.__says, delete window.__wide, 1)')
+        stays.append(await p.js(STAYS))
+        s = await p.state()
+        check('a match there, turned upright, which it says: played on', [stays, s['frame']['angle'], s['paused']], [[True, True], 0, False])
+        await p.device(1024, 768, touch=True, angle=270)
+        left = await p.until('!document.fullscreenElement && TG.inspect().frame.angle === 270', 6)
+        s = await p.state()
+        at = [q['seatAt'] for q in s['players']]
+        check('... turned the other way, which it does not: out of full screen, the match waits, the seats under the fingers',
+              [left, s['paused'], s['why'], [round(dist(a, {'x': 1024 - b['y'], 'y': b['x']})) for a, b in zip(at, before)]], [True, True, 'why_turned', [0, 0]])
+        check('... its card says why, and has the button for full screen', [await p.js(text('tg-pause-why')), await p.js(text('tg-pause-fs'))],
+              ['The screen was turned. In full screen the browser does not say which way, so full screen was left.', 'Full screen'])
+        await p.shot('t5-paused')
+        # full screen left by the player, in the middle of it
+        await p.tap_on('#tg-pause-fs')
+        await p.tap_on('#tg-resume')
+        await p.until('!!document.fullscreenElement && TG.inspect().countIn === 0 && !TG.inspect().paused')
+        await p.js('document.exitFullscreen().then(() => 1)')
+        await p.until("TG.inspect().why === 'why_fullscreen'", 3)
+        check('left by the player while playing: the match waits, and says that it was full screen that was left', [(await p.state())['paused'], await p.js(text('tg-pause-why'))], [True, 'Paused because full screen was left.'])
+        await p.tap_on('#tg-endmatch')
+
+        # from a part of the screen (two apps side by side) to the whole of it
+        await p.device(500, 768, touch=True, angle=90)
+        await p.until('TG.inspect().frame.lw === 500')
+        await p.tap_on('#tg-fsbtn')
+        await p.until('!!document.fullscreenElement')
+        for w in (760, 1024):         # (it grows there, and is not at once as wide as the screen)
+            await p.device(w, 768, touch=True, angle=90)
+            await p.until(f'TG.inspect().frame.lw === {w}')
+        check('from half of the screen into full screen: that is no turn', await p.js(STAYS), True)
+        # one that tells of every turn, but has its size a second after its angle
+        await p.js("(() => { __vendor = 'Google Inc.'; __says = 0; __wide = 1024; dispatchEvent(new Event('orientationchange')); return 1; })()")
+        check('a tablet that is not Apple\'s, slow to turn: full screen stays', await p.js(STAYS), True)
+        check('full screen on an iPad: no errors', p.errors, [])
+    finally:
+        await close_page(p)
+
+
 async def turning():
+    await turned_in_full_screen()
+    p = await open_page()
+    try:
+        await p.device(1024, 768, touch=True, angle=90)
+        await p.before(IPAD)
+        await p.go()
+        await p.touch([(150, 766)])
+        x = (await p.state())['players'][0]['seatAt']['x']
+        await p.device(768, 1024, touch=True, angle=0)
+        await p.until('TG.inspect().frame.lw === 768 && TG.inspect().frame.angle === 0')
+        s = await p.state()
+        at = s['players'][0]['seatAt']
+        check('an iPad turned upright, which counts its turns in a way of its own: the seat stays under the finger', [round(x), s['frame']['angle'], at['x'] < 60, round(at['y'])], [150, 0, True, 150])
+        check('... no errors', p.errors, [])
+    finally:
+        await close_page(p)
     p = await open_page()
     try:
         # built upright (768 x 1024), lying on its side: the browser has turned the picture 90 degrees
@@ -870,7 +1017,7 @@ async def turning():
 
         # the score's strip lies along what is the top, however the device is held
         await p.tap_on('#tg-pausebtn')
-        await p.tap_on('#tg-endmatch')
+        await end_match(p, touch=True)
         for _ in range(3):
             await p.tap_on('.tg-pl-x')
         for angle, w, h in [(0, 768, 1024), (90, 1024, 768), (180, 768, 1024), (270, 1024, 768)]:
@@ -889,7 +1036,7 @@ async def turning():
             check(f'computers alone, the screen at {angle} degrees: the score in a strip at the top, upright, over the arena',
                   [s['frame']['strip'], chips['y'] + chips['h'] <= 48, all(q['turn'] == 0 and q['y'] < 48 for q in d['texts'] if q['s'] == '0'), top > 47.5], [48, True, True, True])
             await p.tap_on('#tg-pausebtn')
-            await p.tap_on('#tg-endmatch')
+            await end_match(p, touch=True)
             await p.tap_on('.tg-pl-x')
             await p.tap_on('.tg-pl-x')
         check('turned: no errors', p.errors, [])
@@ -1019,7 +1166,7 @@ async def fullscreen():
         await p.until('TG.inspect().countIn === 0', 5)
         playing = not (await p.state())['paused']
         await p.js('document.exitFullscreen().then(() => 1)')
-        check('leaving the full screen while playing pauses the match', [playing, await p.until('TG.inspect().paused', 5)], [True, True])
+        check('leaving the full screen while playing pauses the match', [playing, await p.until('TG.inspect().paused', 5), await p.js(text('tg-pause-why'))], [True, True, 'Paused because full screen was left.'])
         check('full screen: no errors', p.errors, [])
     finally:
         await close_page(p)
@@ -1084,7 +1231,7 @@ async def football():
         s = await p.state()
         check('Enter plays again, from nothing', [s['sim']['teams'], s['mode']], [[0, 0], 'play'])
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await pick(p, 'ships')
         s = await p.state()
         check('back to the last ship: no balls, the players by their colours', [s['game'], s['sim']['game'], await p.js(hidden('tg-balls')), await p.js(NAMES_SHOWN)],
@@ -1197,7 +1344,7 @@ async def games():
         await p.js('(TG.test.shield(true), 1)')
         # it ends at 3.96 s or a little more: 0:03 whoever says it, now and later
         await p.until('TG.inspect().sim.roundTime > 1 && (TG.test.clock(3.955), TG.test.win(0))', 6)
-        ok = await p.hurried(OVER, 10)
+        ok = await ended(p)
         s = await p.state()
         lasted = s['sim']['survived']
         check('together: when everyone is down it is over, and says how long', [ok, 3.955 < lasted < 4, (await p.js(TITLE)).startswith('You lasted 0:03')], [True, True, True])
@@ -1210,7 +1357,7 @@ async def games():
         check('... and shown beside the next one\'s time', d['state']['line'], 'Together · best 0:03')
         await p.js('(TG.test.shield(true), 1)')
         await p.hurried(f'TG.inspect().sim.roundTime > {lasted + 3} && TG.test.win(0)', 6, 8)
-        await p.hurried(OVER, 10)
+        await ended(p)
         s = await p.state()
         check('... beaten, a new best, with confetti', [await p.js("document.querySelector('.tg-st-coop').textContent"), 0 <= s['sim']['survived'] - s['best']['1'] < 0.011, await p.js('window.__over.confetti') > 0],
               ['A new best!', True, True])
@@ -1276,7 +1423,7 @@ async def faster():
               [True, 0, 'Bara datorspelare kvar', 'Spola fram'])
         await p.js("(document.querySelector('[name=\"tg-lang\"][value=\"en\"]').click(), 1)")
         await p.click_on('#tg-pausebtn')
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
 
         # computers alone: offered from the start, in a game where no one is out too
         await p.click_on('.tg-pl-x')
@@ -1287,13 +1434,13 @@ async def faster():
         await p.js("window.dispatchEvent(new Event('blur'))")
         check('... and the window left for another: they play on, no one is waited for', (await p.state())['paused'], False)
         await p.click_on('#tg-pausebtn')
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await pick(p, 'ball')
         await p.enter()
         await to_play(p)
         check('... and at football', await p.until('TG.inspect().ffShown', 3), True)
         await p.click_on('#tg-pausebtn')
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         check('fast forward: no errors', p.errors, [])
     finally:
         await close_page(p)
@@ -1362,7 +1509,7 @@ async def controls():
         check('two buttons each: chosen and kept, one button\'s way set aside, and the words say so', [
             s['controls']['buttons'], await p.js(KEPT + '.buttons'), await p.js("document.getElementById('tg-set-spin').disabled"), await p.js(CTL_TEXT), await p.js(text('tg-lead-keys'))],
             [2, 2, True, 'Two buttons each: tap one to turn that way, the same one again to fly straight on.',
-             'Press a key, or click a mouse button, for turning left, then another for turning right: they are yours.'])
+             'Try your buttons while you wait. More players: press a key or a mouse button for turning left, then another for turning right.'])
         check('... Red waits for a second button, and is told so; the ships start clockwise', [s['players'][0]['how'], s['players'][0]['waiting'], await p.js(NOTE),
               s['sim']['spin'], s['sim']['buttons']], ['left: key A; right: press one', True, 'Red: press a key or button for turning right.', 1, 2])
         await p.click_on(DONE)
@@ -1409,7 +1556,7 @@ async def controls():
 
         # hold to turn
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.click_on('#tg-setbtn')
         await p.click_on('input[name="tg-hold"][value="1"]')
         await p.click_on(DONE)
@@ -1425,7 +1572,7 @@ async def controls():
             ways.append(await way(p, 0))
         check('Red holds A: a left circle; S too: right, the last pressed; S let go: left again; A let go: straight on', ways, ['ccw', 'cw', 'ccw', 'fly'])
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.key_down('KeyA', 'a', 'a')
         await p.enter()
         await to_play(p, SLOWLY)
@@ -1436,7 +1583,7 @@ async def controls():
 
         # back to one button: everyone keeps their first
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.click_on('#tg-setbtn')
         await p.click_on('input[name="tg-buttons"][value="1"]')
         s = await p.state()
@@ -1453,11 +1600,11 @@ async def controls():
         ways.append(await way(p, 0))
         check('one button held, anticlockwise: straight on from the start, a left circle while A is down, straight on when it comes up', ways, ['fly', 'ccw', 'fly'])
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.click_on('#tg-setbtn')
         await p.click_on('input[name="tg-lang"][value="sv"]')
         check('the settings in Swedish', await p.js("[...document.querySelectorAll('#tg-settings legend')].map(l => l.textContent)"),
-              ['Knappar per spelare', 'Med en knapp svänger skeppen', 'Tryck', 'Spelets fart', 'Språk'])
+              ['Ljud och bild', 'Knappar per spelare', 'Med en knapp svänger skeppen', 'Tryck', 'Spelets fart', 'Språk', 'Som app, och utan uppkoppling', 'Sparat i den här webbläsaren'])
         check('... and the line in the waiting room', await p.js(CTL_TEXT), 'En knapp var: håll inne för att cirkla moturs, släpp för att flyga rakt fram.')
         await p.click_on('input[name="tg-lang"][value="en"]')
         await p.click_on(DONE)
@@ -1506,7 +1653,7 @@ async def pills():
         await p.touch([(q['x'], q['y'])])
         check('Blue, across the table, taps the left half as Blue sees it (the screen\'s right): a left circle', await way(p, 1), 'ccw')
         await p.tap_on('#tg-pausebtn')
-        await p.tap_on('#tg-endmatch')
+        await end_match(p, touch=True)
         await p.tap_on('#tg-setbtn')
         await p.tap_on('input[name="tg-hold"][value="1"]')
         await p.tap_on(DONE)
@@ -1784,7 +1931,7 @@ async def people():
         await p.key('Space', ' ', ' ')
         check('... played with the space bar', (await p.state())['sim']['ships'][0]['taps'], 1)
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
 
         # the names forgotten
         await p.click_on('.tg-pl-name')
@@ -1792,12 +1939,12 @@ async def people():
         await p.enter()
         await p.enter()
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.click_on('#tg-setbtn')
-        check('the settings say that names are kept', [await p.js(hidden('tg-set-names')), [q['n'] for q in await p.js(KEPT + '.names')], [q['name'] for q in await p.js(KEPT + '.last')]],
+        check('the settings say that names are kept', [await p.js(hidden('tg-forget')), [q['n'] for q in await p.js(KEPT + '.names')], [q['name'] for q in await p.js(KEPT + '.last')]],
               [False, ['Ebba', 'Anna', 'Maximilian'], ['Ebba', '', '', '']])
         await p.click_on('#tg-forget')
-        check('Forget the names: gone from what is kept, and the offer with them', [await p.js(hidden('tg-set-names')), await p.js(KEPT + '.names'), [q['name'] for q in await p.js(KEPT + '.last')],
+        check('Forget the names: gone from what is kept, and the offer with them', [await p.js(hidden('tg-forget')), await p.js(KEPT + '.names'), [q['name'] for q in await p.js(KEPT + '.last')],
               'Ebba' in await p.js("localStorage.getItem('tangent.v1')")], [True, [], ['', '', '', ''], False])
         await p.click_on(DONE)
         check('people: no errors', p.errors, [])
@@ -1954,7 +2101,7 @@ async def extras():
         await to_play(p)
         check('extras: off unless chosen', (await p.state())['sim']['extrasOn'], False)
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.click_on('#tg-extras')
         check('... chosen, kept', [await p.js("document.getElementById('tg-extras').getAttribute('aria-pressed')"), await p.js(KEPT + '.extras')], ['true', True])
         await p.enter()
@@ -2004,7 +2151,7 @@ async def extras():
         gone = await p.until('!TG.inspect().sim.ships[0].alive', 3)
         check('no shield left: a hit is a hit, and Blue\'s', [gone, (await p.state())['stats']['who'][1]['hits']], [True, 1])
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
 
         # the shield of a player who needs a little help: every round again
         await p.click_on('.tg-pl-name')
@@ -2095,7 +2242,7 @@ async def pausing():
 
         # a turn held through a pause goes on as the button is
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.click_on('#tg-setbtn')
         await p.click_on('input[name="tg-hold"][value="1"]')
         await p.click_on(DONE)
@@ -2117,7 +2264,7 @@ async def pausing():
         # the end card has its own button in focus: Space is the player's there too
         await p.js("(document.querySelector('[data-target=\"3\"]').click(), 1)")
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
         await p.enter()
         await win_match(p)
         await p.key('Space', ' ', ' ')
@@ -2221,7 +2368,7 @@ async def seen(p, x, y):
     """Red's ship (a disc) put at (x, y) in the window: whether it is to be
     seen whole there, in one of the next forty frames and a quarter of a
     second at least (a ship that cannot be hit blinks). A patch of it is read,
-    a spark or two let by."""
+    its nose, which has the floor's colour, and a spark or two let by."""
     return await p.js(
         f"new Promise(r => {{ const X = {x}, Y = {y}, t0 = performance.now(); let left = 40;"
         " const c = document.getElementById('tg-canvas').getContext('2d'), k = Math.min(devicePixelRatio || 1, 2);"
@@ -2229,7 +2376,7 @@ async def seen(p, x, y):
         " const look = () => { const s = TG.inspect(), q = s.sim.ships[0].screen, R = 1.4 * s.view.k; let n = 0, all = 0;"
         "   for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) { const d = c.getImageData(Math.round((q.x + a * R / 4) * k), Math.round((q.y + b * R / 4) * k), 1, 1).data; all++;"
         "     if (Math.abs(d[0] - 212) + Math.abs(d[1] - 65) + Math.abs(d[2] - 44) < 6) n++; }"
-        "   if (n / all > 0.85) r(true); else if (left-- <= 0 && performance.now() - t0 > 250) r(false); else { put(); requestAnimationFrame(look); } };"
+        "   if (n / all > 0.7) r(true); else if (left-- <= 0 && performance.now() - t0 > 250) r(false); else { put(); requestAnimationFrame(look); } };"
         " put(); requestAnimationFrame(() => requestAnimationFrame(look)); })")
 
 
@@ -2254,7 +2401,7 @@ async def board():
         check('a player out of the round: their points faint', [round(q['alpha'], 2) for q in d['texts'] if '\u2002' in q['s']], [1, 0.45, 1, 1])
         await p.shot('b1-strip')
         await p.escape()
-        await p.click_on('#tg-endmatch')
+        await end_match(p)
 
         # what each game shows there while it is played
         before = []
@@ -2283,7 +2430,7 @@ async def board():
             counts = m['tally'][0] >= 1 if game in ('paint', 'collect', 'king') else True
             check(f'{game}: how each is doing in the round, by the name' + {'paint': ', after the time left', 'tag': ', after who is it and for how long'}.get(game, ''), [counts, texts, [q['s'] for q in d['texts'] if ' · ' in q['s']]], [True, want, [f'{line} · Round 1 · first to 5']])
             await p.escape()
-            await p.click_on('#tg-endmatch')
+            await end_match(p)
 
         check('... and while a round counts down, the points alone', before, [['countdown', ['0'] * 4]] * 5)
 
@@ -2334,7 +2481,7 @@ async def board():
         for i, q in enumerate(d['state']['players']):
             mine = [t for t in d['texts'] if dist(t, q['seatAt']) < rb]
             want = ['0', f'{math.floor(100 * m["tally"][i] / cells + 0.5)}%']
-            if [t['s'] for t in mine] != want or any(t['turn'] != TURN[q['seat']['edge']] for t in mine) or mine[1]['size'] <= mine[0]['size']:
+            if [t['s'] for t in mine] != want or any((t['turn'] - TURN[q['seat']['edge']]) % 360 for t in mine) or mine[1]['size'] <= mine[0]['size']:
                 bad.append([q['name'], [t['s'] for t in mine], want])
         check('paint on an iPad: on each seat its player\'s points, and larger the floor so far, turned to them', bad, [])
         c = d['state']['chips']
@@ -2360,7 +2507,7 @@ async def board():
         check('... and heard, one by one', (await heard(p, 'tick'))[:2], [['tick', 4], ['tick', 3]])
         await p.shot('b4-last-seconds')
         await p.tap_on('#tg-pausebtn')
-        await p.tap_on('#tg-endmatch')
+        await end_match(p, touch=True)
         await pick(p, 'ships', touch=True)
         await begin(p, touch=True)
         await to_last(p, 0, HOLD)
@@ -2378,7 +2525,7 @@ async def board():
         check('the pause button lets a ship be seen through it', await p.js("(c => Number((/\\/ ([\\d.]+)\\)/.exec(c) || /, ([\\d.]+)\\)$/.exec(c) || [0, 1])[1]) <= 0.5)(getComputedStyle(document.getElementById('tg-pausebtn')).backgroundColor)"), True)
         await p.slow()
         await p.tap_on('#tg-pausebtn')
-        await p.tap_on('#tg-endmatch')
+        await end_match(p, touch=True)
         await pick(p, 'ball', touch=True)
         await p.tap_on('#tg-start')
         await to_play(p)
@@ -2409,7 +2556,7 @@ async def pace():
             rate = (d['now'] - d['was']) / d['took']
             check(f'{speed}: the game goes {want} times as fast ({rate:.3f})', abs(rate - want) < 0.05, True)
             await p.js('TG.test.win(0)')
-            await p.hurried(OVER, 10)
+            await ended(p)
             s = await p.state()
             check(f'{speed}: the best time is kept for that speed', [abs(s['best'].get(key, 0) - s['sim']['survived']) < 0.11, len(s['best'])], [True, n + 1])
             await p.click_on('#tg-toplayers')

@@ -14,11 +14,11 @@
   --tg-star: #d9a300;
   --tg-ball: #ffffff;
   --tg-ballink: #161b22;
-  --tg-bg: #e6eaef;
   --tg-arena: #fbfcfd;
   --tg-dot: #d2d8df;
   --tg-wall: #98a2ae;
   --tg-warn: #c4501f;
+  --tg-track: #c3cad2;
   --tg-ink: #161b22;
   --tg-muted: #5d6773;
   --tg-card: rgba(255, 255, 255, 0.9);
@@ -29,11 +29,11 @@
   --tg-star: #ffd23a;
   --tg-ball: #eef1f4;
   --tg-ballink: #1b2129;
-  --tg-bg: #07090c;
   --tg-arena: #10141a;
   --tg-dot: #242b34;
   --tg-wall: #3d4856;
   --tg-warn: #ff8a5c;
+  --tg-track: #4a535e;
   --tg-ink: #e9ecef;
   --tg-muted: #9aa4b0;
   --tg-card: rgba(21, 26, 33, 0.9);
@@ -41,8 +41,11 @@
 }
 
 /* The page never scrolls as a whole, and a double tap does not zoom it.
-   A pinned body leaves <html> zero high, so <html> paints the background. */
-html { overflow: hidden; overscroll-behavior: none; touch-action: manipulation; background: var(--bg-primary); }
+   A pinned body leaves <html> zero high, so <html> paints the background: the
+   floor round the arena, which goes on into the strips that an iPad in full
+   screen and a phone with a notch keep for themselves. */
+html { --tg-bg: #e6eaef; overflow: hidden; overscroll-behavior: none; touch-action: manipulation; background: var(--tg-bg); }
+html[data-theme="dark"] { --tg-bg: #07090c; }
 body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
 
 .tg-content { overflow: hidden; }
@@ -101,6 +104,8 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
+.tg-title .tg-mark { width: 28px; height: 28px; margin: -6px 9px -6px 0; vertical-align: middle; }
+.tg-mark { display: inline-block; }
 .tg-head-end { display: flex; gap: 6px; margin-left: auto; }
 
 .tg-iconbtn, .tg-head-end > .theme-toggle {
@@ -171,7 +176,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(480px, 100%);
+  width: min(490px, 100%);
   max-height: 100%;
   overflow: hidden;
   border: 1px solid var(--border-color);
@@ -257,7 +262,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-chevron { flex: none; }
 
 /* How it is played: the points, the balls, teams, extras. */
-.tg-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
+.tg-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .tg-opts:not(:has(> :not([hidden]))) { display: none; }
 .tg-seg { display: inline-flex; align-items: center; gap: 4px; }
 .tg-seg-label { margin-right: 4px; font-size: 0.92rem; color: var(--text-secondary); white-space: nowrap; }
@@ -280,7 +285,7 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  padding: 0 12px 0 10px;
+  padding: 0 11px 0 9px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-primary);
@@ -297,6 +302,8 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   border-radius: 4px;
   color: transparent;
 }
+.tg-toggle.tg-mixbtn { padding: 0 10px 0 12px; }
+.tg-toggle.tg-mixbtn svg { width: 14px; height: 14px; border: 0; color: var(--text-secondary); }
 .tg-toggle[aria-pressed="true"] { border-color: var(--text-primary); }
 .tg-toggle[aria-pressed="true"] svg { background: var(--text-primary); border-color: var(--text-primary); color: var(--bg-primary); }
 
@@ -332,7 +339,6 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* Two to a row where there is room: the name over how they play. */
 .tg-players { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 380px) { .tg-players { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.tg-none { grid-column: 1 / -1; color: var(--text-secondary); font-size: 0.95rem; padding: 2px 0 4px; }
 .tg-player {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
@@ -415,14 +421,19 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-teamed .tg-t1 { grid-column: 2; }
 }
 
-/* No one there: the last match's players, or computers, at one press. */
+/* No one there: the last match's players, computers, or the first steps, at
+   one press; and over the players a match that was left. The one that fits
+   best just now is lit. */
 .tg-quick { display: grid; gap: 8px; margin-top: 6px; }
 .tg-quickbtn {
   display: grid;
-  gap: 2px;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 12px;
   box-sizing: border-box;
-  min-height: 48px;
-  padding: 8px 12px;
+  width: 100%;
+  min-height: 50px;
+  padding: 7px 12px;
   border: 1px solid var(--border-color);
   border-radius: 10px;
   background: var(--bg-primary);
@@ -432,10 +443,14 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   cursor: pointer;
 }
 .tg-quickbtn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-.tg-quick-what { font-weight: 600; }
+.tg-quickbtn .tg-pic { grid-row: 1 / span 2; width: 30px; height: 30px; color: var(--text-secondary); }
+.tg-quickbtn.tg-quick-first { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-line) 9%, var(--bg-primary)); }
+.tg-goon { margin: 0 0 10px; }
+.tg-quick-what { font-weight: 600; line-height: 1.3; }
 .tg-quick-who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 0.86rem; color: var(--text-secondary); }
 .tg-quick-one { display: inline-flex; align-items: center; gap: 4px; }
 .tg-quick-one .tg-shape { width: 13px; height: 13px; }
+.tg-quick-one .tg-st-badge { width: 11px; height: 11px; }
 
 /* ── Buttons ──────────────────────────────────────────────────────────── */
 
@@ -468,8 +483,112 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 /* ── The pause and the match's end ────────────────────────────────────── */
 
 .tg-stack { display: grid; gap: 8px; }
-.tg-pause { width: min(340px, 100%); padding: 16px 18px; overflow-y: auto; text-align: center; }
-.tg-pause h2 { margin-bottom: 10px; }
+.tg-pause { width: min(440px, 100%); }
+.tg-pause-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 18px 10px; }
+.tg-pause-head .tg-pic { width: 40px; height: 40px; }
+.tg-pause-line { margin: 1px 0 0; font-size: 0.92rem; line-height: 1.35; color: var(--text-secondary); }
+.tg-pause-why { margin: 2px 0 8px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--tg-warn) 13%, transparent); font-size: 0.95rem; line-height: 1.4; }
+.tg-pause-why:empty { display: none; }
+.tg-pause-rule { margin: 0 0 8px; font-size: 0.92rem; line-height: 1.4; color: var(--text-secondary); text-wrap: pretty; }
+.tg-pause-rule.tg-pause-stand { margin: 6px 0 0; font-size: 0.86rem; }
+.tg-pause .tg-standings li { min-height: 38px; box-sizing: border-box; padding: 2px 4px 2px 10px; }
+.tg-pause .tg-standings li.tg-st-of { padding-left: 24px; }
+.tg-pause .tg-st-score { padding-right: 6px; }
+.tg-pause .tg-card-foot { padding: 10px 18px 14px; }
+#tg-resume { width: 100%; min-height: 50px; font-size: 1.08rem; }
+/* what can be done about the match itself, two to a row */
+.tg-pause-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.tg-pause-more .tg-btn { padding: 0 8px; }
+.tg-btn.tg-sure { border-color: var(--tg-warn); color: var(--tg-warn); font-weight: 600; }
+/* a computer plays for whoever has to go: a switch by each name */
+.tg-away {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 17px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+.tg-away .tg-pic { width: 18px; height: 18px; }
+/* (a finger may miss it by a little) */
+.tg-away::after { content: ''; position: absolute; inset: -3px -6px; }
+.tg-away[aria-pressed="true"] { border-color: var(--text-primary); background: var(--text-primary); color: var(--bg-primary); --tg-pic: var(--bg-primary); }
+.tg-away:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+
+/* How loud: on or off, and a slider. */
+.tg-soundrow { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.tg-soundrow .tg-btn { min-width: 118px; padding: 0 12px; }
+.tg-volume {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 90px;
+  min-width: 0;
+  max-width: 220px;
+  height: 34px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: none;
+}
+/* (the knob's middle goes from 11 px inside the one end to 11 px inside the other) */
+.tg-volume::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent-fill) calc(11px + (100% - 22px) * var(--v, 0.8)), var(--tg-track) 0);
+}
+.tg-volume::-moz-range-track { height: 6px; border-radius: 3px; background: var(--tg-track); }
+.tg-volume::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent-fill); }
+.tg-volume::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border: 3px solid var(--bg-primary); border-radius: 50%; background: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-fill); }
+.tg-volume::-moz-range-thumb { box-sizing: border-box; width: 22px; height: 22px; border: 3px solid var(--bg-primary); border-radius: 50%; background: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-fill); }
+.tg-soundrow .tg-volume { max-width: none; }
+.tg-volume:disabled { opacity: 0.45; cursor: default; }
+.tg-volume:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; border-radius: 6px; }
+
+/* ── The first steps ──────────────────────────────────────────────────── */
+
+/* What is to be done, in a strip over the arena, which begins under it. */
+.tg-learn {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px 22px;
+  box-sizing: border-box;
+  min-height: 92px;
+  padding: 12px 18px 12px 22px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+.tg-learn p { margin: 0; }
+.tg-learn-main { flex: 1; min-width: 0; }
+.tg-learn-of { display: flex; align-items: center; gap: 12px; font-size: 0.88rem; line-height: 1.4; color: var(--text-secondary); }
+.tg-learn-dots { display: inline-flex; gap: 5px; }
+.tg-learn-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--border-color); }
+.tg-learn-dots .tg-dot-done { background: var(--text-secondary); }
+.tg-learn-dots .tg-dot-now { background: var(--accent-line); }
+.tg-learn-words { display: grid; }
+.tg-learn-words > * { grid-area: 1 / 1; }
+.tg-learn-room { visibility: hidden; }
+.tg-learn-text { max-width: 46em; font-size: 1.24rem; line-height: 1.35; font-weight: 600; text-wrap: balance; }
+.tg-learn-good .tg-learn-text { color: var(--accent-text); }
+.tg-learn-left { flex: none; min-width: 3.4em; font-size: 1.24rem; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tg-learn-go { flex: none; display: flex; gap: 8px; }
+.tg-learn.tg-learn-done { visibility: hidden; }
+.tg-learnt { width: min(380px, 100%); padding: 22px 22px 20px; text-align: center; overflow-y: auto; }
+.tg-learnt .tg-mark { align-self: center; width: 56px; height: 56px; }
+.tg-learnt h2 { margin-top: 8px; font-size: 1.4rem; }
+.tg-learnt p { margin: 8px 0 16px; font-size: 0.98rem; line-height: 1.45; color: var(--text-secondary); text-wrap: pretty; }
+
+/* ── The match's end ──────────────────────────────────────────────────── */
 
 .tg-over { width: min(460px, 100%); }
 .tg-over-head { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px 18px 10px; text-align: center; }
@@ -506,6 +625,22 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-rounds .tg-rd-none { width: 10px; height: 2px; border-radius: 1px; background: var(--text-muted); }
 .tg-rounds.tg-rounds-mixed li { width: 30px; height: 30px; }
 .tg-rounds-mixed .tg-pic { width: 28px; height: 28px; }
+/* What a few of the players did more of than the others. */
+.tg-titles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px; }
+.tg-titles:empty { display: none; }
+.tg-titles li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 11px;
+  border: 1px solid color-mix(in srgb, var(--tg-c) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tg-c) 9%, transparent);
+}
+.tg-titles .tg-shape { width: 18px; height: 18px; }
+.tg-ti-text { min-width: 0; font-size: 0.86rem; line-height: 1.35; color: var(--text-secondary); }
+.tg-ti-text b { display: block; font-size: 0.95rem; font-weight: 600; color: var(--text-primary); }
 .tg-over-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tg-over-foot .tg-btn-go { grid-column: 1 / -1; }
 /* For a moment after it comes up no press lands on it: a player pressing on
@@ -582,10 +717,85 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-dialog [hidden] { display: none !important; }
 .tg-dialog::backdrop { background: var(--overlay-bg); }
 .tg-dialog-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px 20px; border-bottom: 1px solid var(--border-color); }
-.tg-dialog-head h2 { margin: 0; font-family: var(--font-sans); font-weight: normal; font-size: 1.4rem; }
+.tg-dialog-head h2 { margin: 0; font-family: var(--font-sans); font-weight: 600; font-size: 1.3rem; }
 .tg-dialog-head .tg-iconbtn { background: transparent; }
 .tg-dialog-body { flex: 1 1 auto; min-height: 0; padding: 8px 20px 20px; overflow-y: auto; overscroll-behavior: contain; font-size: 0.95rem; line-height: 1.55; }
 .tg-dialog-body h3 { margin: 16px 0 6px; font-size: 1rem; }
+
+/* How to play: its parts under each other, their names beside them, or on a
+   small screen over them in a row that slides. */
+#tg-help { width: min(780px, calc(100vw - 24px)); }
+#tg-help .tg-dialog-body { position: relative; font-size: 1rem; }
+.tg-help-nav {
+  flex: none;
+  position: relative;
+  display: flex;
+  gap: 6px;
+  padding: 10px 40px 10px 16px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--border-color);
+  scrollbar-width: none;
+  /* there is more to the side */
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 36px);
+  mask-image: linear-gradient(to left, transparent, #000 36px);
+}
+.tg-help-nav::-webkit-scrollbar { display: none; }
+.tg-help-nav button {
+  flex: none;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--border-color);
+  border-radius: 19px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tg-help-nav button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tg-help-nav button[aria-current="true"] { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-line) 12%, var(--bg-primary)); font-weight: 600; }
+.tg-hp + .tg-hp { margin-top: 26px; }
+.tg-hp h3 { margin: 6px 0 10px; font-size: 1.16rem; font-weight: 600; }
+.tg-hp h3:focus, .tg-hgame:focus { outline: none; }
+.tg-hp h4 { margin: 0; font-size: 1.02rem; font-weight: 600; }
+.tg-hp p { margin: 3px 0 0; }
+.tg-hp ul { margin: 12px 0 0; }
+#tg-hp-short > .tg-btn { margin-bottom: 4px; }
+.tg-hsteps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tg-hsteps figure { margin: 0; padding: 12px 10px 11px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-primary); text-align: center; }
+.tg-hsteps .tg-pic { width: 100%; max-width: 132px; height: auto; margin: 0 auto 7px; }
+.tg-hsteps figcaption { font-size: 0.93rem; line-height: 1.35; text-wrap: balance; }
+.tg-hgame { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; padding: 14px 0; border-top: 1px solid var(--border-color); }
+.tg-hgame .tg-hgoal { font-weight: 600; font-size: 0.95rem; color: var(--text-secondary); }
+.tg-hgame .tg-htip { margin-top: 7px; padding-left: 11px; border-left: 3px solid var(--accent-line); color: var(--text-secondary); }
+.tg-hp dl { margin: 0; }
+.tg-hp dt { margin-top: 12px; font-weight: 600; }
+.tg-hp dd { margin: 2px 0 0; }
+.tg-habout { margin-top: 14px; }
+.tg-habout a { margin-right: 18px; }
+.tg-hwhy { color: var(--text-secondary); font-size: 0.93rem; }
+.tg-hcopy { display: flex; align-items: center; gap: 12px; }
+.tg-hp .tg-hcopy { margin-top: 10px; }
+/* during a match there is no going off to practise */
+:root.tg-playing #tg-hp-short > .tg-btn { display: none; }
+@media (min-width: 720px) and (min-height: 480px) {
+  #tg-help[open] { display: grid; grid-template: "head head" auto "nav body" minmax(0, 1fr) / 188px minmax(0, 1fr); height: min(86dvh, 760px); }
+  #tg-help .tg-dialog-head { grid-area: head; }
+  .tg-help-nav { grid-area: nav; flex-direction: column; gap: 2px; padding: 12px 10px; overflow: hidden auto; border-right: 1px solid var(--border-color); border-bottom: 0; -webkit-mask-image: none; mask-image: none; }
+  .tg-help-nav button, .tg-help-nav button[aria-current="true"] { border-color: transparent; border-radius: 8px; white-space: normal; padding: 6px 11px; }
+  .tg-help-nav button:not([aria-current="true"]) { background: transparent; }
+  #tg-help .tg-dialog-body { grid-area: body; padding: 12px 26px 26px; }
+}
+
+/* Mixed: a box to tick for each game. */
+.tg-mixes { width: min(460px, calc(100vw - 24px)); }
+.tg-mix-why { margin: 8px 0 10px; color: var(--text-secondary); }
+.tg-mixlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 16px; }
+.tg-mixitem { min-height: 40px; }
+.tg-mixitem .tg-pic { width: 28px; height: 28px; }
 .tg-dialog-body ul { margin: 6px 0; padding-left: 22px; }
 .tg-dialog-body li + li { margin-top: 6px; }
 .tg-dialog-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 20px 14px; border-top: 1px solid var(--border-color); }
@@ -599,8 +809,15 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .tg-set legend { float: left; width: 100%; padding: 4px 0 2px; font-size: 0.85rem; color: var(--text-secondary); }
 .tg-set legend + * { clear: both; }
 .tg-set-row { display: flex; flex-wrap: wrap; gap: 0 24px; }
-.tg-set-names { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--border-color); font-size: 0.92rem; color: var(--text-secondary); }
-.tg-set-names > span { flex: 1 1 200px; }
+.tg-set-first { border-top: 0; }
+.tg-set .tg-setrow { justify-content: flex-start; padding: 2px 0 4px; }
+.tg-set .tg-setrow > #tg-set-fs { margin-left: auto; }
+.tg-set-why { font-size: 0.92rem; line-height: 1.4; color: var(--text-secondary); }
+p.tg-set-why, .tg-set-how { margin: 4px 0; }
+.tg-check .tg-set-why { display: block; }
+.tg-set-how { font-weight: 600; }
+.tg-set-how:empty { display: none; }
+.tg-set-said { font-size: 0.92rem; color: var(--text-secondary); }
 /* one button's way, set aside while each player has two */
 .tg-ctlset:disabled { opacity: 0.5; }
 .tg-ctlset:disabled .tg-check { cursor: default; }
@@ -669,15 +886,74 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 .tg-noscript { position: fixed; inset: 40% 16px auto; text-align: center; font-family: var(--font-sans); }
 
+/* A word of the page's own: a newer version is there, or something went wrong. */
+.tg-newer {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  background: var(--modal-bg);
+  box-shadow: 0 10px 28px var(--shadow-color);
+}
+:root.tg-playing .tg-newer { display: none; }
+.tg-oops {
+  position: fixed;
+  z-index: 4000;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 24px));
+  padding: 16px 18px;
+  border: 2px solid var(--tg-warn);
+  border-radius: 12px;
+  background: var(--modal-bg);
+  color: var(--text-primary);
+  box-shadow: 0 14px 40px var(--shadow-color);
+  font-family: var(--font-sans);
+  line-height: 1.45;
+  text-align: center;
+}
+.tg-oops[hidden] { display: none; }
+.tg-oops p { margin: 0; }
+.tg-oops p + p { margin-top: 12px; }
+.tg-oops button { min-height: 44px; margin: 0 4px; padding: 0 16px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-primary); color: inherit; font: inherit; cursor: pointer; }
+.tg-oops button:first-child { border-color: var(--accent-fill); background: var(--accent-fill); color: #fff; font-weight: 600; }
+.tg-oops button[hidden] { display: none; }
+.tg-oops button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+
 /* ── Small screens ────────────────────────────────────────────────────── */
 
 @media (max-width: 420px), (max-height: 500px) {
-  /* what can be pressed instead says as much */
-  .tg-none { display: none; }
   /* once someone is there the room goes to the players (it is in the settings) */
   .tg-lobby-main:has(.tg-player) .tg-ctl { display: none; }
 }
+@media (max-width: 640px) {
+  /* what is to be done over the ways on */
+  .tg-learn { flex-wrap: wrap; min-height: 128px; padding: 10px 14px; }
+  .tg-learn-main { flex: 1 1 100%; }
+  .tg-learn-text { font-size: 1.08rem; }
+  .tg-learn-left { min-width: 0; font-size: 1.08rem; }
+  .tg-learn-go { margin-left: auto; }
+  .tg-learn .tg-btn { min-height: 40px; }
+}
 @media (max-width: 420px) {
+  /* by each name on the pause card the picture alone: the line under them
+     says what it does */
+  .tg-away { padding: 0 9px; }
+  .tg-pause .tg-card-foot { padding: 8px 12px 12px; }
+  .tg-away span { display: none; }
+  .tg-title .tg-mark { display: none; }
   .tg-title { font-size: 1.3rem; }
   .tg-head { gap: 8px; padding: 12px 12px 10px; }
   /* room for the name and three buttons: full screen is in the settings */
@@ -733,6 +1009,20 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-btn { min-height: 40px; }
   .tg-note { margin-bottom: 5px; font-size: 0.86rem; line-height: 1.25; }
   .tg-over { width: min(560px, 100%); }
+  .tg-pause { width: min(560px, 100%); }
+  .tg-pause-head { padding: 8px 14px 6px; }
+  .tg-pause-head .tg-pic { width: 32px; height: 32px; }
+  .tg-pause .tg-card-foot { padding: 7px 18px 9px; }
+  .tg-pause-rule, .tg-pause-rule.tg-pause-stand { display: none; }
+  .tg-pause-more { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tg-pause-more .tg-btn { font-size: 0.88rem; line-height: 1.2; }
+  #tg-resume { min-height: 42px; }
+  .tg-learn { min-height: 66px; padding: 6px 14px; }
+  .tg-learn-text { font-size: 1rem; line-height: 1.3; }
+  .tg-learnt { width: min(460px, 100%); padding: 12px 18px 14px; }
+  .tg-learnt .tg-mark { display: none; }
+  .tg-learnt p { margin: 4px 0 10px; }
+  .tg-learnt .tg-stack { grid-template-columns: 1.25fr 1fr; }
   .tg-over-head { padding: 8px 14px 6px; }
   .tg-over-foot { grid-template-columns: 1.3fr 1fr 1fr; padding: 8px 14px 10px; }
   .tg-over-foot .tg-btn-go { grid-column: auto; }
@@ -750,13 +1040,15 @@ body.tg-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .tg-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
   .tg-pausebtn:hover { color: var(--text-primary); border-color: var(--accent-line); }
   .tg-ffbtn:hover { border-color: var(--accent-line); }
+  .tg-away:hover, .tg-help-nav button:hover { border-color: var(--accent-line); }
+  .tg-btn.tg-sure:hover { border-color: var(--tg-warn); }
   .tg-modebtn:hover, .tg-modeitem:hover, .tg-quickbtn:hover, .tg-toggle:hover, .tg-seg button:hover,
   .tg-swatch:hover, .tg-who-known button:hover { border-color: var(--accent-line); }
 }
 
 /* The match's end comes up softly. */
 @media (prefers-reduced-motion: no-preference) {
-  .tg-over { animation: tg-rise 0.3s ease-out; }
+  :root:not(.tg-calm) :is(.tg-over, .tg-learnt) { animation: tg-rise 0.3s ease-out; }
   @keyframes tg-rise { from { opacity: 0; transform: translateY(10px); } }
 }
 

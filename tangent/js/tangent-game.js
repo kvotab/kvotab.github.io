@@ -11,7 +11,9 @@
                     onto a circle either way or off it;
      step           1/120 s of play: ships, spheres, balls, walls, hits,
                     goals, rounds;
-     botPlay        what a computer player does at this step.
+     botPlay        what a computer player does at this step;
+     standIn        a computer playing for someone who has to go, and the
+                    player back again.
 
    Every player flies a ship that circles. While it circles it throws a
    sphere of its colour straight out from the circle's centre at a steady
@@ -51,8 +53,9 @@
    on one side against spheres from a cannon and the walls, for as long as
    they last. The last ship, paint, collect and king can be played in two
    teams, and mixed (mode 'mix') plays another of the games each round: the
-   seven that have rounds and no teams of their own, each once before any
-   comes again. m.game is the game chosen, m.mode the one this round is.
+   seven that have rounds and no teams of their own, or those chosen among
+   them, each once before any comes again. m.game is the game chosen, m.mode
+   the one this round is.
 
    A player can be given a shield, which takes the first hit of each round
    where ships are destroyed one by one (the last ship, light trails). With
@@ -267,6 +270,8 @@ const TG_GAME = (() => {
       balls,                   football: how many balls, 1 to 3
       extras,                  true: extras come up in the last ship, on its own
                                and as one of the mixed games
+      mixed,                   which games mixed plays, two at least of MIXED
+                               (all of them unless given)
       players: [{ id, bot, start, team, shield }],
                                bot: null or 'easy' | 'normal' | 'hard';
                                start: where the player sits, { x, y } as
@@ -286,6 +291,10 @@ const TG_GAME = (() => {
       buttons,                 1 (unless given) or 2 a player: left and right
       hold,                    true: a button held turns the ship, and let go
                                sends it straight on; otherwise taps
+      from,                    a match that was put aside goes on: { round,
+                               scores (each player's), teams (each team's),
+                               mode, bag }, as they were when that round began;
+                               the round starts over
     }
   */
   function createMatch(opts) {
@@ -304,7 +313,7 @@ const TG_GAME = (() => {
       buttons: o.buttons === 2 ? 2 : 1,
       hold: !!o.hold,
       game: MODES.includes(o.mode) ? o.mode : 'ships', mode: 'ships', bag: [],
-      extrasOn: !!o.extras,
+      extrasOn: !!o.extras, mixed: mixedOf(o.mixed),
       ballCount: clamp(Math.round(finite(o.balls) ? o.balls : 1), 1, MAX_BALLS),
       axis: size.w >= size.h ? 'x' : 'y',   // football: the goals are at the ends of this axis
       teams: [{ score: 0 }, { score: 0 }], balls: [], winTeam: -1, champTeam: -1,
@@ -326,8 +335,29 @@ const TG_GAME = (() => {
     };
     if (m.game !== 'mix') m.mode = m.game;
     m.teamsOn = TEAMS[m.game] === 'always' || (TEAMS[m.game] === 'optional' && !!o.teams);
+    if (o.from) goOn(m, o.from);
     startRound(m);
     return m;
+  }
+
+  /* The games mixed plays: those named, in the order they have here; all of
+     them when fewer than two are. */
+  function mixedOf(names) {
+    const out = Array.isArray(names) ? MIXED.filter(k => names.includes(k)) : [];
+    return out.length < 2 ? MIXED.slice() : out;
+  }
+
+  /* A match that was put aside: the points there were (never so many that it
+     would be over), and the round about to begin again, in mixed as the same
+     game and with the same ones left in the bag. */
+  function goOn(m, from) {
+    const points = (v) => (Number.isInteger(v) && v > 0 ? Math.min(v, m.target - 1) : 0);
+    if (Array.isArray(from.scores)) m.players.forEach((p, i) => { p.score = points(from.scores[i]); });
+    if (Array.isArray(from.teams)) m.teams.forEach((q, k) => { q.score = points(from.teams[k]); });
+    if (Number.isInteger(from.round) && from.round > 0) m.round = from.round - 1;
+    if (m.game === 'mix' && m.mixed.includes(from.mode)) {
+      m.bag = (Array.isArray(from.bag) ? from.bag : []).filter(k => m.mixed.includes(k) && k !== from.mode).slice(0, m.mixed.length).concat(from.mode);
+    }
   }
 
   function cleanPlayer(p, i) {
@@ -422,7 +452,7 @@ const TG_GAME = (() => {
   function mixedGame(m) {
     if (m.practice) return 'ships';
     if (!m.bag.length) {
-      m.bag = MIXED.slice();
+      m.bag = m.mixed.slice();
       for (let k = m.bag.length - 1; k > 0; k--) {
         const j = Math.floor(m.rng() * (k + 1));
         const a = m.bag[k]; m.bag[k] = m.bag[j]; m.bag[j] = a;
@@ -508,6 +538,18 @@ const TG_GAME = (() => {
       m.tally = m.tally.filter((v, k) => k !== i);
       if (m.paint) m.paint.forEach((u, k) => { m.paint[k] = u === i ? -1 : less(u); });
     }
+    return true;
+  }
+
+  /* A computer plays for player i for a while (a level), or the player does
+     again (null): with buttons held, the ship then flies straight on until
+     one is. */
+  function standIn(m, i, level) {
+    const p = m.players[i], s = m.ships[i];
+    if (!p) return false;
+    p.bot = level ? (BOTS[level] ? level : 'normal') : null;
+    p.held = 0;
+    if (s) { s.mind = null; if (!p.bot && s.alive) followHeld(m, s); }
     return true;
   }
 
@@ -2256,7 +2298,7 @@ const TG_GAME = (() => {
     KING_GOAL, CANNON_R, COOP_RESPAWN, COOP_SPARES, TRAIL_R, TRAIL_LIFE, TRAIL_FRESH, TRAILS_SHRINK_AT, CHECKPOINTS, CHECK_R, LAPS,
     MIXED, MIX_COUNTDOWN, PAINT_TICKS, TAG_TICKS, SHIELDED, SHIELD_SAFE,
     EXTRAS, EXTRA_R, EXTRA_FIRST, EXTRA_EVERY, EXTRA_LIFE, TRIPLE_TIME, TRIPLE_ANGLE, SWEEP_R,
-    worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, tap, turn, press, release, step,
+    worldSize, fold, centreFor, beatNow, createMatch, addPlayer, removePlayer, standIn, tap, turn, press, release, step,
     botMove, botPlay, danger,
     ballHome, goalCentre, kickValue, unitOf, unitCount, collectGoal, nextCheck,
   };

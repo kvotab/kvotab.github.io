@@ -1,0 +1,19 @@
+{
+  "name": "Tangent",
+  "short_name": "Tangent",
+  "description": "A party game for up to eight players on one screen, with one button each: circle, fly off along the tangent, and be the last ship left. Nine more games with the same button.",
+  "id": "/tangent.html",
+  "start_url": "../tangent.html",
+  "scope": "../tangent",
+  "display": "standalone",
+  "background_color": "#14171c",
+  "theme_color": "#14171c",
+  "lang": "en",
+  "categories": ["games", "entertainment"],
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "icons": [
+    { "src": "../resources/images/tangent-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../resources/images/tangent-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../resources/images/tangent-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

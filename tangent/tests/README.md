@@ -1,11 +1,22 @@
 # Tests for tangent.html (Tangent)
 
-Four suites. Two run in Node and need nothing else:
+Ten programs. Five run in Node and need nothing else:
 
     node tangent/tests/test-game.js     # the rules, about 9 s
-    node tangent/tests/test-book.js     # the players' names and results, about 1 s
+    node tangent/tests/test-steps.js    # the first steps, a second
+    node tangent/tests/test-book.js     # the players' names, results and unfinished match, a second
+    node tangent/tests/test-words.js    # the words in both languages, at once
+    node tangent/tests/test-files.js    # the page's files and its copy for playing offline, at once
 
-The first plays each rule out on a small match set up for it: a tap off the circle
+With names after it each runs those of its parts only (`test-game.js football`).
+Five drive the page in a browser: `test-ui.py` and `test-ui-more.py` in Chrome,
+`test-random.py` there too, pressing whatever there is at random,
+`test-webkit.py` in Safari's engine and `test-firefox.py` in Firefox. Each has
+its part further down.
+
+## The rules: test-game.js
+
+It plays each rule out on a small match set up for it: a tap off the circle
 along the tangent and onto a new circle turning clockwise, the spheres' beat
 and direction, walls, spheres meeting (two colours destroy each other, one
 colour passes), hits and the moments after the start when no ship can be hit,
@@ -114,10 +125,29 @@ and who touched a ball last stay with those they belong to, though the players
 after the one who left have moved up a place; what was the leaver's is no
 one's.
 
+A match can be begun where another was left: the round, the points and the games
+left of a mix are those, and what makes no sense of it is left out. And a
+computer can play in a player's place for a while, at the level asked for; then
+the player is there again, with no button down.
+
 Everything is seeded, so a failure comes back the same every time.
 
-The second suite is for what the page keeps about its players
-(`js/tangent-book.js`). Names: on one line, of twelve letters at the most, a
+## The first steps: test-steps.js
+
+*Learn it in a minute* (`js/tangent-steps.js`) is one small match after another
+with one ship in it: fly, circle, fly again (or left, right and straight, where
+there are two buttons, and hold and let go where they are held), three stars,
+ten seconds against the cannon, and a round against an easy computer. Which
+steps there are goes by how the buttons are set. Each is done by what it asks
+for and by nothing else: the wrong button, a tap where the button is to be held,
+a press where a star is to be taken. A step that is failed begins again, as many
+times as it takes, and every one can be skipped. And that they can be done is
+tried by a player made for it, on a wide screen and a tall one.
+
+## What is kept: test-book.js
+
+What the page keeps about its players (`js/tangent-book.js`). Names: on one
+line, of twelve letters at the most, a
 letter being what a reader takes for one (an emoji of several parts, an accent
 put on afterwards), with no marks that cannot be seen; and the names used
 before, the newest first, each only once. The players of the last match, kept
@@ -130,8 +160,40 @@ itself, step by step: hits, stars, how many times "it" was passed on, the most
 of the floor, the time in the circle, the quickest lap, goals and own goals,
 spheres shot down, and who took each round.
 
-The third drives the page in headless Chrome, with real key presses, mouse
-buttons and touches:
+A match that is not finished, put aside as a round begins and read back: the
+game, the round, the points, who plays and who is away, and what each has done
+so far; the engine takes it up from there. What is no match to go on with: one
+that is twelve hours old, or has come no further than its first round, or is
+won, or lacks one of its players (a finger's player on a screen that is not
+touched), or makes no sense. And the titles at a match's end: the winner who was
+last halfway, the longest run of rounds, the one who was a single point behind,
+the most walls, bumps and turns and the fewest, each by a clear margin; three at
+the most, one a player.
+
+## The words: test-words.js
+
+The two languages have the same words with the same names to fill in, Help has the
+same parts in both, every word that the page or a script asks for is there, and
+every word there is, is used. The page as it is written has the English ones, for
+the moment before its script runs. And how they are set: no straight quotation
+marks, no blanks at an end, no long dash, and nothing of what the page was before.
+
+## The files: test-files.js
+
+Every file that the page names is there, and its own scripts and styles have a
+version stamp, a new one when the file is another than at the last commit. Each
+script makes one name for the others and names nothing twice. The service worker
+(`tangent-sw.js`) and `js/tangent-offline.js` mean the same cache and the same
+marks; the list of what is kept is read off the page as it is; and the worker's
+rule for whether a page and its files are of one version is run on some that are
+and some that are not. The manifest's icons are there in their sizes, the picture
+that a shared link shows is as large as the page says, and the short address leads
+to the page.
+
+## The page: test-ui.py
+
+It drives the page in headless Chrome, with real key presses, mouse buttons and
+touches:
 
     python3 resources/tests/serve.py 8866
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -184,7 +246,13 @@ that all this holds.
   the pause button clear of every seat.
 - `turning`: an iPad on its side is turned upright, and the seats must stay on
   the same spot of the glass; with computers alone the score's strip must be at
-  what is the top, at every angle.
+  what is the top, at every angle. An iPad in full screen, played by a script,
+  that says only when it is upright again: any other turn takes the page out of
+  full screen, says why and has a match wait, and neither a keyboard on the
+  screen nor another app that leaves its half of it is taken for a turn; nor is a
+  tablet of another make that has its size a second after its angle. When it is
+  the player who leaves full screen the card says so, though an iPad leaves the
+  window too, a moment earlier.
 - `phones`: upright (390 x 664) and on their side (844 x 340): joining and a
   round there, the rule shown before it in even lines, and the end card's
   buttons.
@@ -257,10 +325,78 @@ that all this holds.
   the last match, who sat closer with one button each, are moved apart, each
   ship in front of its seat.
 
-The fourth is the third once more in Safari's engine, for a Mac with Xcode's
-command line tools (swiftc). It needs the server above, and no Chrome:
+## What is round the game: test-ui-more.py
 
-    python3 tangent/tests/test-webkit.py                 # 1 to 2 min
+    python3 tangent/tests/test-ui-more.py                 # about 1 min
+    python3 tangent/tests/test-ui-more.py steps kept      # some of its parts
+
+With the same server and Chrome, in fourteen parts:
+
+- `steps`: *Learn it in a minute* gone through by keys from the button to the card
+  at its end: what each step says, the dots, the stars counted down, a hit and a
+  lost round, the praise; a match against computers from there; skipped, stopped
+  and left by Esc, and where it is offered to whom. `ways`: the same with the
+  button held, with two of them, and by fingers on an iPad and a phone.
+- `empty_room`: while no one is there computers play the chosen game behind the
+  card, without a sound or a point; they rest after a while, so that a page that
+  is left open costs nothing; whoever comes has the room to try their button in;
+  and there is none of it where there is no room beside the card, or where less
+  motion is asked for.
+- `kept`: a match left by a load of the page, by *End the match* or by closing it is
+  offered in the waiting room and gone on with: the same round, points, players
+  and buttons, and a mix with the games it had left. Football is kept after each
+  goal; what is a day old or makes no sense is not offered.
+- `back`: the browser's Back pauses a match, and once more leaves it; from a card it
+  goes to the players; and the history is left as it was found.
+- `pause_card`: which game, how far, how it stands and its rule; the switch that lets
+  a computer play for someone who has to go; the volume; How to play; Start over,
+  which asks once more; a match that nobody has pressed a button in for a round,
+  which waits; and the same card on a phone.
+- `options`: the volume, calm effects, the games of the mix, Help and its pictures,
+  the facts to put into a letter (no names among them), and what is forgotten.
+- `gamepads`: headless Chrome has none, so the page is told of some by a script in the
+  browser's place (`navigator.getGamepads` and its events): each button is a
+  player, a trigger half pressed too; Start starts, pauses and plays again; when a
+  gamepad goes, the match waits and says whose it was, and that it is back; and
+  the first steps by its cross.
+- `aim`: the line ahead of a ship, for whoever has it, drawn where the ship then
+  flies.
+- `seats`: a finger kept on a seat takes it along the edge and round the corner, and
+  not onto another's; and somebody taken out who presses again is who they were.
+- `titles`: the words for a few at the end of a match.
+- `faults`: errors made on purpose in the rules, in a picture, in a press and in the
+  browser's storage: the round starts over with the points as they were, or the
+  players are back in the waiting room with the match to go on with, and what
+  happened is said in words.
+- `missing`: a script that never came: the page says so, in the browser's language,
+  with a button that loads it again.
+- `offline`: the page from a server of the test's own. The first visit keeps a copy;
+  with the server shut, silent or in trouble the page comes up from it and is
+  played; a newer version is said in the waiting room and taken by its button; one
+  that lacks a file never takes the place of one that is whole.
+
+## Somebody who presses everything: test-random.py
+
+    python3 tangent/tests/test-random.py                 # seeds 1 to 6, about a minute
+    python3 tangent/tests/test-random.py 7 8             # these seeds
+
+A visitor presses, types, slides and leaves by the numbers of a seed, some thirty
+times a second, on a computer, an iPad or a phone, while rounds are hurried and
+now and then won and, with an odd seed, something goes wrong in the game itself.
+After every step the page is looked at: no errors, nothing "undefined", the card
+that belongs to what is going on, the ships of those who play, no two with one
+colour or one button, no hidden thing with the keyboard, nothing scrolling
+sideways, and a Back in the browser that has something to go back to for as long as
+a match goes on and nothing in the waiting room. Back twice in a row leaves the
+page; the visitor comes in again by Forward and goes on. At the end it has to find
+its way back to the waiting room by Esc alone and be played to the end of a match.
+
+## Safari's engine: test-webkit.py
+
+For a Mac with Xcode's command line tools (swiftc). It needs the server above,
+and no Chrome, and runs the parts of `test-ui.py` and `test-ui-more.py`:
+
+    python3 tangent/tests/test-webkit.py                 # 2 to 3 min
     python3 tangent/tests/test-webkit.py ipad phones     # some of its parts
 
 The page stands in a web view (the program of the drawing game's tests,
@@ -269,24 +405,48 @@ large as the screen a part asks for, and the same checks are made there. The
 layout, what is drawn and how the scripts run are the engine's. What Chrome does
 from outside is done by a script in the page: fingers, clicks and keys are events
 it makes, and so is what a browser does by itself with a key (a letter in a
-field, Enter on a button, Esc in a dialog), so of those it says little. Four parts
-are left out: `desktop` and `controls`, which want a real mouse, `fullscreen`,
-and `visits`, which wants browsers with other languages and other settings. A web
-view has no switch for the sound as Chrome has: before the page's scripts run it
-is given a way out for its sound that never opens. Three parts run at a time
-(`TG_JOBS`), and `TG_SHOTS` works here too.
+field, Enter on a button, Esc in a dialog), so of those it says little. Seven
+parts are left out: `desktop` and `controls`, which want a real mouse,
+`fullscreen`, `visits`, which wants browsers with other languages and other
+settings, and `back`, `offline` and `missing`, which want a page that is no frame
+of another. A web view has no switch for the sound as Chrome has: before the
+page's scripts run it is given a way out for its sound that never opens. Three
+parts run at a time (`TG_JOBS`), and `TG_SHOTS` works here too.
+
+## Firefox: test-firefox.py
+
+    FIREFOX=<the program> python3 tangent/tests/test-firefox.py                 # 3 to 4 min
+    FIREFOX=<the program> python3 tangent/tests/test-firefox.py ipad phones     # some of its parts
+
+The same parts with the same checks in Firefox, asked by its own protocol
+(WebDriver BiDi). `FIREFOX` is the program inside the application, which does not
+have to be installed: a copy taken out of Mozilla's disk image does. Every page
+is a Firefox of its own, with no window and no sound, and a profile and a home
+folder that are gone when it is. Fingers are the mouse here where a button is
+tapped: a finger put down and lifted by Firefox's remote control is a click only
+now and then.
+
+## Faults put in on purpose
 
 Faults were put into copies of the scripts on purpose, one at a time, to see a
-check fail for each. Of 79 in the rules `test-game.js` catches 78, and the one
-left changes nothing (the seconds already called are forgotten twice between two
-rounds); of 56 in what is kept about the players `test-book.js` catches all; and
-of 189 in the page, its sounds and its styles `test-ui.py` catches all.
+check fail for each, and the check that was meant for it: one that fails now and
+then on a busy computer catches anything. Of 79 in the rules `test-game.js`
+catches 78, and the one left changes nothing (the seconds already called are
+forgotten twice between two rounds). Of the others none gets through: 58 in what
+is kept about the players (`test-book.js`), 4 in the page's files
+(`test-files.js`), 206 in the page, its sounds and its styles (`test-ui.py`), and
+186 in the first steps, the waiting room, the match that is kept, the pause card,
+Help, the errors that are told and the copy for playing without a connection
+(`test-ui-more.py`).
+
+## The ports, and other settings
 
 Check the ports first (`lsof -nP -iTCP:8866 -sTCP:LISTEN`, and 9366): other
 sessions use ports too. `TG_HTTP_PORT` and `TG_CDP_PORT` choose others, and
 `TG_SHOTS=<folder>` saves screenshots. `TG_URL` is another address of the page:
-a copy with a fault put into it, say. The game makes sounds: always start the
-test Chrome with `--mute-audio`.
+a copy with a fault put into it, say; with `TG_STOP=1` the first check that fails
+ends it all, which is all that is asked of such a copy. The game makes sounds:
+always start the test Chrome with `--mute-audio`.
 
 After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too.
@@ -294,15 +454,19 @@ too.
 ## What the tests cannot say
 
 - **A real iPad or iPhone.** Touches are Chrome's touch emulation and, in
-  Safari's engine, events made by a script. How quickly a real screen answers,
-  and the system's own gestures (four and five fingers on an iPad, the home bar
-  on an iPhone), are not tried; Help says how to turn the iPad's gestures off.
-- **Which way iPadOS counts its turns.** The page keeps the seats on the glass
-  by `screen.orientation.angle` (or `window.orientation`), taken as degrees the
-  device is turned anticlockwise, as the specification, Android and Safari's
-  documentation have it. Only Chrome's emulation has been turned. If seats on
-  a real iPad land on the opposite side after a turn, the sign in tangent.js's
-  `toLayout`, `toNatural` and `setNatural` is the place to look.
+  Safari's engine, events made by a script. An iPad in Xcode's simulator, with
+  its own Safari and a finger driven by XCUITest, has been tried by hand and is
+  no part of these programs: four fingers at once, a seat slid along the edge,
+  the first steps, full screen, and the iPad turned each way with the seats
+  staying at the same side of the glass. Its Safari counts
+  `screen.orientation.angle` from the long side and the other way round, so the
+  page goes by `window.orientation` where there is one; and in full screen it
+  says neither of the two but for upright again. `turning` has an iPad of both
+  kinds. One turned right round in full screen, from one side to the other, shows
+  nothing at all to the page: the seats are at the wrong sides until full screen
+  is left. How quickly a real screen answers, and the system's own gestures (four and
+  five fingers on an iPad, the home bar on an iPhone), are not tried; Help says how
+  to turn the iPad's gestures off.
 - **How football feels with people.** The ball's drag, the goals' width and the
   computers' play were tuned by computer-only matches (a match of two normal
   computers to five goals takes about four and a half minutes); how it plays
@@ -335,8 +499,12 @@ too.
   each about a third more); how fast an older iPad then fast forwards is not
   known.
 - **Sound.** It is made, muted. No one has listened to it in these tests.
-- **Gamepads.** Headless Chrome has none; the code reads them each frame by the
-  standard Gamepad API.
+- **Gamepads.** None of the browsers here has one: the tests stand in for what
+  the standard Gamepad API says of them. How a real one numbers its buttons, and
+  the stick that some of them have for a cross, are not tried.
+- **The page as an app, and offline on a phone.** The copy, the newer version and
+  the manifest are tried in headless Chrome; that a phone or a computer offers to
+  install it, and what it looks like then, is not.
 - **Full screen in a window, and keeping the screen awake.** Full screen is tried
   in headless Chrome only; keeping the screen awake needs a real browser's
   permission: the calls are there, untried.

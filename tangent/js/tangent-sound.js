@@ -7,6 +7,7 @@
 
      TG_SOUND.unlock()          from a tap, a click or a key
      TG_SOUND.setOn(bool)
+     TG_SOUND.setVolume(n)      0 to 100
      TG_SOUND.play(name, arg)   launch / latch (arg: the player's number),
                                 wall, bump, pop, die, count, go, closing,
                                 round (arg: true for a win, false for a
@@ -22,7 +23,9 @@ const TG_SOUND = (() => {
   'use strict';
 
   let ctx = null, master = null, noiseBuf = null;
-  let on = true;
+  let on = true, volume = 80;
+  // a step of the slider is about as much louder all the way along it
+  const level = () => 0.86 * Math.pow(volume / 100, 2);
   const last = {};   // when each sound last played, to thin out a crowd of them
 
   function unlock() {
@@ -32,7 +35,7 @@ const TG_SOUND = (() => {
         if (!AC) return;
         ctx = new AC();
         master = ctx.createGain();
-        master.gain.value = 0.55;
+        master.gain.value = level();
         master.connect(ctx.destination);
       }
       if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -144,6 +147,10 @@ const TG_SOUND = (() => {
   return {
     unlock,
     setOn(v) { on = !!v; },
+    setVolume(v) {
+      volume = Math.min(100, Math.max(0, Number(v) || 0));
+      if (master) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.01);
+    },
     isOn: () => on,
     play,
     names: Object.keys(SOUNDS),

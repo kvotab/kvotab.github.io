@@ -1,16 +1,21 @@
 /* ==========================================================================
    TANGENT - WHAT IS KEPT ABOUT THE PLAYERS
 
-   Names, the players of the last match, and what each of them did in a
-   match, apart from the page, so that it can be run in Node (tangent/tests):
+   Names, the players of the last match, a match that is not finished, and
+   what each player did in one, apart from the page, so that it can be run
+   in Node (tangent/tests):
 
      cleanName      a name as it is kept: one line, at most twelve letters
      remember       the names used before with one more, the newest first
      cleanNames     that list as read back from the browser's storage
      packRoster     the players of a match, to be kept for the next visit
      cleanRoster    those players as read back
+     packMatch      a match as a round of it begins, to be gone on with if
+                    the page is left in the middle of it
+     cleanMatch     that match as read back, or null
      newStats, note what each player did, gathered from the match's events
      done           what to say about a player, or a team, when it is over
+     titles         what a few of them did more of than anyone else
 
    What is read back is never trusted: it may be cut short, changed by hand
    or kept by another version of the page, and a player who makes no sense
@@ -92,6 +97,7 @@ const TG_BOOK = (() => {
       if (p.kind !== 'bot' && p.kind !== 'touch') o.info = p.info;
       if (p.control2) { o.kind2 = p.kind2; o.info2 = p.info2; }
       if (p.shield) o.shield = true;
+      if (p.aim) o.aim = true;
       return o;
     });
   }
@@ -107,7 +113,7 @@ const TG_BOOK = (() => {
       const p = {
         kind: q.kind, control: null, info: {}, seat: null, control2: null, kind2: null, info2: null,
         name: q.kind === 'bot' ? '' : cleanName(q.name), level: how.levels.includes(q.level) ? q.level : 'normal',
-        team: q.team === 1 ? 1 : 0, shield: q.shield === true, colour: -1,
+        team: q.team === 1 ? 1 : 0, shield: q.shield === true, aim: q.aim === true && q.kind !== 'bot', colour: -1,
       };
       if (q.kind === 'touch') {
         const s = q.seat;
@@ -136,6 +142,65 @@ const TG_BOOK = (() => {
     return out;
   }
 
+  /* ── A match that is not finished ────────────────────────────────────── */
+
+  const MATCH_HOURS = 12;      // a match put aside is offered for so long
+  const EVENTS_KEPT = 400;     // rounds (or goals) read back at the most
+
+  /* Match m (see tangent-game.js) as the round now beginning finds it:
+     who plays, how it is set up, the points, and what each has done so far.
+     `set`: what the engine does not know of, the game's speed. */
+  function packMatch(m, st, players, set, now) {
+    const list = packRoster(players);
+    players.forEach((p, i) => { if (p.wins) list[i].wins = p.wins; if (p.away) list[i].away = true; });
+    return {
+      v: 1, at: now, game: m.game, mode: m.mode, bag: m.bag.slice(), mixed: m.mixed.slice(), round: m.round,
+      target: m.target, balls: m.ballCount, teams: m.teamsOn, extras: m.extrasOn,
+      speed: set.speed, spin: m.spin, buttons: m.buttons, hold: m.hold,
+      players: list, scores: m.players.map(p => p.score), teamScores: m.teams.map(q => q.score),
+      stats: { who: st.who.map(w => Object.assign({}, w)), floor: Array.from(st.floor), circle: Array.from(st.circle), rounds: st.rounds.map(r => Object.assign({}, r)) },
+    };
+  }
+
+  const number = (x, hi) => (typeof x === 'number' && x > 0 && x < hi ? x : 0);
+
+  function cleanStats(raw, n, modes) {
+    const o = raw && typeof raw === 'object' ? raw : {}, st = newStats(n);
+    if (Array.isArray(o.who)) st.who.forEach((w, i) => {
+      const q = o.who[i];
+      if (q && typeof q === 'object') for (const k of Object.keys(w)) w[k] = number(q[k], 1e6);
+    });
+    for (const k of ['floor', 'circle']) if (Array.isArray(o[k])) st[k] = o[k].slice(0, n).map(v => number(v, 1e6));
+    if (Array.isArray(o.rounds)) {
+      for (const r of o.rounds.slice(-EVENTS_KEPT)) if (r && modes.includes(r.mode) && whole(r.unit, -1, n - 1)) st.rounds.push({ mode: r.mode, unit: r.unit });
+    }
+    return st;
+  }
+
+  /* The match read back, all of it or null: one that is too old, that has
+     come no further than its first round, that is won already, or whose
+     players are not all of them there any more (a finger's player on a
+     screen that is not touched) is no match to go on with. `how` as in
+     cleanRoster, and the games there are, the points and the speeds. */
+  function cleanMatch(raw, how, now) {
+    const o = raw && typeof raw === 'object' ? raw : null;
+    if (!o || o.v !== 1 || typeof o.at !== 'number' || !(now - o.at < MATCH_HOURS * 3600e3) || o.at - now > 3600e3) return null;
+    if (!how.modes.includes(o.game) || !how.modes.includes(o.mode) || !how.targets.includes(o.target) || !how.speeds.includes(o.speed)) return null;
+    if (!Array.isArray(o.players) || !Array.isArray(o.scores) || !Array.isArray(o.teamScores)) return null;
+    const players = cleanRoster(o.players, how), n = players.length;
+    if (n < 2 || n !== o.players.length || o.scores.length !== n || o.teamScores.length !== 2 || !whole(o.round, 1, 9999)) return null;
+    const points = o.scores.concat(o.teamScores);
+    if (!points.every(v => whole(v, 0, o.target - 1)) || (o.round < 2 && !points.some(Boolean))) return null;
+    players.forEach((p, i) => { const q = o.players[i]; p.wins = whole(q.wins, 1, 999) ? q.wins : 0; p.away = q.away === true && p.kind !== 'bot'; });
+    const games = (list) => (Array.isArray(list) ? list.filter((k, i) => how.modes.includes(k) && list.indexOf(k) === i) : []);
+    return {
+      at: o.at, game: o.game, mode: o.mode, bag: games(o.bag), mixed: games(o.mixed), round: o.round, target: o.target,
+      balls: whole(o.balls, 1, 3) ? o.balls : 1, teams: o.teams === true, extras: o.extras === true,
+      speed: o.speed, spin: o.spin === -1 ? -1 : 1, buttons: o.buttons === 2 ? 2 : 1, hold: o.hold === true,
+      players, scores: o.scores.slice(), teamScores: o.teamScores.slice(), stats: cleanStats(o.stats, n, how.modes),
+    };
+  }
+
   /* ── What each player did ────────────────────────────────────────────── */
 
   /* players: one entry a player; units: what is counted together, a player
@@ -143,7 +208,7 @@ const TG_BOOK = (() => {
      took each round (or football's goals), and in which game. */
   function newStats(n) {
     const who = [];
-    for (let i = 0; i < n; i++) who.push({ hits: 0, passes: 0, stars: 0, lap: 0, goals: 0, own: 0, shot: 0, lapFrom: 0 });
+    for (let i = 0; i < n; i++) who.push({ hits: 0, passes: 0, stars: 0, lap: 0, goals: 0, own: 0, shot: 0, lapFrom: 0, walls: 0, bumps: 0, turns: 0 });
     return { who, floor: [], circle: [], rounds: [], over: false };
   }
 
@@ -166,6 +231,9 @@ const TG_BOOK = (() => {
       }
       case 'tag': { const w = of(e.from); if (w) w.passes += 1; break; }
       case 'collect': { const w = of(e.i); if (w) w.stars += 1; break; }
+      case 'wall': { const w = of(e.i); if (w) w.walls += 1; break; }
+      case 'bump': for (const w of [of(e.i), of(e.j)]) if (w) w.bumps += 1; break;
+      case 'launch': case 'latch': { const w = of(e.i); if (w) w.turns += 1; break; }
       case 'pop': {
         // together: a player's sphere and one of the arena's
         const w = e.a === -1 ? of(e.b) : e.b === -1 ? of(e.a) : undefined;
@@ -223,7 +291,68 @@ const TG_BOOK = (() => {
     return out;
   }
 
-  return { NAME_LENGTH, NAMES_KEPT, cleanName, remember, cleanNames, packRoster, cleanRoster, newStats, note, done };
+  /* ── Titles ──────────────────────────────────────────────────────────── */
+
+  /* How the points stood after the first k rounds, for each player. */
+  function standAfter(st, n, k) {
+    const out = new Array(n).fill(0);
+    st.rounds.slice(0, k).forEach(r => { if (r.unit >= 0 && r.unit < n) out[r.unit] += 1; });
+    return out;
+  }
+
+  /* The longest run of rounds in a row that player i took. */
+  function longestRun(st, i) {
+    let best = 0, run = 0;
+    for (const r of st.rounds) { run = r.unit === i ? run + 1 : 0; best = Math.max(best, run); }
+    return best;
+  }
+
+  /* When match m is over: a title for a few of its players, for what they did
+     more of than anyone else, { i, what, n }. First how the match went (only
+     where each plays for themselves): the winner who was last halfway, a run
+     of rounds, the one who was a single point behind. Then what is only for
+     fun: walls, bumps, turns. One each at the most, three in all, and those
+     for fun to the people before the computers and to the others before the
+     winner. A match on one's own has none. */
+  function titles(st, m) {
+    const n = m.players.length, out = [], has = new Set();
+    if (n < 2) return out;
+    const give = (i, what, k) => { if (has.has(i) || out.length >= 3) return; has.add(i); out.push({ i, what, n: k }); };
+    const champ = m.champion;
+    if (!m.teamsOn && m.mode !== 'coop' && champ >= 0) {
+      const half = Math.floor(st.rounds.length / 2), then = standAfter(st, n, half);
+      if (half >= 2 && then.every((v, i) => i === champ || v > then[champ])) give(champ, 'comeback', 0);
+      const runs = st.who.map((w, i) => longestRun(st, i)), most = Math.max(...runs);
+      if (most >= 3 && runs.filter(v => v === most).length === 1) give(runs.indexOf(most), 'streak', most);
+      const near = m.players.map((p, i) => i).filter(i => i !== champ && m.players[i].score === m.target - 1);
+      if (near.length === 1) give(near[0], 'near', 1);
+    }
+    // the most of something: by a clear margin, and enough of it to be worth a word
+    const first = (list, least, ahead) => {
+      const order = list.map((v, i) => ({ v, i })).sort((a, b) => b.v - a.v);
+      return order[0].v >= least && order[0].v >= order[1].v * ahead + 1 ? order[0].i : -1;
+    };
+    const walls = st.who.map(w => w.walls), bumps = st.who.map(w => w.bumps), turns = st.who.map(w => w.turns);
+    // (someone who hardly pressed was not calm, but away; and no one else turned least, then)
+    const calm = turns.every(v => v > 3) ? first(turns.map(v => 1e6 / v), 1, 1.35) : -1;
+    const fun = [
+      [first(walls, 6, 1.2), 'bouncy', walls], [first(bumps, 5, 1.2), 'bumper', bumps],
+      [first(turns, 25, 1.25), 'quick', turns], [Math.max(...turns) >= 25 ? calm : -1, 'calm', turns],
+    ].filter(([i]) => i >= 0);
+    const rank = (i) => (m.players[i].bot ? 2 : 0) + (i === champ ? 1 : 0);
+    fun.sort((a, b) => rank(a[0]) - rank(b[0]));
+    for (const [i, what, list] of fun) give(i, what, list[i]);
+    return out;
+  }
+
+  /* Who leads match m as it stands: a unit (a player or a team), -1 when
+     two or more are level. */
+  function leader(m) {
+    const points = m.teamsOn ? m.teams.map(q => q.score) : m.players.map(p => p.score), most = Math.max(...points);
+    return points.filter(v => v === most).length === 1 ? points.indexOf(most) : -1;
+  }
+
+  return { NAME_LENGTH, NAMES_KEPT, MATCH_HOURS, cleanName, remember, cleanNames, packRoster, cleanRoster, packMatch, cleanMatch, newStats, note, done, titles, leader };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = TG_BOOK;

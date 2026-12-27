@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Emit Tangent's icon (tangent.html): resources/images/tangent-icon.svg, and
-from it tangent-icon-32.png (the fallback) and tangent-icon-180.png (the touch
-icon, which an iPhone or an iPad puts on its home screen).
+from it tangent-icon-32.png (the fallback), tangent-icon-180.png (the touch
+icon, which an iPhone or an iPad puts on its home screen) and the icons of the
+installed app that tangent/tangent.webmanifest names: 192 and 512 pixels, and
+one of 512 whose drawing stays inside the circle that Android may cut out of
+it.
 
-    python3 scripts/gen-tangent-icon.py            # the SVG and the two PNGs
+    python3 scripts/gen-tangent-icon.py            # the SVG and the PNGs
     python3 scripts/gen-tangent-icon.py --svg-only
 
 The drawing is a T, in the kvot mark's isometric language (scripts/kvot_icon.py);
@@ -21,6 +24,8 @@ import kvot_icon as K
 OUT = K.ROOT / 'resources/images/tangent-icon.svg'
 PNG32 = K.ROOT / 'resources/images/tangent-icon-32.png'
 PNG180 = K.ROOT / 'resources/images/tangent-icon-180.png'
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('tangent-icon-192.png', 192, 0.76), ('tangent-icon-512.png', 512, 0.76), ('tangent-icon-maskable-512.png', 512, 0.6))
 
 # The inputs, in world units: the drawing is scaled to the square afterwards.
 WIDTH = 40          # the bar, the tangent line, end to end
@@ -84,6 +89,16 @@ def main():
     # Each tone in at least half the share measured when the icon was drawn.
     K.write(OUT, PNG32, PNG180, K.svg(placed, 'Tangent', COMMENT, (('the T', len(placed)),)),
             {K.TOP: 0.032, K.RIGHT: 0.066}, {K.TOP: 0.025, K.RIGHT: 0.042, K.LEFT: 0.022})
+    if '--svg-only' in sys.argv[1:]:
+        return
+    for name, size, share in APP:
+        png, drawn = K.ROOT / 'resources/images' / name, round(size * share)
+        K.rasterise(f'<!doctype html><body style="margin:0;background:{K.TOUCH_PLATE}">'
+                    f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = K.looks_drawn(png, size, {K.TOP: 0.012, K.RIGHT: 0.022, K.LEFT: 0.012})
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(K.ROOT)}')
 
 
 if __name__ == '__main__':
