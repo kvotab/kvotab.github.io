@@ -28,14 +28,14 @@
    runs this file for the tests.
 
      PM_GAME.createMatch({seed, settings})
-     PM_GAME.join / rename / leave / remove / setOnline
-     PM_GAME.start(m, cards)      cards: [{id, y, ...}] to draw from
+     PM_GAME.join / rename / leave / remove / setOnline / setKind
+     PM_GAME.start(m, cards, first)   cards: [{id, y, ...}] to draw from
      PM_GAME.pick / guess / swap / halve / lock     who is to place
      PM_GAME.tip(m, pid, slot)                      the others of a team
      PM_GAME.doubt / pass / reveal                  the others, in turns
      PM_GAME.timeUp(m)            the time to place is up
      PM_GAME.next(m)              the next film, or the end
-     PM_GAME.skip(m)              another film, at no cost (a trailer that does not play)
+     PM_GAME.skip(m, seen)        another film, at no cost (a trailer that does not play, or gave its year away)
      PM_GAME.strike(m)            the film just answered does not count
      PM_GAME.view(m, pid)         what a phone is told
      PM_GAME.pack / unpack        the match as plain data, and back
@@ -136,6 +136,29 @@ const PM_GAME = (() => {
     return s.way === 'all' ? n + 2 * (s.goal - 1) : n * (2 * s.goal - 1);
   }
 
+  // About how many minutes a game takes, to choose the settings by. The
+  // rounds it is played in were counted in thousands of games between
+  // players who miss a year by seven, mostly, with the films and the songs
+  // the page has; each film is then watched, answered and talked about.
+  const ROUNDS = { films: { 5: 3.9, 7: 6, 10: 9.7, 15: 17.1 }, music: { 5: 4, 7: 6.4, 10: 10.8, 15: 20.4 } };
+  const TEAM_FILMS = { films: { 1: 4.5, 3: 10.4, 5: 14.4 }, music: { 1: 3.7, 3: 8.7, 5: 12.9 } };
+
+  function likelyFilms(settings, n) {
+    const s = settings;
+    if (s.way === 'team') return TEAM_FILMS[s.what][s.misses];
+    const rounds = ROUNDS[s.what][s.goal] * (1 + 0.33 / n);
+    return s.way === 'all' ? rounds : rounds * n;
+  }
+
+  function about(settings, n) {
+    const s = settings;
+    const watched = (s.clip || 100) * (s.way === 'all' ? 0.85 : 0.7);
+    const doubted = s.way === 'turns' && s.tickets && n > 1 ? s.doubtSec * 0.6 : 0;
+    const min = likelyFilms(s, n) * (watched + doubted + 20) / 60;
+    const step = min < 57 ? 5 : 15;
+    return Math.round(min / step) * step;
+  }
+
   /* ── The waiting room ────────────────────────────────────────────────── */
 
   const noFigures = () => ({ placed: 0, missed: 0, taken: 0, exact: 0 });
@@ -185,8 +208,30 @@ const PM_GAME = (() => {
     return m.team || player(m, pid);
   }
 
+  // (no longer than there is room for, and never cut in the middle of a sign)
+  function shorten(s, max) {
+    if (s.length <= max) return s;
+    let out = '';
+    for (const c of s) {
+      if (out.length + c.length > max) break;
+      out += c;
+    }
+    return out.trim();
+  }
+
   function cleanName(name) {
-    return String(name == null ? '' : name).replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+    return shorten(String(name == null ? '' : name).replace(/\s+/g, ' ').trim(), NAME_MAX);
+  }
+
+  // Two players of one name are told apart: the second Anna is "Anna 2".
+  function nameFor(m, name, id) {
+    const same = (s) => s.toLocaleLowerCase();
+    const taken = new Set(m.players.filter((p) => p.id !== id).map((p) => same(p.name)));
+    if (!name || !taken.has(same(name))) return name;
+    for (let i = 2; ; i++) {
+      const n = `${shorten(name, NAME_MAX - 1 - String(i).length)} ${i}`;
+      if (!taken.has(same(n))) return n;
+    }
   }
 
   function freeColour(m) {
@@ -211,8 +256,9 @@ const PM_GAME = (() => {
     const was = player(m, id);
     if (was) {
       was.online = true;
+      if (was.phone && info.kind === 'phone') was.kind = 'phone';     // (see setKind)
       const n = cleanName(info.name);
-      if (n) was.name = n;
+      if (n) was.name = nameFor(m, n, id);
       enter(m, was);
       settleIfDone(m);
       touch(m);
@@ -221,7 +267,7 @@ const PM_GAME = (() => {
     if (m.players.length >= MAX_PLAYERS) return { ok: false, why: 'full' };
     const p = {
       id,
-      name: cleanName(info.name),
+      name: nameFor(m, cleanName(info.name), id),
       kind: info.kind === 'local' ? 'local' : 'phone',
       color: freeColour(m),
       online: true,
@@ -255,7 +301,7 @@ const PM_GAME = (() => {
     const p = player(m, id);
     const n = cleanName(name);
     if (!p || !n) return false;
-    p.name = n;
+    p.name = nameFor(m, n, id);
     enter(m, p);
     return touch(m);
   }
@@ -319,6 +365,18 @@ const PM_GAME = (() => {
     return touch(m);
   }
 
+  // A phone's player goes on at the big screen (their phone gave up, say):
+  // their place and their films are the same, and the phone can take them
+  // back by coming in again.
+  function setKind(m, id, kind) {
+    const p = player(m, id);
+    if (!p || p.kind === kind || (kind !== 'local' && !p.phone)) return false;
+    if (kind === 'local') p.phone = true;
+    p.kind = kind === 'local' ? 'local' : 'phone';
+    p.online = true;
+    return touch(m);
+  }
+
   function setSettings(m, s) {
     if (m.phase !== 'lobby') return false;
     m.settings = cleanSettings(Object.assign({}, m.settings, s));
@@ -365,8 +423,9 @@ const PM_GAME = (() => {
   }
 
   // cards: the films to draw from, each {id, y, ...}. Everyone needs a
-  // first film, and the game some to show.
-  function start(m, cards) {
+  // first film, and the game some to show. first: the id of the one to show
+  // first (the page has its trailer at hand), if any.
+  function start(m, cards, first) {
     if (underWay(m)) return { ok: false, why: 'going' };
     const named = m.players.filter((p) => p.name);
     if (!named.length) return { ok: false, why: 'no players' };
@@ -376,6 +435,8 @@ const PM_GAME = (() => {
     const pool = (cards || []).filter((c) => c && c.id != null && Number.isFinite(c.y) && !seen.has(c.id) && seen.add(c.id));
     if (pool.length < least(way, named.length)) return { ok: false, why: 'few films' };
     m.deck = stack(pool, way === 'team' ? 1 : named.length, m.rand);
+    const at = first == null ? -1 : m.deck.findIndex((c) => c.id === first);
+    const opener = at < 0 ? null : m.deck.splice(at, 1)[0];
     m.order = shuffle(named.map((p) => p.id), m.rand);
     m.team = way === 'team' ? { line: [m.deck.pop()], tickets, misses: 0 } : null;
     for (const p of m.players) {
@@ -385,6 +446,7 @@ const PM_GAME = (() => {
       p.since = 0;
       p.stats = noFigures();
     }
+    if (opener) m.deck.push(opener);
     m.round = 1;
     m.turn = 0;
     m.shown = 0;
@@ -553,27 +615,39 @@ const PM_GAME = (() => {
     return true;
   }
 
+  // A film that is not to be drawn for a good while (its trailer takes too
+  // long to come): to the bottom of the deck.
+  function later(m, id) {
+    const at = m.deck.findIndex((c) => c.id === id);
+    if (at < 0) return false;
+    m.deck.unshift(m.deck.splice(at, 1)[0]);
+    return true;
+  }
+
   // The film that will be drawn next, if any.
   function upNext(m) {
     return m.deck.length ? m.deck[m.deck.length - 1] : null;
   }
 
   // Another film in the place of this one, everything as it was when this
-  // one was dealt.
-  function redeal(m) {
+  // one was dealt. seen: this one was shown all the same.
+  function redeal(m, seen) {
     const { swaps, before, card } = m.cur;
     restore(m, before);
-    if (card) m.shown--;
+    if (card && !seen) m.shown--;
     m.phase = 'watch';
     deal(m);
     m.cur.swaps = swaps;
     return touch(m);
   }
 
-  // Another trailer at no cost: the one drawn does not play.
-  function skip(m) {
+  // Another trailer at no cost: the one drawn does not play. Or it did, and
+  // will not do (it gave its year away, say): `seen`, it stands among the
+  // films that were shown, with no answer.
+  function skip(m, seen) {
     if (m.phase !== 'watch' || !m.cur || m.cur.locked || !m.deck.length) return false;
-    return redeal(m);
+    if (seen) putAway(m);
+    return redeal(m, seen);
   }
 
   // The film just answered does not count (its year was wrong, say): films,
@@ -965,10 +1039,10 @@ const PM_GAME = (() => {
   return {
     MAX_PLAYERS, MAX_TICKETS, NAME_MAX, COLOURS, DEFAULTS,
     WHATS, WAYS, GOALS, TICKETS, MISSES, POOLS, OWNS, FROMS, TOS, CLIPS, PLACE_SECS, DOUBT_SECS,
-    rng, shuffle, cleanSettings, cleanName, least, plenty,
-    createMatch, player, playing, lineOf, purseOf, join, rename, leave, remove, setOnline, setSettings,
+    rng, shuffle, cleanSettings, cleanName, least, plenty, likelyFilms, about,
+    createMatch, player, playing, lineOf, purseOf, join, rename, leave, remove, setOnline, setKind, setSettings,
     fits, place, sorted,
-    start, hand, places, pick, guess, swap, mayHalve, halve, tip, skip, strike, discard, upNext,
+    start, hand, places, pick, guess, swap, mayHalve, halve, tip, skip, strike, discard, later, upNext,
     lock, timeUp, doubters, awaited, placed, atScreen, freeSlots, doubt, pass, reveal, next, end, toLobby, leaders,
     view, pack, unpack,
   };

@@ -4,20 +4,23 @@
 
      node premiar/tests/test-game.js
 
-   The rules: the waiting room, the start, where a film fits in a line, a
-   turn (pointing, the year, another trailer, half of the places struck
-   out, placing), the doubts (who may, which places, what they cost, who
-   gets the film), the rounds and the end, the two other ways to play
-   (everyone at once, and one line for a team), a time to place, a film
-   that does not count, players lost, taken out and come late, the list of
-   what was shown, a match kept as data and taken up again, and what a
-   phone is told. Then 900 whole games played by chance, 300 in each way,
-   every one checked at every step: every line in the order of its years,
-   no film in two places, tickets within their bounds, and the match the
-   same after it has been packed and unpacked. The films: every row of the
-   deck is whole, no trailer is there twice, the settings choose what they
-   say, a game's films are drawn as the page says, and the code around the
-   list is the builder's. Exit status 0 when every check passes. */
+   The rules: the waiting room, two players of one name, the start, where a
+   film fits in a line, a turn (pointing, the year, another trailer, half
+   of the places struck out, placing), the doubts (who may, which places,
+   what they cost, who gets the film), the rounds and the end, the two
+   other ways to play (everyone at once, and one line for a team), a time
+   to place, a film passed over or put off, one that does not count,
+   players lost, taken out, come late and going on at the big screen, the
+   list of what was shown, a match kept as data and taken up again, what a
+   phone is told, and about how long a game takes (against games played by
+   players who miss a year by seven, mostly). Then 900 whole games played
+   by chance, 300 in each way, every one checked at every step: every line
+   in the order of its years, no film in two places, tickets within their
+   bounds, and the match the same after it has been packed and unpacked.
+   The films: every row of the deck is whole, no trailer is there twice,
+   the settings choose what they say, a game's films are drawn as the page
+   says, and the code around the list is the builder's. Exit status 0 when
+   every check passes. */
 'use strict';
 
 const fs = require('fs');
@@ -131,6 +134,44 @@ check('settings: a game is of films unless it is of music', [G.DEFAULTS.what, G.
   check('lobby: no start with no one', no(G.start(empty, films(new Array(60).fill(1990)))), 'no players');
 }
 
+/* ── Two of one name ─────────────────────────────────────────────────── */
+
+{
+  const m = G.createMatch({ seed: 1 });
+  const as = (id, name, kind = 'phone') => G.join(m, { id, name, kind }).player.name;
+  check('names: the second of a name gets a number, in whatever letters it is written', [as('a', 'Anna'), as('b', 'anna'), as('c', 'ANNA', 'local'), as('d', 'Annas')], ['Anna', 'anna 2', 'ANNA 3', 'Annas']);
+  check('names: one who comes back keeps their own, a phone that says its player\'s name without the number too', [as('b', 'anna'), as('b', 'anna 2'), as('a', 'Anna'), as('a', '')], ['anna 2', 'anna 2', 'Anna', 'Anna']);
+  check('names: a number that is free is used again', [G.leave(m, 'b'), as('e', 'Anna')], [true, 'Anna 2']);
+  check('names: one who takes another\'s name later', [G.rename(m, 'd', ' anna '), G.player(m, 'd').name], [true, 'anna 4']);
+  check('names: and one who only writes their own in another way', [G.rename(m, 'a', 'ANNA'), G.player(m, 'a').name], [true, 'ANNA']);
+  const long = 'Maximiliana-Elisabeth af Trolle-Wachtmeister';
+  const [one, two] = [as('f', long), as('g', long)];
+  check('names: a long name makes room for its number', [one.length, two.length, two.endsWith(' 2'), one.startsWith(two.slice(0, -2))], [G.NAME_MAX, G.NAME_MAX, true, true]);
+  check('names: those who have not said a name are not of one name', [as('h', ''), as('i', '')], ['', '']);
+  // a face is two or more of a text's units, and half of one is no sign at all
+  const faces = '😀'.repeat(G.NAME_MAX);
+  const face = G.cleanName('a' + faces);
+  check('names: no sign is cut in two', [face.length <= G.NAME_MAX, face], [true, 'a' + '😀'.repeat(Math.floor((G.NAME_MAX - 1) / 2))]);
+}
+
+/* ── A phone's player goes on at the big screen ──────────────────────── */
+
+{
+  const m = table(['Ada', 'Bo', 'Cy'], { lines: [[1980, 1990], [1970], [1960]], kinds: ['phone', 'phone', 'local'], rest: [1985, 1950, 1951, 1952] });
+  G.leave(m, 'p0');
+  check('kind: a phone lost', [G.player(m, 'p0').online, G.player(m, 'p0').kind], [false, 'phone']);
+  check('kind: its player goes on at the big screen', [G.setKind(m, 'p0', 'local'), G.player(m, 'p0').online, G.player(m, 'p0').kind, years(m, 0), m.cur.who], [true, true, 'local', [1980, 1990], 'p0']);
+  check('kind: and is there already', G.setKind(m, 'p0', 'local'), false);
+  check('kind: it is told so', G.view(m, 'p1').players.find((p) => p.id === 'p0').kind, 'local');
+  const k = G.unpack(JSON.parse(JSON.stringify(G.pack(m, (c) => c.id))), (id) => [...m.deck, m.cur.card, ...m.players.flatMap((p) => p.line)].find((c) => c.id === id));
+  check('kind: a match taken up again knows it', [k.players[0].kind, k.players[0].phone], ['local', true]);
+  check('kind: they can place their film', [G.pick(m, 'p0', 1), G.lock(m, 'p0')], [true, true]);
+  check('kind: the phone is back, and is theirs again', [G.join(m, { id: 'p0', name: 'Ada', kind: 'phone' }).back, G.player(m, 'p0').kind, m.players.length], [true, 'phone', 3]);
+  check('kind: one who has played at the screen all along has no phone to go to', [G.setKind(m, 'p2', 'phone'), G.player(m, 'p2').kind], [false, 'local']);
+  check('kind: one who came by phone has', [G.setKind(m, 'p1', 'local'), G.setKind(m, 'p1', 'phone'), G.player(m, 'p1').kind], [true, true, 'phone']);
+  check('kind: nobody', G.setKind(m, 'nobody', 'local'), false);
+}
+
 /* ── The start ───────────────────────────────────────────────────────── */
 
 {
@@ -172,6 +213,25 @@ check('settings: a game is of films unless it is of music', [G.DEFAULTS.what, G.
     return [x.order, x.cur.card.id, x.players.map((p) => p.line[0].id)];
   };
   check('start: one seed, one game', again(99), again(99));
+}
+
+// The film to begin with, whose trailer the page has at hand.
+for (const way of G.WAYS) {
+  const got = [];
+  for (let seed = 0; seed < 60; seed++) {
+    const m = G.createMatch({ seed, settings: { way } });
+    for (let i = 0; i < 4; i++) G.join(m, { id: 'p' + i, name: 'P' + i });
+    const pool = films(new Array(40).fill(0).map((x, i) => 1950 + i));
+    G.start(m, pool, 'f' + (seed % 40));
+    const ids = [...m.deck, m.cur.card, ...(m.team ? m.team.line : []), ...m.players.flatMap((p) => p.line)].map((c) => c.id);
+    got.push(m.cur.card.id === 'f' + (seed % 40) && ids.length === 40 && new Set(ids).size === 40);
+  }
+  check(`start (${way}): it begins with the film asked for, which is nowhere else`, got.every(Boolean));
+}
+{
+  const m = G.createMatch({ seed: 3 });
+  G.join(m, { id: 'a', name: 'Ada' });
+  check('start: a film to begin with that is not among them is no matter', [G.start(m, films([1950, 1960, 1970, 1980]), 'none').ok, m.deck.length], [true, 2]);
 }
 
 /* ── Where a film fits ───────────────────────────────────────────────── */
@@ -279,6 +339,38 @@ check('settings: a game is of films unless it is of music', [G.DEFAULTS.what, G.
   G.lock(s, 'p0');
   check('skip: not once the film is placed', G.skip(s), false);
   check('discard: a film taken out of the deck before it is drawn', [G.upNext(s).y, G.discard(s, G.upNext(s).id), G.upNext(s), G.discard(s, 'nope')], [1985, true, null, false]);
+}
+
+/* ── A film passed over, or put off ──────────────────────────────────── */
+
+{
+  const m = table(['Ada', 'Bo'], { lines: [[1980, 1984, 1988, 1992], [1970]], settings: { tickets: 2 }, rest: [1990, 1960, 2000, 1950] });
+  G.halve(m, 'p0');
+  G.pick(m, 'p0', G.places(m, 'p0')[0]);
+  G.guess(m, 'p0', 1991);
+  check('passed over: before, a ticket spent', [m.cur.card.y, G.player(m, 'p0').tickets, m.shown], [1990, 1, 1]);
+  check('passed over: another film, for the same player', [G.skip(m, true), m.cur.card.y, m.cur.who, m.film], [true, 1960, 'p0', m.film]);
+  check('passed over: what was done with it is undone', [m.cur.slot, m.cur.year, m.cur.out, G.player(m, 'p0').tickets, years(m, 0)], [null, null, [], 2, [1980, 1984, 1988, 1992]]);
+  check('passed over: it was shown, and stands in the list with no answer', [m.shown, m.log.map((e) => [e.card.y, e.who, e.got, e.away])], [2, [[1990, 'p0', [], true]]]);
+  check('not to be had: another, and that one was never shown', [G.skip(m), m.cur.card.y, m.shown, m.log.length], [true, 2000, 2, 1]);
+  G.pick(m, 'p0', 4);
+  G.lock(m, 'p0');
+  check('passed over: not once it is placed', [G.skip(m, true), m.cur.card.y], [false, 2000]);
+}
+{
+  const m = table(['Ada', 'Bo'], { settings: { way: 'all' }, rest: [1990, 1960, 2000] });
+  G.pick(m, 'p0', 0);
+  G.lock(m, 'p0');
+  check('passed over (all): also when somebody has placed it, and their answer goes with it', [mine(m, 0), G.skip(m, true), m.cur.card.y, mine(m, 0), years(m, 0), m.log.map((e) => [e.card.y, e.got, e.away])], [[0, true, null], true, 1960, [null, false, null], [1980], [[1990, [], true]]]);
+}
+{
+  const m = table(['Ada'], { rest: [1990, 1960, 2000, 1950] });
+  check('put off: the next film', G.upNext(m).id, 'd1');
+  check('put off: to the bottom of the deck', [G.later(m, 'd1'), m.deck.map((c) => c.id)], [true, ['d1', 'd3', 'd2']]);
+  check('put off: one that is not in the deck', [G.later(m, 'd0'), G.later(m, 'x'), m.deck.length], [false, false, 3]);
+  G.later(m, 'd2');
+  G.later(m, 'd3');
+  check('put off: all of them, and the first is next again', m.deck.map((c) => c.id), ['d3', 'd2', 'd1']);
 }
 
 /* ── Half of the places ──────────────────────────────────────────────── */
@@ -1193,7 +1285,7 @@ for (const way of G.WAYS) {
   let games = 0;
   let over = 0;
   let wrong = '';
-  const did = { doubts: 0, takes: 0, swaps: 0, halves: 0, strikes: 0, ups: 0, tips: 0, late: 0, gone: 0, kept: 0, hosts: 0 };
+  const did = { doubts: 0, takes: 0, swaps: 0, halves: 0, strikes: 0, ups: 0, tips: 0, late: 0, gone: 0, kept: 0, hosts: 0, over: 0, off: 0, moved: 0 };
   const lengths = [];
   for (let seed = 0; seed < 300 && !wrong; seed++) {
     const rand = G.rng(seed * 7919 + 1);
@@ -1203,7 +1295,8 @@ for (const way of G.WAYS) {
     for (let i = 0; i < n; i++) G.join(m, { id: 'p' + i, name: 'P' + i, kind: rand() < 0.5 ? 'local' : 'phone' });
     const pool = films(new Array(300).fill(0).map(() => 1930 + Math.floor(rand() * 90)));
     const known = new Map(pool.map((c) => [c.id, c]));
-    if (!G.start(m, pool).ok) { wrong = 'no start'; break; }
+    const first = rand() < 0.5 ? pool[Math.floor(rand() * pool.length)].id : null;
+    if (!G.start(m, pool, first).ok || (first && m.cur.card.id !== first)) { wrong = 'no start'; break; }
     games++;
     let steps = 0;
     const fail = (why, at) => { if (!wrong) wrong = `${way}, seed ${seed}, step ${steps}: ${why} ${at}`; };
@@ -1275,8 +1368,22 @@ for (const way of G.WAYS) {
         audit('after a phone was lost or found');
         continue;
       }
+      if (rand() < 0.02) {
+        const p = m.players[Math.floor(rand() * m.players.length)];
+        if (G.setKind(m, p.id, p.kind === 'phone' ? 'local' : 'phone')) did.moved++;
+        audit('after one went to the big screen, or back to their phone');
+        continue;
+      }
+      if (rand() < 0.02 && m.deck.length > 1) {
+        const next = G.upNext(m).id;
+        if (!G.later(m, next) || G.upNext(m).id === next) fail('a film that could not be put off', '');
+        did.off++;
+        audit('after a film was put off');
+        continue;
+      }
       if (m.phase === 'watch') {
         if (rand() < 0.03 && G.skip(m)) { audit('after another film'); continue; }
+        if (rand() < 0.03 && G.skip(m, true)) { did.over++; audit('after a film passed over'); continue; }
         if (rand() < 0.04 && G.timeUp(m)) { did.ups++; audit('after the time was up'); continue; }
         if (way === 'all') {
           const left = c.picks.filter((h) => !h.locked);
@@ -1331,8 +1438,53 @@ for (const way of G.WAYS) {
   check(`games by chance (${way}): none broke a rule`, wrong, '');
   check(`games by chance (${way}): all 300 ended`, [games, over], [300, 300]);
   check(`games by chance (${way}): none ran out of films`, Math.max(...lengths) < 280);
-  const some = { turns: ['doubts', 'takes', 'swaps', 'halves', 'strikes', 'ups', 'late', 'gone', 'kept'], all: ['halves', 'strikes', 'ups', 'late', 'gone', 'kept', 'hosts'], team: ['swaps', 'halves', 'strikes', 'ups', 'tips', 'late', 'gone', 'kept'] }[way];
+  const some = { turns: ['doubts', 'takes', 'swaps', 'halves', 'strikes', 'ups', 'late', 'gone', 'kept'], all: ['halves', 'strikes', 'ups', 'late', 'gone', 'kept', 'hosts'], team: ['swaps', 'halves', 'strikes', 'ups', 'tips', 'late', 'gone', 'kept'] }[way].concat('over', 'off', 'moved');
   check(`games by chance (${way}): everything there is to do was done`, some.filter((k) => did[k] < 20), []);
+}
+
+/* ── About how long a game takes ─────────────────────────────────────── */
+
+// The page's numbers against games played by its own rules, with its own
+// films: by players who miss a year by seven, mostly, and put a film where
+// that points. Should the lists or the rules be changed so that games take
+// another length, the numbers are to be counted again.
+{
+  const rand = G.rng(20261227);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+  const lists = { films: D.pool(G.cleanSettings({})), music: MU.pool(G.cleanSettings({ what: 'music' })) };
+  const played = (settings, n) => {
+    const m = G.createMatch({ seed: Math.floor(rand() * 1e9), settings });
+    for (let i = 0; i < n; i++) G.join(m, { id: 'p' + i, name: 'P' + i, kind: 'local' });
+    G.start(m, G.shuffle(lists[m.settings.what], rand).slice(0, 400));
+    while (m.phase !== 'over') {
+      if (m.phase === 'doubt') G.reveal(m);
+      else if (m.phase === 'reveal') G.next(m);
+      else {
+        for (const pid of m.cur.picks ? m.cur.picks.map((h) => h.pid) : [m.cur.who]) {
+          const about = Math.round(m.cur.card.y + gauss() * 7);
+          const free = G.places(m, pid).filter((i) => G.fits(G.lineOf(m, pid), i, about));
+          G.pick(m, pid, free[Math.floor(rand() * free.length)]);
+          G.lock(m, pid);
+        }
+      }
+    }
+    return m.shown;
+  };
+  const off = [];
+  for (const what of G.WHATS) {
+    for (const [settings, n] of [[{ way: 'turns', goal: 5 }, 1], [{ way: 'turns', goal: 7 }, 5], [{ way: 'turns', goal: 10 }, 3], [{ way: 'turns', goal: 15 }, 2], [{ way: 'all', goal: 5 }, 6], [{ way: 'all', goal: 10 }, 4], [{ way: 'team', misses: 1 }, 3], [{ way: 'team', misses: 3 }, 3], [{ way: 'team', misses: 5 }, 2]]) {
+      const s = G.cleanSettings(Object.assign({ what, tickets: 0 }, settings));
+      let films = 0;
+      for (let i = 0; i < 120; i++) films += played(s, n) / 120;
+      const share = G.likelyFilms(s, n) / films;
+      if (share < 0.8 || share > 1.25) off.push([what, settings, n, Math.round(films * 10) / 10, Math.round(G.likelyFilms(s, n) * 10) / 10]);
+    }
+  }
+  check('how long: as many films as in games that were played', off, []);
+  const min = (settings, n) => G.about(G.cleanSettings(settings), n);
+  check('how long: the game as it is set at first, for one to eight', [1, 2, 4, 8].map((n) => min({}, n)), [15, 25, 50, 90]);
+  check('how long: in whole five minutes, and quarters over the hour, and never none', G.WHATS.flatMap((what) => G.CLIPS.flatMap((clip) => [0, 2].flatMap((tickets) => G.WAYS.flatMap((way) => G.GOALS.flatMap((goal) => G.MISSES.flatMap((misses) => [1, 3, 10].map((n) => min({ what, clip, tickets, way, goal, misses }, n)))))))).filter((x) => x < 5 || x % (x < 60 ? 5 : 15)), []);
+  check('how long: more films to get, or more to see of each, and it takes longer', [min({ goal: 5 }, 4) < min({ goal: 10 }, 4), min({ clip: 30 }, 4) < min({ clip: 90 }, 4), min({ clip: 90 }, 4) < min({ clip: 0 }, 4), min({ way: 'all' }, 6) < min({}, 6)], [true, true, true, true]);
 }
 
 /* ── The films ───────────────────────────────────────────────────────── */

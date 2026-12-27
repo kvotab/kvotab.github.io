@@ -11,7 +11,7 @@ The sections, each run by its name, and all of them one after another when
 none is named (README.md, beside this file, says what each of them checks):
 
 lobby     the waiting room: the code, players at the screen, how the game is
-          played, the settings, the help
+          played, the settings, the help; what a link to the page is shown with
 local     a game at the screen with the mouse and the keys
 phones    a game with two phones, one let in by the camera (a canvas standing
           in for a webcam) and one by its link, pasted
@@ -37,6 +37,18 @@ late      players who come while a game is under way
 ending    the end: what was shown, and the game as a text to copy
 pocket    what a phone can do besides its turn: the rules, what a ticket
           buys, the trailer once more, the faces, an end of its own
+ahead     the next trailer fetched while one plays; one that stops on its
+          way, no internet, a browser with room for one video at a time
+pause     the game held, and what the first phone in does as the big
+          screen's remote control
+people    who is in, during a game: taken out, gone, back, at the screen
+contact   the relay gone and one phone gone: what waits, what is said, for how
+          long; the phone's buzz; places pointed at by more than two
+unpressed a big screen that nobody has pressed, which plays no sound
+alone     a game alone, about how long one takes, who has won this evening
+keeping   what is kept on the device and how it is cleared, Help's contents
+faults    files that do not come, a browser too old, a fault in the page
+older     a browser from before 2023, as a television's own can be
 
 Nothing is given a length of time to happen in. What should come is waited
 for, up to four times as long as it may take on a quiet computer (PM_PATIENCE
@@ -44,10 +56,11 @@ for another number of times), and goes on as soon as it has come. So sections
 can be run side by side, each in a process of its own with the one browser:
 four or five at a time where the computer has other work to do.
 
-No section but room and kept has a relay: every page is told which relay the site
-has before its scripts run (window.__kvotRelay), and that is none. The
-sections room and kept start the tests' own relay, cyklar/tests/relay-local.mjs,
-on a free port (PM_RELAY_PORT for a certain one), and need node.
+Every page is told which relay the site has before its scripts run
+(window.__kvotRelay), and in most sections that is none. Those with a room
+(room, kept, pause, people, contact, unpressed, alone, faults, older) start
+the tests' own relay, cyklar/tests/relay-local.mjs, on a free port
+(PM_RELAY_PORT for a certain one), and need node.
 
 Start a server on the repository root and headless Chrome, by default on
 ports 8873 and 9373 (PM_HTTP_PORT and PM_CDP_PORT for others). Check the
@@ -90,6 +103,9 @@ CLIP = f'{ORIGIN}/premiar/tests/clip.mp4'
 SHOTS = os.environ.get('PM_SHOTS')
 # How many times longer than on a quiet computer a thing may take. (Waiting ends as soon as it has come: more of it only makes a failure slower.)
 PATIENCE = float(os.environ.get('PM_PATIENCE', '4'))
+WIRE = dict(max_size=2 ** 26, open_timeout=20 * PATIENCE, ping_interval=None)   # (the connections to Chrome's debugging port)
+# A test presses sooner than a hand does: every press counts, however soon it comes. (Section slips has the page's own rule.)
+EVERY_PRESS = "addEventListener('DOMContentLoaded', () => { if (typeof PM === 'object') PM.test.slipMs = 0; });"
 
 failures = []
 checks = 0
@@ -172,6 +188,7 @@ class Page:
         self.pending = {}
         self.errors = []
         self.name = ''
+        self.on = {}   # what is to be done when the browser tells of something: its name -> an async function
 
     async def call(self, method, params=None, timeout=60):
         self.n += 1
@@ -194,6 +211,8 @@ class Page:
                     self.errors.append(str(d.get('exception', {}).get('description') or d.get('text', ''))[:300])
                 elif m == 'Runtime.consoleAPICalled' and r['params']['type'] == 'error':
                     self.errors.append(' '.join(str(a.get('value', a.get('description', ''))) for a in r['params']['args'])[:300])
+                elif m in self.on:
+                    asyncio.ensure_future(self.on[m](r['params']))
                 if 'id' in r and r['id'] in self.pending and not self.pending[r['id']].done():
                     self.pending[r['id']].set_result(r)
         except websockets.exceptions.ConnectionClosed:
@@ -223,6 +242,7 @@ class Page:
         return False
 
     async def device(self, w, h, touch=False, dpr=3, landscape=False):
+        self.touch = touch
         p = {'width': w, 'height': h, 'deviceScaleFactor': dpr, 'mobile': touch,
              'screenOrientation': {'type': 'landscapePrimary' if landscape else 'portraitPrimary', 'angle': 90 if landscape else 0}}
         await self.call('Emulation.setDeviceMetricsOverride', p)
@@ -284,6 +304,21 @@ class Page:
         await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
         await asyncio.sleep(0.05)
 
+    async def twice(self, selector):
+        """Two presses at one place, 0.12 s apart by what the page is told of the time (however slow the computer is)."""
+        r = await self.rect(selector)
+        if r is None:
+            raise RuntimeError(f'{self.name}: nothing to press: {selector}')
+        x, y, t = r[0] + r[2] / 2, r[1] + r[3] / 2, time.time()
+        for n, at in ((1, t), (2, t + 0.12)):
+            if self.touch:
+                await self.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y, 'id': 1}], 'timestamp': at})
+                await self.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': [], 'timestamp': at + 0.04})
+            else:
+                for kind in ('mousePressed', 'mouseReleased'):
+                    await self.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': n, 'timestamp': at + 0.04 * (kind == 'mouseReleased')})
+        await asyncio.sleep(0.05)
+
     async def key(self, key, code=None, vk=0, text=None):
         p = {'key': key, 'code': code or key, 'windowsVirtualKeyCode': vk, 'nativeVirtualKeyCode': vk}
         down = dict(p, type='keyDown')
@@ -320,7 +355,7 @@ class Browser:
 
     async def start(self):
         info = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version').read())
-        ws = await websockets.connect(info['webSocketDebuggerUrl'], max_size=2 ** 26)
+        ws = await websockets.connect(info['webSocketDebuggerUrl'], **WIRE)
         self.b = Page(ws, 'browser')
         asyncio.ensure_future(self.b.pump())
         return self
@@ -338,7 +373,7 @@ class Browser:
         return await self.attach(tgt, old.ctx, name)
 
     async def attach(self, tgt, ctx, name):
-        ws = await websockets.connect(f"ws://127.0.0.1:{CDP}/devtools/page/{tgt['targetId']}", max_size=2 ** 26)
+        ws = await websockets.connect(f"ws://127.0.0.1:{CDP}/devtools/page/{tgt['targetId']}", **WIRE)
         p = Page(ws, tgt['targetId'], ctx)
         p.name = name
         asyncio.ensure_future(p.pump())
@@ -347,6 +382,7 @@ class Browser:
         # which relay the site has, said before the page's own scripts run
         if self.relay is not None:
             await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': f'window.__kvotRelay = {json.dumps(self.relay)};'})
+        await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': EVERY_PRESS})
         self.pages.append(p)
         return p
 
@@ -376,8 +412,9 @@ class Browser:
         await self.b.ws.close()
 
 
-async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, granted=False, pre='', rtc=True):
-    """The big screen, with the test's films in place of the deck's. (rtc=False: a browser with no WebRTC, which makes no offer.)"""
+async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, granted=False, pre='', rtc=True, before=None):
+    """The big screen, with the test's films in place of the deck's. (rtc=False: a browser with no WebRTC, which makes no offer.
+    before: what is to be done with the tab before the page is opened in it.)"""
     tv = await br.page(w, h, 'tv')
     await tv.device(w, h, touch=False, dpr=1)
     store = {'lang': lang}
@@ -386,6 +423,8 @@ async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, gr
     src = CAMERA + f"\nwindow.__camGranted = {str(granted).lower()};"
     src += f"\ntry {{ if (!localStorage.getItem('premiar.v1')) localStorage.setItem('premiar.v1', {json.dumps(json.dumps(store))}); }} catch (e) {{}}" + pre
     await tv.call('Page.addScriptToEvaluateOnNewDocument', {'source': src})
+    if before:
+        await before(tv)
     await tv.go(URL)
     await tv.js(f"(PM.test.cards = {json.dumps(films() if cards is None else cards)}, PM.test.noAsk = true, 1)")
     if rtc:
@@ -396,7 +435,7 @@ async def big_screen(br, lang='en', settings=None, cards=None, w=1440, h=900, gr
 
 
 async def add_local(tv, name):
-    await tv.type_into('#pm-addname', name)
+    await tv.type_into('#pm-addplayer', name)
     await tv.key('Enter', vk=13, text='\r')
     return await tv.until(f"PM.inspect().players.some(p => p.name === {json.dumps(name)})", 3)
 
@@ -499,12 +538,12 @@ async def lobby():
         check('its code leads to the page with an offer', s['joinUrl'].startswith('https://kvotab.se/premiar.html#j=') and len(s['offer']) > 100)
         check('the code is drawn', await tv.js("!!document.querySelector('#pm-qr svg')"))
         check('no start with no one', await tv.js("document.getElementById('pm-start').disabled"))
-        check('and why', await tv.text('#pm-note'), 'Add a player to start.')
+        check('and why', [await tv.text('#pm-empty p'), await tv.text('#pm-note')], ['No one is in yet: scan the code, or write a name here.', ''])
         check('the settings are said', await tv.text('#pm-setsum'), 'First to 10 films · 2 tickets each · The best known')
         await tv.shot('lobby-empty')
 
         check('a player at the screen, by the keyboard', await add_local(tv, 'Anna'))
-        check('the field is ready for the next', await tv.js("[document.getElementById('pm-addname').value, document.activeElement.id]"), ['', 'pm-addname'])
+        check('the field is ready for the next', await tv.js("[document.getElementById('pm-addplayer').value, document.activeElement.id]"), ['', 'pm-addplayer'])
         await add_local(tv, 'Bo')
         await add_local(tv, '   ')
         s = await tv.state()
@@ -610,6 +649,22 @@ async def lobby():
               await tv.js("[...document.querySelectorAll('#pm-settings input:not([disabled]), #pm-settings select:not([disabled])')].map((e) => e.id)"), await tv.js("document.getElementById('pm-ownbtn').disabled")],
               [True, ['pm-lang-en', 'pm-lang-sv'], True])
         await tv.click_on('#pm-settings [data-close]')
+
+        # Safari offers the contacts of whoever owns the device for a field whose id, label or hint says "name" or "namn": not for other people's
+        for lang in ('en', 'sv'):
+            await tv.js(f"(document.getElementById('pm-lang-{lang}').click(), 1)")
+            check(f'no field for the players at the screen asks for a name in so many words ({lang})', await tv.js("""[...document.querySelectorAll('#pm-tv input[type="text"], dialog input[type="text"]')]
+              .filter((e) => /name|namn/i.test([e.id, e.placeholder, e.getAttribute('aria-label'), ...[...(e.labels || [])].map((l) => l.textContent)].join(' '))).map((e) => e.id)"""), [])
+
+        # what a link to the game is shown with
+        for where in ('premiar.html', 'premiar/index.html'):
+            html = urllib.request.urlopen(f'{ORIGIN}/{where}').read().decode()
+            tags = dict(re.findall(r'<meta (?:property|name)="((?:og|twitter):[\w:]+)" content="([^"]*)">', html))
+            size = await tv.js("new Promise((ok) => { const i = new Image(); i.onload = () => ok([i.naturalWidth, i.naturalHeight]); i.onerror = () => ok(null); i.src = %s; })"
+                               % json.dumps(tags.get('og:image', '').replace('https://kvotab.se', ORIGIN)))
+            check(f'{where} has words and a picture for whoever is sent a link to it, and the picture is there, of the size told',
+                  [size, [int(tags.get('og:image:' + k, 0)) for k in ('width', 'height')], tags.get('twitter:card'), [k for k in ('og:title', 'og:description', 'og:url', 'og:image:alt') if not tags.get(k)]],
+                  [[1200, 630], [1200, 630], 'summary_large_image', []])
         check('no errors', tv.errors, [])
     finally:
         await br.end()
@@ -617,15 +672,19 @@ async def lobby():
 
 # ── A game at the screen ──────────────────────────────────────────────────
 
+# A browser that will not play sound before the page has been pressed (made up: headless Chrome plays):
+# it refuses once, whichever of the page's two videos is asked.
+REFUSE_ONCE = """(() => { const P = HTMLMediaElement.prototype, real = P.play; let n = 0;
+  P.play = function () { return n++ ? real.call(this) : Promise.reject(new DOMException('not allowed', 'NotAllowedError')); }; return 1; })()"""
+
+
 async def local():
     br = await Browser().start()
     try:
         tv = await big_screen(br, settings={'goal': 5, 'tickets': 2, 'clip': 30, 'doubtSec': 8})
         await add_local(tv, 'Anna')
         await add_local(tv, 'Bo')
-        # a browser that will not play sound before the page has been pressed (made up: headless Chrome plays)
-        await tv.js("""(() => { const v = document.getElementById('pm-video'), real = v.play.bind(v); let n = 0;
-          v.play = () => (n++ ? real() : Promise.reject(new DOMException('not allowed', 'NotAllowedError'))); return 1; })()""")
+        await tv.js(REFUSE_ONCE)
         await tv.click_on('#pm-start')
         check('the game starts', await tv.until("PM.inspect().phase === 'watch'", 5))
         check('a browser that refuses to play unasked: the page says so', await tv.until("PM.inspect().video.state === 'blocked'", 10))
@@ -1050,7 +1109,7 @@ async def trailers():
         await tv.click_on('#pm-tolobby')
         slow = films()
         await tv.js(f"""(PM.test.cards = {json.dumps(slow)}.map((c) => Object.assign(c, {{ u: URL.createObjectURL(new MediaSource()) }})),
-                        PM.test.slowMs = 400, PM.test.noPreload = true, 1)""")
+                        PM.test.slowMs = 400, PM.test.noPreload = true, PM.test.sync(), 1)""")
         await tv.click_on('#pm-start')
         await tv.until("PM.inspect().phase === 'watch'", 5)
         check('a trailer that does not start is said to be slow', await tv.until("PM.inspect().video.slow", 5))
@@ -1092,7 +1151,7 @@ async def language():
         tv = await big_screen(br, lang='sv', settings={'goal': 5, 'tickets': 2})
         w = await tv.js("PM.test.words()")
         check('every text is there in both languages', [sorted(set(w['en']) - set(w['sv'])), sorted(set(w['sv']) - set(w['en']))], [[], []])
-        same = [k for k in w['en'] if isinstance(w['en'][k], str) and w['en'][k] == w['sv'][k] and len(w['en'][k]) > 3 and k not in ('title', 'slotMid', 'film1', 'secs', 'fromTo')]
+        same = [k for k in w['en'] if isinstance(w['en'][k], str) and w['en'][k] == w['sv'][k] and len(w['en'][k]) > 3 and k not in ('title', 'mins', 'slotMid', 'film1', 'secs', 'fromTo')]
         check('and none was left untranslated', same, [])
         boxes = await tv.js("""(async () => (await Promise.all(['premiar.js', 'premiar-game.js'].map(async (f) => {
           const text = await (await fetch('./premiar/js/' + f, { cache: 'no-store' })).text();
@@ -1278,7 +1337,7 @@ async def layouts_small():
     try:
         tv = await big_screen(br, settings={'goal': 10, 'tickets': 2}, w=390, h=664)
         await tv.device(390, 664, touch=True, dpr=2)
-        check('small screen: the code and the name field can be reached', [await tv.reachable('#pm-qr'), await tv.reachable('#pm-addname'), await tv.reachable('#pm-start')], [True, True, True])
+        check('small screen: the code and the name field can be reached', [await tv.reachable('#pm-qr'), await tv.reachable('#pm-addplayer'), await tv.reachable('#pm-start')], [True, True, True])
         await no_sideways(tv, 'small screen, waiting room: nothing sideways')
         # the dialogs there: whole on the screen with the button at their foot, what is between scrolling, nothing sideways
         fits = """((id) => { const d = document.getElementById(id), body = d.querySelector('.pm-dialog-body'), r = d.getBoundingClientRect(), f = d.querySelector('.pm-dialog-foot [data-close]').getBoundingClientRect();
@@ -1305,7 +1364,8 @@ async def layouts_small():
             await settled(tv)
             await tv.js("(document.getElementById('pm-game').scrollTop = 0, 1)")
             st = await tv.rect('#pm-stage')
-            check(f'small screen {w}x{h}: the trailer takes the width, or most of the height', st[2] >= w - 24 or st[3] >= h * 0.55)
+            room = await tv.js("document.getElementById('pm-game').clientWidth")     # (a scroll bar may have some of the window)
+            check(f'small screen {w}x{h}: the trailer takes the width, or most of the height', st[2] >= room - 24 or st[3] >= h * 0.55)
             check(f'small screen {w}x{h}: the picture keeps its shape', abs(st[2] / st[3] - 16 / 9) < 0.03)
             check(f'small screen {w}x{h}: the line and its buttons can be scrolled to',
                   [await tv.reachable(x) for x in ['#pm-line .pm-slot[data-slot="0"]', '#pm-line .pm-slot[data-slot="9"]', '#pm-year', '#pm-swap', '#pm-lock', '#pm-score .pm-score-row:last-child']], [True] * 6)
@@ -1315,8 +1375,8 @@ async def layouts_small():
         for w, least in [(320, 32), (390, 40)]:
             await tv.device(w, 664, touch=True, dpr=2)
             await settled(tv)
-            await inside(tv, ['.pm-bar-end > *'], f'small screen, {w} wide: all six buttons of the bar')
-            check(f'small screen, {w} wide: wide enough for a finger', [len(await tv.js(wide)), min(await tv.js(wide)) >= least], [6, True])
+            await inside(tv, ['.pm-bar-end > *'], f'small screen, {w} wide: all seven buttons of the bar')
+            check(f'small screen, {w} wide: wide enough for a finger', [len(await tv.js(wide)), min(await tv.js(wide)) >= least], [7, True])
         await tv.tap_on('#pm-line .pm-slot[data-slot="2"]')
         await tv.tap_on('#pm-lock')
         check('small screen: a film placed with a finger', await tv.until("PM.inspect().phase === 'doubt'", 3))
@@ -1468,9 +1528,9 @@ ON_TOP = """(() => { const f = document.querySelector('#pm-ytbox iframe'), r = f
 PLAYER_SEEN = "(b => !b.hidden && getComputedStyle(b).visibility === 'visible' && b.getClientRects().length > 0)(document.getElementById('pm-ytbox'))"
 
 
-async def music_screen(br, settings=None, lang='en', w=1440, h=900):
+async def music_screen(br, settings=None, lang='en', w=1440, h=900, before=None):
     tv = await big_screen(br, lang=lang, settings=dict({'what': 'music', 'goal': 5, 'tickets': 2, 'clip': 30, 'doubtSec': 20}, **(settings or {})),
-                          cards=songs(), w=w, h=h, pre=TUBE)
+                          cards=songs(), w=w, h=h, pre=TUBE, before=before)
     await tv.js("(PM.test.YT = window.__YT, 1)")
     return tv
 
@@ -1550,8 +1610,12 @@ async def music():
         await tv.click_on('#pm-helpbtn')
         check('Help opened over the page: the video is paused and the player out of sight',
               [await tv.until("PM.inspect().video.state === 'paused'", 3), await tv.js("__yt.players[0].state"), await tv.js(PLAYER_SEEN)], [True, 2, False])
+        plays = "__yt.log.filter((e) => e[0] === 'play').length"
+        n = await tv.js(plays)
+        await tv.js("(__yt.players[0].t = 5, PM.test.tube().restart(), 1)")     # (as the first phone in may ask)
+        check('started again meanwhile it waits', await tv.js(LATER.format(f"[{plays}, __yt.players[0].state]")), [n, 2])
         await tv.click_on('#pm-help [data-close]')
-        check('closed: it plays on, in sight', [await playing(tv, 3), await tv.js(PLAYER_SEEN), await tv.js(ON_TOP)], [True, True, 'the player'])
+        check('closed: it plays on, in sight, from where it was put', [await playing(tv, 3), await tv.js(PLAYER_SEEN), await tv.js(ON_TOP), await tv.js("__yt.players[0].t < 4")], [True, True, 'the player', True])
         # (the button that opened Help has the keyboard again: a space bar there would press it)
         await tv.js("(document.activeElement && document.activeElement.blur(), 1)")
         await tv.key(' ', code='Space', vk=32, text=' ')
@@ -1563,6 +1627,13 @@ async def music():
         await tv.js("(document.activeElement && document.activeElement.blur(), 1)")
         await tv.key(' ', code='Space', vk=32, text=' ')
         check('and plays when asked', await playing(tv, 3))
+        await tv.key(' ', code='Space', vk=32, text=' ')
+        await tv.until("PM.inspect().video.state === 'paused'", 3)
+        await tv.click_on('#pm-setbtn')
+        await tv.js("(PM.test.tube().restart(), 1)")     # (as the first phone in may ask)
+        still = await tv.js(LATER.format("__yt.players[0].state"))
+        await tv.click_on('#pm-settings [data-close]')
+        check('asked for from a phone while Settings are open, it waits, and plays when they are closed', [still, await playing(tv, 3)], [2, True])
 
         # stopped at the time set
         check('the video may play for the 30 seconds set', (await tv.state())['video']['limit'], 30)
@@ -1771,8 +1842,7 @@ async def look():
         check('nothing is thrown, and the sign is at rest', [await tv.js("document.getElementById('pm-confetti').childElementCount"), await tv.js(MOOD)], [0, ''])
         await add_local(tv, 'Anna')
         await add_local(tv, 'Bo')
-        await tv.js("""(() => { const v = document.getElementById('pm-video'), real = v.play.bind(v); let n = 0;
-          v.play = () => (n++ ? real() : Promise.reject(new DOMException('not allowed', 'NotAllowedError'))); return 1; })()""")
+        await tv.js(REFUSE_ONCE)
         await tv.click_on('#pm-start')
         await tv.until("PM.inspect().video.state === 'blocked'", 10)
         check('before a trailer plays the curtain is drawn over the picture', [await tv.js("document.getElementById('pm-drapes').dataset.drawn"), await tv.js(DRAPES)], ['true', 'drawn'])
@@ -2115,6 +2185,9 @@ async def room_game(relay):
         await dan.tap_on('#pm-codego')
         check('a code too short is said to be, and nothing is opened', [await dan.text('#pm-codenote'), (await dan.state())['role']], ['A code is four letters.', 'tv'])
         own = (await dan.state())['room']
+        await dan.type_into('#pm-code', own.lower())
+        await dan.tap_on('#pm-codego')
+        check('its own code neither, which would be the end of its game', [await dan.text('#pm-codenote'), await dan.js(LATER.format('[PM.inspect().role, PM.inspect().room]'))], ['That is this game’s own code: type it on a phone.', ['tv', own]])
         none = next(c for c in ('BCDF', 'GHJK', 'LMNP') if c not in (code, own))
         await dan.type_into('#pm-code', none.lower())
         await dan.tap_on('#pm-codego')
@@ -2321,8 +2394,10 @@ async def room_game(relay):
         await tv.click_on('#pm-help [data-close]')
 
         # ── the relay out of reach ──
+        slow = await phone(br, 'Fia')
         relay.stop()
         check('the relay out of reach: the game says so', [await tv.until("PM.inspect().relay === 'lost'", 6), await tv.until("document.getElementById('pm-qrnote').textContent === 'No contact with the game’s server. Trying again…'", 3)], [True, True])
+        await slow.go(URL + '#r=' + code)
         check('... the phones say that they are looking for the game, over all they show', await everyone_sees([ada, dan2], "PM.inspect().away && document.getElementById('pm-ph-awaytext').textContent === 'No contact with the game. Trying again…'", 8))
         await asyncio.sleep(1.0)
         check('... which takes every touch meanwhile', await ada.js("""(() => { const a = document.getElementById('pm-ph-away'), r = a.getBoundingClientRect(), b = document.getElementById('pm-ph-body').getBoundingClientRect();
@@ -2333,6 +2408,12 @@ async def room_game(relay):
               [True, 'The game’s server cannot be reached, so the phones join over the Wi-Fi.', 'Try the server again', True])
         check('... the phone over the Wi-Fi is untouched', [(await cecilia.state())['connected'], (await cecilia.state())['away']], [True, False])
         await tv.shot('room-fallback')
+        check('a phone that has not been in, and gets no contact: it says so, and has other ways to choose from',
+              [await slow.until("document.getElementById('pm-ph-connote').textContent === 'No contact with the game. Trying again…'", 8), await slow.until("document.getElementById('pm-ph-connways').getClientRects().length > 0", 10),
+               [await slow.reachable(f'#pm-ph-connways [data-way="{w}"]') for w in ('code', 'big')]], [True, True, [True, True]])
+        await slow.shot('room-phone-slow')
+        await slow.tap_on('#pm-ph-connways [data-way="code"]')
+        check('... a code to type, say', await slow.until("PM.inspect().screen === 'code'", 3))
         await relay.start()
         await tv.click_on('#pm-waybtn')
         check('the relay back, "Try the server again": the room again, under the same letters', [await tv.until("PM.inspect().way === 'room' && PM.inspect().relay === 'open'", 10), (await tv.state())['room']], [True, code])
@@ -2346,6 +2427,12 @@ async def room_game(relay):
         check('... and the phones are in again, as the same players', [await everyone_sees([ada, dan2], "PM.inspect().connected && PM.inspect().screen === 'wait'", 10), sorted(p['name'] for p in (await tv.state())['players']),
                                                                     all(p['online'] for p in (await tv.state())['players'])], [True, ['Ada', 'Cecilia', 'Dan'], True])
 
+        check('... the one that was to type a code has not been taken in meanwhile', [(await slow.state())['screen'], (await slow.state())['connected']], ['code', False])
+        await slow.type_into('#pm-ph-code', code.lower())
+        await slow.tap_on('#pm-ph-codego')
+        check('... and is, with the code typed', await slow.until("typeof PM === 'object' && PM.inspect().connected && PM.inspect().screen === 'profile'", 12))
+        await br.close(slow)
+
         # ── the big screen's page closed ──
         await br.close(tv)
         check('the big screen\'s page closed: a phone says that the game is over, with a way to try again',
@@ -2354,7 +2441,7 @@ async def room_game(relay):
         await ada.shot('room-phone-over')
         await ada.tap_on('#pm-ph-retry')
         check('... "Try again" with no game left: the code is asked for', [await ada.until("typeof PM === 'object' && PM.inspect().screen === 'code'", 10), await ada.text('#pm-ph-codenote')], [True, f'No game has the code {code}. Check it on the big screen.'])
-        for p in (ada, dan2, bea, cecilia, late):
+        for p in (ada, dan2, bea, cecilia, late, slow):
             check(f'no errors ({p.name})', p.errors, [])
         check('no errors (the big screen)', tv.errors, [])
     finally:
@@ -2856,9 +2943,21 @@ async def kept():
         await ada.tap_on('#pm-ph-pass')
         check('their presses reach the game', await tv.until("PM.inspect().cur.passed.length === 1", 3))
 
-        # afresh
+        # "Play alone" pressed at once, before the page has heard from the other tabs whether the game is open in one of them
+        await tv.call('Page.addScriptToEvaluateOnNewDocument', {'source': """if (location.host && sessionStorage.getItem('early')) {
+          sessionStorage.removeItem('early');
+          const h = setInterval(() => {
+            if (typeof PM === 'undefined' || !PM.test.tv().asking) return;
+            clearInterval(h);
+            document.getElementById('pm-alone').click();
+            window.__early = PM.inspect().phase;
+          }, 5);
+        }"""})
+        await tv.js("(sessionStorage.setItem('early', '1'), 1)")
         await reload(tv)
-        await tv.until("document.getElementById('pm-back').open", 5)
+        check('a game cannot be begun before the one that was kept is offered', [await tv.until("document.getElementById('pm-back').open", 5), await tv.js('window.__early'), await tv.js(STORED + '.id === PM.inspect().kept')], [True, 'lobby', True])
+
+        # afresh
         await tv.click_on('#pm-back-new')
         check('Start afresh: the waiting room, with the same players', [await tv.until("PM.inspect().phase === 'lobby'", 3), sorted(p['name'] for p in (await tv.state())['players'])], [True, ['Ada', 'Bea', 'Carl']])
         check('the game is no longer kept', await tv.js(STORED), None)
@@ -3279,7 +3378,7 @@ async def sound():
               [[50, 50, False], '', False, False])
         await tv.js("(document.activeElement.blur(), 1)")
         await tv.key('?', text='?')
-        check('?: the help', [await tv.js("document.getElementById('pm-help').open"), await tv.js("[...document.querySelectorAll('#pm-help .pm-keys dt')].map((e) => e.textContent)")], [True, ['←→', 'Enter', 'Space', '↑↓', 'M', 'F', '?']])
+        check('?: the help', [await tv.js("document.getElementById('pm-help').open"), await tv.js("[...document.querySelectorAll('#pm-help .pm-keys dt')].map((e) => e.textContent)")], [True, ['←→', 'Enter', 'Space', 'P', '↑↓', 'M', 'F', '?']])
         await tv.key('m', text='m')
         await tv.key('Enter', vk=13)
         check('no key goes past an open dialog', [(await tv.js(LOUD))[2], (await tv.state())['phase']], [False, 'watch'])
@@ -3362,14 +3461,14 @@ async def late():
         await tv.click_on('#pm-next')
         # someone at the screen
         await tv.click_on('#pm-letin')
-        check('Let someone in: the code, and a name for a player at the screen', [await tv.text('#pm-rejoin-title'), await tv.shown('#pm-qr2 svg'), await tv.shown('#pm-latename'), await tv.shown('#pm-rejoin-new'), await tv.text('#pm-rejoin-new')],
+        check('the players’ panel: the code, and a name for a player at the screen', [await tv.text('.pm-rejoin-in h3'), await tv.shown('#pm-qr2 svg'), await tv.shown('#pm-lateplayer'), await tv.shown('#pm-rejoin-new'), await tv.text('#pm-rejoin-new')],
               ['Let someone in', True, True, True, 'Someone new begins with as many films as the shortest line has.'])
         await inside(tv, ['#pm-rejoin', '#pm-lateform', '#pm-qr2', '#pm-rejoin-close'], 'all of it in the window')
         await tv.shot('late-panel')
-        await tv.type_into('#pm-latename', '   ')
+        await tv.type_into('#pm-lateplayer', '   ')
         await tv.click_on('#pm-latego')
         check('no name, no player', [await tv.shown('#pm-rejoin'), len((await tv.state())['players'])], [True, 2])
-        await tv.type_into('#pm-latename', 'Eva')
+        await tv.type_into('#pm-lateplayer', 'Eva')
         await tv.key('Enter', vk=13, text='\r')
         s = await tv.state()
         eva = s['players'][-1]
@@ -3399,12 +3498,12 @@ async def late():
         # ten in the game
         for n in ('C', 'D', 'E', 'F', 'G', 'H', 'I'):
             await tv.click_on('#pm-letin')
-            await tv.type_into('#pm-latename', n)
+            await tv.type_into('#pm-lateplayer', n)
             await tv.click_on('#pm-latego')
         check('ten are in', len((await tv.state())['order']), 10)
         offer = await tv.js("PM.inspect().offer")
         await tv.click_on('#pm-letin')
-        check('there is no room for another: the panel is for those who were in', [await tv.shown('#pm-qr2'), await tv.shown('#pm-latename'), await tv.shown('#pm-rejoin-new')], [True, False, False])
+        check('there is no room for another: the panel is for those who were in', [await tv.shown('#pm-qr2'), await tv.shown('#pm-lateplayer'), await tv.shown('#pm-rejoin-new')], [True, False, False])
         await tv.until(f"PM.inspect().offer && PM.inspect().offer !== {json.dumps(offer)}", 5)
         extra = await phone(br, 'Extra')
         await extra.go(URL + '#j=' + await tv.js("PM.inspect().offer"))
@@ -3439,7 +3538,7 @@ async def late():
         await playing(tv)
         await tv.click_on('#pm-letin')
         check('a team is told what someone new is to it', await tv.text('#pm-rejoin-new'), 'Someone new comes into the team.')
-        await tv.type_into('#pm-latename', 'Gus')
+        await tv.type_into('#pm-lateplayer', 'Gus')
         await tv.click_on('#pm-latego')
         s = await tv.state()
         check('they have no line of their own', [s['players'][-1]['name'], s['players'][-1]['line'], len(s['order'])], ['Gus', [], 4])
@@ -3652,8 +3751,1240 @@ async def pocket():
         await br.end()
 
 
+# ── Trailers fetched ahead of their time ──────────────────────────────────
+
+LATER = "new Promise((done) => setTimeout(() => done({}), 400))"   # the value of an expression after a moment
+
+
+# Each film's clip with an address of its own, so that it can be told which was fetched.
+def own_addresses(n=60, gone=()):
+    return [dict(c, u=f'{ORIGIN}/premiar/tests/none-{i}.mp4' if i in gone else c['u'] + f'?n={i}') for i, c in enumerate(films(n))]
+
+
+# On to the next film: the one on show placed right, answered and left. (No clock runs meanwhile.)
+async def next_film(tv):
+    t = await turn(tv)
+    film = t['s']['film']
+    await tv.js(f"""(document.querySelector('#pm-line .pm-slot[data-slot="{t['right']}"]').click(), document.getElementById('pm-lock').click(), 1)""")
+    if not await tv.until("PM.inspect().phase === 'reveal'", 0.5):
+        await tv.js("(document.getElementById('pm-reveal').click(), 1)")
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+    await tv.js("(document.getElementById('pm-next').click(), 1)")
+    return await tv.until(f"PM.inspect().film > {film} && PM.inspect().phase === 'watch'", 5)
+
+
+async def network(p, off):
+    await p.call('Network.enable')
+    await p.call('Network.emulateNetworkConditions', {'offline': off, 'latency': 0, 'downloadThroughput': -1, 'uploadThroughput': -1})
+
+
+# A browser with room for one video at a time, as some televisions have: the one on show stops, or fails, when the other is given something to fetch.
+ONE_ROOM = """((how) => {
+  const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+  window.__crowded = 0;
+  Object.defineProperty(HTMLMediaElement.prototype, 'src', { configurable: true, get: d.get, set(x) {
+    d.set.call(this, x);
+    if (this.id !== 'pm-video-next') return;
+    setTimeout(() => {
+      const v = document.getElementById('pm-video');
+      if (!v.getAttribute('src') || v.paused) return;
+      window.__crowded++;
+      if (how === 'pause') v.pause(); else v.dispatchEvent(new Event('error'));
+    }, 200);
+  } });
+  return 1; })"""
+
+
+# Why the next trailer is not there, as far as the page knows.
+NOT_FETCHED = """((a, f, v) => ({ online: navigator.onLine, film: f.id, state: f.state, next: v.pre, ready: v.ready, crowded: [a.crowded, a.crowdedAt], dead: a.dead, aside: a.aside,
+  since: Date.now() - a.at, network: document.getElementById('pm-video-next').networkState }))(PM.test.ahead(), PM.test.film(), PM.inspect().video)"""
+
+
+async def ahead():
+    await asyncio.gather(ahead_fetched(), ahead_waits(), ahead_slow(), ahead_one_room('pause'), ahead_one_room('error'), ahead_first_press(), ahead_cut_short())
+
+
+async def ahead_fetched():
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+        await tv.js("(PM.test.holdClock = true, 1)")
+        check('with nobody in, no trailer is fetched', (await tv.state())['video']['pre'], None)
+        await add_local(tv, 'Ada')
+        check('someone is in: the first one is fetched', await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10))
+        first = (await tv.state())['video']['pre']
+        check('unseen and unheard', await tv.js("(v => [v.paused, v.muted, v.getClientRects().length])(document.getElementById('pm-video-next'))"), [True, True, 0])
+        await tv.js("""(window.__said = [], new MutationObserver(() => __said.push(document.getElementById('pm-curtain-text').textContent))
+          .observe(document.getElementById('pm-curtain-text'), { childList: true, characterData: true, subtree: true }), 1)""")
+        await tv.click_on('#pm-start')
+        check('the game begins with it', [await playing(tv), (await tv.state())['cur']['card']['id']], [True, first])
+        # the films to come: after the one already fetched two in a row that are not there, one that is, and one more that is not
+        await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10)
+        await tv.js(f"""((m) => {{ m.deck.splice(-5, 4, ...m.deck.slice(-5, -1).map((c, i) => i === 1 ? c : Object.assign({{}}, c, {{ u: {json.dumps(ORIGIN)} + '/premiar/tests/none-' + i + '.mp4' }}))); return 1; }})(PM.test.tv().m)""")
+        same = []
+        for _ in range(5):
+            await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10)
+            pre = (await tv.state())['video']['pre']
+            if not await next_film(tv) or not await playing(tv):
+                break
+            got = (await tv.state())['cur']['card']['id']
+            same.append(got == pre or [pre, got, (await tv.state())['video']])
+        check('while one plays the next is fetched, and is the one drawn', same, [True] * 5)
+        s = await tv.state()
+        check('a file that is not there is passed over before its film is drawn', [s['film'], s['video']['fails'], [x for x in await tv.js('__said') if 'not play' in x], await tv.js("PM.test.tv().m.deck.filter((c) => c.u.includes('none-')).length"), len([e for e in tv.errors if '/none-' in e and e.startswith('[resource-load]')])], [6, 0, [], 0, 3])
+        check('the two take turns, the one that waits is out of sight', await tv.js("[...document.querySelectorAll('.pm-video')].map((v) => [v.id, v.getClientRects().length]).sort()"), [['pm-video', 1], ['pm-video-next', 0]])
+        await tv.click_on('#pm-endbtn')
+        check('at the end nothing plays, and the first of the next game is fetched', [await tv.until("PM.inspect().phase === 'over' && PM.inspect().video.pre", 8), (await tv.state())['video']['paused']], [True, True])
+        check('no errors but for the files that are not there', [e for e in tv.errors if 'Failed to load resource' not in e and 'failed to load' not in e], [])
+    finally:
+        await br.end()
+
+
+async def ahead_waits():
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+        await tv.js("(PM.test.holdClock = true, PM.test.stallMs = 300, 1)")
+        # the internet is gone before the game, and comes back in the waiting room
+        await network(tv, True)
+        await tv.until("navigator.onLine === false", 5)
+        await add_local(tv, 'Ada')
+        before = await tv.js("PM.test.ahead().card")
+        await network(tv, False)
+        check('the first trailer is fetched as the internet comes back', [before, await tv.until("PM.test.ahead().card && PM.inspect().video.ready === 4", 10)], [None, True])
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        # it stands still on its way, and goes on
+        await tv.js("(v => (v.playbackRate = 0, setTimeout(() => v.dispatchEvent(new Event('waiting')), 600), 1))(document.getElementById('pm-video'))")
+        check('a trailer that has stopped on its way says so, and another can be had', [await tv.until("PM.inspect().video.slow", 4), await tv.text('#pm-curtain-text'), await tv.shown('#pm-curtain-other')],
+              [True, 'The trailer has stopped on its way. It plays on when more of it has come.', True])
+        await tv.js("(v => (v.playbackRate = 1, v.dispatchEvent(new Event('playing')), 1))(document.getElementById('pm-video'))")
+        check('it plays on when more has come', [await playing(tv, 4), await tv.shown('#pm-curtain')], [True, False])
+        # the internet is gone, and comes back (with all of the next one there, and not its beginning alone)
+        await tv.until("PM.inspect().video.pre && ((v) => v.buffered.length && v.buffered.end(v.buffered.length - 1) > v.duration - 0.3)(document.getElementById('pm-video-next'))", 10)
+        await tv.js("(window.__next = [PM.inspect().video.pre, document.getElementById('pm-video-next')], window.addEventListener('offline', () => { window.__gone = true; }), 1)")
+        await network(tv, True)
+        # (it is the one that was fetched, and not the browser's own copy of the file, which it need not have)
+        check('without the internet the next trailer, which is there, is kept', [await tv.until("window.__gone", 5), await tv.js("PM.inspect().video.pre === window.__next[0] && window.__next[1].readyState >= 3")], [True, True])
+        check('and plays', [await next_film(tv), await playing(tv), await tv.js("PM.inspect().video.id === window.__next[0] && document.getElementById('pm-video') === window.__next[1]")], [True, True, True])
+        # (this one plays already: nothing else than the line itself has the next one fetched. And it has done so for a while: Chrome
+        # may stop one that has only just begun, and the page then leaves the next one alone while it is shown.)
+        before = await tv.js("PM.inspect().video.pre || null")
+        await tv.until("document.getElementById('pm-video').currentTime > 1.6", 10)
+        await network(tv, False)
+        check('back again while a film plays, the next is fetched at once', [before, await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10) or await tv.js(NOT_FETCHED)], [None, True])
+        await network(tv, True)
+        await tv.until("navigator.onLine === false", 5)
+        await next_film(tv)
+        await playing(tv)
+        await next_film(tv)
+        check('and the one after it waits, which the curtain says', [await tv.until("PM.inspect().video.state === 'offline'", 8), await tv.text('#pm-curtain-text'), await tv.text('#pm-curtain-btn')],
+              [True, 'There is no internet. The trailer plays when it is back.', 'Try again'])
+        s = await tv.state()
+        await tv.click_on('#pm-curtain-btn')
+        await tv.until("PM.inspect().video.state === 'offline'", 5)
+        s2 = await tv.state()
+        check('no film is spent on it', [s2['film'], s2['deck'], s2['video']['fails']], [s['film'], s['deck'], 0])
+        await network(tv, False)
+        check('back again, the same film plays by itself', [await playing(tv), (await tv.state())['cur']['card']['id']], [True, s['cur']['card']['id']])
+        check('and the next is fetched again', await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10))
+        # a browser that goes on saying that the internet is gone, when it is there
+        await network(tv, True)
+        await tv.until("navigator.onLine === false", 5)
+        await next_film(tv)
+        await playing(tv)
+        await next_film(tv)
+        await tv.until("PM.inspect().video.state === 'offline'", 8)
+        await tv.js("(Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }), 1)")
+        await network(tv, False)
+        s = await tv.state()
+        await tv.click_on('#pm-curtain-btn')
+        check('a browser that is wrong about the internet: Try again plays the film', [s['video']['state'], await playing(tv), (await tv.state())['cur']['card']['id']], ['offline', True, s['cur']['card']['id']])
+        await tv.js("(delete navigator.onLine, 1)")
+        # a browser that has no MP4
+        await tv.click_on('#pm-endbtn')
+        await tv.click_on('#pm-tolobby')
+        await tv.js(f"(HTMLMediaElement.prototype.canPlayType = () => '', PM.test.cards = {json.dumps(own_addresses(gone=range(60)))}, PM.test.noPreload = true, PM.test.sync(), 1)")
+        await tv.click_on('#pm-start')
+        await tv.until("PM.inspect().video.state === 'failed'", 20)
+        check('a browser that cannot play the films is told so, and not to look for the internet', await tv.text('#pm-curtain-text'),
+              'This browser cannot play the trailers, which are MP4 films. Open Premiär in another one: Chrome, Edge, Firefox or Safari.')
+    finally:
+        await br.end()
+
+
+async def ahead_slow():
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+        # a server that takes the question, and does not answer
+        asked = []
+
+        async def unanswered(q):
+            asked.append(q['requestId'])
+        tv.on['Fetch.requestPaused'] = unanswered
+        await tv.call('Fetch.enable', {'patterns': [{'urlPattern': '*slow-*'}]})
+        await tv.js("(PM.test.holdClock = true, 1)")
+        await add_local(tv, 'Ada')
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10)
+        # after the one already fetched come four such
+        slow = await tv.js("""((m) => { m.deck.splice(-5, 4, ...m.deck.slice(-5, -1).map((c, i) => Object.assign({}, c, { u: c.u + '&slow-' + i })));
+          PM.test.aheadMs = 500; return m.deck.slice(-5, -1).map((c) => c.id); })(PM.test.tv().m)""")
+        n = (await tv.state())['deck']
+        await next_film(tv)
+        bottom = "PM.test.tv().m.deck.slice(0, 3).map((c) => c.id)"
+        check('trailers that do not answer: their films go to the bottom of the deck, one after another', [await tv.until("PM.test.ahead().aside === 3", 6), sorted(await tv.js(bottom)), (await tv.state())['deck']], [True, sorted(slow[1:]), n - 1])
+        check('after three it is the connection that is slow, and the next one is waited for', [await tv.js("new Promise((done) => setTimeout(() => done(PM.inspect().video.pre), 900))"), await tv.js("PM.test.ahead().aside")], [slow[0], 3])
+        # (what the curtain says one thing after another, for a slow computer may look at it too late)
+        await tv.js("""(window.__said = [], new MutationObserver(() => { const s = document.getElementById('pm-curtain-text').textContent; if (s && s !== __said[__said.length - 1]) __said.push(s); })
+          .observe(document.getElementById('pm-curtain-text'), { childList: true, characterData: true, subtree: true }), 1)""")
+        await next_film(tv)
+        check('its turn come, it is waited for', [(await tv.state())['cur']['card']['id'], (await tv.state())['video']['state'], await tv.until("PM.inspect().video.late", 6)], [slow[0], 'loading', True])
+        check('and the curtain says whose film it is, and after a while that the trailer is on its way', [(await tv.js('__said'))[-2:], await tv.shown('#pm-curtain-other')], [['Ada’s turn', 'The trailer is on its way…'], False])
+        tv.on['Fetch.requestPaused'] = lambda q: tv.call('Fetch.continueRequest', {'requestId': q['requestId']})
+        for i in asked:
+            try:
+                await tv.call('Fetch.continueRequest', {'requestId': i})
+            except RuntimeError:
+                pass   # (one that the page has let go of)
+        check('it plays when it comes', [await playing(tv), (await tv.state())['cur']['card']['id']], [True, slow[0]])
+        check('no errors with slow trailers', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def ahead_first_press():
+    """The very first press on the big screen is "Start the game", as where everybody came in by phone. (That press lets both of the
+    page's videos be heard, for which the one that is there already plays for an instant.)"""
+    br = await Browser().start()
+    try:
+        for how, ms in (('behind the curtain', 'null'), ('at once', '0')):
+            tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+            await tv.js(f"(PM.test.holdClock = true, PM.test.curtainMs = {ms}, document.getElementById('pm-addplayer').value = 'Ada', document.getElementById('pm-addform').requestSubmit(), 1)")
+            await tv.until("PM.inspect().video.ready === 4", 10)
+            first = (await tv.state())['video']['pre']
+            check(f'nobody has pressed anything yet ({how})', await tv.js("navigator.userActivation.hasBeenActive"), False)
+            await tv.click_on('#pm-start')
+            check(f'the first press starts the game: the trailer plays ({how})', [await playing(tv), (await tv.state())['video']['id'] == first], [True, True])
+            check(f'and the next one is fetched, as after any other press ({how})', await tv.until("PM.inspect().video.pre && PM.inspect().video.ready >= 1", 10))
+            check(f'no errors with that as the first press ({how})', tv.errors, [])
+        # some other press first, with everybody in already: the trailer that waits is not to be heard in the waiting room
+        tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+        await tv.js("(PM.test.holdClock = true, document.getElementById('pm-addplayer').value = 'Ada', document.getElementById('pm-addform').requestSubmit(), 1)")
+        await tv.until("PM.inspect().video.ready === 4", 10)
+        await tv.click_on('#pm-helpbtn')
+        check('the first press is for Help: the trailer that waits its turn stays still',
+              [await tv.js("navigator.userActivation.hasBeenActive"), await tv.js(LATER.format("((v) => [v.paused, v.currentTime < 0.2])(document.getElementById('pm-video-next'))"))], [True, [True, True]])
+        await tv.key('Escape', vk=27)
+        await tv.until("!document.getElementById('pm-help').open", 3)
+        await tv.click_on('#pm-start')
+        check('and plays when the game is started', await playing(tv))
+        check('no errors with Help first', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def ahead_cut_short():
+    """The browser itself stops a trailer that has only just begun, as Chrome does now and then on a slow computer."""
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+        await tv.js("(PM.test.holdClock = true, 1)")
+        await add_local(tv, 'Ada')
+        await tv.until("PM.inspect().video.ready === 4", 10)
+        # stopped once by the browser, the moment that it plays, for each film
+        await tv.js("""(window.__stops = 1, window.__stopped = 0, ['pm-video', 'pm-video-next'].forEach((id) => document.getElementById(id).addEventListener('playing', (e) => {
+          if (__stops-- > 0) { __stopped++; e.target.pause(); } })), 1)""")
+        await tv.click_on('#pm-start')
+        check('stopped by the browser as it begins, it plays on', [await tv.until("__stopped === 1", 10), await tv.js(LATER.format("PM.inspect().video.state")), await playing(tv)], [True, 'playing', True])
+        await tv.js('(__stops = 0, 1)')
+        await next_film(tv)
+        check('which once is no reason not to fetch the next one, from the next film on', [await playing(tv), await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10)], [True, True])
+        await tv.js('(__stops = 1, __stopped = 0, 1)')
+        await next_film(tv)
+        await tv.until("__stopped === 1", 10)
+        await tv.js('(__stops = 0, 1)')
+        await next_film(tv)
+        check('nor is it another time, when one has been fetched in between', [await playing(tv), await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 10)], [True, True])
+        # with none on its way: once more it is the browser's doing, a second time somebody's
+        await tv.js('(PM.test.noPreload = true, __stops = 1, __stopped = 0, 1)')
+        await next_film(tv)
+        check('with none on its way it plays on too', [await tv.until("__stopped === 1", 10), await tv.js(LATER.format("PM.inspect().video.state")), await playing(tv)], [True, 'playing', True])
+        await tv.js("(document.getElementById('pm-video').pause(), 1)")
+        check('stopped a second time, it is somebody who wants it so', [await tv.until("PM.inspect().video.state === 'paused'", 3), await tv.js(LATER.format("PM.inspect().video.state"))], [True, 'paused'])
+        check('no errors with trailers that the browser stops', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def ahead_one_room(how):
+    br = await Browser().start()
+    try:
+        what = 'stops' if how == 'pause' else 'fails'
+        tv = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+        await tv.js("(PM.test.holdClock = true, 1)")
+        await add_local(tv, 'Ada')
+        await tv.until("PM.inspect().video.ready === 4", 8)
+        await tv.js(f"{ONE_ROOM}({json.dumps(how)})")
+        await tv.click_on('#pm-start')
+        check(f'where a second video crowds the first out (it {what}), the first plays on', [await tv.until('__crowded === 1', 10), await playing(tv) or (await tv.state())['video'], (await tv.state())['film'], (await tv.state())['video']['fails']], [True, True, 1, 0])
+        await tv.js(LATER.format('1'))
+        check(f'({what}) the next one is not fetched once more while this one is shown', [(await tv.state())['video']['pre'], (await tv.state())['video']['state'], await tv.js('__crowded')], [None, 'playing', 1])
+        ok = [await next_film(tv) and await playing(tv) and await tv.until('__crowded === 2', 5) and await playing(tv)]
+        ok += [await next_film(tv) and await playing(tv) and await tv.js(LATER.format("PM.inspect().video.state === 'playing'")) for _ in range(2)]
+        check(f'({what}) nor, when it has happened twice, ever again', [ok, await tv.js('__crowded'), (await tv.state())['video']['pre'], (await tv.state())['film']], [[True] * 3, 2, None, 4])
+        check(f'({what}) no errors but the one that was made', [e for e in tv.errors if 'failed to load' not in e], [])
+        if how == 'pause':
+            # and a pause that somebody asked for as the next one is being fetched is theirs
+            one = await big_screen(br, cards=own_addresses(), settings={'goal': 15, 'tickets': 0})
+            await add_local(one, 'Ada')
+            await one.click_on('#pm-start')
+            await playing(one)
+            await one.js("(document.getElementById('pm-playbtn').click(), 1)")
+            check('a pause that somebody asked for is not undone', [await one.until("PM.inspect().video.state === 'paused'", 3), await one.js(LATER.format('PM.inspect().video.state'))], [True, 'paused'])
+    finally:
+        await br.end()
+
+
+# ── The game held, a film passed over, the phone as a remote control ──────
+
+async def pause():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br, settings={'goal': 10, 'tickets': 2, 'doubtSec': 20, 'way': 'turns'})
+        code = (await tv.state())['room']
+        ada = await join_room(br, code, 'Ada')
+        bo = await join_room(br, code, 'Bo', w=360, h=560)
+        check('there is nothing to pause in the waiting room', await tv.shown('#pm-pausebtn'), False)
+        check('the first phone in is the remote control', [(await p.state())['vip'] for p in (ada, bo)], [True, False])
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        await tv.click_on('#pm-pausebtn')
+        s = await tv.state()
+        check('paused from the bar', [s['paused'], await tv.until("PM.inspect().video.state === 'paused'", 3), await tv.js("document.getElementById('pm-paused').open")], [True, True, True])
+        check('both phones say so', await everyone_sees([ada, bo], "PM.inspect().paused && document.getElementById('pm-ph-paused').getClientRects().length > 0"))
+        check('one of them has "Go on"', [await p.shown('#pm-ph-goon') for p in (ada, bo)], [True, False])
+        at = (await tv.state())['video']['time']
+        check('the picture stands still', await tv.js(LATER.format('PM.inspect().video.time')), at)
+        t = await turn(tv)
+        on, off = (ada, bo) if t['who']['name'] == 'Ada' else (bo, ada)
+        await on.js(f"(PM.test.ph().link.send({{ t: 'pick', film: {t['s']['film']}, slot: 0 }}), 1)")
+        check('a place chosen meanwhile is not taken', await tv.js(LATER.format('PM.inspect().cur.slot')), None)
+        await tv.shot('pause-tv')
+        await bo.shot('pause-phone')
+        await ada.tap_on('#pm-ph-goon')
+        check('on again from the phone', await tv.until("!PM.inspect().paused && PM.inspect().video.state === 'playing'", 4))
+        check('and the phones are as they were', await everyone_sees([ada, bo], "document.getElementById('pm-ph-paused').hidden"))
+        # the keys
+        for key, vk, text, what in (('p', 80, 'p', 'P goes on'), ('Escape', 27, None, 'Escape goes on')):
+            await tv.key('p', code='KeyP', vk=80, text='p')
+            check('P pauses', [await tv.until("PM.inspect().paused && PM.inspect().video.state === 'paused'", 3)], [True])
+            await tv.key(key, code='KeyP' if vk == 80 else key, vk=vk, text=text)
+            check(what, await tv.until("!PM.inspect().paused && PM.inspect().video.state === 'playing'", 3))
+        # the clock of a doubt stands too
+        await on.tap_on(f'#pm-ph-line .pm-slot[data-slot="{t["right"]}"]')
+        await on.tap_on('#pm-ph-lock')
+        await tv.until("PM.inspect().phase === 'doubt' && PM.inspect().clock.runs", 4)
+        await tv.click_on('#pm-pausebtn')
+        await tv.until("PM.inspect().paused && !PM.inspect().clock.runs", 3)
+        left = (await tv.state())['clock']['left']
+        check('the time to doubt stands still', await tv.js(LATER.format('PM.inspect().clock.left')), left)
+        await tv.click_on('#pm-goon')
+        check('and goes on where it was', [await tv.until(f"PM.inspect().clock.left < {left}", 3), (await tv.state())['clock']['left'] > left - 5000], [True, True])
+        await tv.js("(document.getElementById('pm-reveal').click(), 1)")
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+        await tv.click_on('#pm-next')
+        await playing(tv)
+
+        # the first phone's menu does what the big screen's own buttons do
+        await ada.tap_on('#pm-ph-menubtn')
+        await ada.until("document.getElementById('pm-ph-menu').open", 3)
+        check('every button of its menu can be reached', [await ada.reachable('#pm-ph-r-' + k) for k in ('pause', 'again', 'quiet', 'mute', 'loud', 'skip', 'end')], [True] * 7)
+        await ada.shot('pause-menu')
+        await ada.tap_on('#pm-ph-r-quiet')
+        check('quieter', await tv.until("PM.inspect().video.volume === 90 && document.getElementById('pm-video').volume === 0.9", 3))
+        check('which the phone is told', await ada.until("!document.getElementById('pm-ph-r-loud').disabled", 3))
+        await ada.tap_on('#pm-ph-r-loud')
+        check('louder, as far as it goes', [await tv.until("PM.inspect().video.volume === 100", 3), await ada.until("document.getElementById('pm-ph-r-loud').disabled", 3)], [True, True])
+        await ada.tap_on('#pm-ph-r-mute')
+        check('the sound off', [await tv.until("document.getElementById('pm-video').muted", 3), await ada.until("document.getElementById('pm-ph-r-mute').getAttribute('aria-pressed') === 'true'", 3)], [True, True])
+        await ada.tap_on('#pm-ph-r-mute')
+        await tv.until("!document.getElementById('pm-video').muted", 3)
+        await tv.until("PM.inspect().video.time > 1.5", 6)
+        await ada.tap_on('#pm-ph-r-again')
+        check('from the start', await tv.until("PM.inspect().video.time < 1.2 && PM.inspect().video.state === 'playing'", 4))
+        # what is the first phone's alone, by hand from the other
+        await bo.js("(['pause', 'skip', 'end', 'mute'].forEach((what) => PM.test.ph().link.send({ t: 'host', do: what, film: PM.inspect().v.film })), 1)")
+        s = await tv.state()
+        check('no other phone can do it', await tv.js(LATER.format("[PM.inspect().paused, PM.inspect().film, PM.inspect().phase, PM.inspect().video.muted]")), [False, s['film'], 'watch', False])
+
+        # a film passed over from the phone, which asks first
+        was = (await tv.state())['cur']
+        await ada.tap_on('#pm-ph-r-skip')
+        check('it asks, "Cancel" first, and the film stays meanwhile', [await ada.text('#pm-ph-askh'), await ada.js('document.activeElement.id'), await tv.js(LATER.format('PM.inspect().cur.card.id'))], ['Skip this film?', 'pm-ph-ask-no', was['card']['id']])
+        await ada.tap_on('#pm-ph-ask-yes')
+        check('yes: another film, for the same player', [await tv.until(f"PM.inspect().cur.card.id !== {json.dumps(was['card']['id'])}", 4), (await tv.state())['cur']['who']], [True, was['who']])
+        s = await tv.state()
+        check('it has cost nothing, and is not shown here again', [[p['tickets'] for p in s['players']], was['card']['id'] in [x['id'] for x in s['struck']]], [[2, 2], True])
+        check('it stands among those shown, with nobody', [e['got'] for e in s['log'] if e['id'] == was['card']['id']], [[]])
+        # and at the big screen
+        await playing(tv)
+        await tv.js("(PM.test.noAsk = false, 1)")
+        was = (await tv.state())['cur']
+        await tv.click_on('#pm-skipfilm')
+        check('the big screen asks too, without the film\'s name', [await tv.js("document.getElementById('pm-skipask').open"), was['card']['t'] in await tv.text('#pm-skipask'), await tv.js('document.activeElement.id')], [True, False, 'pm-skip-no'])
+        await tv.click_on('#pm-skip-no')
+        check('"Keep it" keeps it', (await tv.state())['cur']['card']['id'], was['card']['id'])
+        await tv.click_on('#pm-skipfilm')
+        await tv.click_on('#pm-skip-yes')
+        check('"Skip it" does not', await tv.until(f"PM.inspect().cur.card.id !== {json.dumps(was['card']['id'])}", 4))
+        # a film passed over from the phone while everything stands still: the next one begins when it goes on
+        await playing(tv)
+        await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 8)
+        await tv.js("(document.getElementById('pm-video').currentTime = 0, PM.test.film().state = 'held', document.getElementById('pm-video').pause(), 1)")
+        await tv.click_on('#pm-pausebtn')
+        await tv.js("(window.__plays = 0, ['pm-video', 'pm-video-next'].forEach((id) => document.getElementById(id).addEventListener('playing', () => { window.__plays++; })), PM.test.curtainMs = 50, 1)")
+        n = (await tv.state())['cur']['card']['id']
+        await ada.until("PM.inspect().paused", 3)
+        await ada.js("(PM.test.ph().link.send({ t: 'host', do: 'skip', film: PM.inspect().v.film }), 1)")
+        check('passed over in a pause: the next one waits, and nothing is heard of it', [await tv.until(f"PM.inspect().cur.card.id !== {json.dumps(n)}", 4), await tv.js(LATER.format("[document.getElementById('pm-video').paused, window.__plays]"))],
+              [True, [True, 0]])
+        await ada.js("(PM.test.ph().link.send({ t: 'host', do: 'again' }), 1)")
+        check('played again from the phone it waits too', await tv.js(LATER.format("[document.getElementById('pm-video').paused, window.__plays]")), [True, 0])
+        await tv.click_on('#pm-goon')
+        check('and plays when the game goes on', await playing(tv, 4))
+        # paused while a film is on its way (the pause is no waiting for it)
+        await tv.until("PM.inspect().video.pre && PM.inspect().video.ready === 4", 8)
+        check('paused before a film has begun', [await tv.js("(window.__plays = 0, PM.test.slowMs = 200, ['pm-skipfilm', 'pm-skip-yes', 'pm-pausebtn'].forEach((id) => document.getElementById(id).click()), PM.inspect().video.state)"),
+              await tv.js(LATER.format("[PM.inspect().paused, document.getElementById('pm-video').paused, window.__plays, PM.inspect().video.slow]"))], ['loading', [True, True, 0, True]])
+        check('it is not said to be slow when the game goes on', await tv.js("""new Promise((done) => {
+          document.getElementById('pm-paused').addEventListener('close', () => done([PM.inspect().paused, PM.inspect().video.slow, PM.inspect().video.late]), { once: true });
+          document.getElementById('pm-goon').click(); })"""), [False, False, False])
+        check('but plays', await playing(tv, 4))
+        await tv.js("(PM.test.curtainMs = null, PM.test.slowMs = 0, 1)")
+        t = await turn(tv)
+        await tv.js("(document.getElementById('pm-takeover').hidden || document.getElementById('pm-takeover').click(), 1)")
+        await place_here(tv, t['right'])
+        await tv.until("PM.inspect().phase !== 'watch'", 3)
+        check('a film that is placed cannot be passed over', [await tv.shown('#pm-skipfilm'), await ada.until("(PM.inspect().host || {}).skip === false", 3)], [False, True])
+        # contact lost for good in the middle of a pause: the way back is not under the word of the pause
+        await tv.click_on('#pm-pausebtn')
+        await bo.until("PM.inspect().paused", 3)
+        await bo.js("(PM.test.ph().relay.onGone('gone'), 1)")
+        check('contact lost in a pause: "Try again" can be pressed', [await bo.until("PM.inspect().screen === 'lost'", 3), await bo.reachable('#pm-ph-retry')], [True, True])
+        await bo.tap_on('#pm-ph-retry')
+        check('and brings the phone back into the pause', await bo.until("typeof PM === 'object' && PM.inspect().connected && PM.inspect().screen === 'play' && PM.inspect().paused", 10))
+        # the end of the game, from the phone, and of the pause with it
+        await ada.tap_on('#pm-ph-menubtn')
+        await ada.tap_on('#pm-ph-r-end')
+        await ada.tap_on('#pm-ph-ask-yes')
+        check('the game ended from the phone', await tv.until("PM.inspect().phase === 'over'", 4))
+        check('and the pause it was in', [await tv.js("[PM.inspect().paused, document.getElementById('pm-paused').open]"), await everyone_sees([ada, bo], "!PM.inspect().paused && PM.inspect().screen === 'over'")], [[False, False], True])
+        check('there is nothing to pause at the end', await tv.shown('#pm-pausebtn'), False)
+        await ada.until("PM.inspect().screen === 'over'", 4)
+        await ada.tap_on('#pm-ph-menubtn')
+        await ada.tap_on('#pm-ph-r-lobby')
+        check('and the waiting room from there', await tv.until("PM.inspect().phase === 'lobby'", 4))
+        await ada.until("PM.inspect().screen === 'wait'", 4)
+        await ada.tap_on('#pm-ph-menubtn')
+        await ada.js("(document.querySelector('#pm-ph-pick-way input[value=all]').click(), document.querySelector('#pm-ph-pick-goal input[value=\"5\"]').click(), 1)")
+        check('where the first phone chooses how it is played', await tv.until("PM.inspect().settings.way === 'all' && PM.inspect().settings.goal === 5", 4))
+        for p in (tv, ada, bo):
+            check(f'no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── Who is in, during a game ──────────────────────────────────────────────
+
+async def people():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br, settings={'goal': 10, 'tickets': 2, 'way': 'turns'})
+        code = (await tv.state())['room']
+        ada = await join_room(br, code, 'Ada')
+        bo = await join_room(br, code, 'Bo')
+        await add_local(tv, 'Cilla')
+        await tv.js("(PM.test.holdClock = true, PM.test.noAsk = false, 1)")
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        await tv.click_on('#pm-letin')
+        rows = "[...document.querySelectorAll('#pm-inlist li')].map((e) => [e.querySelector('.pm-in-name').textContent, e.querySelector('.pm-in-kind').textContent]).sort()"
+        check('the players and what each of them plays with', await tv.js(rows), [['Ada', 'phone'], ['Bo', 'phone'], ['Cilla', 'at the screen']])
+        await tv.shot('people')
+        # one is taken out, after a question
+        out = "#pm-inlist [title='Take {0} out']"
+        await tv.click_on(out.format('Cilla'))
+        check('it asks first, "Cancel" under the keyboard', [await tv.text('#pm-outask-title'), await tv.js('document.activeElement.id')], ['Take Cilla out of the game?', 'pm-out-no'])
+        await tv.click_on('#pm-out-no')
+        check('no: Cilla is in', len((await tv.state())['players']), 3)
+        await tv.click_on(out.format('Cilla'))
+        await tv.click_on('#pm-out-yes')
+        check('yes: out', [p['name'] for p in (await tv.state())['players']], ['Ada', 'Bo'])
+        # a phone gives up: its player goes on at the screen, with the same films, and has the phone back when it is there again
+        pid = (await bo.state())['pid']
+        line = "PM.inspect().players.find((p) => p.id === " + json.dumps(pid) + ").line.map((c) => c.id)"
+        had = await tv.js(line)
+        await br.close(bo)
+        check('a phone that is gone: said', await tv.until(f"PM.inspect().players.some((p) => p.id === {json.dumps(pid)} && !p.online)", 25))
+        check('and to be seen among the players, with words for whoever does not see it', await tv.js(
+            "[...document.querySelectorAll('#pm-score .pm-awayicon')].map((e) => [e.closest('.pm-score-row').querySelector('.pm-score-name').textContent, e.getAttribute('aria-label')])"), [['Bo', 'out of contact']])
+        check('with a way on at the screen', await tv.shown('#pm-inlist .is-away .pm-in-here'))
+        await tv.click_on('#pm-inlist .pm-in-here')
+        check('taken: the player is at the screen, with the same films', [await tv.js(f"PM.inspect().players.filter((p) => p.id === {json.dumps(pid)}).map((p) => [p.kind, p.online])"), await tv.js(line)], [[['local', True]], had])
+        back = await phone(br, 'Bo', again_of=bo)
+        await back.go(URL + '#r=' + code)
+        check('and the phone takes its place back when it comes', [await back.until("PM.inspect().screen === 'play'", 10), await tv.until(f"PM.inspect().players.some((p) => p.id === {json.dumps(pid)} && p.kind === 'phone' && p.online)", 5), await tv.js(line)], [True, True, had])
+        await tv.click_on('#pm-rejoin-close')
+        # the same phone in another tab: it plays there, and can be had back
+        two = await phone(br, 'Bo, again', again_of=back)
+        await two.go(URL + '#r=' + code)
+        check('one player in two tabs plays in the last of them', [await two.until("PM.inspect().screen === 'play'", 10), await back.until("PM.inspect().screen === 'refused'", 4), await back.text('#pm-ph-refh'), await back.text('#pm-ph-comein')],
+              [True, True, 'Playing somewhere else', 'Play here instead'])
+        await back.tap_on('#pm-ph-comein')
+        check('and here instead, where that is asked for', [await back.until("typeof PM === 'object' && PM.inspect().connected && PM.inspect().screen === 'play'", 12), await two.until("PM.inspect().screen === 'refused'", 4), len((await tv.state())['players'])], [True, True, 2])
+        await br.close(two)
+        # one leaves by choice, and changes their mind
+        await ada.tap_on('#pm-ph-menubtn')
+        await ada.tap_on('#pm-ph-m-leave')
+        check('leaving asks first', await ada.text('#pm-ph-askh'), 'Leave the game?')
+        await ada.tap_on('#pm-ph-ask-yes')
+        check('out of the game at once', await tv.until("PM.inspect().players.length === 1", 4))
+        check('the phone has a way in again', [await ada.until("PM.inspect().screen === 'refused'", 3), await ada.text('#pm-ph-refh'), await ada.reachable('#pm-ph-comein')], [True, 'You have left the game', True])
+        check('and the remote control is the next phone\'s', await back.until('PM.inspect().vip', 4))
+        await ada.shot('people-left')
+        await ada.tap_on('#pm-ph-comein')
+        check('pressed, Ada is in', await tv.until("PM.inspect().players.some((p) => p.name === 'Ada' && p.online)", 12))
+        # two of one name are told apart
+        await tv.click_on('#pm-letin')
+        await tv.type_into('#pm-lateplayer', 'ada')
+        await tv.key('Enter', vk=13, text='\r')
+        check('a second Ada is Ada 2', await tv.until("PM.inspect().players.some((p) => p.name === 'ada 2')", 4))
+        # a new name asked for, and thought better of
+        await ada.until("PM.inspect().screen === 'play'", 6)
+        await ada.tap_on('#pm-ph-menubtn')
+        await ada.tap_on('#pm-ph-m-edit')
+        await ada.type_into('#pm-ph-nameinput', 'Adam')
+        says = await ada.text('#pm-ph-nameout')
+        await ada.tap_on('#pm-ph-nameout')
+        check('a new name thought better of: the name and the screen are as they were, and so is the keyboard', [says, (await ada.state())['screen'], await ada.text('#pm-ph-name'), await ada.js('document.activeElement.id')], ['Cancel', 'play', 'Ada', 'pm-ph-menubtn'])
+        # somebody comes in, and goes again without having given a name
+        shy = await join_room(br, code, 'Dan', ready=False)
+        await shy.until("PM.inspect().screen === 'profile'", 6)
+        n = len((await tv.state())['players'])
+        says = await shy.text('#pm-ph-nameout')
+        await shy.tap_on('#pm-ph-nameout')
+        check('who has not given a name can go again', [says, await tv.until(f"PM.inspect().players.length === {n - 1}", 4), await shy.text('#pm-ph-refh'), await shy.reachable('#pm-ph-comein')], ['Leave the game', True, 'You have left the game', True])
+        third = await join_room(br, code, 'Bo')
+        check('a phone keeps its player\'s name without the number', [await third.until("document.getElementById('pm-ph-name').textContent === 'Bo 2'", 4), await third.js("JSON.parse(localStorage.getItem('premiar.v1')).me.name")], [True, 'Bo'])
+        await third.js("(PM.test.ph().relay.onGone('removed'), 1)")
+        check('let go of by the relay, without a word of the game\'s: it plays elsewhere', [await third.text('#pm-ph-refh'), await third.reachable('#pm-ph-comein')], ['Playing somewhere else', True])
+        for p in (tv, ada, back, third, shy):
+            check(f'no errors ({p.name})', p.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── Contact with the phones, and what the big screen tells of them ────────
+
+async def contact():
+    await asyncio.gather(contact_lost(), contact_places())
+
+
+async def contact_lost():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br, settings={'goal': 10, 'tickets': 2, 'way': 'turns', 'placeSec': 30})
+        code = (await tv.state())['room']
+        phones = {n: await join_room(br, code, n) for n in ('Ada', 'Bo')}
+        for p in phones.values():
+            await p.js("(window.__buzz = 0, navigator.vibrate = () => { __buzz++; return true; }, 1)")
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        s = await tv.state()
+        on = next(p['name'] for p in s['players'] if p['id'] == s['cur']['who'])
+        off = 'Bo' if on == 'Ada' else 'Ada'
+        await phones[off].until("PM.inspect().screen === 'play'", 5)
+        await phones[on].until('__buzz > 0', 5)
+        await phones[on].tap_on('#pm-ph-line .pm-slot[data-slot="0"]')
+        await phones[on].until("PM.inspect().v.slot === 0", 4)
+        check('the phone whose turn it is buzzes, once, and no other', [await phones[on].js(LATER.format('__buzz')), await phones[off].js('__buzz')], [1, 0])
+        await tv.js(TO_LIMIT)
+        await tv.until("PM.inspect().clock && PM.inspect().clock.runs", 10)
+        await tv.js(ENOUGH)
+        sign = "(b => [b.textContent, b.dataset.kind || ''])(document.getElementById('pm-status'))"
+        was = await tv.js(sign)
+        # how long each place is held: what the page sets its timers to. (Here none of them runs out: what the game does then would tell the phones, and draw the sign, too.)
+        await tv.js("(window.__waits = [], ((real) => { window.setTimeout = (f, ms, ...a) => { __waits.push(ms); return real(f, [8000, 45000].includes(ms) ? 600000 : ms, ...a); }; })(window.setTimeout), 1)")
+        relay.stop()
+        check('the relay gone, the sign says so', [await tv.until("document.getElementById('pm-status').dataset.kind === 'bad'", 6), (await tv.js(sign))[0]], [True, 'No contact with the phones. Trying again…'])
+        check('the clock waits, and both places are held for longer than one phone\'s would be', [(await tv.state())['clock']['runs'], await stands(tv), await tv.js("__waits.filter((ms) => ms === 45000).length")], [False, True, 2])
+        await relay.start()
+        # (this relay has forgotten the room: a phone that asks for it before the game has opened it again is told that there is none)
+        for q in phones.values():
+            await q.until(OPEN + " || PM.inspect().screen === 'lost'", 15)
+            if (await q.state())['screen'] == 'lost':
+                await q.tap_on('#pm-ph-retry')
+        check('back again: the sign as before, and the clock runs', [await tv.until(f"JSON.stringify({sign}) === {json.dumps(json.dumps(was, ensure_ascii=False, separators=(',', ':')))}", 15), await tv.until("PM.inspect().clock.runs && !PM.inspect().held.length", 15)], [True, True])
+        # one phone alone
+        await tv.js('(__waits.length = 0, 1)')
+        await br.close(phones[on])
+        check('the phone of the one on turn gone: the clock waits for it, for as long as a place is held', [await tv.until("PM.inspect().held.length === 1 && !PM.inspect().clock.runs", 5), await stands(tv), await tv.js("__waits.filter((ms) => ms === 8000).length")], [True, True, 1])
+        check('which the other phone is told', await phones[off].until("PM.test.ph().held && PM.test.ph().clock === 'place'", 3))
+        check('of which the sign says nothing', await tv.js(sign), was)
+        back = await phone(br, on, again_of=phones[on])
+        await back.go(URL + '#r=' + code)
+        check('it is back, and the clock runs', await tv.until("PM.inspect().clock.runs && !PM.inspect().held.length", 10))
+        await br.close(phones[off])
+        check('that of another player is not waited for', [await tv.until("PM.inspect().held.length === 1", 5), (await tv.state())['clock']['runs']], [True, True])
+        # the relay gone, and then the phone: the game knows by itself that it has the relay again
+        relay.stop()
+        cut = await tv.until("document.getElementById('pm-status').dataset.kind === 'bad'", 6)
+        await br.close(back)
+        await relay.start()
+        check('the sign is as before when the game is back, before any phone is', [cut, await tv.until(f"JSON.stringify({sign}) === {json.dumps(json.dumps(was, ensure_ascii=False, separators=(',', ':')))}", 15), await tv.js('PM.inspect().held.length > 0')], [True, True, True])
+        check('no errors with contact lost', tv.errors + back.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+async def contact_places():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br, settings={'way': 'team', 'misses': 5, 'tickets': 2})
+        code = (await tv.state())['room']
+        short = {'Ada': 'Ad', 'Anton': 'An', 'Bo': 'B', 'Cilla': 'C'}
+        phones = dict(zip(short, await asyncio.gather(*[join_room(br, code, n) for n in short])))
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        s = await tv.state()
+        others = [p['name'] for p in s['players'] if p['id'] != s['cur']['who']]
+        for n in others:
+            await phones[n].until("PM.inspect().screen === 'play'", 5)
+            await phones[n].tap_on('#pm-ph-line .pm-slot[data-slot="0"]')
+        marks = "[...document.querySelectorAll('#pm-line .pm-slot[data-slot=\"0\"] .pm-badge')]"
+        await tv.until(f"{marks}.length === 3", 5)
+        check('three who would put it in the same place are there by their initials, two letters where two names begin alike', sorted(await tv.js(f"{marks}.map((e) => e.textContent)")), sorted(short[n] for n in others))
+        said = await tv.js(f"{marks}[0].parentNode.getAttribute('aria-label')")
+        check('and by their names for whoever does not see them', [n for n in others if n not in said], [])
+        check('in the ink that is read best on each one\'s colour', await tv.js(f"""{marks}.map((e) => {{ const c = getComputedStyle(e);
+          const lum = (s) => s.match(/[\\d.]+/g).slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0);
+          const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), paper = lum(c.backgroundColor);
+          const its = ratio(lum(c.color), paper); return its >= 4 && its >= ratio(1, paper) - 0.01 && its >= ratio(lum('rgb(27, 21, 18)'), paper) - 0.01; }})"""), [True] * 3)
+        await tv.shot('contact-initials')
+        check('no errors with the initials', [e for p in (tv, *phones.values()) for e in p.errors], [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── One press is one press ────────────────────────────────────────────────
+
+async def slips():
+    """The second of two quick presses lands on what the first has brought up, and a press on a button that goes by itself on the one that comes in its place: neither does anything."""
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        await asyncio.gather(slips_screen(br), slips_phone(br))
+    finally:
+        await br.end()
+        relay.stop()
+
+
+async def a_moment(p):
+    """What the page shows has been there for a moment: twice the page's own, for the times that Page.twice gives to its presses are the computer's, and not to the millisecond the page's."""
+    await p.js("new Promise((done) => setTimeout(() => done(1), 800))")
+
+
+async def slips_screen(br):
+    tv = await big_screen(br, settings={'goal': 10, 'tickets': 2, 'way': 'turns', 'doubtSec': 20})
+    await tv.js('(PM.test.slipMs = null, PM.test.noAsk = false, PM.test.holdClock = true, 1)')
+    for n in ('Ada', 'Bo', 'Cilla', 'Dan'):
+        await add_local(tv, n)
+    names = "PM.inspect().players.map((p) => p.name)"
+    await tv.twice('#pm-plist li:nth-child(1) .pm-x')
+    check('two quick presses on one player\'s ×: the next one is in still', await tv.js(names), ['Bo', 'Cilla', 'Dan'])
+    await tv.click_on('#pm-start')
+    await playing(tv)
+    await a_moment(tv)
+    before = await tv.state()
+    await tv.twice('#pm-swap')
+    s = await tv.state()
+    check('two on "Another trailer": one other, for one ticket', [s['film'], [p['tickets'] for p in s['players'] if p['id'] == s['cur']['who']]], [before['film'] + 1, [1]])
+    t = await turn(tv)
+    await tv.click_on(f'#pm-line .pm-slot[data-slot="{t["right"]}"]')
+    await tv.twice('#pm-lock')
+    s = await tv.state()
+    check('two on "Place it": the film is placed, and the others may doubt', [s['phase'], s['armed'], s['film']], ['doubt', None, t['s']['film']])
+    who = await tv.js("document.querySelector('.pm-doubtbtn').dataset.pid")
+    await tv.twice('.pm-doubtbtn')
+    check('two on a player who doubts: that one doubts, and may point at a place', (await tv.state())['armed'], who)
+    await tv.click_on('.pm-doubtbtn')
+    await a_moment(tv)
+    await tv.twice('#pm-reveal')
+    s = await tv.state()
+    check('two on "Show the answer": it is there to be seen', [s['phase'], s['film']], ['reveal', t['s']['film']])
+    await a_moment(tv)
+    await tv.twice('#pm-next')
+    s = await tv.state()
+    check('two on "Next film": one film further', [s['phase'], s['film']], ['watch', t['s']['film'] + 1])
+    # the time to doubt runs out under the finger
+    t = await turn(tv)
+    await place_here(tv, t['right'])
+    await tv.until("PM.inspect().phase === 'doubt'", 3)
+    x, y, w, h = await tv.rect('#pm-reveal')
+    await tv.js('(PM.test.slipMs = 60000, PM.test.holdClock = false, PM.test.tv().clock.left = 1, 1)')
+    await tv.until("PM.inspect().phase === 'reveal'", 3)
+    under = await tv.js(f"(document.elementFromPoint({x + w / 2}, {y + h / 2}).closest('button') || {{}}).id")
+    for kind in ('mousePressed', 'mouseReleased'):
+        await tv.call('Input.dispatchMouseEvent', {'type': kind, 'x': x + w / 2, 'y': y + h / 2, 'button': 'left', 'clickCount': 1})
+    check('"Show the answer" pressed as the time to doubt runs out: "Next film" has come there, and is not pressed', [under, await tv.js(LATER.format('[PM.inspect().phase, PM.inspect().film]'))], ['pm-next', ['reveal', t['s']['film']]])
+    await tv.js('(document.activeElement && document.activeElement.blur(), 1)')
+    await tv.key('Enter', vk=13, text='\r')
+    check('nor by Enter', await tv.js(LATER.format('[PM.inspect().phase, PM.inspect().film]')), ['reveal', t['s']['film']])
+    await tv.js('(PM.test.slipMs = 0, PM.test.holdClock = true, 1)')
+    await tv.click_on('#pm-next')
+    check('but is, when it has been there a moment', await tv.until(f"PM.inspect().film === {t['s']['film'] + 1}", 3))
+    # so does the time to place
+    t = await turn(tv)
+    await tv.click_on(f'#pm-line .pm-slot[data-slot="{t["right"]}"]')
+    await tv.js('(PM.test.slipMs = 60000, PM_GAME.timeUp(PM.test.tv().m), PM.test.sync(), 1)')
+    await tv.click_on('#pm-reveal')
+    check('"Show the answer" that has just come up is not pressed: whoever doubts can say so', await tv.js(LATER.format('PM.inspect().phase')), 'doubt')
+    await tv.js('(PM.test.slipMs = 0, 1)')
+    await tv.click_on('#pm-reveal')
+    await tv.click_on('#pm-next')
+    # a key held down
+    async def held_down(n):
+        for i in range(n):
+            await tv.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13, 'text': '\r', 'autoRepeat': i > 0})
+        await tv.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13})
+    t = await turn(tv)
+    await tv.js("(document.getElementById('pm-mutebtn').focus(), 1)")
+    await held_down(4)
+    check('Enter held down on the sound\'s button turns it off, once', await tv.js("[PM.inspect().video.muted, document.activeElement.id]"), [True, 'pm-mutebtn'])
+    await tv.click_on(f'#pm-line .pm-slot[data-slot="{t["right"]}"]')
+    await tv.js('(document.activeElement && document.activeElement.blur(), 1)')
+    await held_down(6)
+    s = await tv.state()
+    check('Enter held down places the film, and no more', [s['phase'], s['film']], ['doubt', t['s']['film']])
+    # what a press opens is not closed by its second half
+    await tv.js('(PM.test.slipMs = null, 1)')
+    for b, d in (('#pm-endbtn', 'pm-ask'), ('#pm-helpbtn', 'pm-help'), ('#pm-pausebtn', 'pm-paused')):
+        await tv.twice(b)
+        check(f'two on {b}: what it opens stays open', await tv.js(LATER.format(f"document.getElementById('{d}').open")))
+        await tv.js(f"(document.getElementById('{d}').close(), 1)")
+    check('no errors at the big screen', tv.errors, [])
+
+
+async def slips_phone(br):
+    tv = await big_screen(br, settings={'goal': 10, 'tickets': 2, 'way': 'turns', 'doubtSec': 20})
+    await tv.js('(PM.test.holdClock = true, 1)')
+    code = (await tv.state())['room']
+    # (on so small a phone "Start the game", or "Change your name", is where "Cancel" was)
+    ada = await join_room(br, code, 'Ada', w=320, h=480)
+    await ada.js('(PM.test.slipMs = null, 1)')
+    await ada.until("PM.inspect().vip && document.getElementById('pm-ph-start').getClientRects().length", 5)
+    await ada.js("(document.getElementById('pm-ph-edit').click(), 1)")
+    await ada.twice('#pm-ph-nameout')
+    check('two quick taps on "Cancel": back in the waiting room, and nothing there is pressed', [await tv.js(LATER.format('PM.inspect().phase')), (await ada.state())['screen']], ['lobby', 'wait'])
+    bo = await join_room(br, code, 'Bo', w=360, h=560)
+    await bo.js('(PM.test.slipMs = null, 1)')
+    await tv.click_on('#pm-start')
+    await playing(tv)
+    for _ in range(2):
+        s = await tv.state()
+        on, off = (ada, bo) if next(p['name'] for p in s['players'] if p['id'] == s['cur']['who']) == 'Ada' else (bo, ada)
+        await on.until("document.getElementById('pm-ph-swap').getClientRects().length", 5)
+        await a_moment(on)
+        await on.twice('#pm-ph-swap')
+        check(f'two on "Another trailer" ({on.name}): one other, for one ticket', await tv.js(LATER.format('((s) => [s.film, s.players.find((p) => p.id === s.cur.who).tickets])(PM.inspect())')), [s['film'] + 1, 1])
+        t = await turn(tv)
+        await on.until(f"PM.inspect().v.film === {t['s']['film']} && document.getElementById('pm-ph-lock').getClientRects().length", 5)
+        await on.tap_on(f'#pm-ph-line .pm-slot[data-slot="{t["right"]}"]')
+        await on.until("!document.getElementById('pm-ph-lock').disabled", 3)
+        await on.twice('#pm-ph-lock')
+        check(f'two on "Place it" ({on.name}): the other may doubt', await tv.js(LATER.format('[PM.inspect().phase, PM.inspect().film]')), ['doubt', t['s']['film']])
+        await off.until("document.getElementById('pm-ph-pass').getClientRects().length", 5)
+        await a_moment(off)
+        await off.twice('#pm-ph-pass')
+        check(f'two on "No, it fits" ({off.name}): the answer is there to be seen', await tv.js(LATER.format('[PM.inspect().phase, PM.inspect().film]')), ['reveal', t['s']['film']])
+        await on.until("document.getElementById('pm-ph-next').getClientRects().length", 5)
+        await a_moment(on)
+        await on.twice('#pm-ph-next')
+        check(f'two on "Next film" ({on.name}): one film further', await tv.js(LATER.format('[PM.inspect().phase, PM.inspect().film]')), ['watch', t['s']['film'] + 1])
+    # a question in the menu, with its "Yes" made to come up right under the finger
+    await ada.js("(document.head.insertAdjacentHTML('beforeend', '<style>#pm-ph-ask-yes { position: fixed; inset: 0; }</style>'), 1)")
+    was = await tv.state()
+    await ada.tap_on('#pm-ph-menubtn')
+    await a_moment(ada)
+    # what stays under the finger as it was takes them both, and so it does for a key or a screen reader, whose presses have no place
+    loud = "document.getElementById('pm-video').volume.toFixed(1)"
+    await ada.twice('#pm-ph-r-quiet')
+    check('two on "Quieter": both count', await tv.until(f"{loud} === '0.8'", 5))
+    await ada.js("(document.getElementById('pm-ph-r-quiet').click(), document.getElementById('pm-ph-r-quiet').click(), 1)")
+    check('and two that no hand has made', await tv.until(f"{loud} === '0.6'", 5))
+    await ada.twice('#pm-ph-r-skip')
+    check('two on what the menu asks about: it asks, and is not answered', [await tv.js(LATER.format('PM.inspect().film')), await ada.text('#pm-ph-askh')], [was['film'], 'Skip this film?'])
+    await a_moment(ada)
+    await ada.tap_on('#pm-ph-ask-yes')
+    check('but is, when it is pressed after that', await tv.until(f"PM.inspect().film > {was['film']}", 5))
+    # a doubt begins under the finger of one who claps
+    t = await turn(tv)
+    on, off = (ada, bo) if t['who']['name'] == 'Ada' else (bo, ada)
+    await off.until("document.getElementById('pm-ph-react').getClientRects().length", 5)
+    await off.js('(PM.test.slipMs = 60000, 1)')
+    await on.until("document.getElementById('pm-ph-lock').getClientRects().length", 5)
+    await on.js(f"(PM.test.ph().link.send({{ t: 'pick', film: {t['s']['film']}, slot: {t['right']} }}), PM.test.ph().link.send({{ t: 'lock', film: {t['s']['film']} }}), 1)")
+    await off.until("document.getElementById('pm-ph-pass').getClientRects().length", 5)
+    await off.tap_on('#pm-ph-pass')
+    check('"No, it fits" that has just come under a finger is not pressed', await tv.js(LATER.format('PM.inspect().phase')), 'doubt')
+    await off.js('(PM.test.slipMs = 0, 1)')
+    await on.js('(PM.test.slipMs = 60000, 1)')
+    await off.tap_on('#pm-ph-pass')
+    check('but is, when it has been there a moment', await tv.until("PM.inspect().phase === 'reveal'", 3))
+    # and so does the answer, for one who waited for it
+    await on.until("document.getElementById('pm-ph-next').getClientRects().length", 5)
+    await on.tap_on('#pm-ph-next')
+    check('nor is "Next film" that has: the answer stays to be seen', await tv.js(LATER.format('[PM.inspect().phase, PM.inspect().film]')), ['reveal', t['s']['film']])
+    for p in (tv, ada, bo):
+        check(f'no errors ({p.name})', p.errors, [])
+
+
+# ── The big screen that nobody has pressed ────────────────────────────────
+
+async def unpressed():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br, settings={'goal': 5})
+        ada = await join_room(br, (await tv.state())['room'], 'Ada')
+        check('a browser plays no sound on a page nobody has pressed: said on the big screen', await tv.text('#pm-note'), await tv.js("PM.t('pressFirst')"))
+        check('and on the first phone', await ada.until("document.getElementById('pm-ph-waittext').textContent === PM.t('waitTextPress')", 4))
+        await ada.tap_on('#pm-ph-start')
+        check('started all the same: the trailer waits for a press', await tv.until("PM.inspect().video.state === 'blocked'", 6))
+        check('which the phone says too', await ada.until("document.getElementById('pm-ph-playlead').textContent === PM.t('phPress')", 4))
+        await tv.click_on('#pm-curtain-btn')
+        check('pressed: it plays, aloud', [await playing(tv), await tv.js("document.getElementById('pm-video').muted")], [True, False])
+        check('and the phone is about the film', await ada.until("document.getElementById('pm-ph-playlead').textContent !== PM.t('phPress')", 4))
+        other = await big_screen(br, settings={'goal': 5})
+        bo = await join_room(br, (await other.state())['room'], 'Bo')
+        asked = [await other.until("document.getElementById('pm-note').textContent === PM.t('pressFirst')", 4), await bo.until("document.getElementById('pm-ph-waittext').textContent === PM.t('waitTextPress')", 4)]
+        await other.click_on('#pm-note')
+        check('pressed anywhere before the game, nothing of that is said any more', asked + [await other.until("!document.getElementById('pm-note').textContent", 3), await bo.until("document.getElementById('pm-ph-waittext').textContent !== PM.t('waitTextPress')", 4)], [True] * 4)
+        check('no errors', tv.errors + ada.errors + other.errors + bo.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── Alone, how long it takes, and who has won this evening ────────────────
+
+async def alone():
+    await asyncio.gather(alone_played(), alone_wins(), alone_how())
+
+
+async def alone_played():
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, settings={'way': 'all', 'goal': 7, 'misses': 1})
+        await tv.js("(PM.test.holdClock = true, 1)")
+        r = await tv.rect('#pm-alone')
+        await tv.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': r[0] + r[2] / 2, 'y': r[1] + r[3] / 2})
+        check('"Play alone" pointed at: the first trailer is on its way', await tv.until('PM.inspect().video.pre !== null', 4))
+        await tv.click_on('#pm-alone')
+        check('pressed, a game begins at once', await playing(tv))
+        s = await tv.state()
+        check('for a line of one\'s own, with the misses that end it', [s['settings']['way'], s['settings']['misses'], [p['name'] for p in s['players']], await tv.text('#pm-turn-head')], ['team', 1, ['Player 1'], 'Your line'])
+        check('what was chosen for the others is what is kept', await tv.js("JSON.parse(localStorage.getItem('premiar.v1')).settings.way"), 'all')
+        await tv.shot('alone')
+        await reload(tv)
+        await tv.until("document.getElementById('pm-back').open", 5)
+        await tv.click_on('#pm-back-go')
+        check('loaded again it goes on, alone still', [await tv.until("PM.inspect().phase === 'watch'", 5), ((await tv.state())['solo'] or {}).get('way')], [True, 'all'])
+        await tv.js("(PM.test.holdClock = true, 1)")
+        t = await turn(tv)
+        await place_here(tv, t['wrong'])
+        await tv.until("PM.inspect().phase === 'reveal'", 3)
+        await tv.click_on('#pm-next')
+        check('one film wrong ends it', await tv.until("PM.inspect().phase === 'over'", 3))
+        await tv.click_on('#pm-tolobby')
+        s = await tv.state()
+        check('the waiting room is as it was', [s['phase'], s['players'], s['settings']['way'], s['solo']], ['lobby', [], 'all', None])
+        # somebody comes in while one plays alone
+        await tv.click_on('#pm-alone')
+        await playing(tv)
+        await tv.click_on('#pm-letin')
+        await tv.type_into('#pm-lateplayer', 'Bo')
+        await tv.key('Enter', vk=13, text='\r')
+        check('someone else can come in: the line is the team\'s', [await tv.until("PM.inspect().players.length === 2", 4), (await tv.text('#pm-turn-head')).startswith('Our line')], [True, True])
+        check('no errors', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def alone_wins():
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, settings={'way': 'turns', 'goal': 5, 'tickets': 0})
+        await tv.js("(PM.test.holdClock = true, 1)")
+        check('with nobody in, no time is said', await tv.shown('#pm-setabout'), False)
+        for name in ('Anna', 'Bo'):
+            await add_local(tv, name)
+        said = [await tv.text('#pm-setabout')]
+        for name in ('Cilla', 'David'):
+            await add_local(tv, name)
+        said.append(await tv.text('#pm-setabout'))
+        check('about how long it takes, by how many they are', [bool(re.fullmatch(r'about\s\d+\smin', x)) for x in said] + [said[0] != said[1]], [True, True, True])
+        await tv.click_on('#pm-setbtn')
+        check('in Settings too', said[1] in await tv.text('#pm-set-about'))
+        await tv.js("(document.querySelector('#pm-settings input[name=pm-goal][value=\"15\"]').click(), 1)")
+        check('where another choice is another time', said[1] in await tv.text('#pm-set-about'), False)
+        await tv.js("(document.querySelector('#pm-settings input[name=pm-goal][value=\"5\"]').click(), document.getElementById('pm-settings').close(), 1)")
+        for k in (1, 2):
+            await tv.js("(document.getElementById(PM.inspect().phase === 'over' ? 'pm-again' : 'pm-start').click(), 1)")
+            await tv.until("PM.inspect().phase === 'watch'", 5)
+            # (Anna's line is given what it lacks, and the round is played to its end)
+            await tv.js("""(() => { const { m } = PM.test.tv(), p = m.players[0];
+              for (let y = 2030; p.line.length < 5; y++) p.line.push({ id: 'w' + y, y, t: 'Film ' + y, sv: '' });
+              for (let i = 0; i < 12 && m.phase !== 'over'; i++) { PM_GAME.pick(m, m.cur.who, 0); PM_GAME.lock(m, m.cur.who); PM_GAME.reveal(m); PM_GAME.next(m); }
+              PM.test.sync(); return 1; })()""")
+            check(f'Anna has won {k} this evening', [(await tv.state())['phase'], (await tv.state())['wins']], ['over', [['at the screen: anna', k]]])
+        stars = "[...document.querySelectorAll('{0}')].map((e) => [e.textContent, e.getAttribute('aria-label')])"
+        check('said at the end', await tv.js(stars.format('#pm-over-list .pm-wins')), [['★ 2', '2 wins so far']])
+        await tv.shot('alone-wins')
+        await tv.click_on('#pm-tolobby')
+        check('and in the waiting room', await tv.js(stars.format('#pm-plist .pm-wins')), [['★ 2', '2 wins so far']])
+        await tv.click_on('#pm-start')
+        await tv.until("PM.inspect().phase === 'watch'", 5)
+        await tv.click_on('#pm-endbtn')
+        check('a game broken off has no winner', (await tv.state())['wins'], [['at the screen: anna', 2]])
+        await tv.js("(PM.test.tv().wins.at = Date.now() - 13 * 3600e3, PM.test.sync(), 1)")
+        check('the next evening begins anew', (await tv.state())['wins'], [])
+        check('no errors', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def alone_how():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br)
+        got = {}
+        for w, h in ((1440, 900), (1280, 720), (1024, 600), (820, 1180), (390, 844)):
+            await tv.device(w, h, dpr=1)
+            await settled(tv)
+            await asyncio.sleep(0.15)      # (a size is told of a frame later)
+            got[(w, h)] = await tv.js("""(() => { const l = document.getElementById('pm-lobby'), how = l.querySelector('.pm-join-how'), was = how.hidden, over = () => Math.max(0, l.scrollHeight - l.clientHeight);
+              const now = over(); how.hidden = true; const without = over(); how.hidden = was; return [now <= without, l.scrollWidth <= l.clientWidth]; })()""")
+        check('the pictures of how to play cost the waiting room no scrolling, at any size', got, {k: [True, True] for k in got})
+        await tv.device(1440, 900, dpr=1)
+        await settled(tv)
+        check('where there is room there are three, with their words', [await tv.until("document.querySelectorAll('.pm-join .pm-howsteps li').length === 3 && !document.querySelector('.pm-join-how').hidden", 4),
+              all(await tv.js("[...document.querySelectorAll('.pm-join .pm-howsteps li')].map((e) => e.textContent.trim().length > 8)"))], [True, True])
+        ends = [await tv.text('.pm-join .pm-how3')]
+        await tv.click_on('#pm-setbtn')
+        for pick in ('pm-goal-5', 'pm-way-team', 'pm-misses-1'):
+            await tv.click_on(f'#pm-settings label[for="{pick}"]')
+            ends.append(await tv.text('.pm-join .pm-how3'))
+        await tv.click_on('#pm-settings label[for="pm-way-turns"]')
+        await tv.click_on('#pm-settings [data-close]')
+        check('the last of them says what ends the game, as it is set', ends, ['Right? Then it is yours. First to 10 wins.', 'Right? Then it is yours. First to 5 wins.', 'Right? Then it stays. 3 misses end the game.', 'Right? Then it stays. The first miss ends the game.'])
+        code = (await tv.state())['room']
+        ada = await join_room(br, code, 'Ada')
+        check('a phone that waits has them too', await ada.js("document.querySelectorAll('#pm-ph [data-screen=wait] .pm-howsteps li').length"), 3)
+        check('and says about how long it will take', await ada.until("/about\\s\\d+\\s(h|min)/.test(document.querySelector('#pm-ph [data-screen=wait]').textContent)", 4))
+        check('no errors', tv.errors + ada.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── What is kept, and the contents of Help ────────────────────────────────
+
+async def keeping():
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br)
+        keep = {'lang': 'en', 'settings': {'way': 'team', 'misses': 5, 'pool': 'all'}, 'own': {'films': '1994; A film; https://youtu.be/abcdefghijk', 'music': ''},
+                'struck': [{'id': 'x1', 'y': 1999, 't': 'Gone'}], 'best': {'k': {'n': 4, 'at': 1, 'names': ['A']}}, 'volume': 40, 'me': {'pid': 'p', 'name': 'Anna'}}
+        ids = await tv.js("[PM_DECK.all().slice(0, 7).map((c) => c.id), PM_MUSIC.all().slice(0, 1).map((c) => c.id)]")
+        await tv.js(f"(localStorage.setItem('premiar.v1', JSON.stringify(Object.assign({json.dumps(keep)}, {{ recent: {json.dumps(ids[0] + ids[1])}, wins: {{ at: Date.now(), by: [['Anna', 2]] }} }}))), 1)")
+        await reload(tv)
+        await tv.click_on('#pm-setbtn')
+        check('how many were shown lately, of the films', [await tv.text('#pm-recent-has'), await tv.shown('#pm-recent-forget')], ['7 films are left out while there are others.', True])
+        await tv.click_on('#pm-recent-forget')
+        check('"Let them come again" does, and leaves the songs as they are', [await tv.shown('#pm-set-recent'), await tv.js("JSON.parse(localStorage.getItem('premiar.v1')).recent")], [False, ids[1]])
+        await tv.click_on('#pm-clearbtn')
+        check('clearing all asks first', [await tv.js("document.getElementById('pm-clearask').open"), await tv.js('document.activeElement.id')], [True, 'pm-clear-no'])
+        await tv.shot('keeping-ask')
+        await tv.click_on('#pm-clear-no')
+        check('no: all is there', await tv.js("JSON.parse(localStorage.getItem('premiar.v1')).struck.length"), 1)
+        await tv.click_on('#pm-clearbtn')
+        await tv.click_on('#pm-clear-yes')
+        check('yes: nothing is kept', await tv.js("Object.keys(localStorage).filter((k) => k.startsWith('premiar'))"), [])
+        s = await tv.state()
+        check('the settings are the first ones', [s['settings']['way'], s['settings']['misses'], s['settings']['pool'], s['struck'], s['wins'], s['best'], s['recent']], ['turns', 3, 'known', [], [], {}, 0])
+        check('but for how loud it is: nobody is to be startled', s['video']['volume'], 40)
+        check('said', [await tv.text('#pm-clear-note'), await tv.shown('#pm-struck')], ['Cleared.', False])
+        await tv.js("(document.getElementById('pm-settings').close(), 1)")
+        await add_local(tv, 'Anna')
+        await tv.click_on('#pm-start')
+        await tv.until("PM.inspect().phase === 'watch'", 5)
+        await tv.click_on('#pm-setbtn')
+        check('during a game there is nothing to clear by', await tv.js("[document.getElementById('pm-clearbtn').disabled, document.getElementById('pm-recent-forget').disabled]"), [True, True])
+        await tv.js("(document.getElementById('pm-settings').close(), 1)")
+
+        # Help: its contents
+        for lang in ('en', 'sv'):
+            for w, h in ((1440, 900), (390, 664)):
+                p = await big_screen(br, lang=lang, w=w, h=h)
+                await p.js("(document.getElementById('pm-helpbtn').click(), 1)")
+                heads = await p.js("[...document.querySelectorAll('#pm-help-body h3')].map((e) => e.textContent)")
+                got = await p.js("[...document.querySelectorAll('.pm-help-list button')].map((e) => e.textContent)")
+                check(f'Help begins with its contents ({lang}, {w})', [len(heads) > 10, got == heads], [True, True])
+                await p.click_on('.pm-help-list li:nth-child(8) button')
+                check(f'pressed, that section is at the top, under the keyboard ({lang}, {w})', await p.until("""(() => { const b = document.getElementById('pm-help-body').getBoundingClientRect(), h = document.querySelectorAll('#pm-help-body h3')[7];
+                  return Math.abs(h.getBoundingClientRect().top - b.top) < 40 && document.activeElement === h; })()""", 3))
+                check(f'nothing of it goes out sideways ({lang}, {w})', await p.js("(b => b.scrollWidth <= b.clientWidth)(document.getElementById('pm-help-body'))"))
+                await p.shot(f'help-{lang}-{w}')
+                await br.close(p)
+        check('no errors', tv.errors, [])
+    finally:
+        await br.end()
+
+
+# ── When something is wrong with the page itself ──────────────────────────
+
+SAID = "((e) => !e || e.hidden ? '' : e.querySelector('p').textContent)(document.getElementById('pm-oops'))"
+
+
+async def faults():
+    await asyncio.gather(faults_missing(0), faults_missing(1), faults_told())
+
+
+async def faults_missing(part):
+    files = [('premiar-words.js', False), ('premiar-own.js', False), ('premiar-deck.js', False), ('premiar-music.js', False), ('premiar-game.js', False), ('premiar.js', False),
+             ('premiar.css', False), ('cyklar-net.js', False), ('cyklar-qr.js', False), ('site.js', True), ('kvot-errors.js', True)]
+    br = await Browser().start()
+    try:
+        for i, (name, goes) in enumerate(files):
+            if i % 2 != part:
+                continue
+            lang = 'sv' if i % 4 < 2 else 'en'
+            p = await br.page(1200, 800, 'without ' + name)
+            await p.device(1200, 800, dpr=1)
+            await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': f"try {{ localStorage.setItem('premiar.v1', JSON.stringify({{ lang: '{lang}' }})); }} catch (e) {{}}"})
+            await p.call('Network.enable')
+            await p.call('Network.setBlockedURLs', {'urls': [f'*/{name}*']})
+            await p.call('Page.navigate', {'url': URL})
+            if goes:
+                check(f'without {name}, which it can do without, the game is there', [await p.until("typeof PM === 'object' && PM.inspect().phase === 'lobby'", 10), await p.js(SAID)], [True, ''])
+            else:
+                await p.until(SAID + " !== ''", 10)
+                check(f'without {name} the page says that it is not whole ({lang})', [(await p.js(SAID)).split('.')[0], await p.reachable('#pm-oops-go'), await p.shown('#pm-oops-no')],
+                      ['Sidan laddades inte helt' if lang == 'sv' else 'The page did not load completely', True, False])
+            await br.close(p)
+        if part:
+            # too old a browser, at the big screen and on a phone
+            for w, h, at, says in ((1200, 800, '', 'on a computer or a tablet'), (390, 664, '#r=BCDF', 'play at the big screen')):
+                p = await br.page(w, h, 'too old')
+                await p.device(w, h, dpr=1)
+                await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': 'delete window.WeakRef;'})
+                await p.call('Page.navigate', {'url': URL + at})
+                await p.until(SAID + " !== ''", 10)
+                check(f'a browser too old for the game is told so ({w})', [says in await p.js(SAID), 'too old' in await p.js(SAID), await p.shown('#pm-oops-go'), await p.reachable('#pm-oops-text')], [True, True, False, True])
+                await br.close(p)
+    finally:
+        await br.end()
+
+
+async def faults_told():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br)
+        await tv.js("(window.dispatchEvent(new ErrorEvent('error', { message: 'x', filename: 'chrome-extension://abc/inject.js' })), 1)")
+        check('a fault that is not the page\'s own is not told of', await tv.js(SAID), '')
+        ada = await join_room(br, (await tv.state())['room'], 'Ada')
+        bo = await join_room(br, (await tv.state())['room'], 'Bo')
+        got = await ada.js("performance.getEntriesByType('resource').map((r) => r.name.split('/').pop().split('?')[0]).filter((n) => /^premiar/.test(n)).sort()")
+        check('a phone fetches the game and neither list', got, ['premiar-game.js', 'premiar-own.js', 'premiar-words.js', 'premiar.css', 'premiar.js'])
+        await tv.js('(PM.test.fault(), 1)')
+        check('a fault in the waiting room is told of, with what can be done', [await tv.until(SAID + " !== ''", 3), await tv.js(SAID), await tv.reachable('#pm-oops-go')], [True, 'Something went wrong in the page. If it does not go on, load it again.', True])
+        await tv.click_on('#pm-oops-no')
+        await tv.js('(PM.test.fault(), 1)')
+        check('once, and not again', await tv.js(LATER.format(SAID)), '')
+        await ada.js('(PM.test.fault(), 1)')
+        check('on a phone too', [await ada.until(SAID + " !== ''", 3), 'you keep your place and your films' in await ada.js(SAID)], [True, True])
+        await ada.tap_on('#pm-oops-go')
+        await asyncio.sleep(0.3)
+        check('loaded again, it is in as before', await ada.until("typeof PM === 'object' && PM.inspect().connected && PM.inspect().screen === 'wait'", 12))
+        await tv.click_on('#pm-start')
+        await tv.until("PM.inspect().phase === 'watch'", 5)
+        await reload(tv)
+        await tv.until("document.getElementById('pm-back').open", 5)
+        await tv.click_on('#pm-back-go')
+        await tv.until("PM.inspect().phase === 'watch'", 5)
+        await tv.js('(PM.test.fault(), 1)')
+        check('in the middle of a game it says that the game is kept', [await tv.until(SAID + " !== ''", 3), 'the game is kept' in await tv.js(SAID)], [True, True])
+        await tv.shot('faults')
+        check('the faults were the ones that were made', [[e for e in p.errors if 'a fault made by a test' not in e and 'inject.js' not in e] for p in (tv, ada, bo)], [[], [], []])
+    finally:
+        await br.end()
+        relay.stop()
+
+
+# ── A browser from before 2023 ────────────────────────────────────────────
+
+# The page's style sheets as such a browser reads them: what is newer than it is no word it knows. (A television's own browser is often as
+# old as the television. shapes: one from 2020, which has neither inset nor aspect-ratio.)
+def as_old(css, shapes=False):
+    css = css.replace('color-mix(', 'color-mixx(').replace('@container', '@containerr').replace('container-type', 'containerr-type').replace('text-wrap:', 'text-wrapp:')
+    css = re.sub(r'(\d)cq([whi]|min|max)\b', r'\1zq\2', css)
+    css = re.sub(r'(?<![-\w])(scale|translate|rotate)\s*:', r'x\1:', css)
+    css = css.replace(':has(', ':hass(')
+    css = re.sub(r'(\d)([dsl])v([hw])\b', r'\1\2vv\3', css)
+    if shapes:
+        css = re.sub(r'(?<![-\w])(inset|aspect-ratio)\s*:', r'x\1:', css)
+    return css
+
+
+async def old_browser(p, shapes=False):
+    """Before the page is opened: its style sheets come as an old browser reads them, and the script is told the same."""
+    async def sheet(q):
+        i = q['requestId']
+        try:
+            b = await p.call('Fetch.getResponseBody', {'requestId': i})
+            css = base64.b64decode(b['body']).decode() if b['base64Encoded'] else b['body']
+            await p.call('Fetch.fulfillRequest', {'requestId': i, 'responseCode': 200, 'responseHeaders': [{'name': 'Content-Type', 'value': 'text/css; charset=utf-8'}],
+                                                  'body': base64.b64encode(as_old(css, shapes).encode()).decode()})
+        except RuntimeError:
+            await p.call('Fetch.continueRequest', {'requestId': i})
+    p.on['Fetch.requestPaused'] = sheet
+    await p.call('Fetch.enable', {'patterns': [{'urlPattern': '*.css*', 'requestStage': 'Response'}]})
+    await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': "(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => (/cq[wh]|color-mix|dvh/.test(a.join(' ')) ? false : s(...a)); })();"})
+
+
+# What can be seen of an element: whether its own background is there, and its size.
+def ink(selector):
+    return f"((e) => {{ const c = getComputedStyle(e), r = e.getBoundingClientRect(); return [c.backgroundColor !== 'rgba(0, 0, 0, 0)' || c.backgroundImage !== 'none', r.width > 40 && r.height > 20]; }})(document.querySelector({json.dumps(selector)}))"
+
+
+# The picture: its shape, whether it is inside the room it has, and as large as that lets it be.
+PICTURE = """(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), p = r('pm-pic'), b = r('pm-stagebox'), h = r('pm-house');
+  return [Math.abs(p.width / p.height - 16 / 9) < 0.02, p.width > 300, h.left >= b.left - 1 && h.right <= b.right + 1 && h.bottom <= b.bottom + 1, h.width > b.width - 4 || h.height > b.height - 4]; })()"""
+
+
+async def older():
+    await asyncio.gather(older_game(False, 1440, 900), older_game(True, 1280, 720), older_music(False), older_music(True), older_phone())
+
+
+async def older_game(shapes, w, h):
+    year = '2020' if shapes else '2021'
+    br = await Browser().start()
+    try:
+        tv = await big_screen(br, settings={'goal': 5, 'tickets': 2}, w=w, h=h, before=lambda p: old_browser(p, shapes))
+        check(f'({year}) the page fills the window', await tv.js("(r => [Math.round(r.left), Math.round(r.width) === innerWidth, r.height > innerHeight * 0.8])(document.getElementById('pm-tv').getBoundingClientRect())"), [0, True, True])
+        for name in ('Ada', 'Bo', 'Cilla', 'David', 'Eva', 'Fredrik', 'Gun'):
+            await add_local(tv, name)
+        check(f'({year}) seven players stand in two columns', len(set(await tv.js("[...document.querySelectorAll('#pm-plist li')].map((e) => Math.round(e.getBoundingClientRect().left))"))), 2)
+        check(f'({year}) Start is a button to be seen, and in reach', [await tv.js(ink('#pm-start')), await tv.reachable('#pm-start')], [[True, True], True])
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        await settled(tv)
+        check(f'({year}) the picture has its shape, and the room there is', await tv.until(PICTURE + '.every(Boolean)', 3) or await tv.js(PICTURE))
+        await tv.js("(document.getElementById('pm-video').style.position = 'absolute', 1)")     # (the clip has the shape of the picture: here it gives it none)
+        check(f'({year}) whatever shape the trailer has', await tv.until(PICTURE + '.every(Boolean)', 3) or await tv.js(PICTURE))
+        await tv.js("(document.getElementById('pm-video').style.position = '', 1)")
+        for a, b in ((1000, 540), (w, h)):
+            await tv.device(a, b)
+            check(f'({year}) and when the window is {a} by {b}', await tv.until(PICTURE + '.every(Boolean)', 3) or await tv.js(PICTURE))
+        await settled(tv)
+        check(f'({year}) every player is in sight beside it', await tv.js("""(() => { const box = document.getElementById('pm-side').getBoundingClientRect(); return [...document.querySelectorAll('#pm-score li')].every((e) => { const r = e.getBoundingClientRect(); return r.height > 10 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; }); })()"""))
+        t = await turn(tv)
+        await tv.click_on(f'#pm-line .pm-slot[data-slot="{t["right"]}"]')
+        check(f'({year}) the button that places the film is one to be seen, and in reach', [await tv.js(ink('#pm-lock')), await tv.reachable('#pm-lock')], [[True, True], True])
+        await tv.click_on('#pm-lock')
+        await tv.until("PM.inspect().phase === 'doubt'", 3)
+        await tv.click_on('#pm-reveal')
+        check(f'({year}) the answer is on the picture', [await tv.until("PM.inspect().phase === 'reveal'", 3), await tv.js("(r => r.width > 100 && r.height > 20)(document.getElementById('pm-answer').getBoundingClientRect())")], [True, True])
+        await tv.shot(f'older-{year}')
+        await tv.click_on('#pm-setbtn')
+        check(f'({year}) a dialog stands in the window', await tv.js("(r => r.width > 300 && r.height > 300 && r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('pm-settings').getBoundingClientRect())"))
+        await tv.js("(document.getElementById('pm-settings').close(), 1)")
+        await tv.click_on('#pm-endbtn')
+        await tv.until("PM.inspect().phase === 'over'", 3)
+        check(f'({year}) the end has its lines, and the way on', [await tv.js("document.querySelectorAll('#pm-over-list .pm-over-row').length"), await tv.reachable('#pm-again')], [7, True])
+        check(f'({year}) no errors', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def older_music(shapes):
+    year = '2020' if shapes else '2021'
+    br = await Browser().start()
+    try:
+        tv = await music_screen(br, w=1280, h=720, before=lambda p: old_browser(p, shapes))
+        for name in ('Ada', 'Bo'):
+            await add_local(tv, name)
+        await tv.click_on('#pm-start')
+        await playing(tv)
+        await settled(tv)
+        got = await tv.js("""(() => { const p = document.getElementById('pm-pic').getBoundingClientRect(); const over = [];
+          for (let x = p.left + 4; x < p.right; x += p.width / 9) for (let y = p.top + 4; y < p.bottom; y += p.height / 7) { const e = document.elementFromPoint(x, y); if (!e || !e.closest('#pm-ytbox')) over.push(e && e.id); }
+          return [Math.abs(p.width / p.height - 16 / 9) < 0.03, p.width >= 200 && p.height >= 200, over]; })()""")
+        check(f'({year}) YouTube\'s player has its shape and its size, and nothing over it', got, [True, True, []])
+        check(f'({year}) no errors with a song', tv.errors, [])
+    finally:
+        await br.end()
+
+
+async def older_phone():
+    relay = Relay()
+    await relay.start()
+    br = await Browser(relay=relay.address).start()
+    try:
+        tv = await big_screen(br, settings={'goal': 5, 'tickets': 2})
+        ph = await phone(br, 'Ada')
+        await old_browser(ph)
+        await ph.go(URL + '#r=' + (await tv.state())['room'])
+        await ph.until("PM.inspect().connected && PM.inspect().v", 10)
+        await named(ph, 'Ada')
+        check('a phone as old: the waiting room', [await ph.js(ink('#pm-ph-start')), await ph.reachable('#pm-ph-start')], [[True, True], True])
+        await ph.tap_on('#pm-ph-start')
+        await ph.until("PM.inspect().screen === 'play'", 6)
+        await ph.tap_on('#pm-ph-line .pm-slot[data-slot="0"]')
+        check('and the turn', [await ph.js(ink('#pm-ph-lock')), await ph.reachable('#pm-ph-lock')], [[True, True], True])
+        relay.stop()
+        check('what covers a phone out of contact hides what is under it', [await ph.until("PM.inspect().away", 10), (await ph.js(ink('#pm-ph-away')))[0]], [True, True])
+        check('no errors on the old phone', ph.errors, [])
+    finally:
+        await br.end()
+        relay.stop()
+
+
 async def main():
-    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music', 'look', 'room', 'ways', 'crowd', 'kept', 'timed', 'struck', 'own', 'sound', 'late', 'ending', 'pocket']
+    which = sys.argv[1:] or ['lobby', 'local', 'phones', 'trailers', 'language', 'layouts', 'music', 'look', 'room', 'ways', 'crowd', 'kept', 'timed', 'struck', 'own', 'sound', 'late', 'ending', 'pocket',
+                             'ahead', 'pause', 'people', 'contact', 'slips', 'unpressed', 'alone', 'keeping', 'faults', 'older']
     for name in which:
         print(f'\n== {name}')
         try:

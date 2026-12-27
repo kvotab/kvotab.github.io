@@ -13,8 +13,12 @@
   <meta property="og:title" content="Premiär — kvot ab">
   <meta property="og:description" content="A party game of film trailers or music videos: watch one, then put it where it belongs in your line, by its year. With phones or at the screen.">
   <meta property="og:url" content="https://kvotab.se/premiar.html">
-  <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
-  <meta name="twitter:card" content="summary">
+  <!-- (made by premiar/scripts/gen-share-picture.py) -->
+  <meta property="og:image" content="https://kvotab.se/premiar/images/premiar-share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Premiär: a film on a stage between red curtains, and under it a line of four years on frames of film, with a fifth on its way in between 1982 and 1999.">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#14171c">
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
@@ -38,11 +42,24 @@
       if (l !== 'en' && l !== 'sv') l = /^sv\b/i.test(navigator.language || '') ? 'sv' : 'en';
       document.documentElement.lang = l;
     })();
+    // The films and the songs are for the big screen alone: a phone is told
+    // what to show, and is in sooner without them.
+    window.pmLists = document.documentElement.classList.contains('pm-phone') ? Promise.resolve() : Promise.all([
+      './premiar/js/premiar-deck.js?v=20261222',
+      './premiar/js/premiar-music.js?v=20261222'
+    ].map(function (src) {
+      return new Promise(function (done) {
+        var s = document.createElement('script');
+        s.onload = s.onerror = done;
+        s.src = src;
+        document.head.appendChild(s);
+      });
+    }));
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261223a">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261222">
+  <link rel="stylesheet" href="./premiar/css/premiar.css?v=20261227">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Premiär">
@@ -59,9 +76,12 @@
       <h1 class="pm-title" id="pm-title"><svg class="pm-mark" viewBox="0 0 40 30" aria-hidden="true"><rect x="2" y="3" width="36" height="24" rx="3"/><path d="M9 3v24M31 3v24M2 11h7M2 19h7M31 11h7M31 19h7"/><path class="pm-mark-play" d="M17 10.5l8 4.5-8 4.5z"/></svg><span data-t="title">Premiär</span></h1>
       <p class="pm-status" id="pm-status" aria-live="polite"></p>
       <div class="pm-bar-end">
-        <button type="button" class="pm-iconbtn" id="pm-letin" data-t-label="letIn" aria-label="Let someone in" title="Let someone in" hidden>
+        <button type="button" class="pm-iconbtn" id="pm-letin" data-t-label="playersBtn" aria-label="Players: let someone in, or take someone out" title="Players: let someone in, or take someone out" hidden>
           <svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"
                stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="6.5" r="3.2"/><path d="M2.2 17c.4-3.3 2.8-5.2 5.8-5.2 1.3 0 2.5.4 3.5 1"/><path d="M15.2 11.6v5.6M12.4 14.4H18"/></svg>
+        </button>
+        <button type="button" class="pm-iconbtn" id="pm-pausebtn" data-t-label="pauseBtn" aria-label="Pause the game" title="Pause the game" hidden>
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><rect x="3" y="2.5" width="3.6" height="11" rx="1"/><rect x="9.4" y="2.5" width="3.6" height="11" rx="1"/></svg>
         </button>
         <button type="button" class="pm-iconbtn" id="pm-endbtn" data-t-label="endGame" aria-label="End the game" title="End the game" hidden>
           <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>
@@ -117,6 +137,8 @@
               </details>
             </div>
           </div>
+          <!-- The game in three pictures, where they cost no room: under the room's letters, else under both steps. -->
+          <div class="pm-how pm-join-how" data-how></div>
         </div>
         <p class="pm-wifi" id="pm-wifi" data-t="wifiNote">The phones must be on the same Wi-Fi as this screen. They are the players’ remote controls; the trailers play here.</p>
         <p class="pm-wayline" id="pm-wayline" hidden><span id="pm-waytext"></span> <button type="button" class="pm-linkbtn" id="pm-waybtn"></button></p>
@@ -124,9 +146,13 @@
       <section class="pm-card pm-people" aria-labelledby="pm-people-title">
         <h2 id="pm-people-title"><span data-t="players">Players</span> <span class="pm-count" id="pm-count"></span></h2>
         <ul class="pm-plist" id="pm-plist"></ul>
-        <p class="pm-empty" id="pm-empty" data-t="noPlayers">No one yet: scan the code, or add a player who plays at this screen.</p>
+        <!-- Nobody yet: the game can be tried alone, at once. -->
+        <div class="pm-empty" id="pm-empty">
+          <p data-t="noPlayers">No one is in yet: scan the code, or write a name here.</p>
+          <button type="button" class="pm-btn" id="pm-alone" data-t="playAlone">Play alone</button>
+        </div>
         <form class="pm-addform" id="pm-addform">
-          <input type="text" id="pm-addname" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done" data-t-label="addLabel" data-t-ph="addPh" aria-label="Name of a player at this screen" placeholder="A player at this screen">
+          <input type="text" id="pm-addplayer" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done" data-t-label="addLabel" data-t-ph="addPh" aria-label="A player at this screen: what are they called?" placeholder="A player at this screen">
           <button type="submit" class="pm-btn" id="pm-addgo" data-t="addGo">Add</button>
         </form>
         <!-- The two choices a game begins with; the others are in Settings. -->
@@ -140,7 +166,7 @@
           <button type="button" class="pm-linkbtn" id="pm-setbtn2" data-t="change">Change</button>
         </div>
         <div class="pm-startrow">
-          <button type="button" class="pm-btn pm-go" id="pm-start" data-t="start">Start</button>
+          <button type="button" class="pm-btn pm-go" id="pm-start"><span data-t="start">Start</span> <span class="pm-startabout" id="pm-setabout"></span></button>
           <p class="pm-note" id="pm-note" role="status"></p>
         </div>
         <p class="pm-credit" data-t="credit">The trailers are streamed from the Internet Archive and Wikimedia Commons; the films and their years are Wikidata’s.</p>
@@ -171,7 +197,9 @@
         <span class="pm-apron" aria-hidden="true"></span>
         <div class="pm-stage" id="pm-stage">
           <div class="pm-pic" id="pm-pic">
+            <!-- Two that take turns: one is on show (pm-video), the other fetches the next film's trailer. -->
             <video class="pm-video" id="pm-video" playsinline preload="auto" data-t-label="trailer" aria-label="The trailer"></video>
+            <video class="pm-video" id="pm-video-next" playsinline preload="none" data-t-label="trailer" aria-label="The trailer" hidden></video>
             <div class="pm-ytbox" id="pm-ytbox" hidden><div id="pm-yt"></div></div>
             <!-- The curtain itself: drawn across the picture while there is nothing to see. For a
                  music video it is taken away whenever YouTube's player is in sight. -->
@@ -203,7 +231,7 @@
         </div>
         </div>
       </div>
-      <aside class="pm-side" aria-labelledby="pm-score-title">
+      <aside class="pm-side" id="pm-side" aria-labelledby="pm-score-title">
         <h2 class="pm-sr" id="pm-score-title" data-t="scores">The players</h2>
         <ol class="pm-score" id="pm-score"></ol>
       </aside>
@@ -215,8 +243,11 @@
         <div class="pm-line" id="pm-line"></div>
         <div class="pm-everyone" id="pm-everyone" hidden></div>
         <div class="pm-acts" id="pm-acts">
-          <button type="button" class="pm-linkbtn" id="pm-takeover" data-t="takeOver" hidden>Place it here instead</button>
-          <button type="button" class="pm-linkbtn" id="pm-strike" data-t="strike" hidden>It does not count…</button>
+          <span class="pm-acts-side">
+            <button type="button" class="pm-linkbtn" id="pm-takeover" data-t="takeOver" hidden>Place it here instead</button>
+            <button type="button" class="pm-linkbtn" id="pm-skipfilm" data-t="skipFilm" hidden>Skip this film…</button>
+            <button type="button" class="pm-linkbtn" id="pm-strike" data-t="strike" hidden>It does not count…</button>
+          </span>
           <span class="pm-clock" id="pm-clock" role="timer" hidden><span class="pm-clock-track"><span class="pm-clock-fill"></span></span><span class="pm-clock-secs"></span></span>
           <label class="pm-yearbox" id="pm-yearbox" hidden><span data-t="yearGuess">The year, for a ticket</span>
             <input type="text" id="pm-year" inputmode="numeric" maxlength="4" autocomplete="off" data-t-ph="yearPh" placeholder="optional"></label>
@@ -249,12 +280,16 @@
       </section>
     </div>
 
-    <!-- Someone coming in during the game: the same two steps, small, or a name for a player at the screen. -->
+    <!-- The players, during the game: someone comes in (the same two steps, small, or a name for a player at
+         the screen), someone is taken out, or goes on at the screen when their phone has given up. -->
     <section class="pm-card pm-rejoin" id="pm-rejoin" aria-labelledby="pm-rejoin-title" hidden>
       <div class="pm-rejoin-head">
-        <h2 id="pm-rejoin-title" data-t="rejoinTitle">Let someone in</h2>
+        <h2 id="pm-rejoin-title" data-t="players">Players</h2>
         <button type="button" class="pm-iconbtn" id="pm-rejoin-close" data-t-label="close" aria-label="Close" title="Close">✕</button>
       </div>
+      <div class="pm-rejoin-cols">
+      <div class="pm-rejoin-in">
+      <h3 data-t="rejoinTitle">Let someone in</h3>
       <p id="pm-rejoin-text">Scan the code, then hold the phone up to the camera. Whoever was in keeps their place and their films.</p>
       <div class="pm-rejoin-row" id="pm-rejoin-row">
         <div class="pm-qr pm-qr-small" id="pm-qr2"></div>
@@ -263,9 +298,15 @@
       </div>
       <p id="pm-rejoin-new" data-t="rejoinNew">Someone new begins with as many films as the shortest line has.</p>
       <form class="pm-addform" id="pm-lateform">
-        <input type="text" id="pm-latename" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done" data-t-label="rejoinHere" data-t-ph="rejoinHere" aria-label="A new player at this screen" placeholder="A new player at this screen">
+        <input type="text" id="pm-lateplayer" maxlength="16" autocomplete="off" autocapitalize="words" enterkeyhint="done" data-t-label="rejoinHere" data-t-ph="rejoinHere" aria-label="A new player at this screen" placeholder="A new player at this screen">
         <button type="submit" class="pm-btn" id="pm-latego" data-t="addGo">Add</button>
       </form>
+      </div>
+      <div class="pm-rejoin-who">
+        <h3 data-t="inGame">In the game</h3>
+        <ul class="pm-inlist" id="pm-inlist"></ul>
+      </div>
+      </div>
     </section>
     <p class="pm-sr" id="pm-say" aria-live="polite"></p>
   </section>
@@ -279,9 +320,9 @@
         <svg viewBox="0 0 16 16" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"
              stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 5.9a2.5 2.5 0 0 1 4.8.8c0 1.6-2.4 2-2.4 3.5"/><path d="M8 13v.1"/></svg>
       </button>
-      <button type="button" class="pm-ph-icon" id="pm-ph-doorbtn" data-t-label="doorOpen" aria-label="Let a player in" title="Let a player in">
-        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"
-             stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="6.5" r="3.2"/><path d="M2.2 17c.4-3.3 2.8-5.2 5.8-5.2 1.3 0 2.5.4 3.5 1"/><path d="M15.2 11.6v5.6M12.4 14.4H18"/></svg>
+      <button type="button" class="pm-ph-icon" id="pm-ph-menubtn" data-t-label="menu" aria-label="Menu" title="Menu">
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round"><path d="M4 6h12M4 10h12M4 14h12"/></svg>
       </button>
     </div>
     <div class="pm-ph-body" id="pm-ph-body">
@@ -297,6 +338,11 @@
           <button type="button" class="pm-btn" id="pm-ph-send" data-t="sendLink">Send…</button>
           <input type="text" class="pm-ph-linktext" id="pm-ph-linktext" readonly data-t-label="pasteLabel" aria-label="A phone’s link" hidden>
         </div>
+        <!-- (in sight when contact is slow to come) -->
+        <div class="pm-ph-ways" id="pm-ph-connways" hidden>
+          <button type="button" class="pm-linkbtn" data-way="code" data-t="typeCode">Type a code</button>
+          <button type="button" class="pm-linkbtn" data-way="big" data-t="codeBig">This is the big screen</button>
+        </div>
       </div>
 
       <div class="pm-ph-screen" data-screen="profile" hidden>
@@ -306,18 +352,25 @@
             <input type="text" id="pm-ph-nameinput" maxlength="16" autocomplete="nickname" autocapitalize="words" enterkeyhint="done"></label>
           <button type="submit" class="pm-btn pm-go" id="pm-ph-ready" data-t="ready">I’m in</button>
         </form>
+        <div class="pm-ph-ways">
+          <button type="button" class="pm-linkbtn" id="pm-ph-nameout" data-t="leaveGame">Leave the game</button>
+        </div>
       </div>
 
       <div class="pm-ph-screen" data-screen="wait" hidden>
         <h2 class="pm-ph-h" data-t="waitTitle">You are in</h2>
         <p class="pm-ph-lead" id="pm-ph-waittext"></p>
+        <p class="pm-ph-waitset"><span id="pm-ph-waitset"></span> <button type="button" class="pm-linkbtn" id="pm-ph-waitchange" data-t="change" hidden>Change</button></p>
         <ul class="pm-ph-plist" id="pm-ph-plist"></ul>
-        <button type="button" class="pm-btn pm-go" id="pm-ph-start" data-t="startGame" hidden>Start the game</button>
+        <div class="pm-ph-startrow" id="pm-ph-startrow" hidden>
+          <button type="button" class="pm-btn pm-go" id="pm-ph-start" data-t="startGame">Start the game</button>
+        </div>
         <button type="button" class="pm-btn" id="pm-ph-door" data-t="doorOpen">Let a player in</button>
         <div class="pm-ph-links">
           <button type="button" class="pm-linkbtn" id="pm-ph-edit" data-t="editMe">Change your name</button>
           <button type="button" class="pm-linkbtn" id="pm-ph-help" data-t="help">How to play</button>
         </div>
+        <div class="pm-how" data-how></div>
       </div>
 
       <div class="pm-ph-screen pm-ph-play" data-screen="play" hidden>
@@ -372,6 +425,9 @@
         <h2 class="pm-ph-h" data-t="lostTitle">Lost contact</h2>
         <p class="pm-ph-lead" id="pm-ph-losttext" data-t="lostText">This phone lost contact with the game. To come back, scan the code on the big screen again (the button with a person and a plus sign shows it), or one on the phone of a player who is in: you keep your place and your films.</p>
         <button type="button" class="pm-btn pm-go" id="pm-ph-retry" data-t="tryAgain" hidden>Try again</button>
+        <div class="pm-ph-ways">
+          <button type="button" class="pm-linkbtn" data-way="code" data-t="typeCode">Type a code</button>
+        </div>
       </div>
 
       <!-- A code typed that no game has, or that is no code: typed again here. -->
@@ -383,17 +439,27 @@
           <p class="pm-ph-note" id="pm-ph-codenote" role="status"></p>
           <button type="submit" class="pm-btn pm-go" id="pm-ph-codego" data-t="codeGo">Join</button>
         </form>
-        <button type="button" class="pm-linkbtn" id="pm-ph-codebig" data-t="codeBig">This is the big screen</button>
+        <div class="pm-ph-ways">
+          <button type="button" class="pm-linkbtn" id="pm-ph-codebig" data-way="big" data-t="codeBig">This is the big screen</button>
+        </div>
       </div>
 
       <div class="pm-ph-screen" data-screen="refused" hidden>
         <h2 class="pm-ph-h" id="pm-ph-refh"></h2>
         <p class="pm-ph-lead" id="pm-ph-reftext"></p>
+        <button type="button" class="pm-btn pm-go" id="pm-ph-comein" hidden></button>
+        <div class="pm-ph-ways">
+          <button type="button" class="pm-linkbtn" data-way="code" data-t="typeCode">Type a code</button>
+        </div>
       </div>
 
       <div class="pm-ph-screen" data-screen="bad" hidden>
         <h2 class="pm-ph-h" data-t="badTitle">This link does not work</h2>
         <p class="pm-ph-lead" data-t="badText">Scan the game’s code again.</p>
+        <div class="pm-ph-ways">
+          <button type="button" class="pm-linkbtn" data-way="code" data-t="typeCode">Type a code</button>
+          <button type="button" class="pm-linkbtn" data-way="big" data-t="codeBig">This is the big screen</button>
+        </div>
       </div>
 
       <div class="pm-ph-screen" data-screen="pass" hidden>
@@ -402,6 +468,11 @@
         <p class="pm-ph-lead" id="pm-ph-passnote" role="status"></p>
         <input type="text" class="pm-ph-linktext" id="pm-ph-passlink" readonly data-t-label="pasteLabel" aria-label="A phone’s link" hidden>
         <button type="button" class="pm-btn" id="pm-ph-passcopy" data-t="copyLink" hidden>Copy as a link</button>
+      </div>
+      <!-- The game is paused at the big screen, or from the first phone in. -->
+      <div class="pm-ph-paused" id="pm-ph-paused" hidden>
+        <p id="pm-ph-pausedtext" role="status" data-t="phPaused">The game is paused.</p>
+        <button type="button" class="pm-btn pm-go" id="pm-ph-goon" data-t="backGo" hidden>Go on</button>
       </div>
       <!-- By a room's code: the way to the game is being found again. -->
       <div class="pm-ph-away" id="pm-ph-away" hidden><p id="pm-ph-awaytext" role="status"></p></div>
@@ -426,6 +497,53 @@
     <div class="pm-dialog-foot">
       <button type="button" class="pm-btn" id="pm-ask-no" data-close data-t="askNo">Keep playing</button>
       <button type="button" class="pm-btn pm-go" id="pm-ask-yes" data-t="endGame">End the game</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- The game stands still until it is closed, with its button, P, Escape or a click beside it. -->
+<dialog class="pm-dialog pm-ask" id="pm-paused" aria-labelledby="pm-paused-title">
+  <div class="pm-dialog-body">
+    <h2 id="pm-paused-title" data-t="paused">Paused</h2>
+    <p data-t="pausedText">Everything waits: the picture, the time and the phones.</p>
+    <div class="pm-dialog-foot">
+      <button type="button" class="pm-btn pm-go" id="pm-goon" data-close data-t="backGo" autofocus>Go on</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- A player taken out in the middle of a game. -->
+<dialog class="pm-dialog pm-ask" id="pm-outask" aria-labelledby="pm-outask-title">
+  <div class="pm-dialog-body">
+    <h2 id="pm-outask-title"></h2>
+    <p data-t="outText">Their films go with them.</p>
+    <div class="pm-dialog-foot">
+      <button type="button" class="pm-btn" id="pm-out-no" data-close data-t="cancel">Cancel</button>
+      <button type="button" class="pm-btn pm-go" id="pm-out-yes" data-t="outYes">Take out</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Everything this page has kept in the browser, forgotten. -->
+<dialog class="pm-dialog pm-ask" id="pm-clearask" aria-labelledby="pm-clearask-title">
+  <div class="pm-dialog-body">
+    <h2 id="pm-clearask-title" data-t="clearAsk">Clear all that is kept on this device?</h2>
+    <p data-t="clearText">What has been chosen in Settings, what was shown lately, what was taken out of the game, your own lists, the longest lines and the games won this evening. This cannot be undone.</p>
+    <div class="pm-dialog-foot">
+      <button type="button" class="pm-btn" id="pm-clear-no" data-close data-t="cancel">Cancel</button>
+      <button type="button" class="pm-btn pm-go" id="pm-clear-yes" data-t="clearYes">Clear it all</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- A film passed over before it is placed: what it is, is not said. -->
+<dialog class="pm-dialog pm-ask" id="pm-skipask" aria-labelledby="pm-skipask-title">
+  <div class="pm-dialog-body">
+    <h2 id="pm-skipask-title" data-t="skipAsk">Skip this film?</h2>
+    <p data-t="skipText">If its trailer gave the year away, for example. Another is shown in its place, and tickets spent on it come back. It is not shown again on this device; Settings can put it back.</p>
+    <div class="pm-dialog-foot">
+      <button type="button" class="pm-btn" id="pm-skip-no" data-close data-t="strikeNo">Keep it</button>
+      <button type="button" class="pm-btn pm-go" id="pm-skip-yes" data-t="skipYes">Skip it</button>
     </div>
   </div>
 </dialog>
@@ -483,6 +601,62 @@
   </div>
 </dialog>
 
+<!-- A phone's menu. For the first phone in it is the big screen's remote control too, so that whoever holds the
+     evening can sit with the others. A question about leaving, or ending the game, takes the menu's place. -->
+<dialog class="pm-dialog pm-sheet" id="pm-ph-menu" aria-labelledby="pm-ph-menuh">
+  <div class="pm-dialog-head">
+    <h2 id="pm-ph-menuh" data-t="setGame">The game</h2>
+    <button type="button" class="pm-iconbtn" data-close data-t-label="close" aria-label="Close" title="Close">✕</button>
+  </div>
+  <div class="pm-dialog-body pm-ph-menubody" id="pm-ph-menubody">
+    <p class="pm-ph-menustatus" id="pm-ph-menustatus"></p>
+    <section class="pm-ph-remote" id="pm-ph-remote" aria-labelledby="pm-ph-remoteh" hidden>
+      <h3 id="pm-ph-remoteh" data-t="remoteHead">The big screen</h3>
+      <div class="pm-ph-remotegame" id="pm-ph-remotegame">
+        <div class="pm-ph-menurow">
+          <button type="button" class="pm-btn" id="pm-ph-r-pause" data-t="pause">Pause</button>
+          <button type="button" class="pm-btn" id="pm-ph-r-again" data-t="fromStart">From the start</button>
+        </div>
+        <div class="pm-ph-menurow" role="group" data-t-label="volume" aria-label="Volume">
+          <button type="button" class="pm-btn" id="pm-ph-r-quiet" data-t="quieter">Quieter</button>
+          <button type="button" class="pm-btn" id="pm-ph-r-mute" data-t="soundOff" aria-pressed="false">Sound off</button>
+          <button type="button" class="pm-btn" id="pm-ph-r-loud" data-t="louder">Louder</button>
+        </div>
+        <div class="pm-ph-menurow">
+          <button type="button" class="pm-btn" id="pm-ph-r-skip" data-t="skipFilm">Skip this film…</button>
+          <button type="button" class="pm-btn" id="pm-ph-r-end" data-t="endDots">End the game…</button>
+        </div>
+      </div>
+      <div class="pm-picks" id="pm-ph-picks">
+        <fieldset class="pm-pick" id="pm-ph-pick-what"><legend class="pm-sr" data-t="setWhat">What is shown</legend></fieldset>
+        <fieldset class="pm-pick" id="pm-ph-pick-way"><legend class="pm-sr" data-t="setPlay">How to play it</legend></fieldset>
+        <p class="pm-wayhint" id="pm-ph-wayhint"></p>
+        <div class="pm-ph-pickn" id="pm-ph-goalbox"><p id="pm-ph-goalh" data-t="setGoal">Films in a line to win</p>
+          <fieldset class="pm-pick" id="pm-ph-pick-goal" aria-labelledby="pm-ph-goalh"></fieldset></div>
+        <div class="pm-ph-pickn" id="pm-ph-missesbox"><p id="pm-ph-missesh" data-t="setMisses">Films in the wrong place that end the game</p>
+          <fieldset class="pm-pick" id="pm-ph-pick-misses" aria-labelledby="pm-ph-missesh"></fieldset></div>
+        <p class="pm-wayhint" data-t="remoteMore">The rest is in Settings at the big screen.</p>
+      </div>
+      <button type="button" class="pm-btn" id="pm-ph-r-lobby" data-t="newPlayers">Change players</button>
+      <h3 id="pm-ph-othersh" data-t="othersHead">The others</h3>
+      <ul class="pm-inlist" id="pm-ph-others" aria-labelledby="pm-ph-othersh"></ul>
+    </section>
+    <div class="pm-ph-menulist">
+      <button type="button" class="pm-btn" id="pm-ph-m-door" data-t="doorOpen">Let a player in</button>
+      <button type="button" class="pm-btn" id="pm-ph-m-edit" data-t="editMe">Change your name</button>
+      <button type="button" class="pm-btn" id="pm-ph-m-leave" data-t="leaveGame">Leave the game</button>
+    </div>
+  </div>
+  <div class="pm-dialog-body pm-ph-menuask" id="pm-ph-menuask" hidden>
+    <h3 id="pm-ph-askh"></h3>
+    <p id="pm-ph-asktext"></p>
+    <div class="pm-ph-menurow">
+      <button type="button" class="pm-btn" id="pm-ph-ask-no" data-t="cancel">Cancel</button>
+      <button type="button" class="pm-btn pm-go" id="pm-ph-ask-yes"></button>
+    </div>
+  </div>
+</dialog>
+
 <dialog class="pm-dialog pm-setdialog" id="pm-settings" aria-labelledby="pm-settings-title">
   <div class="pm-dialog-head">
     <h2 id="pm-settings-title" data-t="settings">Settings</h2>
@@ -496,6 +670,7 @@
         <fieldset class="pm-seg" id="pm-set-way"><legend data-t="setPlay">How to play it</legend></fieldset>
         <fieldset class="pm-seg" id="pm-set-goal"><legend data-t="setGoal">Films in a line to win</legend></fieldset>
         <fieldset class="pm-seg" id="pm-set-misses"><legend data-t="setMisses">Films in the wrong place that end the game</legend></fieldset>
+        <p class="pm-set-count" id="pm-set-about"></p>
         <fieldset class="pm-seg" id="pm-set-tickets"><legend id="pm-leg-tickets" data-t="setTickets">Tickets each at the start</legend></fieldset>
         <fieldset class="pm-seg" id="pm-set-place"><legend data-t="setPlace">Time to place it once the picture has stopped</legend></fieldset>
         <fieldset class="pm-seg" id="pm-set-doubt"><legend data-t="setDoubt">Time to doubt</legend></fieldset>
@@ -520,6 +695,9 @@
       <section class="pm-set-group" aria-labelledby="pm-grp-screen">
         <h3 id="pm-grp-screen" data-t="setScreen">This screen</h3>
         <fieldset class="pm-seg" id="pm-set-lang"><legend data-t="language">Language</legend></fieldset>
+        <fieldset class="pm-seg" id="pm-set-recent" hidden><legend data-t="setRecent">Shown lately</legend>
+          <div class="pm-ownline"><span id="pm-recent-has"></span> <button type="button" class="pm-linkbtn" id="pm-recent-forget" data-t="recentForget">Let them come again</button></div></fieldset>
+        <p class="pm-setclear"><button type="button" class="pm-linkbtn" id="pm-clearbtn" data-t="clearAll">Clear all that is kept here…</button> <span id="pm-clear-note" role="status"></span></p>
       </section>
     </div>
   </div>
@@ -546,6 +724,22 @@
   </div>
 </dialog>
 
+<!-- The game in three pictures: in the waiting room, and on a phone that waits. -->
+<template id="pm-how-tpl">
+  <h3 class="pm-sr" data-t="help">How to play</h3>
+  <ol class="pm-howsteps">
+    <li><svg class="pm-howpic" viewBox="0 0 120 62" aria-hidden="true"><rect class="pm-hp-dark" x="16" y="6" width="88" height="50" rx="3"/><path class="pm-hp-velvet" d="M16 12h24c-1 17-8 31-17 44h-7zM104 12H80c1 17 8 31 17 44h7z"/><path class="pm-hp-pelmet" d="M16 6h88v7a7.33 5 0 0 1-14.67 0a7.33 5 0 0 1-14.67 0a7.33 5 0 0 1-14.66 0a7.33 5 0 0 1-14.67 0a7.33 5 0 0 1-14.67 0a7.33 5 0 0 1-14.66 0z"/><path class="pm-hp-play" d="M52 25l18 10-18 10z"/></svg><span data-t="how1">A trailer plays.</span></li>
+    <li><svg class="pm-howpic" viewBox="0 0 120 62" aria-hidden="true"><g><rect class="pm-hp-edge" x="5" y="22" width="33" height="32" rx="2"/><path class="pm-hp-holes" d="M8 24.6h28M8 51.4h28"/><rect class="pm-hp-frame" x="5" y="27" width="33" height="22"/><text x="21.5" y="42">1982</text></g><rect class="pm-hp-slot" x="44" y="23" width="32" height="30" rx="3"/><g><rect class="pm-hp-edge" x="82" y="22" width="33" height="32" rx="2"/><path class="pm-hp-holes" d="M85 24.6h28M85 51.4h28"/><rect class="pm-hp-frame" x="82" y="27" width="33" height="22"/><text x="98.5" y="42">1999</text></g><g transform="rotate(-7 60 18)"><rect class="pm-hp-new" x="45.5" y="5" width="29" height="25" rx="3"/><text class="pm-hp-q" x="60" y="23">?</text></g></svg><span data-t="how2">Place the film in your line, by the year it came out.</span></li>
+    <li><svg class="pm-howpic" viewBox="0 0 120 62" aria-hidden="true"><g><rect class="pm-hp-edge" x="5" y="22" width="33" height="32" rx="2"/><path class="pm-hp-holes" d="M8 24.6h28M8 51.4h28"/><rect class="pm-hp-frame" x="5" y="27" width="33" height="22"/><text x="21.5" y="42">1982</text></g><rect class="pm-hp-right" x="43.5" y="22" width="33" height="32" rx="3"/><text class="pm-hp-y" x="60" y="42">1991</text><g><rect class="pm-hp-edge" x="82" y="22" width="33" height="32" rx="2"/><path class="pm-hp-holes" d="M85 24.6h28M85 51.4h28"/><rect class="pm-hp-frame" x="82" y="27" width="33" height="22"/><text x="98.5" y="42">1999</text></g><circle class="pm-hp-ok" cx="74" cy="20" r="9"/><path class="pm-hp-tick" d="M69.8 20.2l3 3 5.4-6"/></svg><span class="pm-how3"></span></li>
+  </ol>
+</template>
+
+<!-- The page did not load completely, or something in it went wrong that no one foresaw. -->
+<div class="pm-oops" id="pm-oops" role="alert" hidden>
+  <p id="pm-oops-text"></p>
+  <p><button type="button" id="pm-oops-go" data-t="oopsGo">Load the page again</button> <button type="button" id="pm-oops-no" data-t="close">Close</button></p>
+</div>
+
 <div id="kvotmap"></div>
 
 <footer></footer>
@@ -557,18 +751,57 @@
 <script src="./resources/js/site.js?v=20261226"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
 <script src="./cyklar/js/cyklar-net.js?v=20261220"></script>
-<script src="./premiar/js/premiar-words.js?v=20261222"></script>
-<script src="./premiar/js/premiar-deck.js?v=20261222"></script>
-<script src="./premiar/js/premiar-music.js?v=20261222"></script>
+<script src="./premiar/js/premiar-words.js?v=20261227"></script>
 <script src="./premiar/js/premiar-own.js?v=20261222"></script>
-<script src="./premiar/js/premiar-game.js?v=20261222"></script>
-<script src="./premiar/js/premiar.js?v=20261222"></script>
+<script src="./premiar/js/premiar-game.js?v=20261227"></script>
+<script src="./premiar/js/premiar.js?v=20261227"></script>
 <script>
-  KVOT.renderHeader('Premiär');
-  KVOT.renderNav('premiar.html');
-  KVOT.renderFooter();
-  KVOT.initMap('kvotmap');
-  PM.init();
+  // The game is started when all of its files are there; else the page says so. (Written so that a browser too old for
+  // the scripts can read it.)
+  (function () {
+    var byId = function (id) { return document.getElementById(id); };
+    var root = document.documentElement;
+    var box = byId('pm-oops');
+    window.premiarOops = function (text, close) {
+      byId('pm-oops-text').textContent = text;
+      byId('pm-oops-no').hidden = !close;
+      box.hidden = false;
+    };
+    byId('pm-oops-go').onclick = function () { location.reload(); };
+    byId('pm-oops-no').onclick = function () { box.hidden = true; };
+    try {
+      KVOT.renderHeader('Premiär');
+      KVOT.renderNav('premiar.html');
+      KVOT.renderFooter();
+      KVOT.initMap('kvotmap');
+    } catch (e) { /* the site's header and menu are missing: the game goes without them */ }
+    // Too old: without dialogs, sizes chosen by min(), or room between the parts of a row (WeakRef came with that).
+    if (!(window.WeakRef && window.ResizeObserver && window.HTMLDialogElement && HTMLDialogElement.prototype.showModal && CSS.supports('width', 'min(1px, 2px)'))) {
+      byId('pm-oops-go').hidden = true;
+      window.premiarOops({
+        sv: ['Den här webbläsaren är för gammal för Premiär. Uppdatera den, eller öppna Premiär på en dator eller platta och visa den på tv:n.',
+          'Den här webbläsaren är för gammal för Premiär. Uppdatera den, eller spela vid den stora skärmen i stället.'],
+        en: ['This browser is too old for Premiär. Update it, or open Premiär on a computer or a tablet and show that on the TV.',
+          'This browser is too old for Premiär. Update it, or play at the big screen instead.']
+      }[root.lang === 'sv' ? 'sv' : 'en'][root.classList.contains('pm-phone') ? 1 : 0]);
+      return;
+    }
+    window.pmLists.then(function () {
+      var whole = false;
+      try {
+        whole = !!(CY_QR && CY_NET && PM_WORDS && PM_OWN && PM_GAME && PM && (root.classList.contains('pm-phone') || (PM_DECK && PM_MUSIC)));
+      } catch (e) { /* one of them is not there */ }
+      if (getComputedStyle(box).position !== 'fixed') {     // (nor is the page's style)
+        whole = false;
+        box.style.cssText = 'position: fixed; top: 48px; right: 0; left: 0; z-index: 9000; padding: 16px; background: #fff3d0; color: #23130c; text-align: center';
+      }
+      if (whole) { PM.init(); return; }
+      if (root.lang === 'sv') {
+        byId('pm-oops-go').textContent = 'Ladda om sidan';
+        window.premiarOops('Sidan laddades inte helt. Kontrollera internet och ladda om den.');
+      } else window.premiarOops('The page did not load completely. Check the internet connection and load it again.');
+    });
+  })();
 </script>
 </body>
 </html>

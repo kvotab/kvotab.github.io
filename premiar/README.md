@@ -35,7 +35,7 @@ play it, chosen in the waiting room:
   point on their phones at where they would put it. The game ends when three
   films (or one, or five) have gone in the wrong place, and the longest line
   with the same settings is remembered, to be beaten. One player can play it
-  alone.
+  alone: *Play alone*, in a waiting room with nobody in it, starts that at once.
 
 Tickets (two each at the start, five at most; a team shares its own): one buys
 another trailer, and one has half of the places in the line struck out, none of
@@ -48,12 +48,22 @@ Settings has the rest: the length of a line, the tickets, a time to place the
 film once the picture has stopped, the best known films or more of them, from
 which year to which, with or without horror, how much of a trailer is shown,
 and a list of the players' own. It says how many films there are to draw from,
-and when they are too few.
+when they are too few, and about how long the game will take, which the button
+that starts it says too.
 
 During a game:
 
 - Anyone can come in at any time, with a phone or at the screen, beginning with
-  as many films as the shortest line has.
+  as many films as the shortest line has. The same panel says who is in, takes
+  somebody out, and lets one whose phone has given up go on at the screen.
+- It can be paused: the picture, the clock and the phones stand still until
+  somebody goes on with it.
+- *Skip this film…* passes over a film before it is placed, at no cost: its
+  trailer gave the year away, say, or will not do for those who are watching.
+- The first phone in is the big screen's remote control as well: its menu
+  pauses the game, plays the trailer again, sets how loud it is, skips a film,
+  takes a player out and ends the game, and in the waiting room chooses what is
+  played and how.
 - A phone shows its player's line and what there is to do. The player who has
   the film can have the trailer shown again, or another when it is slow to
   start; the others can clap, laugh or groan, which is seen on the big screen.
@@ -63,14 +73,21 @@ During a game:
   films taken out and can put them back.
 - A page closed or loaded again in the middle of a game asks whether to go on
   with it ("What is kept in the browser", below).
-- At the end there is every line, what each player did, and a list of
-  everything that was shown, each with a link to where its trailer or video is.
+- At the end there is every line, what each player did, how many games each has
+  won this evening, and a list of everything that was shown, each with a link to
+  where its trailer or video is.
 
 The keys at the big screen are in the page's Help: the arrows and Enter place a
 film, and there are keys for pausing, for how loud it is, for full screen and
 for Help itself. How loud it is can be set on the page where the browser lets a
 page do that (not on an iPhone or an iPad, where only the device's own buttons
 do).
+
+A press counts for what was there when it was made. The second of two quick
+presses does nothing where another button has come in the place of the first,
+nor does one on its way to *Show the answer* as the time runs out and *Next
+film* comes there, so that no answer goes by unseen; and a key held down
+presses once.
 
 ## How it looks
 
@@ -116,8 +133,19 @@ of the film's, and writes the list. `python3 premiar/scripts/build-deck.py
 Archive is asked about some 7,000 items, eight at a time; what is fetched is
 kept in the folder for the next time).
 
-A trailer that does not play (taken down, or a kind of file the browser does
-not know) is passed over at no cost to anyone.
+The next film's trailer is fetched while one is shown, in a second video that
+is out of sight, and starts at once when its turn comes. First only what the
+file says of itself, so that a trailer that is not there (taken down, say) is
+passed over before its film has been drawn; then, when the one on show has
+enough at hand, the trailer itself. One that takes too long is put at the
+bottom of the deck. Without the internet the one that has been fetched still
+plays; after it the game waits for the internet, and spends no film on it. A
+browser that has room for one video at a time, as some televisions have, stops
+the one on show as the next is fetched: it plays on without the next, and when
+that happens again they are fetched one by one. One that the browser stops
+the moment it has begun, which Chrome now and then does on a slow computer, is
+asked to play once more. A trailer that does not play all the same is passed
+over at no cost to anyone, and one that is slow can be changed for another.
 
 **A list of the players' own** can be played among these films, or alone. It is
 written, or pasted from a spreadsheet, in Settings: a line for each film, with
@@ -197,7 +225,8 @@ In the big screen's browser (its local storage), and sent nowhere:
 
 - the settings and the language, how loud it was, the films shown lately, so
   that the next games show others, the films taken out of the game, the
-  players' own lists and a team's longest lines (`premiar.v1`);
+  players' own lists, a team's longest lines, and who has won how often this
+  evening, which is over twelve hours after its last game (`premiar.v1`);
 - the game under way (`premiar.game.v1`), written down after every change. A
   page closed or loaded again offers for twelve hours to go on with it, as it
   was left. Phones that came by the room's code wait at the relay meanwhile, for
@@ -209,10 +238,39 @@ In the big screen's browser (its local storage), and sent nowhere:
 In a phone's browser: its player's name, and an id by which the game knows the
 phone when it comes back.
 
+Settings can let the films shown lately come again, put back a film taken out,
+and clear all of it.
+
+## When something goes wrong
+
+- **A part of the page does not come** (a connection that breaks, a file that
+  is empty): the page says that it is not whole, and offers to load it again.
+  What it can do without, it does without.
+- **A fault in the page's own scripts** is said once, with what is lost by
+  loading the page again: nothing, for a game under way is kept and a phone has
+  its place. What a browser's extensions do in the page is not told of.
+- **Contact lost.** A phone finds its way back through the relay by itself; one
+  that cannot says so, and how to come back in. Every screen a phone can end up
+  on has a way on.
+- **The browser is too old**: the page says so, on the big screen and on a
+  phone, instead of standing there blank.
+
+## Which browsers
+
+Chrome, Edge and others of their family from version 85, Safari from 15.4 and
+Firefox from 98: the last two are the first of theirs that have what the page
+asks for. The tests are run in Chrome 159, Firefox 162 and Safari's engine on a
+Mac. A television's own browser is often as old as the television, so the big
+screen has been tried in Chromium 85, 87 and 94 too, which are those of sets from
+about 2021 to 2023: some of its layout is simpler there (see "A browser from
+before 2023" at the end of `css/premiar.css`). The trailers are MP4 films, which a
+few browsers on Linux cannot play; the page then says that it is the browser.
+
 ## Running it
 
 `premiar.html` stays at the top of the repository. It loads its own files from
-this folder, the connection and QR code scripts from `../cyklar/js/` (the
+this folder (a phone without the lists of films and songs, which it is told
+nothing of), the connection and QR code scripts from `../cyklar/js/` (the
 drawing game they were written for, whose folder also has the relay), and
 the site's shared files from `resources/` and `vendors/`. To run it from a copy of the repository, serve
 the repository's top folder:
@@ -256,6 +314,8 @@ pages come along, but each needs its own folder.
 | `index.html` | answers at `kvotab.se/premiar/` and sends whoever opens it on to `premiar.html`, with a room's or a phone's code if the address has one. The short address itself, `kvotab.se/premiar` with no `/` after it, GitHub Pages answers with `premiar.html` as it is; a server that does not do that sends it to this page |
 | `scripts/build-deck.py` | makes `js/premiar-deck.js` |
 | `scripts/build-music.py` | makes `js/premiar-music.js` |
+| `scripts/gen-share-picture.py`, `scripts/share-picture.html` | make `images/premiar-share.png`: the page draws the picture with the game's own colours and fonts, and the script has a Chrome with no window take a photograph of it |
+| `images/premiar-share.png` | the picture that a link to the game is shown with where it is sent, 1200 x 630 |
 | `tests/` | the tests |
 
 Where a browser cannot read QR codes itself, the page reads them with jsQR,
@@ -271,7 +331,9 @@ python3 premiar/tests/test-build-music.py   # the rules the list of songs is mad
 python3 premiar/tests/test-ui.py            # needs a server and a headless Chrome
 ```
 
-`test-webkit.py` plays a phone and the big screen in Safari's engine as well.
+`test-random.py` plays whole evenings by chance, `test-firefox.py` puts most of
+`test-ui.py`'s questions to Firefox, and `test-webkit.py` has a phone and the big
+screen in Safari's engine.
 [tests/README.md](tests/README.md) says what each test checks, and how to
 start the server and the headless Chrome that the browser tests drive.
 
