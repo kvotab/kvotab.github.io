@@ -3705,8 +3705,7 @@ async def part_words(page):
     await select_text(page, at, at)
     await until(page, f"{LINE}.includes('try other numbers')")
     await press(page, f"#rtmUses button:nth-of-type({await page.ev(link % 'try other numbers…')})")
-    await frames(page)
-    check('  and one more comes under a number that has been moved', [moved, await page.ev("[...document.querySelectorAll('.rtm-tune-row select')].map((e) => e.value)")],
+    check('  and one more comes under a number that has been moved', [moved, await settle(page, "[...document.querySelectorAll('.rtm-tune-row select')].map((e) => e.value)", ['setting:TEND', rate])],
           [True, ['setting:TEND', rate]])
 
     # --- a text that does not compile --------------------------------------------------------------------------------------------------

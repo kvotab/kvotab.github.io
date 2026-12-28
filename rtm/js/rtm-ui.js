@@ -48,6 +48,8 @@
     initOffline,
     // rtm-ui-keeps.js
     initKeeps,
+    // rtm-ui-work.js
+    initWork,
   } = ui;
 
   /*
@@ -205,6 +207,7 @@
     window.addEventListener('hashchange', () => { openLink(); });
     initOffline();
     initKeeps();
+    initWork();
   }
 
   /**

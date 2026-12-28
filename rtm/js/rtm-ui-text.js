@@ -550,7 +550,7 @@
       const a = JSON.parse(localStorage.getItem(ASIDE_KEY) || '[]');
       if (Array.isArray(a)) {
         state.aside = a.filter((x) => x && typeof x.text === 'string' && typeof x.title === 'string' && Number.isFinite(x.at))
-          .slice(0, ASIDE_MAX);
+          .slice(0, ASIDE_MAX).map((x) => ({ ...x, opened: RtmWork.openedOf(x.opened) }));
       }
     } catch (e) { state.aside = []; }
   }
@@ -684,8 +684,7 @@
   let changesNow = [];        // RtmModel.lineChanges from opened.text to the text
 
   function loadOpened() {
-    const o = keptFor(OPENED_KEY);
-    if (o && typeof o.text === 'string' && typeof o.kind === 'string') state.opened = o;
+    state.opened = RtmWork.openedOf(keptFor(OPENED_KEY));
   }
 
   /** The text as opened from now on, kept between visits; the list put away. */
@@ -932,14 +931,18 @@
     or a .zip's notes, plots and results are passed over, and a folder is not
     followed without end. One file by itself, whatever it is called, is
     looked at for what it holds: PHREEQC's inputs often have no ending.
+
+    A file of work (rtm-work.js), by its name or by what it says of itself,
+    is none of these: it is opened by itself, in a window of its own
+    (rtm-ui-work.js), whatever came with it.
   */
   const READABLE = /\.(rtm|txt|in|py|pqi|phr|pqc|phrq)$/i;
   const ZIPPED = /\.zip$/i;
   const TABLE = /\.(csv|tsv|xlsx?)$/i;
   const DROP_MAX_FILES = 200;
   const DROP_MAX_BYTES = 20e6;
-  const NOTHING_TO_OPEN = 'Nothing here can be opened: a model text (.rtm, .txt), an input or a database of PHREEQC\'s (.pqi, .dat), '
-    + 'skbrtm\'s databases and script (.in, .py), the folder they are in, or a .zip of any of these.';
+  const NOTHING_TO_OPEN = 'Nothing here can be opened: a model text (.rtm, .txt), a file of work (.rtmwork), an input or a database of PHREEQC\'s '
+    + '(.pqi, .dat), skbrtm\'s databases and script (.in, .py), the folder they are in, or a .zip of any of these.';
 
   /*
     The files under what was dropped or chosen: { files, skipped, passed,
@@ -955,6 +958,7 @@
       passed    how many are of a kind that nothing here reads, `tables` of
                 them tables, which the Batch tab does
       refused   what is said of those that hold no text
+      work      a file of work among them, and then nothing else of this
 
     A file chosen by name with Open… is read whatever it is called; in a
     folder or a .zip, only what the page can use, and not what a Mac adds to
@@ -970,6 +974,7 @@
     let bytes = 0;
     let passed = 0;
     let tables = 0;
+    let work = null;
     const baseOf = (name) => name.split('/').pop();
     // One of a kind that nothing here reads; what a system keeps for itself in a folder is not spoken of.
     const pass = (base) => { if (!base.startsWith('.')) { passed++; if (TABLE.test(base)) tables++; } };
@@ -1006,6 +1011,7 @@
       } catch (e) {
         throw new Error(`${file.name} could not be read as a .zip: ${e.message}`);
       }
+      if (RtmWork.isOne(zip.comment)) { work = file; return; }
       // The page's own .zip of all of Your models has them as they stood there.
       const stood = zip.comment === RtmLibrary.ALL_SAVED;
       for (const entry of Object.values(zip.files)) {
@@ -1021,6 +1027,7 @@
     const bytesOf = async (file) => new Uint8Array(await file.arrayBuffer());
     // `alone`, for a file that is not one of a folder's.
     const take = async (file, name, alone) => {
+      if (RtmWork.isNamed(file.name)) { work = file; return; }
       if (ZIPPED.test(file.name)) {
         await unzip(file, name.slice(0, name.length - file.name.length));
         return;
@@ -1051,7 +1058,7 @@
     } else {
       for (const f of plain) await take(f, f.name, !f.webkitRelativePath);
     }
-    return { files: out, skipped: over.length ? over : null, passed, tables, refused, origin };
+    return { files: out, skipped: over.length ? over : null, passed, tables, refused, origin, work };
   }
 
   /** Whether what was read is skbrtm's: its script, or one of its databases. */
@@ -1107,7 +1114,8 @@
   }
 
   /** What Open… or a drop read, opened; or what was not. */
-  function landFiles({ files, skipped, passed, tables, refused, origin }) {
+  function landFiles({ files, skipped, passed, tables, refused, origin, work }) {
+    if (work) { ui.openWork(work); return; }
     // Several models at once are kept, all of them, under Your models, and so is what comes while those are shown.
     const models = files.filter((f) => RtmLibrary.isModel(f.text));
     const phreeqc = files.filter((f) => f.phreeqc);
@@ -1364,7 +1372,7 @@
   Object.assign(ui, {
     EXAMPLES, renderExamples, chooseExample, takeText, anotherModel, clockBegins, openExampleView, colouredText, renderLineNumbers, applyLineNumbers,
     renderHighlight, applySyntaxMode, loadAside, asideWhen, putAside, showAside, bringBack, forgetAside, asideAgain, worthKeeping, textTitle, asideTitle, changesCount, changeEl, toClipboard,
-    leftOut, loadOpened, setOpened, openedIs, showChanges,
+    leftOut, ASIDE_MAX, loadOpened, setOpened, openedIs, showChanges,
     saveFile, DROP_MAX_FILES, DROP_MAX_BYTES, readFiles, takeFiles, initDrop, openLink,
   });
 }(RtmUI));

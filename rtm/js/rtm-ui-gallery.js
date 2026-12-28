@@ -396,6 +396,12 @@
     if (renaming === null) render();
   }
 
+  /** Every one of them, whole, as they are now. */
+  async function myModels() {
+    await refreshMine();
+    return mine;
+  }
+
   const newId = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
 
@@ -485,6 +491,7 @@
     if (!picked.length) return;
     let read;
     try { read = await readFiles([], picked, false); } catch (e) { say(e.message); return; }
+    if (read.work) { ui.openWork(read.work); return; }
     const models = read.files.filter((f) => RtmLibrary.isModel(f.text));
     keepFiles(models, { others: read.files.length - models.length + read.passed + read.refused.length, skipped: read.skipped });
   }
@@ -696,6 +703,6 @@
 
   // What the files after this one use of it, and those before it by ui.name.
   Object.assign(ui, {
-    examplePictures, openGallery, galleryOpen, gallerySay, openExample, toTab, keepFiles, openMine, isMine, mineDrawn, showStart, initGallery,
+    examplePictures, openGallery, galleryOpen, gallerySay, openExample, toTab, keepFiles, refreshMine, myModels, openMine, isMine, mineDrawn, showStart, initGallery,
   });
 }(RtmUI));

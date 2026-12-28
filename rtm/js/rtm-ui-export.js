@@ -317,6 +317,7 @@ Plotly.newPlot('chart', ${data}, ${layout}, ${config});
   */
   const SAVE_TYPES = {
     rtm: { description: 'Model text', type: 'text/plain', ext: '.rtm' },
+    rtmwork: { description: 'Work in Reactive Transport', type: RtmWork.TYPE, ext: RtmWork.EXT },
     csv: { description: 'CSV', type: 'text/csv', ext: '.csv' },
     txt: { description: 'Text', type: 'text/plain', ext: '.txt' },
     xlsx: { description: 'Excel workbook', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: '.xlsx' },

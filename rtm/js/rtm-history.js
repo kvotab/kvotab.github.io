@@ -13,6 +13,8 @@
                               one it was kept for: one written, and run later
      letGo(list, now)         which versions go: a text kept twice, and as
                               they grow old, or many, those between others
+     roomFor(list, more, now) which of some more there is a place for beside
+                              those kept, none of these going for one of them
      openStore(idb)           the store
 
    A version is { id, at, title, text, why }: when it was kept, what the text
@@ -83,23 +85,32 @@
     return isNew(list, text) && !list.some((v) => now - v.at < TYPED_EVERY && v.at <= now);
   }
 
-  function letGo(list, now) {
-    const gone = [];
+  /** The places there are for versions, filled one after the other: whether there is one for the next. */
+  function places(now) {
     const seen = new Set();       // the texts of those that stay
     const slots = new Set();      // the hours, or days, that one stays of
     let many = 0;
     let room = 0;
-    for (const v of latestFirst(list)) {
+    return (v) => {
       const text = bare(v.text);
       const age = now - v.at;
       const slot = age < DAY ? null : `${v.title}\n${age < MONTH ? `h${Math.floor(v.at / HOUR)}` : `d${Math.floor(v.at / DAY)}`}`;
-      if (seen.has(text) || (slot && slots.has(slot)) || many >= MOST || room + v.text.length > ROOM) { gone.push(v.id); continue; }
+      if (seen.has(text) || (slot && slots.has(slot)) || many >= MOST || room + v.text.length > ROOM) return false;
       seen.add(text);
       if (slot) slots.add(slot);
       many += 1;
       room += v.text.length;
-    }
-    return gone;
+      return true;
+    };
+  }
+  function letGo(list, now) {
+    const stays = places(now);
+    return latestFirst(list).filter((v) => !stays(v)).map((v) => v.id);
+  }
+  function roomFor(list, more, now) {
+    const stays = places(now);
+    for (const v of latestFirst(list)) stays(v);
+    return latestFirst(more).filter((v) => bare(v.text) !== '' && stays(v));
   }
 
   /** How many bytes a run takes, its numbers counted and a little for the rest. */
@@ -132,6 +143,12 @@
         const gone = letGo(await versions(), now);
         if (gone.length) await store.remove('versions', gone);
       },
+      /** Those of some more that there is a place for, none that is here going for them: which. */
+      async bring(more, now) {
+        const add = roomFor(await versions(), more, now);
+        if (add.length) await store.put('versions', add);
+        return add;
+      },
       forget: (ids) => store.remove('versions', ids),
       /** The run of this tab, or the last one of the same text in another; null where there is none. */
       async run(tab, text) {
@@ -142,7 +159,8 @@
       async keepRun(run) {
         if (sizeOf(run) > RUN_ROOM) { await store.remove('runs', [run.id]); return false; }
         await store.put('runs', [run]);
-        const old = (await runsOf(false)).slice(RUNS);
+        // (Not the one just kept, however long ago it was made: it may have come out of a file.)
+        const old = (await runsOf(false)).filter((r) => r.id !== run.id).slice(RUNS - 1);
         if (old.length) await store.remove('runs', old.map((r) => r.id));
         return true;
       },
@@ -155,7 +173,7 @@
       async putBeside(run) {
         if (sizeOf(run) > BESIDE_ROOM) return false;
         await store.put('runs', [run]);
-        const old = (await runsOf(true)).slice(BESIDE);
+        const old = (await runsOf(true)).filter((r) => r.id !== run.id).slice(BESIDE - 1);
         if (old.length) await store.remove('runs', old.map((r) => r.id));
         return true;
       },
@@ -164,5 +182,5 @@
     };
   }
 
-  return { WHY, isNew, isDue, saysMore, letGo, sizeOf, openStore, MOST, ROOM, RUN_ROOM, TYPED_EVERY, BESIDE, BESIDE_ROOM, OF_BESIDE };
+  return { WHY, isNew, isDue, saysMore, letGo, roomFor, sizeOf, openStore, MOST, ROOM, RUN_ROOM, TYPED_EVERY, BESIDE, BESIDE_ROOM, OF_BESIDE };
 }));

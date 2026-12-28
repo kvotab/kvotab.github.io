@@ -63,6 +63,7 @@ git sparse-checkout add rb farf31 kompartment/test/fixtures
 | `js/rtm-pqlanes.js` | a batch's runs shared between several PHREEQCs: how it is stopped, and what becomes of the runs of one that breaks down |
 | `js/rtm-lanes.js` | the same for the model's own runs, those of a sweep and of an uncertainty: when more workers are worth starting, Stop, and a worker that breaks down |
 | `js/rtm-databases.js`, `js/rtm-pqbatch.js` | what is kept in the browser of the work with PHREEQC: a database of the reader's own, and the last batch with its table |
+| `js/rtm-work.js` | all of the work as one file, `.rtmwork`: what is in it, what is taken out of one, and what of it is new beside what the page has already; `js/rtm-ui-work.js` is the window *Save everything…* and what *Open…* does with such a file |
 | `js/rtm-beside.js` | two runs beside each other: what was done differently in the one, line by line and in a few words, and what a kept run is called; `js/rtm-ui-beside.js` keeps them and has the window *Kept runs…* |
 | `js/rtm-history.js`, `js/rtm-store.js` | the earlier versions of the text, the last run and the runs kept to compare with, kept in the browser, and the browser's store that this and the reader's own models lie on, with the rule by which all of it is forgotten at once |
 | `js/rtm-account.js` | what is to be said of a run that is not one to rely on: matter from nothing, a sum that does not close, pores filled by minerals, why it came no further; and, while it goes on, how long it has left |
@@ -124,6 +125,7 @@ node rtm/tests/test-history.js          # the earlier versions of the text, the 
 node rtm/tests/test-beside.js           # what differs between two runs, and what a kept run is called
 node rtm/tests/test-offer.js            # the words offered while a text is typed: which, where, and what each puts in
 node rtm/tests/test-store.js            # all that the page keeps in the browser, forgotten at once, and that no name of it is missed
+node rtm/tests/test-work.js             # all of the work as one file: out of it as it went in, also a run of every example; damaged; beside what is here
 node rtm/tests/test-edit.js             # Find and Replace, comments, renaming, the way back
 node rtm/tests/test-link.js             # a model carried in a link
 node rtm/tests/test-help-find.js        # the Help's search, and the Help against the page
@@ -170,6 +172,7 @@ python3 rtm/tests/test-ui-offline.py    # likewise: the page without a network, 
 python3 rtm/tests/test-ui-offer.py      # likewise: the list of those words at the cursor, its keys, the mouse, a phone
 python3 rtm/tests/test-ui-kept-runs.py  # likewise: the runs kept to compare with, on the charts, in their window, in files, the next day
 python3 rtm/tests/test-ui-keeps.py      # likewise: the window of what is kept in the browser, how long it stays there, and all of it forgotten
+python3 rtm/tests/test-ui-work.py       # likewise: all of the work saved as one file, and had back in a browser that has none of it, or other work
 python3 rtm/tests/test-ui-waters.py     # likewise: the waters of the Batch tab by name and in order, and its example
 python3 rtm/tests/test-ui-cases.py      # likewise: the window that solves the models whose answer is known; needs node too
 ```

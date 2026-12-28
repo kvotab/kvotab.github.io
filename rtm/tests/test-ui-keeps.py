@@ -264,7 +264,7 @@ async def part_long(page):
           [f'Safari forgets it when you have not opened the page for seven days on which you used Safari. {SURE} The page made an app is left alone, but begins with nothing in it: “Without a network…”, in the Help, says how that is done.', False])
     await page.ev("document.getElementById('rtmKeeps').close()")
     await keep_model(page, 'Four')
-    TOLD = f'Safari forgets what a page keeps, your models and the runs you have kept too, when you have not opened the page for seven days on which you used Safari. {SURE} What is kept here… Close'
+    TOLD = f'Safari forgets what a page keeps, your models and the runs you have kept too, when you have not opened the page for seven days on which you used Safari. {SURE} Save everything… What is kept here… Close'
     check('  told of over the page as a model is kept', await A.settle(page, NOTES, [TOLD]), [TOLD])
     await A.press(page, '#rtmNotices [data-on-click="rtm:keeps"]')
     check('    with the way to the window', await A.settle(page, OPEN, ['rtmKeeps']), ['rtmKeeps'])

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-build="20261228">
+<html lang="en" data-build="20261228b">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -98,7 +98,7 @@
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./rtm/css/rtm.css?v=20261228">
+  <link rel="stylesheet" href="./rtm/css/rtm.css?v=20261228b">
   <!-- What draws the charts, on its way while the page's own scripts are read; rtm-ui-libs.js waits for it, and asks elsewhere where it does not come. -->
   <link rel="preload" href="./vendors/js/plotly-2.27.0.min.js?v=20260911" as="script" fetchpriority="low">
   <link rel="icon" href="./resources/images/rtm-icon-32.png" sizes="32x32" type="image/png">
@@ -507,10 +507,11 @@
                 aria-expanded="false" aria-controls="rtmFind">Find</button>
               <button type="button" class="rtm-btn secondary small" id="rtmCopyLink" data-on-click="rtm:copyLink">Copy link</button>
               <button type="button" class="rtm-btn secondary small" data-on-click="rtm:saveFile">Save…</button>
+              <button type="button" class="rtm-btn secondary small" data-on-click="rtm:work" aria-haspopup="dialog">Save everything…</button>
               <button type="button" class="rtm-btn secondary small" data-on-click="rtm:applyModel">Apply</button>
               <span class="kvot-info-slot" data-info-key="pane:model"></span>
             </span>
-            <input type="file" id="rtmFile" accept=".txt,.rtm,.in,.py,.zip,.pqi,.phr,.dat" multiple hidden data-on-change="rtm:fileChosen">
+            <input type="file" id="rtmFile" accept=".txt,.rtm,.rtmwork,.in,.py,.zip,.pqi,.phr,.dat" multiple hidden data-on-change="rtm:fileChosen">
           </div>
           <div class="rtm-toolbar rtm-how">
             <label class="rtm-check inline"><input type="checkbox" id="rtmSyntax" checked
@@ -1704,7 +1705,7 @@ TEND = 10</pre>
             <li><strong>Run it.</strong> Press <em>Run</em>, or Ctrl+Enter, and open <em>Against time</em>. A falls, B rises and falls again, and C takes over. If the axes are logarithmic, take the ticks off <em>log time</em> and <em>log concentration</em>, over the chart: the three curves then add up to 1 all along, since nothing is lost.</li>
             <li><strong>Read a number.</strong> Move the pointer along the curves. B is at its highest, 0.50, after 1.4 seconds. The table under the chart says the same of every substance: where it starts, where it ends, its highest and when.</li>
             <li><strong>Change something.</strong> Press <em>Keep this run</em>, change the 0.5 in the text to 2, and run again. The run you kept is drawn dashed beside the new one: B now never comes above 0.25, being used up twice as fast as it is made. <em>Try a number</em>, in the panel at the left, does the same with a slider.</li>
-            <li><strong>Save it.</strong> <em>Save…</em>, on the <em>Model</em> tab, saves the text as a file. The text is the whole model: <em>Open…</em>, or the file dropped on the page, brings it back. <em>Export</em>, over the chart, saves the numbers and the picture.</li>
+            <li><strong>Save it.</strong> <em>Save…</em>, on the <em>Model</em> tab, saves the text as a file. The text is the whole model: <em>Open…</em>, or the file dropped on the page, brings it back. <em>Save everything…</em> has the runs in it too. <em>Export</em>, over the chart, saves the numbers and the picture.</li>
           </ol>
           <figure class="rtm-fig" data-fig="first">
             <div class="rtm-fig-row">
@@ -2068,7 +2069,11 @@ time   B       cell = 0
             </div>
             <div>
             <dt>… give the model to somebody else?</dt>
-            <dd><em>Save…</em> on the <em>Model</em> tab makes a file of it, and <em>Copy link</em> an address that carries it: see <a href="#help-link">A link to a model</a>.</dd>
+            <dd><em>Save…</em> on the <em>Model</em> tab makes a file of it, and <em>Copy link</em> an address that carries it: see <a href="#help-link">A link to a model</a>. With its settings and its runs: <em>Save everything…</em>.</dd>
+            </div>
+            <div>
+            <dt>… move my work to another computer, or keep a copy of it?</dt>
+            <dd><em>Save everything…</em> on the <em>Model</em> tab makes one file of the text, the settings, the runs and the rest. <em>Open…</em> takes it back. See <a href="#help-work">All of your work as one file</a>.</dd>
             </div>
             <div>
             <dt>… get back a text that I changed or replaced?</dt>
@@ -2183,7 +2188,7 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
             </tbody>
           </table>
           <p>Everything after a <code>#</code> is a comment. The comment a text begins with is the model in its own words: the panel shows it under <em>Model</em>, its first line, written <code>##</code>, as the title. Wherever a number goes it may be written as arithmetic, <code>365*86400</code>, <code>1.33*10**12</code>, <code>2/3</code>, and is worked out as the model compiles.</p>
-          <p>A text is a plain text file. <em>Open…</em>, on the <em>Model</em> tab, reads one, and so does dropping the file anywhere on the page. Either also reads the files of skbrtm (see <a href="#help-skbrtm">Opening skbrtm and BRUM databases</a>) and a .zip of any of these.</p>
+          <p>A text is a plain text file. <em>Open…</em>, on the <em>Model</em> tab, reads one, and so does dropping the file anywhere on the page. Either also reads the files of skbrtm (see <a href="#help-skbrtm">Opening skbrtm and BRUM databases</a>) and a .zip of any of these. A file from <em>Save everything…</em> it reads too: see <a href="#help-work">All of your work as one file</a>.</p>
 
           <h3 id="help-box">The text box</h3>
           <p>The text stands in the box on the <em>Model</em> tab. It is read again a moment after you stop writing. The line at the foot of the panel says what it has become, or that something is wrong.</p>
@@ -2209,7 +2214,7 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
             </tbody>
           </table>
           <p>In the window of the earlier versions <em>What differs</em> shows a version beside the text in the page, and <em>The whole text</em> the version itself. <em>Put it back</em> puts it in the page, and the text that was there is kept in its turn. Every version of the last day is there. Of the days before there is one an hour of each model, and one a day after a month, three hundred at most. <em>Forget them all</em> empties the list, and forgets the last run.</p>
-          <p>All of this is kept in this browser, on this computer, and sent nowhere. Save what matters as a file: a browser does not keep things <a href="#help-your-models-long">for ever</a>. On a computer that others use too, see <a href="#help-your-models-forget">how to leave nothing behind</a>.</p>
+          <p>All of this is kept in this browser, on this computer, and sent nowhere. A browser does not keep things <a href="#help-your-models-long">for ever</a>: <a href="#help-work"><em>Save everything…</em></a> has them all in a file. On a computer that others use too, see <a href="#help-your-models-forget">how to leave nothing behind</a>.</p>
 
           <h3 id="help-paste">What is copied in from elsewhere</h3>
           <p>A model is often put together from what stands in a report, a spreadsheet or another program. Numbers, equations and ions are written in other ways there. What can mean only one thing is read as it stands:</p>
@@ -2301,17 +2306,41 @@ DOSE  all  0.64*exp(-x/3.0E-5)</pre>
           <table class="rtm-table">
             <thead><tr><th>When</th><th>What to do</th></tr></thead>
             <tbody>
-              <tr><td>In Safari, on a Mac, an iPhone or an iPad, when you have not opened the page for seven days on which you used Safari</td><td>Save as a file what you want to be sure of. Or make an app of the page: Safari leaves that alone. It begins with nothing in it. <em>Without a network…</em>, under the list of the Help's sections, says how it is made.</td></tr>
+              <tr><td>In Safari, on a Mac, an iPhone or an iPad, when you have not opened the page for seven days on which you used Safari</td><td><em>Save everything…</em>, now and then. Or make an app of the page: Safari leaves that alone. It begins with nothing in it. <em>Without a network…</em>, under the list of the Help's sections, says how it is made.</td></tr>
               <tr><td>In any browser, when the computer runs short of room</td><td>The page asks the browser to promise not to, when you keep a model, a run or a database. <em>What is kept here…</em> says whether it has. In Firefox, which puts the question to you, press <em>Ask the browser to keep it</em> there.</td></tr>
-              <tr><td>When you clear the browser's own data, or close a private window</td><td>Save as a file first what you want to keep.</td></tr>
+              <tr><td>When you clear the browser's own data, or close a private window</td><td><em>Save everything…</em> first.</td></tr>
             </tbody>
           </table>
-          <p><em>Save them all…</em>, under <em>Your models</em>, puts your models in one file. A run that you have kept is had back from its model: press <em>Put its text back</em> in <em>Kept runs…</em>, and save the model as a file. Run again, it gives the same.</p>
+          <p><em>Save everything…</em> makes one file of all of it: see <a href="#help-work">All of your work as one file</a>.</p>
 
           <h4 id="help-your-models-forget">What is kept, and how to leave nothing behind</h4>
           <p><em>What is kept here…</em>, under the list of the Help's sections, opens a window that lists all that the page keeps in this browser, and how much there is of each: the text and the settings, the earlier texts, your models, the last run, the runs that you keep to compare with, the last table of waters, a database of your own, and the page itself, which is what lets it open without a network. Under the list it says how long they stay.</p>
           <p><em>Show…</em> leads to where a thing is looked through and taken away by itself. <em>Forget</em> takes it away there and then.</p>
           <p><em>Forget everything</em> is for a computer that others use too. It takes all of it away, once you have pressed it a second time, and loads the page again as it was the first time. Close the other tabs of the page first: each keeps what is in it again as it is left. The files you have saved are not touched.</p>
+
+          <h3 id="help-work">All of your work as one file</h3>
+          <p><em>Save everything…</em>, on the <em>Model</em> tab, puts what you have in the page in one file. It is yours to keep: no browser forgets it, and it opens on another computer, or with somebody else.</p>
+          <ol>
+            <li><em>Save everything…</em> opens a window with a line for each thing there is, and how much there is of it. All of them are ticked; take the tick off what is not to go along.</li>
+            <li>Press <em>Save…</em> at the foot of the window. The file has the model's name and the day, and ends in <code>.rtmwork</code>.</li>
+            <li>To have it back, press <em>Open…</em> on the <em>Model</em> tab, or drop the file on the page. The window says when it was saved and what is in it. Tick what you want, and press <em>Put it in the page</em>.</li>
+          </ol>
+          <table class="rtm-table">
+            <thead><tr><th>In the file</th><th>What becomes of it when you open it</th></tr></thead>
+            <tbody>
+              <tr><td>The text in the page, the settings, and what you typed on the PHREEQC and Batch tabs</td><td>They take the place of what is in the page, which is loaded again. <em>Put the text and settings back that were here</em>, in the line that says what came out of the file, undoes that for as long as the line is there. Your text is among the earlier versions as well.</td></tr>
+              <tr><td>The run on show</td><td>Drawn as it was, without being run again.</td></tr>
+              <tr><td>The runs that you keep to compare with</td><td>Put beside yours, as many as there is room for: four are kept in all.</td></tr>
+              <tr><td>Earlier versions of your texts</td><td>Put among yours, by their dates.</td></tr>
+              <tr><td>Your models</td><td>Put among yours. One that you have already is not put there twice, and one whose name is taken has a number after it.</td></tr>
+              <tr><td>The table of waters on the <em>Batch</em> tab, and what came out of it</td><td>The tab offers it, with <em>Bring it back</em>.</td></tr>
+              <tr><td>Your databases for PHREEQC</td><td>In the list with yours, and kept in this browser.</td></tr>
+            </tbody>
+          </table>
+          <p>Nothing that you have is taken away for what a file brings. What a sweep, a fit or an uncertainty came to is not in the file, only how it was set up: run it again.</p>
+          <p>If the file is for somebody else, look at the list first. The earlier versions hold texts that you may have forgotten, and what you typed over a report goes with the settings.</p>
+          <p>Runs of a text that this version of the page reads as another model than it was are not drawn. The page says so, and puts the text among the earlier versions, to be run again.</p>
+          <p>The file is a <code>.zip</code> by another name. Change the ending to <code>.zip</code>, and any program that unpacks those shows what is in it: the model texts and the databases are plain files there, and a <code>READ ME.txt</code> says what the rest is.</p>
 
           <h3 id="help-link">A link to a model</h3>
           <p><em>Copy link</em>, over the text, puts an address on the clipboard that opens the page with this model. Send it to somebody, or keep it in your notes.</p>
@@ -4105,6 +4134,7 @@ Calcite     &lt;=&gt; Ca+2 + CO3-2,   analytic = 17.118 -0.046528 -3496</pre>
             <li>The table has a column for each run. First comes what differs between them, line by line, and then what the curves that you have ticked on <em>Against time</em> came to at the end. What is the same as in the run on show is in grey. <em>Copy the table</em> puts it on the clipboard for a spreadsheet or a report.</li>
             <li><em>Put its text back</em> gives you the model as it was in that run.</li>
             <li><em>Forget it</em> takes one away, once you have pressed it a second time.</li>
+            <li><em>Save as a file…</em> puts them in a file, numbers and all, which <em>Open…</em> on the <em>Model</em> tab reads: see <a href="#help-work">All of your work as one file</a>.</li>
           </ul>
           <p>They stay in your browser, on this computer, until you forget them, and are there the next time you open the page. A run too large for that goes when you close the page, and the window says so.</p>
           <table class="rtm-table">
@@ -5189,7 +5219,7 @@ ATOL = 1e-12</pre>
         <button type="button" class="rtm-btn secondary small" id="rtmMineAll" data-on-click="rtm:mineAll">Save them all…</button>
       </span>
       <button type="button" class="rtm-btn secondary small rtm-gallery-new" data-on-click="rtm:new" aria-haspopup="dialog">New model…</button>
-      <input type="file" id="rtmMineFile" accept=".rtm,.txt,.zip" multiple hidden data-on-change="rtm:mineChosen">
+      <input type="file" id="rtmMineFile" accept=".rtm,.txt,.zip,.rtmwork" multiple hidden data-on-change="rtm:mineChosen">
       <input type="file" id="rtmMineFolder" webkitdirectory hidden data-on-change="rtm:mineChosen">
     </div>
     <p class="rtm-gallery-note" role="status"><span id="rtmGallerySaid"></span>
@@ -5275,6 +5305,7 @@ ATOL = 1e-12</pre>
     <div class="rtm-win-foot">
       <span class="rtm-win-said" id="rtmKeptRunsSaid" role="status"></span>
       <button type="button" class="rtm-btn secondary small" id="rtmKeptRunsCopy" data-on-click="rtm:keptRunsCopy" disabled>Copy the table</button>
+      <button type="button" class="rtm-btn secondary small" id="rtmKeptRunsSave" data-on-click="rtm:work" data-part="kept" aria-haspopup="dialog">Save as a file…</button>
     </div>
   </dialog>
 
@@ -5426,6 +5457,27 @@ ATOL = 1e-12</pre>
     <div class="rtm-win-foot">
       <span class="rtm-win-said" id="rtmKeepsSaid" role="status"></span>
       <button type="button" class="rtm-btn secondary small" id="rtmKeepsAll" data-on-click="rtm:keepsAll">Forget everything</button>
+      <button type="button" class="rtm-btn secondary small" data-on-click="rtm:workOpen">Open a file of it…</button>
+      <button type="button" class="rtm-btn small" data-on-click="rtm:work" aria-haspopup="dialog">Save everything…</button>
+    </div>
+  </dialog>
+
+  <!--
+    All of that as one file, and out of it again: a line for each part, to be
+    ticked, the same window for both ways (rtm-ui-work.js).
+  -->
+  <dialog class="rtm-win" id="rtmWork" aria-labelledby="rtmWorkTitle">
+    <div class="rtm-win-head">
+      <h2 id="rtmWorkTitle"></h2>
+      <button type="button" class="rtm-gallery-close" data-on-click="rtm:winClose" aria-label="Close">&#215;</button>
+    </div>
+    <div class="rtm-win-body rtm-work">
+      <p id="rtmWorkLead"></p>
+      <table class="rtm-facts-table" id="rtmWorkParts" aria-labelledby="rtmWorkTitle"></table>
+    </div>
+    <div class="rtm-win-foot">
+      <span class="rtm-win-said" id="rtmWorkSaid" role="status"></span>
+      <button type="button" class="rtm-btn small" id="rtmWorkGo" data-on-click="rtm:workGo"></button>
     </div>
   </dialog>
 
@@ -5533,6 +5585,7 @@ ATOL = 1e-12</pre>
                          it, and what it is called
       rtm-databases      a database of the reader's own kept in this browser
       rtm-pqbatch        the last batch kept in this browser, its table with it
+      rtm-work           all of that, and the texts and runs, as one file
       rtm-tune           a number of the text moved: where it stands, its slider
       rtm-near           how near a fitted run is to what was measured, in words
       rtm-words          what each word of the model language means
@@ -5592,9 +5645,10 @@ ATOL = 1e-12</pre>
   <script src="./rtm/js/rtm-store.js?v=20261228"></script>
   <script src="./rtm/js/rtm-library.js?v=20261228"></script>
   <script src="./rtm/js/rtm-templates.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-history.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-history.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-databases.js?v=20261228"></script>
   <script src="./rtm/js/rtm-pqbatch.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-work.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-tune.js?v=20261228"></script>
   <script src="./rtm/js/rtm-beside.js?v=20261228"></script>
   <script src="./rtm/js/rtm-near.js?v=20261228"></script>
@@ -5606,11 +5660,11 @@ ATOL = 1e-12</pre>
   <script src="./rtm/js/rtm-names.js?v=20261228"></script>
   <script src="./rtm/js/rtm-report.js?v=20261228"></script>
   <script src="./rtm/js/rtm-equations.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-core.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-ui-core.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-ui-libs.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-solver.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-lanes.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-pq.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-ui-pq.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-ui-pqcheck.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-charts.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-composition.js?v=20261228"></script>
@@ -5618,11 +5672,11 @@ ATOL = 1e-12</pre>
   <script src="./rtm/js/rtm-ui-sweeps.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-fit.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-uncertainty.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-export.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-ui-export.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-ui-panel.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-figure.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-text.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-gallery.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-ui-text.js?v=20261228b"></script>
+  <script src="./rtm/js/rtm-ui-gallery.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-ui-new.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-phreeqc.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-batch.js?v=20261228"></script>
@@ -5630,9 +5684,9 @@ ATOL = 1e-12</pre>
   <script src="./rtm/js/rtm-ui-account.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-equations.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-report.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-kept.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-beside.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-topics.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-ui-kept.js?v=20261228b"></script>
+  <script src="./rtm/js/rtm-ui-beside.js?v=20261228b"></script>
+  <script src="./rtm/js/rtm-ui-topics.js?v=20261228b"></script>
   <script src="./rtm/js/rtm-ui-help.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-edit.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-offer.js?v=20261228"></script>
@@ -5640,7 +5694,8 @@ ATOL = 1e-12</pre>
   <script src="./rtm/js/rtm-ui-tune.js?v=20261223"></script>
   <script src="./rtm/js/rtm-ui-offline.js?v=20261228"></script>
   <script src="./rtm/js/rtm-ui-cases.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui-keeps.js?v=20261228"></script>
-  <script src="./rtm/js/rtm-ui.js?v=20261228"></script>
+  <script src="./rtm/js/rtm-ui-keeps.js?v=20261228b"></script>
+  <script src="./rtm/js/rtm-ui-work.js?v=20261228b"></script>
+  <script src="./rtm/js/rtm-ui.js?v=20261228b"></script>
 </body>
 </html>

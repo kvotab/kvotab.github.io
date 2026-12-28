@@ -21,6 +21,7 @@
       "action": "../rtm.html",
       "accept": {
         "text/x-rtm-model": [".rtm"],
+        "application/x-rtm-work": [".rtmwork"],
         "text/x-phreeqc-input": [".pqi", ".phr"]
       }
     }

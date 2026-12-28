@@ -52,6 +52,7 @@ const OTHER_SCRIPTS = [
   ['rtm/js/rtm-history.js', 'RtmHistory'],
   ['rtm/js/rtm-databases.js', 'RtmDatabases'],
   ['rtm/js/rtm-pqbatch.js', 'RtmPqBatch'],
+  ['rtm/js/rtm-work.js', 'RtmWork'],
   ['rtm/js/rtm-link.js', 'RtmLink'],
   ['rtm/js/rtm-library.js', 'RtmLibrary'],
   ['rtm/js/rtm-templates.js', 'RtmTemplates'],

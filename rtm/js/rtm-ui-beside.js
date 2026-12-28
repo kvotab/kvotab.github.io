@@ -39,7 +39,7 @@
   }
   const looking = () => $('rtmKeptRuns').open;
   /** Those the reader has kept: not the run as it was, which goes with the slider. */
-  const own = () => state.keptRuns.filter((k) => !k.before);
+  const ownRuns = () => state.keptRuns.filter((k) => !k.before);
 
   /* ---------------------------------------------------------------------
      Kept, and let go
@@ -66,13 +66,13 @@
 
   /** A run as the page holds one that is kept: what it was asked with, when, and what it is called. */
   function keptFrom({ key, at, r, text, solver, ms, file, name = '' }) {
-    const when = RtmBeside.keptAt(at, own().map((k) => k.when));
+    const when = RtmBeside.keptAt(at, ownRuns().map((k) => k.when));
     return holdKept({ key, at, r, solver, ms, file, name, when, label: name || when, of: RtmLibrary.bareName(file), unkept: '', ...askedOf({ text, solver }, r.model) });
   }
 
   /** The oldest of them gone, where there are more than are kept; which, or null. */
   function oldestGoes() {
-    const all = own();
+    const all = ownRuns();
     if (all.length <= RtmHistory.BESIDE) return null;
     letGo(all[0]);
     return all[0];
@@ -118,7 +118,7 @@
 
   /** Those that the browser has and this page has not: of the visit before, or of another tab. The one that was beside is beside again. */
   async function bringKept() {
-    const all = await inTurn(() => store.beside(own().map((k) => k.key))) || [];
+    const all = await inTurn(() => store.beside(ownRuns().map((k) => k.key))) || [];
     if (!all.length) return;
     const lost = [];
     for (const one of all.reverse()) {
@@ -225,7 +225,7 @@
   function besideEachOther() {
     const { result, ran } = state;
     const on = result && ran ? { ...askedOf(ran, result.model), r: result } : { text: state.text };
-    const kept = own().filter((k) => k.r !== result);
+    const kept = ownRuns().filter((k) => k.r !== result);
     if (!kept.length) return null;
     const { rows, others } = RtmBeside.compare(on, on.r ? kept : kept.map(({ text }) => ({ text })));
     const ends = on.r ? endsOf([on, ...kept]) : { where: '', rows: [], coming: [] };
@@ -280,7 +280,7 @@
   function drawKeptRuns() {
     if (!looking()) return;
     afterPress(() => {
-      const all = own();
+      const all = ownRuns();
       const it = besideEachOther();
       redraw($('rtmKeptRunsList'), all.map(rowOf));
       redraw($('rtmKeptRunsTable'), it && it.parts.length ? [tableOf(it)] : []);
@@ -348,6 +348,6 @@
 
   // What the files after this one use of it, and those before it by ui.name.
   Object.assign(ui, {
-    drawKeptRuns, bringKept, besideEachOther, besideEachOtherWhole,
+    ownRuns, drawKeptRuns, bringKept, besideEachOther, besideEachOtherWhole,
   });
 }(RtmUI));

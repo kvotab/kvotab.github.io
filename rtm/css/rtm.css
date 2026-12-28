@@ -1216,6 +1216,17 @@
 .rtm-keeps .rtm-facts-table td + td { width: 1%; padding-left: 16px; }
 .rtm-keeps .rtm-more { margin: 0; font-size: 12px; }
 .rtm-keeps p { margin: 14px 0 0; }
+/* (Three buttons, and what is said over them.) */
+#rtmKeeps .rtm-win-foot { justify-content: flex-end; }
+#rtmKeeps .rtm-win-said { flex-basis: 100%; }
+/* What goes into a file of all the work, or comes out of one: a line each, ticked, with how much it is. */
+.rtm-work p { margin: 0 0 12px; }
+.rtm-work .rtm-facts-table th { width: auto; }
+.rtm-work .rtm-facts-table td { text-align: right; white-space: nowrap; color: var(--text-secondary); }
+.rtm-work .rtm-check { align-items: flex-start; margin: 0; color: var(--text-primary); }
+.rtm-work .rtm-check input { flex: none; margin-top: 3px; }
+.rtm-work .rtm-check:has(input:disabled) { color: var(--text-muted); cursor: default; }
+.rtm-work small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 /* The equations of a model: a part each, and in it a line for each reaction or species, its equations, what they have a value
    for, and what else is to be known of them (rtm-equations.js writes what stands under a heading). */
 .rtm-win.rtm-equations { width: min(940px, calc(100vw - 32px)); height: min(820px, calc(100vh - 32px)); height: min(820px, calc(100dvh - 32px)); }

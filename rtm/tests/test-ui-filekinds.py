@@ -64,7 +64,7 @@ READ_OLDER = '{} is not UTF-8, so it was read as Windows-1252, as older programs
 IN_PANEL = ('{} is an input for PHREEQC: it is in the panel “A water from PHREEQC”, over the model text. “Write the model” there makes the model '
             'text of it.')
 BATCH_TOO = ' A table of waters is opened on the Batch tab, or dropped there.'
-NOTHING = ("Nothing here can be opened: a model text (.rtm, .txt), an input or a database of PHREEQC's (.pqi, .dat), skbrtm's databases and script "
+NOTHING = ("Nothing here can be opened: a model text (.rtm, .txt), a file of work (.rtmwork), an input or a database of PHREEQC's (.pqi, .dat), skbrtm's databases and script "
            '(.in, .py), the folder they are in, or a .zip of any of these.')
 
 DROPS = tempfile.TemporaryDirectory(prefix='rtm-kinds-')

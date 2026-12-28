@@ -23,6 +23,7 @@ What each of them is:
 - `test-beside.js` is two runs set beside each other (`rtm-beside.js`): what differs between their texts and their settings, whatever order the lines are in, in full and in the few words that a chart has room for; which of them are another model; and what a kept run is called. It needs only Node; `test-ui-kept-runs.py` is the kept runs in the page: on the charts, in the window *Kept runs…*, in what is saved and in a report, and there with their numbers when the page is opened again.
 - `test-history.js` is the earlier versions of the text, the last run and the runs kept to compare with, in the browser (`rtm-history.js`), on a stand-in for its store. It needs only Node; `test-ui-kept.py` is the page where something is missing or breaks down -- the chart library, a script, the worker, the store -- and with two tabs of one visitor.
 - `test-store.js` is all of that forgotten at once (`rtm-store.js`), on a stand-in for a browser, and looks through the page's scripts for a name that something is kept under and that would be missed. It needs only Node; `test-ui-keeps.py` is the window that lists what is kept, and what is left in the browser afterwards: nothing; and how long it stays, as the page says it in each kind of browser: when the browser is asked for its promise to keep it, and that Safari forgets after seven days (its answers are stand-ins).
+- `test-work.js` is all of the work as one file (`rtm-work.js`): that what goes in comes out as it was, through the `.zip` that it is, a run of every example among it; that a file which is damaged, or somebody else's making, gives nothing but what it should; and what is taken of one where there is something already. It needs only Node; `test-ui-work.py` is the window in the page, for both ways: a browser that has none of it, one that has work of its own, and files that are not what they should be.
 - `test-look.js` is what the charts are drawn with (`rtm-look.js`), measured: every colour's contrast with its ground, how far apart any two are to the usual eye and to one that misses the cones for red or for green, and which colour each species has from chart to chart. It needs only Node.
 - `test-ui-charts.py` is how the page's charts are drawn, with the same server and browser as `test-ui.py`: one species one colour from tab to tab and in both themes, the unit on an axis where the model names one, formulas as print has them, numbers written one way, the charts on show drawn again as the page goes to its other theme, and what a first run is shown as: what `<DATA>` has measured ticked, a clock that counts no time on a linear axis.
 - `test-figure.js` is a chart as a picture of a size and a type that are chosen (`rtm-figure.js`): what fits in it, what gives way, and the picture's own say of its size. It needs only Node.
@@ -99,6 +100,8 @@ python3 rtm/tests/test-ui-lastbatch.py [back] [table] [input] [forget] [after] [
 python3 rtm/tests/test-ui-offline.py [--together N]
 node rtm/tests/test-store.js
 python3 rtm/tests/test-ui-keeps.py [list] [all] [going_on] [phone] [long] [--together N]
+node rtm/tests/test-work.js [-v]
+python3 rtm/tests/test-ui-work.py [round] [back] [beside] [some] [unlike] [ways] [without] [batch] [phone] [--together N]
 python3 rtm/tests/test-ui-waters.py [example] [names] [warned] [order] [files] [solids] [many] [phone] [--together N]
 python3 rtm/tests/test-ui-cases.py [run] [wrong] [stop] [alone] [open] [phone] [--together N]
 node rtm/tests/test-look.js [-v]
@@ -2104,6 +2107,12 @@ before:
   check wants it. A file's sum is worked out by Node and by Python as well. A
   batch that is brought back is compared number for number, chart for chart and
   file for file with what it was before the page was loaded again.
+- **All of the work as one file** (`test-work.js`, `test-ui-work.py`): what the
+  page has before it is saved is held against what a browser with nothing in it
+  has once the file is opened, runs and batches by the sum of their bytes. The
+  file is read by Python's zipfile too, which also makes those that are not as
+  they should be: cut off, of a later version, with a letter changed, with a run
+  whose text is another model's.
 - **The page without a network** (`test-parts.js`, `test-ui-offline.py`): every
   file that the page's sources name is there, and none is missed that a script
   has in quotes. The site is served by the suite, which cuts it off, lets it go

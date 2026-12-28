@@ -5,9 +5,9 @@
    and its earlier versions, the reader's own models, the last runs and
    batches, a database, the page itself. This window lists what there is and
    how much of each. What has a place of its own in the page is looked through
-   there; the rest is forgotten here. And one button takes all of it away, as
-   on a computer that others use too (rtm-store.js does it, as the page is
-   loaded again).
+   there; the rest is forgotten here. One button puts it all in a file
+   (rtm-ui-work.js); and one takes all of it away, as on a computer that
+   others use too (rtm-store.js does it, as the page is loaded again).
 
    How long it stays is the browser's to say, which the window tells: one that
    runs short of room clears the pages that it has not promised to keep, and
@@ -119,7 +119,7 @@
       state.toldSevenDays = true;
       saveState();
       notice('sevenDays', 'Safari forgets what a page keeps, your models and the runs you have kept too, when you have not opened the page for seven days on which you used Safari. Save as a file what you want to be sure of.',
-        { buttons: [{ word: 'What is kept here…', action: 'rtm:keeps' }], shut: true });
+        { buttons: [{ word: 'Save everything…', action: 'rtm:work' }, { word: 'What is kept here…', action: 'rtm:keeps' }], shut: true });
     }
     if (asked || /firefox/i.test(navigator.userAgent)) return;
     asked = true;

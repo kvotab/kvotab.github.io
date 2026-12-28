@@ -21,7 +21,7 @@ function check(label, got, want) {
   if (!good) failures.push(label);
 }
 
-const { WHY, isNew, isDue, saysMore, letGo, sizeOf, openStore, MOST, ROOM, RUN_ROOM, TYPED_EVERY, BESIDE, BESIDE_ROOM, OF_BESIDE } = RtmHistory;
+const { WHY, isNew, isDue, saysMore, letGo, roomFor, sizeOf, openStore, MOST, ROOM, RUN_ROOM, TYPED_EVERY, BESIDE, BESIDE_ROOM, OF_BESIDE } = RtmHistory;
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 // Half past two in the afternoon: the hours and the days before it are whole ones.
@@ -64,6 +64,16 @@ const version = (ago, text, title = 'A model', why = 'run') => ({ id: `v${++n}`,
     check('nor more than there is room for, a small one still going in where a large one does not', letGo([...big, version(HOUR, 'small')], NOW), [big[4].id]);
     check('in whatever order they come', letGo([...many].reverse(), NOW).sort(), many.slice(MOST).map((v) => v.id).sort());
   }
+  {
+    // Out of a file: beside what is kept here, of which nothing goes.
+    const here = [version(HOUR, 'h1'), version(3 * DAY + 60e3, 'h2', 'One')];
+    const more = [version(2 * HOUR, 'h1  '), version(3 * DAY + 120e3, 'f1', 'One'), version(3 * DAY + 60e3, 'f2', 'Two'), version(0, 'f3'), version(1, '\n'), version(5 * DAY, 'f3')];
+    check('there is room for a text that is not here, and once', roomFor(here, more, NOW).map((v) => v.text), ['f3', 'f2']);
+    check('  none for one of an hour that has its version, though that be older', [roomFor([here[1]], [version(3 * DAY, 'later', 'One')], NOW), letGo([here[1], version(3 * DAY, 'later', 'One')], NOW)], [[], [here[1].id]]);
+    const full = Array.from({ length: MOST - 1 }, (_, i) => version(i * 60e3, `f${i}`));
+    check('  and where they are nearly as many as there may be, for the latest of them', roomFor(full, [version(9, 'x1'), version(5, 'x2')], NOW).map((v) => v.text), ['x2']);
+    check('  nor any that would take more than there is room for', roomFor([version(0, 'a'.repeat(ROOM - 10))], [version(0, 'b'.repeat(11)), version(0, 'c')], NOW).map((v) => v.text), ['c']);
+  }
   check('a text run after it was written, or as the page was left, is told as run; one that was run stays so', [saysMore('run', 'typed'), saysMore('run', 'open'),
     saysMore('open', 'left'), saysMore('left', 'typed'), saysMore('typed', 'run'), saysMore('run', 'run')], [true, true, true, false, false, false]);
   check('each reason has its words', Object.values(WHY).every((w) => /^[a-z]/.test(w) && !w.endsWith('.')), true);
@@ -82,6 +92,7 @@ const version = (ago, text, title = 'A model', why = 'run') => ({ id: `v${++n}`,
     check('one forgotten is gone', (await store.versions()).map((v) => v.text), ['two']);
     idb.shelf('versions').set('odd', { id: 'odd', at: 'noon' });
     check('what is no version is passed over', (await store.versions()).map((v) => v.text), ['two']);
+    check('more of them out of a file: those that there is a place for are put there, and named', [(await store.bring([version(5, 'two'), version(7, 'three')], NOW)).map((v) => v.text), (await store.versions()).map((v) => v.text)], [['three'], ['two', 'three']]);
   }
   {
     const store = openStore(standIn());
@@ -93,9 +104,11 @@ const version = (ago, text, title = 'A model', why = 'run') => ({ id: `v${++n}`,
     check('  its numbers as they were', [back.result.states.length, back.result.n, back.solver.method], [30, 10, 'ndf']);
     for (const [i, id] of ['t3', 't4', 't5'].entries()) await store.keepRun(run(id, -i, id));
     check('those of the last three tabs are kept', [await store.run('t1', 'x'), await store.run('t2', 'x'), (await store.run('t3', 't3')).id], [null, null, 't3']);
+    await store.keepRun(run('old', 9 * DAY, 'old'));
+    check('  one made long ago, out of a file, is among them, and the oldest of the others goes', [((await store.run('old', 'old')) || {}).id, await store.run('t3', 't3'), (await store.run('t4', 't4')).id, (await store.runs()).length], ['old', null, 't4', 3]);
     check('one too large is not kept, and the tab\'s last goes, which is not of it', [sizeOf(run('t5', 0, 'z', 3e6)) > RUN_ROOM, await store.keepRun(run('t5', 0, 'z', 3e6)), await store.run('t5', 't5')], [true, false, null]);
     await store.forgetRuns();
-    check('all of them forgotten', await store.run('t3', 't3'), null);
+    check('all of them forgotten', await store.run('t4', 't4'), null);
   }
   {
     const idb = standIn();
@@ -112,6 +125,10 @@ const version = (ago, text, title = 'A model', why = 'run') => ({ id: `v${++n}`,
     check('  the next visit finds them, whichever tab it is, their numbers as they were', [await names(openStore(idb)), (await openStore(idb).beside())[0].result.states.length], [['5', '4', '3', '2'], 30]);
     check('  and only those it does not know, where it knows some', (await store.beside([`${OF_BESIDE}5`, `${OF_BESIDE}3`])).map((r) => r.text), ['k4', 'k2']);
     check('  one too large is not kept, and the others stay', [sizeOf(run('x', 0, 'x', 1.1e6)) > BESIDE_ROOM, await store.putBeside({ ...run(`${OF_BESIDE}9`, 0, 'x', 1.1e6) }), await names()], [true, false, ['5', '4', '3', '2']]);
+    await store.putBeside(kept(0));
+    check('  one older than all of them, out of a file, stays as it is kept', await names(), ['5', '4', '3', '0']);
+    await store.forgetBeside([`${OF_BESIDE}0`]);
+    await store.putBeside(kept(2));
     for (const [i, id] of ['t1', 't2', 't3', 't4'].entries()) await store.keepRun(run(id, -i, 'k5'));
     check('the last runs of the tabs are kept beside them, and neither takes the room or the place of the other',
       [(await store.runs()).length, await names(), (await store.run('none', 'k5')).id, await store.run('none', 'k4')], [3, ['5', '4', '3', '2'], 't4', null]);

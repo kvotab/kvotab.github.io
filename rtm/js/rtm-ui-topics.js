@@ -488,7 +488,7 @@
           '**Composition**: its waters, in the diagrams where a water is a point, a line or a shape.',
           'The line over the chart says what was different in the kept run, and what of it cannot be drawn.',
         ] },
-        { text: 'Kept runs stay in this browser, and are there the next time you open the page.' },
+        { text: 'Kept runs stay in this browser, and are there the next time you open the page. **Save as a file…**, in their window, has them on another computer too.' },
       ],
       more: more('Runs side by side', 'help-beside'),
     }),
@@ -802,12 +802,13 @@
       sections: [
         { heading: 'Over the text', list: [
           '**Example**, **Browse…**: the examples, with a picture of each, your own models, and the last texts that something took the place of.',
-          '**Open…**, or files dropped on the page: a model text; skbrtm\'s database files with the script that runs them; a `.zip` of either. An input or a database of PHREEQC\'s goes where it is used, and the model text is left as it is.',
+          '**Open…**, or files dropped on the page: a model text; skbrtm\'s database files with the script that runs them; a `.zip` of either. An input or a database of PHREEQC\'s goes where it is used, and the model text is left as it is. A file from **Save everything…** says first what is in it.',
           '**From PHREEQC…**: a water that PHREEQC speciates, as the start of a model.',
           '**Reset to the built-in model**: the one that the page had at the first visit.',
           '**Find**, or Ctrl+F: look for something, and replace it.',
           '**Copy link**: an address that opens the page with this model.',
           '**Save…**: the text as a file.',
+          '**Save everything…**: the text, the settings, the runs, your models and the rest as one file, or what you tick of it. **Open…** takes it back, here or on another computer.',
         ] },
         { heading: 'In the text', list: [
           'Put the cursor on a word, a number or a name, and the line under the text is about it: what it means, other numbers to try, where it is used.',
@@ -858,7 +859,7 @@
         { text: '**Open a database…** reads another, such as `llnl.dat`, `wateq4f.dat`, `minteq.v4.dat` or a project’s own, and PHREEQC reads it at once and says whether it can; one dropped on the page, or opened with **Open…** on the Model tab, is read likewise.' },
         { heading: 'Keep it in this browser', text: 'A database you have opened is there until the page is closed. With this ticked, under the list, the file is kept in this browser, on your computer, and it is in the list the next time you open the page; the one used last is in use again. **Forget it** takes it away. It is not sent anywhere, and no other browser or computer has it.' },
         { heading: 'Which file it is', text: 'Two files of one name can hold different constants. So the size, the date and a checksum of the file are shown, and the name and the checksum go with every input that is written and with the record of every batch. The checksum is the first twelve digits of the file’s SHA-256: `shasum -a 256 thermo.dat` gives it on a Mac or Linux, `Get-FileHash thermo.dat` in Windows’ PowerShell.' },
-        { heading: 'Keep the file too', text: 'A browser may throw away what a page has kept: when you clear its data, when the disk is full, and in Safari when you have not opened the page for a week or so.' },
+        { heading: 'Keep the file too', text: 'A browser may throw away what a page has kept: when you clear its data, when the disk is full, and in Safari when you have not opened the page for a week or so. **Save everything…**, on the Model tab, puts the databases you keep here in its file too.' },
         { text: 'The choice is shared by the panel on the Model tab, the PHREEQC tab and the Batch tab: one database for all of them.' },
       ],
       more: more('PHREEQC in the page', 'help-phreeqc'),

@@ -210,15 +210,17 @@
     clearTimeout(toKeep);
     toKeep = setTimeout(putRun, state.ran.ms > LONG ? 0 : 1500);
   }
+  /** The run to be kept: that on show, or the one before where that is whole and this was stopped, or broke off; null where there is none. */
+  function runToKeep() {
+    const { result, ran, runBefore } = state;
+    return !result || !ran ? null : result.ended && runBefore ? runBefore : { ...ran, result };
+  }
   function putRun() {
     clearTimeout(toKeep);
     toKeep = 0;
-    const { result, ran, runBefore } = state;
-    if (!result || !ran) return;
-    // One that was stopped, or broke off, does not take the place of a whole one of the same text.
-    const run = result.ended && runBefore ? runBefore : { ...ran, result };
+    const run = runToKeep();
     // One of a text with a number of it moved is not the text's own.
-    if (run.text !== state.text) return;
+    if (!run || run.text !== state.text) return;
     inTurn(() => store.keepRun({ id: life, at: run.at, text: run.text, solver: run.solver, build: build(), ms: run.ms, result: run.result }));
   }
 
@@ -360,6 +362,15 @@
   const keptHere = async () => ({ versions: (await store.versions()).length, runs: await store.runs(),
     beside: (await store.beside()).map((r) => ({ at: r.at, size: RtmHistory.sizeOf(r) })), batches: await batches.kept() });
 
+  /** What was just to be kept, kept now; settled when all of it is written. */
+  function keepNow() {
+    if (toKeep) putRun();
+    if (batchDue) putBatch();
+    return Promise.all([writing, batching]);
+  }
+  /** The versions there are, the one being written among them. */
+  const keptVersions = async () => { await keepNow(); return store.versions(); };
+
   // Longer work than this is asked about before the page is left.
   const LONG_WORK = 10e3;
   let leaving = false;
@@ -375,8 +386,7 @@
       // What was typed in the last moment too: it is kept as it is compiled, a moment after the last key.
       saveState();
       keepVersion('left');
-      if (toKeep) putRun();
-      if (batchDue) putBatch();
+      keepNow();
     });
     window.addEventListener('beforeunload', (ev) => {
       if (leaving || busyFor() < LONG_WORK) return;
@@ -413,6 +423,7 @@
 
   // What the files after this one use of it, and those before it by ui.name.
   Object.assign(ui, {
-    build, keepVersion, keepTyped, sureOf, forgetRuns, bringRun, ranNow, batchChanged, forgetBatches, keptSaid, keptHere, loadAgain, initKept,
+    build, keepVersion, keepTyped, sureOf, runToKeep, forgetRuns, bringRun, ranNow, batchChanged, forgetBatches, keptSaid, keepNow, keptVersions, keptHere,
+    loadAgain, initKept,
   });
 }(RtmUI));

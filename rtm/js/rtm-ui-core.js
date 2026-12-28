@@ -62,6 +62,7 @@
                           and says how far off the page is
      rtm-ui-keeps         the window that lists all that is kept in the
                           browser, and forgets it
+     rtm-ui-work          all of that as one file, and out of it again
      rtm-ui               the page started
 
    None of the chemistry is here: the compiler is rtm-model.js, the solvers are
@@ -700,7 +701,7 @@ const RtmUI = {};
   const KEPT_PARTS = {
     solver: (v, s) => {
       if (!v || typeof v !== 'object') return;
-      Object.assign(state.solver, v);
+      for (const [key, own] of Object.entries(state.solver)) if (typeof v[key] === typeof own) state.solver[key] = v[key];
       // Kept before a text could give them: the page's own, which nobody had chosen, are none.
       if (!s.solverUnset) for (const key of ['method', 'rtol', 'atol']) if (state.solver[key] === SOLVER_DEFAULTS[key]) state.solver[key] = '';
     },
@@ -709,7 +710,7 @@ const RtmUI = {};
     hues: (v) => {
       if (v && Array.isArray(v.homes)) state.hues.homes = v.homes.filter((x) => Array.isArray(x) && isText(x[0]) && isCount(x[1]) && x[1] < 10);
     },
-    sections: (v) => { if (v && typeof v === 'object') state.sections = v; },
+    sections: (v) => { if (v && typeof v === 'object') state.sections = Object.fromEntries(Object.entries(v).filter(([, open]) => isFlag(open))); },
     opensOn: (v) => { for (const key of ['profileSpecies', 'gradSpecies']) if (v && isText(v[key])) state.opensOn[key] = v[key]; },
     dg: (v) => {
       if (!v || typeof v !== 'object') return;
@@ -755,7 +756,8 @@ const RtmUI = {};
       if (['end', 'max', 'min'].includes(v.of)) u.of = v.of;
       if (isCount(v.cell)) u.cell = v.cell;
       if (isFlag(v.useCorr)) u.useCorr = v.useCorr;
-      if (v.corr && Array.isArray(v.corr.whats) && Array.isArray(v.corr.m)) u.corr = v.corr;
+      if (v.corr && Array.isArray(v.corr.whats) && v.corr.whats.every(isText) && Array.isArray(v.corr.m)
+        && v.corr.m.every((row) => Array.isArray(row) && row.every((x) => x === null || isText(x) || Number.isFinite(x)))) u.corr = v.corr;
     },
     figure: (v) => { state.figure = RtmFigure.chosen(v); },
     report: (v) => {
@@ -769,11 +771,12 @@ const RtmUI = {};
   // What the "from" of a log time axis held in a state stored without `fromsBlank`: the page's own number, not one typed.
   const LOG_FROM_WAS = '1e-6';
 
-  function saveState() {
-    if (afresh) return;
+  const saveState = () => { if (!afresh) ui.keptSaid(keepAs(STORAGE_KEY, stateNow())); };
+  /** All that is kept under it, as it is now. */
+  function stateNow() {
     const kept = {};
     for (const key of [...Object.keys(KEPT), ...Object.keys(KEPT_PARTS)]) kept[key] = state[key];
-    ui.keptSaid(keepAs(STORAGE_KEY, {
+    return {
       ...kept,
       // Which built-in model this text was written against, and whether the
       // reader had changed it. Without both, a stored text shadows a built-in
@@ -784,7 +787,7 @@ const RtmUI = {};
       // A "from" of a log time axis may be blank (LOG_FROM_WAS); so may the method and the tolerances (KEPT_PARTS.solver).
       fromsBlank: true,
       solverUnset: true,
-    }));
+    };
   }
 
   /** What is kept for the next start cut down to the text: the settings, one of which the page may not be able to start with, let go. */
@@ -794,6 +797,45 @@ const RtmUI = {};
     let text = state.text;
     try { const s = keptFor(STORAGE_KEY); if (s && typeof s.text === 'string') text = s.text; } catch (e) { /* the text in the page, then */ }
     keepAs(STORAGE_KEY, { text, modelStamp: stampOf(RTM_DEFAULT_MODEL), textEdited: text !== RTM_DEFAULT_MODEL });
+  }
+
+  /*
+    ANOTHER START FOR THIS TAB: what the page is to find as it is loaded again, in the place of what is kept of it now --
+    the work out of a file (rtm-ui-work.js) -- and what was there before put back in its turn. From either on nothing else
+    is written: what the page has in hand is not what is to be there.
+  */
+  const BOXES = [() => localStorage, () => sessionStorage];
+  /** What lies under these keys, letter by letter, for keysBack. */
+  const keysNow = (keys) => BOXES.map((box) => Object.fromEntries(keys.map((key) => { try { return [key, box().getItem(key)]; } catch (e) { return [key, null]; } })));
+  function keysBack(was) {
+    afresh = true;
+    BOXES.forEach((box, i) => {
+      for (const [key, value] of Object.entries(was[i])) {
+        try { if (value === null) box().removeItem(key); else box().setItem(key, value); } catch (e) { /* a browser that has let go of it meanwhile */ }
+      }
+    });
+  }
+  /**
+   * `kept`, [key, value] as keepAs takes them, of a life of the page by the name `of`: what that kept, a run or a batch, is
+   * this tab's own the next time; and `plain`, [key, text], what all tabs share. It throws where there is no room for them,
+   * and everything is as it was.
+   */
+  function startWith(of, kept, plain) {
+    const was = keysNow([...kept, ...plain].map(([key]) => key));
+    try {
+      for (const [key, value] of kept) {
+        const entry = JSON.stringify({ ...value, life: of, keptAt: Date.now() });
+        localStorage.setItem(key, entry);
+        // (Without room for its own the tab takes the shared one; an older one of its own would go before that.)
+        try { sessionStorage.setItem(key, entry); } catch (e) { sessionStorage.removeItem(key); }
+      }
+      for (const [key, text] of plain) localStorage.setItem(key, text);
+    } catch (e) {
+      keysBack(was);
+      afresh = false;
+      throw e;
+    }
+    afresh = true;
   }
 
   function loadState() {
@@ -1475,7 +1517,7 @@ const RtmUI = {};
   // What the files after this one use of it.
   Object.assign(ui, {
     $, Plotly, esc, listOf, someOf, howMany, quantile, afterPress, redraw, keyboardWas, ownNumber, DEFAULT_WIDTH, state, TABS, CHARTS, PLAY_PACES, SOLVER_UNSET, SOLVER_DEFAULTS, WORKER_URL,
-    life, lifeBefore, touched, keptFor, keepAs, stampOf, saveState, keepTextOnly, loadState, migrateStoredText, request, requestSoon, askAboutRun, answersCome, methodRefusal, worksInline, inlineWarning, endWorker,
+    life, lifeBefore, touched, keptFor, keepAs, stampOf, saveState, stateNow, keysNow, keysBack, startWith, keepTextOnly, loadState, migrateStoredText, request, requestSoon, askAboutRun, answersCome, methodRefusal, worksInline, inlineWarning, endWorker,
     repaint, loadScript, picked, fileStem, fileName, infoRefresh, setStatus, notice, noNotice, busyFor, setProgress, timesOf, timeUnit, textUnit, dataNow, fmtTime, fmtNumber, fit4,
     fmtPe, fmtMv, parseTimes, typedNumber, nearestIndex, SHOW_UNITS, shownTime, timeTitle, showT, poreTime, timeAxis, axisTimes,
     fmtOnAxis, fmtAxisNumber, renderTimeIn, retypeTimes, retypeShown,

@@ -117,16 +117,16 @@ END
   /** Finished runs, counted, so that a look at an earlier one can say it is that. */
   state.runNumber = 0;
 
+  /** What is kept of it between visits, as it is now. */
+  const pqNow = () => ({
+    water: pq.water, db: pq.db, floor: pq.floor, act: pq.act, eq: pq.eq, minerals: pq.minerals, redox: pq.redox, besideT: pq.besideT,
+    besideP: pq.besideP,
+    relax: pq.relax, diff: pq.diff,
+    D: pq.D, times: pq.times, cells: pq.cells, phases: pq.phases, fill: pq.fill, logT: pq.logT,
+    open: pq.open, inv: pq.inv, batch: pq.batch, mix: pq.mix, mixOpen: pq.mixOpen,
+  });
   function pqSave() {
-    try {
-      localStorage.setItem(PQ_KEY, JSON.stringify({
-        water: pq.water, db: pq.db, floor: pq.floor, act: pq.act, eq: pq.eq, minerals: pq.minerals, redox: pq.redox, besideT: pq.besideT,
-        besideP: pq.besideP,
-        relax: pq.relax, diff: pq.diff,
-        D: pq.D, times: pq.times, cells: pq.cells, phases: pq.phases, fill: pq.fill, logT: pq.logT,
-        open: pq.open, inv: pq.inv, batch: pq.batch, mix: pq.mix, mixOpen: pq.mixOpen,
-      }));
-    } catch (e) { /* storage unavailable: for this visit only */ }
+    try { localStorage.setItem(PQ_KEY, JSON.stringify(pqNow())); } catch (e) { /* storage unavailable: for this visit only */ }
   }
 
   function pqLoad() {
@@ -794,7 +794,7 @@ END
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    PHREEQC_DAT_SRC, PQ_EXAMPLE, pq, pqSave, pqLoad, pqWriteControls, pqDependents, pqHasTransport, pqHasPath,
+    PHREEQC_DAT_SRC, PQ_EXAMPLE, pq, pqNow, pqSave, pqLoad, pqWriteControls, pqDependents, pqHasTransport, pqHasPath,
     pqReadControls, pqNumber, pqCellList, pqNum, pqShowPanel, pqRenderDatabases, pqFileSaid, pqDatabase, pqChooseDatabase, pqBringKept,
     pqKeepDatabase, pqForgetKept, pqDatabaseChosen, pqTakeDatabase, pqRequest, pqThrough, pqStop, pqAtWork, pqBusy,
   });
