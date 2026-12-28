@@ -701,10 +701,13 @@ int main() {
         // auto has learned of the model here: a split measured at 8 times a whole solve.
         const int here = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         const int four = std::min(4, here);
-        auto learned = [](const Json& model, double gain) {
+        // Once a run of the model has been timed as well (`solve_ms`), its parts are solved apart.
+        auto learned = [](const Json& model, double gain, double solve_ms = 0) {
             split_memory_forget();
             auto project = std::make_shared<const Project>(model);
-            split_remember(split_memory_key(layout_signature(System(project))), Json::object({{"gain", Json(gain)}, {"bins", Json(4LL)}}));
+            Json known = Json::object({{"gain", Json(gain)}, {"bins", Json(4LL)}});
+            if (solve_ms > 0) known.set("solve_ms", Json(solve_ms));
+            split_remember(split_memory_key(layout_signature(System(project))), known);
             return project;
         };
         auto sample_worst = [](const ProbabilisticResults& a, const ProbabilisticResults& b, double abstol) {
@@ -891,8 +894,10 @@ int main() {
 
         // How far along, and a stop, in parts: the bar hears from inside the realisations being
         // solved -- two at a time, so up to two of them along -- and a stop asked for inside one
-        // stops its parts, the other's and the run.
-        if (four >= 2) {
+        // stops its parts, the other's and the run. So where their parts are solved apart, more
+        // of them than each has threads and one after another, with no clock between them.
+        for (const double solve_ms : {0.0, 40000.0}) {
+            if (four < 2) break;
             ProbabilisticOptions o;
             static_cast<DesignOptions&>(o) = eight;
             o.threads = 4;
@@ -905,10 +910,15 @@ int main() {
                 most_along = std::max(most_along, part);
                 if (part > 0) parts_heard++;
             };
-            ProbabilisticResults heard = run_probabilistic(learned(bio, 8.0), o);
+            ProbabilisticResults heard = run_probabilistic(learned(bio, 8.0, solve_ms), o);
             CHECK_MSG(parts_of(heard) >= 2 && done.size() == 8 && done.back() == 8, "progress in parts: " + json_text(heard.stats, 0));
             CHECK_MSG(parts_heard > 0 && most_along <= PROB_IN_PARTS_AT_ONCE,
                       "the bar hears how far along the realisations in parts are: " + std::to_string(most_along));
+            RunOptions replay;
+            replay.threads = static_cast<int>(parts_of(heard));
+            const Json split = run_realisation(learned(bio, 8.0, solve_ms), 1, eight, replay).results.stats.get("split");
+            CHECK_MSG(split.get("used") == Json(true) && split.has("apart") == (solve_ms > 0 && parts_of(heard) < 4),
+                      "a realisation's parts apart once a run of the model is timed: " + split.get("why").as_string());
             ProbabilisticOptions s;
             static_cast<DesignOptions&>(s) = eight;
             s.threads = 4;
@@ -917,7 +927,7 @@ int main() {
             s.stopped = [&] { return ++asked > 1; };
             std::string kind;
             try {
-                run_probabilistic(learned(bio, 8.0), s);
+                run_probabilistic(learned(bio, 8.0, solve_ms), s);
             } catch (const SolverError& e) {
                 kind = e.kind;
             }

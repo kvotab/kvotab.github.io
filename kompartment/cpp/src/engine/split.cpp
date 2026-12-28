@@ -865,6 +865,7 @@ SplitPlan plan_split(const System& sys, const Project& project, const PlanOption
     if (plan.use && plan.mode == "auto" && timed && per > 0 && parts > static_cast<long long>(plan.bins.size()) && parts <= per * cores) {
         plan.bins.clear();
         for (long long j = 0; j < parts; j++) plan.bins.push_back({static_cast<int>(j)});
+        plan.apart = true;
         // The packing by states said its cores last ("..., on 6 cores"): these are the parts'.
         std::string why = plan.why;
         const std::string cores_said = " cores";
@@ -1080,6 +1081,11 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
     std::vector<std::optional<PartRun>> outcome(static_cast<std::size_t>(nb));
     // Where each part is: its fraction, and its clock -- the run's start until it has said.
     std::vector<std::pair<double, double>> progress(static_cast<std::size_t>(nb), {0.0, sys.start_time});
+    // How much of the work each is taken to be, as the application weighs them: its states,
+    // where they outnumber the threads and are taken one after another.
+    std::vector<double> weight;
+    for (const SplitJob& job : jobs) weight.push_back(nb > count ? static_cast<double>(job.states) : 1.0);
+    const double weighed = std::accumulate(weight.begin(), weight.end(), 0.0);
     std::mutex heard;
     std::atomic<bool> stop{false};
     std::atomic<int> next{0};
@@ -1160,11 +1166,13 @@ SplitRun run_split(const std::shared_ptr<const Project>& project, System& sys, c
                 double fraction = 0, at = 0;
                 {
                     std::lock_guard<std::mutex> hold(heard);
-                    for (const auto& p : progress) fraction += p.first;
-                    fraction /= nb;
+                    for (std::size_t j = 0; j < progress.size(); j++) fraction += weight[j] * progress[j].first;
+                    fraction /= weighed;
                     at = progress.front().second;
                     for (const auto& p : progress) at = jl_min(at, p.second);
                 }
+                // Of parts taken in turn, the slowest's clock is the start until the last begins.
+                if (plan.apart) at = std::numeric_limits<double>::quiet_NaN();
                 if (!stopped && !options.on_progress(fraction, at)) {
                     stopped = true;
                     stop = true;
@@ -1516,6 +1524,7 @@ Results run_whole_or_split(const std::shared_ptr<const Project>& project, const 
         account.set("jobs", plan.ran);
         account.set("wallMs", Json(plan.wall_ms));
         account.set("gain", plan.gain ? Json(*plan.gain) : Json());
+        if (plan.apart) account.set("apart", Json(true));
     }
     results->stats.set("split", account);
     return std::move(*results);

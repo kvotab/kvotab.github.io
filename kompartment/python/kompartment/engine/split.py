@@ -927,7 +927,11 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     name, the states each job owns, and its recorders' histories onto the
     whole system. Each part is run with ``compiled`` as
     :func:`~kompartment.engine.runner.run` takes it, and given ``inputs`` -- a
-    realisation's, set into its build by name -- where there are some. Returns
+    realisation's, set into its build by name -- where there are some.
+    ``on_progress(fraction, t)`` hears the jobs' mean fraction -- each weighed
+    by its states where they outnumber the processes -- and the slowest one's
+    clock, or ``nan`` for parts solved apart: taken in turn, they have no clock
+    between them. Returns
     ``{'solution', 'wall_ms', 'jobs', 'whole_ms', 'expected_ms',
     'processes'}``, ``jobs`` a line per job, ``whole_ms`` None for parts
     solved apart; raises if anything does not add up, and the caller solves
@@ -950,6 +954,9 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     # Where each part is: its fraction, and its clock -- the run's start until
     # it has said, since a part that has not begun is there.
     progress = [(0.0, float(system.start_time))] * len(jobs)
+    # How much of the work each is taken to be, as the application weighs them: its states, where
+    # they outnumber the processes and are taken one after another.
+    weight = [jb['states'] if len(jobs) > count else 1 for jb in jobs]
 
     def stopped() -> SolverError:
         if stop is not None:
@@ -990,8 +997,10 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
                 progress[j] = (1.0, float(system.end_time))
             if on_progress is not None:
                 # The parts' mean fraction, and the slowest part's clock: the
-                # run is as far along as its last part.
-                on_progress(sum(p[0] for p in progress) / len(progress), min(p[1] for p in progress))
+                # run is as far along as its last part. Of parts taken in turn
+                # that is the start until the last begins: no clock.
+                on_progress(sum(w * p[0] for w, p in zip(weight, progress)) / sum(weight),
+                            math.nan if plan.get('apart') else min(p[1] for p in progress))
     except BaseException:
         # Whatever ended it early, the parts still running are told to stop,
         # where they were given the means: a run with a signal.

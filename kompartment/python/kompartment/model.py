@@ -5233,7 +5233,8 @@ class Model:
 
         Keyword arguments override simulation settings for this run only --
         ``m.run(end_time=1e6, solver='ros23', rtol=1e-8)`` -- without changing
-        the model. ``on_progress(fraction, t)`` is called as the run goes.
+        the model. ``on_progress(fraction, t)`` is called as the run goes, ``t``
+        being ``nan`` where its parts are solved one after another.
         ``workers`` caps the processes of a run solved in parts
         (``split='on'``; every core by default). ``compiled`` -- 'auto', True
         or False -- is whether the solve runs compiled with numba (see

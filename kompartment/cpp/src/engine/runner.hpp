@@ -113,7 +113,9 @@ private:
     std::shared_ptr<const std::vector<Json>> listed_;   // `outputs`, made whole where it was asked for
 };
 
-/// `on_progress(fraction, t)` is called as the run goes; returning false stops the run.
+/// `on_progress(fraction, t)` is called as the run goes; returning false stops the run. `t` is
+/// the time it has reached: NaN for a run whose parts are solved one after another
+/// (engine/split), which have no one time between them.
 using ProgressFunction = std::function<bool(double fraction, double t)>;
 
 /// A system of equations standing over the model's own, integrated by a run's machinery in

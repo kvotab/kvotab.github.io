@@ -311,7 +311,8 @@ using KeepFunction = std::function<bool(const std::string& name, const Json& des
 using RealisationProgress = std::function<void(long long done, long long total)>;
 /// `on_part(done, total, part)`: called while the realisations are solved, at most ten times a
 /// second, one call at a time -- how many are in, and how far along the ones being solved are
-/// between them, in realisations: each its share of the output times passed (`grid_share`).
+/// between them, in realisations: each its share of the output times passed (`grid_share`),
+/// or of its work where its parts are solved one after another and it has no one time.
 using RealisationPart = std::function<void(long long done, long long total, double part)>;
 
 /// How far along a realisation is that its solver has taken to `at`: the share of the output

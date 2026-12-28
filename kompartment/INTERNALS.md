@@ -6646,9 +6646,19 @@ The progress of parts taken in turn has no single clock: a part not yet
 started is at the start, and the slowest part's clock would hold the page's
 bar there until the last part began, so a split solved apart says how far it
 has got by the fraction of the work done, each part weighed by its states, and
-no clock (`postSplitProgress`). The pace a split keeps for a whole solve tried
-beside it (`behindSplit`) is still the slowest part's clock, which is finite
-once every part has started.
+no clock (`postSplitProgress`). The engines say it alike (`run_split`): the
+fraction so weighed, and NaN for the clock, which goes to the page as `null` --
+C++'s and Julia's writers of JSON make it that, and Python's service says it
+so. C++ and Python gave the slowest part's clock until they were compared with
+this. On four made-up models of 16 to 32 parts, each part's reports timed alone
+and the threads' taking of the parts reckoned from them, the page's bar then
+stood still for 70 to 98 % of the run on four threads and on ten, where it now
+stands still for 10 to 22 % at the longest; counting the output times each part
+has passed, in place of its share of the span, is no better on the whole. The
+account a run brings back says that its parts were solved apart (`apart`), from
+which the page words the tooltip of *split* in the status line (`splitDetail`).
+The pace a split keeps for a whole solve tried beside it (`behindSplit`) is
+still the slowest part's clock, which is finite once every part has started.
 
 Measured in Chrome on the assessment's model of 332,575 states, its 32
 parts on four cores, the page's own worker, the two ways alternated over two
@@ -8415,16 +8425,20 @@ made the assessment's half of it, and with it the gain a sample is solved in
 parts by (`realisations_in_parts`) -- so a model's first split is packed by
 states, and what it learns stands for the runs after it. The account's
 `workers` is then the threads the bins ran on, not the bins, and no more of
-them run at once than the threads the plan was made for. On the assessment an
-ordinary run took 11.5 s on ten threads where, packed by states (six bins,
-once timed), it took 15.8, and 13.5 s on four where it took 21.5; the spread
-through the page, after a run of the model, 105 s on ten cores where it took
-128, and 89 s with *Cores* at 4 where it took 174 -- each of the two then on
-every thread, which with *Cores* at 4 left cores free for the other -- at an
-engine peak of 8.9 GB where it was 7.9, and 7.7 where it was 7.2. The uranium
-chain, 56,475 of the 332,575 states and 11.4 s alone, sets the floor: no packing runs
-the model sooner. The browser and the Python and Julia engines solve a timed
-model's parts apart as well since (*Parts solved apart*, above).
+them run at once than the threads the plan was made for. A realisation of a
+sample solved so counts in the bar by how much of its parts is solved, having
+no clock, where another counts by the output times it has passed
+(`grid_share`): by the slowest part's clock it counted for nothing until its
+last part had begun. On the assessment an ordinary run took 11.5 s on ten
+threads where, packed by states (six bins, once timed), it took 15.8, and 13.5 s
+on four where it took 21.5; the spread through the page, after a run of the
+model, 105 s on ten cores where it took 128, and 89 s with *Cores* at 4 where it
+took 174 -- each of the two then on every thread, which with *Cores* at 4 left
+cores free for the other -- at an engine peak of 8.9 GB where it was 7.9, and
+7.7 where it was 7.2. The uranium chain, 56,475 of the 332,575 states and 11.4 s
+alone, sets the floor: no packing runs the model sooner. The browser and the
+Python and Julia engines solve a timed model's parts apart as well since (*Parts
+solved apart*, above).
 
 **Parts kept built, and their inputs found at once, on the C++ engine.**
 Measured on the assessment, a pair of realisations in parts kept the ten

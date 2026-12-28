@@ -24,14 +24,18 @@ independent decay chains, whole against split.
 
 from __future__ import annotations
 
+import concurrent.futures as cf
 import contextlib
 import copy
 import importlib
+import itertools
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -814,7 +818,6 @@ class SplitRuns(unittest.TestCase):
         those of its model solved alone, to the bit, filed back by name. The
         whole solve's time stands in what auto learns, and the gain is the
         split's against it."""
-        import concurrent.futures as cf
         model = chains(4, 3, 3)
         timed = {'solve_ms': 60000.0, 'gain': 3.0}
         with mock.patch.object(S, 'recall', return_value=dict(timed)), \
@@ -1016,14 +1019,73 @@ class SplitRuns(unittest.TestCase):
         for (f0, t0), (f1, t1) in zip(heard, heard[1:]):
             self.assertLessEqual(f0, f1)
             self.assertLessEqual(t0, t1)
+        # Of parts solved apart, taken in turn, no clock.
+        heard.clear()
+        timed = {'solve_ms': 60000.0, 'gain': 3.0}
+        with mock.patch.object(S, 'recall', return_value=timed):
+            r = run(with_split(model, 'auto'), workers=2, on_progress=lambda f, at: heard.append((f, at)))
+        self.assertTrue(r.stats['split']['apart'])
+        self.assertEqual(heard[-1][0], 1.0)
+        self.assertEqual([f for f, _ in heard], sorted(f for f, _ in heard))
+        self.assertTrue(all(math.isnan(at) for _, at in heard), heard)
         # Stopped once it has begun: the parts stop and the run says so.
-        began: List[float] = []
-        long = with_split(model, 'on', end_time=model['simulation']['end_time'] * 1000)
-        started = time.perf_counter()
-        with self.assertRaises(SolverError) as caught:
-            run(long, workers=4, on_progress=lambda f, at: began.append(f), signal=lambda: bool(began))
-        self.assertEqual(caught.exception.code, 'aborted')
-        self.assertLess(time.perf_counter() - started, 60)
+        for mode, workers, known in (('on', 4, None), ('auto', 2, timed)):
+            began: List[float] = []
+            long = with_split(model, mode, end_time=model['simulation']['end_time'] * 1000)
+            started = time.perf_counter()
+            with self.subTest(mode), mock.patch.object(S, 'recall', return_value=known), \
+                    self.assertRaises(SolverError) as caught:
+                run(long, workers=workers, on_progress=lambda f, at: began.append(f), signal=lambda: bool(began))
+            self.assertEqual(caught.exception.code, 'aborted')
+            self.assertLess(time.perf_counter() - started, 60)
+
+    def test_how_far_along_parts_taken_in_turn_are(self) -> None:
+        """Parts that outnumber the processes, which take them one after
+        another, each count by their states; with a process each, all alike.
+        With it the slowest one's clock, which is the start until every one has
+        begun -- so for parts solved apart, none. The last part to begin is
+        held until the others are done and what that comes to has been said,
+        the processes being threads of this one."""
+        class Threads(cf.ThreadPoolExecutor):
+            def __init__(self, max_workers: int, mp_context: Any, initializer: Any, initargs: Any) -> None:
+                super().__init__(max_workers, initializer=initializer, initargs=initargs)
+
+        project = with_split(example('landscape'), 'auto')
+        system = build_system(project)
+        apart = S.plan_split(system, project, mode='auto', workers=2, known={'solve_ms': 60000.0, 'gain': 3.0})
+        bins = S.plan_split(system, project, mode='on', workers=3)
+        self.assertEqual((apart.get('apart'), len(apart['jobs'])), (True, 3), apart['why'])
+        self.assertEqual((bins.get('apart'), len(bins['bins'])), (None, 3), bins['why'])
+        sizes = sorted(j['states'] for j in apart['jobs'])
+        others = (sizes[1] + sizes[2]) / sum(sizes)
+        self.assertGreater(others, 0.7)
+        part_job = S._part_job
+        for plan, processes, share in ((apart, 1, others), (bins, 1, others), (bins, 3, 2 / 3)):
+            begun, said = itertools.count(1), threading.Event()
+            heard: List[Any] = []
+
+            def held(*args: Any) -> Any:
+                if next(begun) == 3:
+                    said.wait(60)
+                return part_job(*args)
+
+            def hear(fraction: float, at: float) -> None:
+                heard.append((fraction, at))
+                if fraction == share:
+                    said.set()
+
+            with self.subTest(apart=plan is apart, processes=processes), mock.patch.dict(S._WORKER), \
+                    mock.patch('concurrent.futures.ProcessPoolExecutor', Threads), \
+                    mock.patch.object(S, '_part_job', held):
+                S.run_split(project, system, plan, workers=processes, on_progress=hear, compiled=False)
+                clocks = [at for fraction, at in heard if fraction == share]
+                self.assertTrue(clocks, heard)
+                if plan is apart:
+                    self.assertTrue(all(math.isnan(at) for _, at in heard), heard)
+                else:
+                    self.assertEqual(set(clocks), {float(system.start_time)})
+                self.assertEqual(heard[-1][0], 1.0)
+                self.assertEqual([f for f, _ in heard], sorted(f for f, _ in heard))
 
     def test_a_script_needs_no_main_guard(self) -> None:
         """The processes load this package and nothing of the caller's: a

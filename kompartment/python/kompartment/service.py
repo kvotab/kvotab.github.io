@@ -209,6 +209,11 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             last[0] = now
             say(id=job_id, event='progress', **fields)
 
+    def along(fraction: float, at: float) -> None:
+        # Parts solved one after another have no clock between them: null, since
+        # JSON has no word for a number that is none.
+        throttled(fraction=float(fraction), at=float(at) if math.isfinite(at) else None)
+
     try:
         raw = json.loads(job['model']) if isinstance(job.get('model'), str) else job.get('model')
         if kind in _OF_A_MODEL:
@@ -223,12 +228,8 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             built = time.perf_counter()
             system = build_system(project)
             build_ms = (time.perf_counter() - built) * 1000
-
-            def progress(fraction: float, at: float) -> None:
-                throttled(fraction=float(fraction), at=float(at))
-
             say(id=job_id, event='stage', stage='solving')
-            res = run(project, system=system, on_progress=progress, signal=stopped)
+            res = run(project, system=system, on_progress=along, signal=stopped)
             if stopped():
                 raise _Stopped()
             res.timing = {**(res.timing or {}), 'build_ms': build_ms}
@@ -240,13 +241,9 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
             design = {k: options[k] for k in ('seed', 'iterations', 'latin', 'varied', 'tornado')
                       if options.get(k) is not None}
             say(id=job_id, event='stage', stage='solving')
-
-            def replayed(fraction: float, at: float) -> None:
-                throttled(fraction=float(fraction), at=float(at))
-
             # How far along it is, as a run says it, and stopped as a run is: left to
             # finish, a Stop could only end the engine, and all it holds with it.
-            r = run_realization(raw, int(options.get('index') or 0), on_progress=replayed, signal=stopped, **design)
+            r = run_realization(raw, int(options.get('index') or 0), on_progress=along, signal=stopped, **design)
             if stopped():
                 raise _Stopped()
             say(id=job_id, event='stage', stage='writing')
@@ -271,11 +268,7 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
         elif kind == 'local-sensitivity':
             from .engine.localsens import run_sensitivity
             say(id=job_id, event='stage', stage='solving')
-
-            def moved(fraction: float, at: float) -> None:
-                throttled(fraction=float(fraction), at=float(at))
-
-            r = run_sensitivity(raw, options.get('parameters'), on_progress=moved, signal=stopped)
+            r = run_sensitivity(raw, options.get('parameters'), on_progress=along, signal=stopped)
             if stopped():
                 raise _Stopped()
             say(id=job_id, event='stage', stage='writing')
@@ -299,11 +292,7 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
 
             def careful(project: Any) -> Any:
                 say(id=job_id, event='stage', stage='solving')
-
-                def progress(fraction: float, at: float) -> None:
-                    throttled(fraction=float(fraction), at=float(at))
-
-                res = run(project, on_progress=progress, signal=stopped)
+                res = run(project, on_progress=along, signal=stopped)
                 if stopped():
                     raise _Stopped()
                 return res

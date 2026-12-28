@@ -199,6 +199,7 @@ struct SplitPlan {
     std::vector<int> owner;                 // per state: its job
     std::vector<std::string> keys;
     std::vector<std::vector<int>> bins;     // per bin: its jobs
+    bool apart = false;                     // each part solved apart, a bin of its own
     int parts = 0;
     std::vector<SplitRecorder> recorders;
     // What a run of it did: a line per bin, its wall time and its gain.
@@ -229,8 +230,8 @@ struct PlanOptions {
 /// share of the whole model's build and of its solve, the bins run side by side, and a split
 /// costs `start_ms` once. Without `known` the ratio is judged on the model's shape alone,
 /// with a larger margin and only for a large model. Where the constants say so (`part_bins`),
-/// auto then makes each part a bin of its own instead, however many the threads; a split asked
-/// for is packed as the application packs it.
+/// auto then makes each part a bin of its own instead (`apart`), however many the threads; a
+/// split asked for is packed as the application packs it.
 SplitPlan plan_split(const System& sys, const Project& project, const PlanOptions& options = {});
 
 /// The plan's bins as the jobs the threads are given (`binJobs`): one per bin, its jobs'
@@ -361,9 +362,11 @@ struct SplitRunOptions {
     /// The parts kept built from the last run, and for the next (`KeptParts`); none: each part
     /// built for this run alone.
     KeptParts* keep = nullptr;
-    /// The parts' mean fraction and the slowest one's clock, about ten times a second, from
-    /// the calling thread; false stops every part, and the run throws `SolverError`
-    /// `aborted`. What it throws stops the parts, and comes out once they have stopped.
+    /// The parts' mean fraction -- each weighed by its states where they outnumber the
+    /// threads -- and the slowest one's clock, or NaN for parts solved apart (`apart`): taken
+    /// in turn, they have no clock between them. About ten times a second, from the calling
+    /// thread; false stops every part, and the run throws `SolverError` `aborted`. What it
+    /// throws stops the parts, and comes out once they have stopped.
     ProgressFunction on_progress;
     SplitConstants constants = SPLIT_CONSTANTS;
 };

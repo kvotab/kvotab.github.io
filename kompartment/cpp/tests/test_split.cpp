@@ -10,13 +10,14 @@
 // to one job's materials and built; measurements close or not.
 //
 // Besides, here: every split run again on 1, 2, 3 and 8 threads for the same bins, the same
-// bits; progress said and a run stopped; a split whose progress throws, solved whole, to the
-// bit of a whole run; a run side by side, one thread, a system given; what auto learns, in
-// this process and in its file, and a file written by hand with what is not a number in it;
-// this engine's constants; parts kept built from one run to the next, to the bit of parts
-// built anew; the parts' block LUs shared with the threads that have no part left, to the
-// bit of nothing shared; runs solved whole helped by the threads they may use besides their
-// own, to the bit of a run on one thread, and no helper for a run side by side or a small one.
+// bits; progress said and a run stopped -- of parts taken in turn, each part's share by its
+// states and no clock; a split whose progress throws, solved whole, to the bit of a whole run;
+// a run side by side, one thread, a system given; what auto learns, in this process and in
+// its file, and a file written by hand with what is not a number in it; this engine's
+// constants; parts kept built from one run to the next, to the bit of parts built anew; the
+// parts' block LUs shared with the threads that have no part left, to the bit of nothing
+// shared; runs solved whole helped by the threads they may use besides their own, to the bit
+// of a run on one thread, and no helper for a run side by side or a small one.
 //
 // KOMPARTMENT_SPLIT_ONLY=text runs only the cases whose name holds it (for a sanitizer build).
 // KOMPARTMENT_SPLIT_TIMING=1 times a made-up model of independent chains, whole and split.
@@ -245,7 +246,13 @@ std::string model_text(const Json& model, const Json& options, const std::vector
     for (std::size_t i = 0; i < options.size(); i++)
         for (std::size_t k = 0; k < constants.size(); k++) {
             const PlanOptions po = plan_options(options[i], constants[k]);
-            lines.push_back("plan " + std::to_string(i + 1) + "/" + std::to_string(k + 1) + " " + said([&] { return plan_text(plan_split(*sys, *project, po)); }));
+            lines.push_back("plan " + std::to_string(i + 1) + "/" + std::to_string(k + 1) + " " + said([&] {
+                const SplitPlan plan = plan_split(*sys, *project, po);
+                // Apart as its words say it, each part a bin of its own.
+                const bool worded = plan.why.find(" parts solved apart, on ") != std::string::npos;
+                CHECK_MSG(plan.apart == worded && (!plan.apart || plan.bins.size() == plan.jobs.size()), "apart, by its words: " + plan.why);
+                return plan_text(plan);
+            }));
         }
     // Last: laying the layers out works the whole system out at its first instant.
     auto layers = whole_layers(*sys, *project);
@@ -1020,29 +1027,63 @@ int main() {
         bool alone = apart.use && apart.bins.size() == 6 && apart.why.size() >= said.size() &&
                      apart.why.compare(apart.why.size() - said.size(), said.size(), said) == 0;
         for (std::size_t b = 0; alone && b < apart.bins.size(); b++) alone = apart.bins[b] == std::vector<int>{static_cast<int>(b)};
-        CHECK_MSG(alone, "six parts on two threads: " + apart.why);
+        CHECK_MSG(alone && apart.apart, "six parts on two threads: " + apart.why);
         // Not before a run of the model has been timed: a whole solve is reckoned from bins of
         // several parts, not from parts alone.
         PlanOptions untimed = po;
         untimed.known = Json::object({{"gain", Json(8.0)}});
-        CHECK_MSG(plan_split(sys, *project, untimed).bins.size() == 2, "a model not timed yet");
+        auto in_bins = [&](const PlanOptions& o) {
+            const SplitPlan p = plan_split(sys, *project, o);
+            return p.bins.size() == 2 && !p.apart;
+        };
+        CHECK_MSG(in_bins(untimed), "a model not timed yet");
         PlanOptions plain = po;
         plain.constants.part_bins = 0;
-        CHECK_MSG(plan_split(sys, *project, plain).bins.size() == 2, "no parts apart, by the constants");
+        CHECK_MSG(in_bins(plain), "no parts apart, by the constants");
         PlanOptions asked = po;
         asked.mode = Json("on");
-        CHECK_MSG(plan_split(sys, *project, asked).bins.size() == 2, "a split asked for");
+        CHECK_MSG(in_bins(asked), "a split asked for");
         PlanOptions crowded = po;
         crowded.constants.part_bins = 2;
-        CHECK_MSG(plan_split(sys, *project, crowded).bins.size() == 2, "three parts a thread, two allowed");
+        CHECK_MSG(in_bins(crowded), "three parts a thread, two allowed");
         split_memory_forget();
         split_remember(split_memory_key(layout_signature(sys)), Json::object({{"solve_ms", Json(40000.0)}, {"gain", Json(8.0)}}));
         RunOptions two;
         two.threads = 2;
+        std::vector<std::pair<double, double>> heard;
+        two.on_progress = [&](double fraction, double at) {
+            heard.emplace_back(fraction, at);
+            return true;
+        };
         Results parted = run_project(project, nullptr, two);
+        two.on_progress = nullptr;
         const Json& account = parted.stats.get("split");
         CHECK_MSG(account.get("used") == Json(true) && account.get("workers").as_int() == 2 && account.get("jobs").size() == 6,
                   json_text(account, 0).substr(0, 300));
+        // And says that they were, as the application's account does, which the page reads.
+        std::vector<std::string> keys;
+        for (const auto& [k, _] : account.obj()) keys.push_back(k);
+        CHECK_EQ(joined(keys, ","), "used,mode,why,predicted,parts,workers,jobs,wallMs,gain,apart");
+        CHECK(account.get("apart") == Json(true));
+        // How far along, to the end, with no clock: taken in turn, they have none between them.
+        bool rising = !heard.empty() && heard.back().first == 1.0;
+        for (std::size_t k = 0; k < heard.size(); k++) rising = rising && std::isnan(heard[k].second) && (k == 0 || heard[k - 1].first <= heard[k].first);
+        CHECK_MSG(rising, "progress of parts apart: " + std::to_string(heard.size()) + " heard");
+        // Stopped, they stop, and the run says so.
+        {
+            Json longer = with_split(six, "auto");
+            longer["simulation"].set("end_time", Json(six.get("simulation").get("end_time").as_double() * 1000));
+            RunOptions stop;
+            stop.threads = 2;
+            stop.on_progress = [](double, double) { return false; };
+            std::string kind;
+            try {
+                run_project(std::make_shared<const Project>(longer), nullptr, stop);
+            } catch (const SolverError& e) {
+                kind = e.kind;
+            }
+            CHECK_EQ(kind, std::string("aborted"));
+        }
         CHECK_MSG(run_log(parted).find("split: 6 independent parts on 2 cores (auto)") != std::string::npos, run_log(parted));
         Results whole = run_project(project_of(six, "off"), nullptr, two);
         CHECK_MSG(worst(whole, parted) < 2e-4, "six parts apart against the run whole: " + std::to_string(worst(whole, parted)));
@@ -1054,6 +1095,60 @@ int main() {
         CHECK(build_fixed(quarters, 100, 20.0, 0.5) == std::optional<double>(0.0));
         const std::optional<double> paired = build_fixed(quarters, 100, 20.0, 0.5, 2);
         CHECK_MSG(paired && std::fabs(*paired - 1.0 / 9.0) < 1e-12, paired ? std::to_string(*paired) : std::string("none"));
+    }
+
+    // How far along a run in parts is: where they outnumber the threads, which take them one
+    // after another, each part counts by its states; where each has a thread, all alike. With it
+    // the slowest one's clock, which is the start until every one has begun -- so for parts
+    // solved apart, none. The last part to begin is held until the others are done and what that
+    // comes to has been said.
+    if (wanted("shares")) {
+        auto project = project_of(model_of("landscape"), "auto");
+        System sys(project);
+        auto planned = [&](const std::string& mode, int workers) {
+            PlanOptions po;
+            po.mode = Json(mode);
+            po.workers = workers;
+            po.known = Json::object({{"solve_ms", Json(40000.0)}, {"gain", Json(8.0)}});
+            return plan_split(sys, *project, po);
+        };
+        const SplitPlan apart = planned("auto", 2), bins = planned("on", 3);
+        CHECK_MSG(apart.apart && apart.bins.size() == 3 && !bins.apart && bins.bins.size() == 3, "the landscape: " + apart.why + " / " + bins.why);
+        // What is wrong with what is said of a run whose parts but the last to begin come to `share`.
+        auto wrong = [&](const SplitPlan& plan, int threads, double share) {
+            const int all = static_cast<int>(plan.bins.size());
+            std::atomic<int> begun{0};
+            std::atomic<bool> said{false};
+            SplitRunOptions so;
+            so.threads = threads;
+            so.prepare_part = [&](System&, const Project&) {
+                if (++begun < all) return;
+                for (int k = 0; k < 3000 && !said.load(); k++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            };
+            std::string bad;
+            double before = 0;
+            so.on_progress = [&](double fraction, double at) {
+                if (fraction < before) bad += " falls to " + std::to_string(fraction);
+                if (plan.apart ? !std::isnan(at) : !std::isfinite(at)) bad += " a clock of " + std::to_string(at);
+                if (fraction == share && !plan.apart && at != sys.start_time) bad += " past " + std::to_string(at) + " with a part not begun";
+                if (fraction == share) said = true;
+                before = fraction;
+                return true;
+            };
+            run_split(project, sys, plan, so);
+            if (!said.load()) bad += " never " + std::to_string(share);
+            if (before != 1.0) bad += " ends at " + std::to_string(before);
+            return bad;
+        };
+        // On one thread the smallest is taken last; on a thread each, any may be the last to begin.
+        std::vector<double> sizes;
+        for (const SplitJob& j : apart.jobs) sizes.push_back(static_cast<double>(j.states));
+        std::sort(sizes.begin(), sizes.end());
+        const double others = (sizes[1] + sizes[2]) / (sizes[0] + sizes[1] + sizes[2]);
+        CHECK_MSG(others > 0.7, "the smallest of three parts far from a third of the states");
+        CHECK_EQ(wrong(apart, 1, others), std::string());
+        CHECK_EQ(wrong(bins, 1, others), std::string());
+        CHECK_EQ(wrong(bins, 3, 2.0 / 3.0), std::string());
     }
 
     // Parts kept built from one run to the next (`KeptParts`), as a task of a sample solved in

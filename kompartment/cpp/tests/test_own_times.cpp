@@ -287,7 +287,8 @@ int main() {
         }
     }
     // How far along the realisations being solved are (`on_part`): heard while they are solved, within
-    // bounds, the count rising, the last with nothing being solved -- and no number changed by it.
+    // bounds, each by the output times it has passed, not by its share of the span, the count rising,
+    // the last with nothing being solved -- and no number changed by it.
     {
         CHECK(grid_share({0, 10, 20, 30}, 15) == 0.5 && grid_share({0, 10, 20, 30}, -1) == 0.0 && grid_share({0, 10, 20, 30}, 30) == 1.0 &&
               grid_share({0, 10, 20, 30}, 0) == 0.25 && grid_share({0, 10, 20, 30}, std::nan("")) == 0.0);
@@ -301,15 +302,17 @@ int main() {
             for (std::size_t w = 0; w < plain.outputs.size(); w++)
                 for (long long i = 0; i < 6; i++)
                     for (std::size_t j = 0; j < plain.t.size(); j++) CHECK_BITS(with.value(w, i, j), plain.value(w, i, j));
-            bool bounded = !heard.empty(), some = false, rising = true;
+            bool bounded = !heard.empty(), some = false, rising = true, by_times = true;
             long long was = 0;
             for (const auto& [done, total, part] : heard) {
+                const double passed = part * static_cast<double>(plain.t.size());
+                by_times = by_times && std::fabs(passed - std::round(passed)) < 1e-9;
                 bounded = bounded && total == 6 && done >= 0 && done <= 6 && part >= 0.0 && part <= threads;
                 some = some || part > 0.0;
                 rising = rising && done >= was;
                 was = done;
             }
-            CHECK_MSG(bounded && some && rising, "on " + std::to_string(threads) + " threads: " + std::to_string(heard.size()) + " heard");
+            CHECK_MSG(bounded && some && rising && by_times, "on " + std::to_string(threads) + " threads: " + std::to_string(heard.size()) + " heard");
             CHECK(!heard.empty() && std::get<0>(heard.back()) == 6 && std::get<2>(heard.back()) == 0.0);
         }
     }

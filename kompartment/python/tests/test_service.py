@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -504,6 +505,35 @@ class Analyses(unittest.TestCase):
             self.assertEqual([c['label'] for c in dydp['chosen']], ['leachRate[I-129]', 'leachRate[Cl-36]'])
             self.assertTrue(dydp['states'] and all(len(s['y']) == len(dydp['t']) and len(s['sens']) == 2
                                                    for s in dydp['states']))
+
+
+class SolvedApart(unittest.TestCase):
+    def test_a_run_whose_parts_are_solved_one_after_another_says_no_clock(self):
+        # Once a run of a model has been timed, more parts than cores are solved apart, taken in turn, and
+        # have no clock between them: null, since JSON has no word for a number that is none. Here two
+        # cores, and the biosphere's four parts, of a check of a run held here and of a realisation. (A run
+        # of the model is given its build, and is solved whole.)
+        from kompartment.engine import split
+        bio = (EXAMPLES / 'biosphere.json').read_text()
+        out = _Said('r1')
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(split, 'recall', return_value={'solve_ms': 60000.0, 'gain': 3.0}), \
+                mock.patch.object(split.os, 'cpu_count', return_value=2):
+            lines = [_job('h1', 'run', bio, f'{d}/h1.zip', keep=True),
+                     _job('c1', 'check-run', None, f'{d}/c1.json', run='h1'),
+                     _job('r1', 'replay', bio, f'{d}/r1.zip', index=1, seed=3, iterations=4)]
+            serve(stdin=io.StringIO('\n'.join(lines) + '\n'), stdout=out)
+            with zipfile.ZipFile(f'{d}/r1.zip') as z:
+                account = json.loads(z.read('results/meta.json'))['stats']['split']
+        self.assertTrue(account['used'] and account['apart'], account)
+        self.assertNotIn('NaN', out.getvalue())
+        events = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual({e['id']: e['event'] for e in events if e.get('event') in ('done', 'error')},
+                         {'h1': 'done', 'c1': 'done', 'r1': 'done'}, [e for e in events if e.get('event') == 'error'])
+        for job, clock in (('h1', float), ('c1', type(None)), ('r1', type(None))):
+            said = [e for e in events if e.get('id') == job and e.get('event') == 'progress']
+            self.assertTrue(said and all(isinstance(e['at'], clock) and 0 <= e['fraction'] <= 1 for e in said),
+                            (job, said[:3]))
 
 
 class Sample(unittest.TestCase):

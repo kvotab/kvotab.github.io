@@ -571,8 +571,11 @@ its output points, and on a grid dense where the model is interesting — every
 logarithmic grid, and every series a real file carries — the early ones tick
 over quickly and the rest follow steadily. The model clock goes beside the
 percentage, so something is moving even while the percentage rounds to nothing:
-`24% · 2.6 year`. And building a large model is seconds of work before a single
-step is taken, which the bar says rather than sitting at zero:
+`24% · 2.6 year`. A model whose independent parts the cores solve one after
+another (see [Solving a model in parts](#solving-a-model-in-parts)) has no one
+time: its bar counts how much of the parts is solved, a large part for more than
+a small one, and shows no clock. And building a large model is seconds of work
+before a single step is taken, which the bar says rather than sitting at zero:
 *Building the model…*, with the bar indeterminate.
 
 ### Auto-run

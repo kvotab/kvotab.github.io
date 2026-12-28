@@ -478,7 +478,7 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                 options.on_grid = own == nullptr;
                 options.rows = &pool;
                 if (on_part || stopped)
-                    options.on_progress = [&, slot](double, double at) {
+                    options.on_progress = [&, slot](double fraction, double at) {
                         // Stopped where it is, at its next report: a realisation of minutes is not
                         // solved to its end for a run nobody wants any more.
                         if (stopped && stopped()) {
@@ -486,7 +486,8 @@ SharedOut run_parallel(Held<T>& values, std::vector<std::uint8_t>& ran, const st
                             return false;
                         }
                         if (!on_part) return true;
-                        shares[static_cast<std::size_t>(slot)].store(grid_share(grid, at));
+                        // With no clock, its parts solved one after another: how much of them is solved.
+                        shares[static_cast<std::size_t>(slot)].store(std::isfinite(at) ? grid_share(grid, at) : fraction);
                         const double t = now_s();
                         if (t - last_part.load() < PART_EVERY) return true;
                         std::lock_guard<std::mutex> hold(progress_lock);

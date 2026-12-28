@@ -782,6 +782,39 @@ int main() {
         split_memory_forget();
     }
 
+    // A model of more parts than this machine has cores, a run of it timed as taught here: each part
+    // is solved apart, the cores taking them one after another, and what is said on the way has a
+    // share of the work and no clock (`null`, which JSON can say and NaN it cannot) -- of a run, of
+    // the check of it and of a realisation of it.
+    if (machine >= 3 && machine < 34) {
+        Json chains = parse_json(check::read_file(std::string(KOMPARTMENT_CPP_DIR) + "/tests/fixtures/split.json")).get("models").get("chains(34,2,3)").copy();
+        // (One rate drawn, so that there is a realisation of it.)
+        chains["parameters"][0].set("pdf", parse_json(R"({"kind": "unif", "params": {"min": 0.05, "max": 0.15}, "values": null,
+                                                         "trmin": null, "trmax": null, "inorder": true, "pos": 0})"));
+        const std::string key = split_memory_key(layout_signature(System(std::make_shared<const Project>(chains))));
+        auto apart = [&](const std::string& id, const char* kind, const Json& options) {
+            split_memory_forget();
+            split_remember(key, Json::object({{"solve_ms", Json(40000.0)}, {"gain", Json(8.0)}}));
+            in_buffer.put(job_line(id, kind, Json(json_text(chains, 0)), options));
+            const auto events = out_buffer.until_ended(id);
+            std::string wrong = name_of(events) == "done" ? "" : name_of(events) + " " + message_of(events);
+            double along = -1;
+            for (const Json& e : events) {
+                if (!(e.get("event") == "progress")) continue;
+                if (!(e.has("at") && e.get("at").is_null() && e.get("fraction").is_number() && e.get("fraction").as_double() >= along)) wrong += json_text(e, 0);
+                along = e.get("fraction").as_double();
+            }
+            return along == 1.0 ? wrong : wrong + " " + std::to_string(along);
+        };
+        CHECK_EQ(apart("ap-run", "run", Json::object({{"keep", Json(true)}})), std::string());
+        const Json split = parse_json(zip_entry(check::read_file((scratch / "ap-run.zip").string()), "results/meta.json")).get("stats").get("split");
+        CHECK_MSG(split.get("apart") == Json(true) && split.get("jobs").size() == 34 && split.get("workers").as_int() == static_cast<long long>(machine),
+                  "a run solved apart says so: " + json_text(split, 0).substr(0, 300));
+        CHECK_EQ(apart("ap-check", "check-run", Json::object({{"run", Json("ap-run")}})), std::string());
+        CHECK_EQ(apart("ap-replay", "replay", Json::object({{"index", Json(1)}, {"seed", Json(3)}, {"iterations", Json(4)}})), std::string());
+        split_memory_forget();
+    }
+
     // A tornado and a sensitivity design: their runs go back whole, the inputs counted from 0, the
     // points the design's.
     {

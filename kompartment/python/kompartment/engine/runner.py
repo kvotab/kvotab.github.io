@@ -152,6 +152,9 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
         also_at: Optional[Iterable[float]] = None) -> 'Results':
     """Runs a project (a :class:`Project`, a model dict, or a :class:`kompartment.Model`).
 
+    ``on_progress(fraction, t)`` hears how far the run has come and the time it
+    has reached: ``nan`` for one whose parts are solved one after another
+    (:mod:`kompartment.engine.split`), which have no one time between them.
     ``signal`` (an object with ``aborted``, a mapping, or a callable) stops the
     run, read with the progress, as the application reads it: only when
     ``on_progress`` is given, and for a model with nothing to integrate once it
