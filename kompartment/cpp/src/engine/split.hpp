@@ -142,7 +142,9 @@ SplitJobs split_jobs(const System& sys);
 
 /// The numbers auto weighs a split by (the Julia package's `SplitConstants`): the
 /// application's formulas, with what this engine measured (`SPLIT_CONSTANTS`). The defaults
-/// are the Python package's, under which a plan is the Python package's plan.
+/// are the Python package's, under which a plan is the Python package's plan but for one
+/// thing: that package weighs what building every part on its own costs before it solves
+/// the parts apart, and here that is not weighed.
 ///
 /// - `shared_work`: the share of a whole derivative call every part pays whatever its size
 ///   -- the solver's own work per step.
@@ -171,7 +173,7 @@ struct SplitConstants {
     double auto_solve_ms = 1500.0;
     double auto_gain = 1.2;
     double auto_gain_untimed = 2.0;
-    double start_ms = 650.0;
+    double start_ms = 1700.0;
     std::optional<double> build_fixed;
     double build_contention = 0.0;
     long long untimed_bins = 0;

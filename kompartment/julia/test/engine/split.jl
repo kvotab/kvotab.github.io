@@ -233,7 +233,7 @@ jobs_view(jobs) = [job_view(j) for j in jobs]
                 constants = K.SplitConstants(shared_work=c["SHARED_WORK"], auto_states=c["AUTO_STATES"],
                                              auto_solve_ms=c["AUTO_SOLVE_MS"], auto_gain=c["AUTO_GAIN"],
                                              auto_gain_untimed=c["AUTO_GAIN_UNTIMED"], start_ms=c["START_MS"],
-                                             part_bins=c["PARTS_A_WORKER"])
+                                             part_bins=c["PARTS_A_WORKER"], part_saves=c["PART_SAVES"])
                 # What `SplitConstants()` holds is the Python package's.
                 @test constants == K.SplitConstants()
                 for entry in fx["plans"]
@@ -452,12 +452,12 @@ end
 @testset "each part apart, once a run is timed" begin
     # Auto's own split, of a model whose run has been timed: not when it is asked for, not when
     # every part has a thread of its own, and not past so many parts a thread. By the Python
-    # package's constants, which weigh no builds.
+    # package's constants, but for the builds, which are not weighed.
     apart = "; each of its 12 parts solved apart, on"
     project = K.Project(chains(12, 4, 6))
     sys = K.build_system(project)
     plan(; workers=8, known=Dict("solve_ms" => 40000.0, "gain" => 2.0), mode="auto", build_ms=0.0, kw...) =
-        K.plan_split(sys, project; mode, workers, known, build_ms, constants=K.SplitConstants(; kw...))
+        K.plan_split(sys, project; mode, workers, known, build_ms, constants=K.SplitConstants(; part_saves=nothing, kw...))
     measured = plan()
     @test measured.use && measured.apart
     @test (measured.workers, K.plan_threads(measured)) == (8, 8)
@@ -465,7 +465,7 @@ end
     @test measured.why == "12 parts, the largest 8% of the states; measured at 2.0× the last time$apart 8 cores"
     whole = Dict("solve_ms" => 40000.0)
     expected = plan(known=whole, build_ms=500.0)
-    @test expected.why == "12 parts, the largest 8% of the states; expected 3.7× faster$apart 8 cores"
+    @test expected.why == "12 parts, the largest 8% of the states; expected 3.4× faster$apart 8 cores"
     @test expected.predicted == plan(known=whole, build_ms=500.0, part_bins=0).predicted
     # What a thread is given: a part with its own states and its own recorders.
     work = K.bin_jobs(measured)
@@ -512,8 +512,11 @@ end
     share = Dict{String,Any}("build_fixed" => 0.2)
     @test pays(1601.0, 1000.0; known=share, build_fixed=1.0) && !pays(1599.0, 1000.0; known=share, build_fixed=1.0)
     @test pays(1601.0, 1000.0; build_fixed=0.2) && !pays(1599.0, 1000.0; build_fixed=0.2)
+    # Not measured, and nothing said of it: a tenth and what is over, as a part's solve is taken to
+    # be. 21/120 of the whole's a part, 30/120 a bin of two, so 1/80 more.
+    @test pays(301.0, 1000.0) && !pays(299.0, 1000.0)
     # Not weighed; and a model whose build took no time has none to weigh.
-    @test K._apart_pays(on, 8, 1.0, 1e9, nothing, K.SplitConstants())
+    @test K._apart_pays(on, 8, 1.0, 1e9, nothing, K.SplitConstants(part_saves=nothing))
     @test pays(1.0, 0.0; build_fixed=1.0)
     # One part of ten twelfths beside two small ones, on two threads: its build is what is waited
     # for either way, so the small ones' cost nothing.
@@ -528,7 +531,7 @@ end
     push!(uneven.jobs, K.SplitJob(["D"], 1))
     push!(uneven.bins[2], 3)
     push!(uneven.owner, 3)
-    large(S) = K._apart_pays(uneven, 4, S, 100.0, nothing, K.SplitConstants(part_saves=0.25, build_contention=0.5))
+    large(S) = K._apart_pays(uneven, 4, S, 100.0, nothing, K.SplitConstants(part_saves=0.25, build_fixed=0.0, build_contention=0.5))
     @test large(401.0) && !large(399.0)
     # Three alike on two threads, a build and a half each to one: a half more, against a quarter
     # of two thirds.

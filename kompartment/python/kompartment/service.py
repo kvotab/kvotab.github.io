@@ -39,6 +39,12 @@ writes (:func:`kompartment.io.dataset.write_dataset`); a ``probabilistic`` one
 writes the model and the sample (:func:`kompartment.io.dataset.write_sample_archive`).
 The page reads either the way it reads a file somebody opened.
 
+A run is solved in its parts, each in a process of its own, where the model's
+*Split into parts* says so, or leaves it to be weighed and it is expected to pay
+(:func:`kompartment.engine.split.run_whole_or_split`); so are a replay and the run
+that checks another. The processes are kept for the next (``CREW_IDLE_S``), and let
+go before a sample, which has processes of its own.
+
 A ``replay`` job runs one realisation of a probabilistic run (``index``, from
 0, with the run's ``seed``, ``iterations``, ``latin``, ``varied`` and ``tornado``)
 as an ordinary run, written as a ``run`` job's is, with ``replayed`` in its
@@ -135,6 +141,10 @@ from .modelshape import check_shape
 #: of a fast model would be most of the work.
 PROGRESS_EVERY = 0.1
 
+#: How long the processes a run was solved in are kept for the next one, in
+#: seconds (:func:`kompartment.engine.split.keep_crew`).
+CREW_IDLE_S = 120.0
+
 
 class _Stopped(Exception):
     """A run the page has stopped -- raised out of a progress report."""
@@ -221,18 +231,18 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
         if kind == 'run':
             from .engine.builder import build_system
             from .engine.project import Project
-            from .engine.runner import run
-            from .io.dataset import write_dataset
+            from .engine.split import run_whole_or_split
             say(id=job_id, event='stage', stage='building')
             project = Project(raw)
             built = time.perf_counter()
             system = build_system(project)
             build_ms = (time.perf_counter() - built) * 1000
             say(id=job_id, event='stage', stage='solving')
-            res = run(project, system=system, on_progress=along, signal=stopped)
+            # In its parts where the model's Split into parts says so and it pays, as `run` solves
+            # a model it builds itself; built here, so that the page is told when it is.
+            res = run_whole_or_split(project, system=system, build_ms=build_ms, on_progress=along, signal=stopped)
             if stopped():
                 raise _Stopped()
-            res.timing = {**(res.timing or {}), 'build_ms': build_ms}
             say(id=job_id, event='stage', stage='writing')
             _write_run(res, raw, job, options, kept)
         elif kind == 'replay':
@@ -331,8 +341,12 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
         elif kind == 'probabilistic':
             from .engine.probabilistic import run_probabilistic
             from .engine.project import js_truthy
+            from .engine.split import let_crew_rest
             from .io.dataset import write_sample_archive
             say(id=job_id, event='stage', stage='building')
+            # How many realisations at once the machine's memory has room for is the page's reckoning,
+            # without the processes that a run in parts left waiting for the next.
+            let_crew_rest()
 
             def tick(done: int, total: int) -> None:
                 if stopped():
@@ -744,17 +758,22 @@ def serve(stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None) -> No
     answering = threading.Thread(target=answer, daemon=True)
     answering.start()
     say(**_engine_detail())
-    while True:
-        job = jobs.get()
-        if job is None:
-            # What was asked before standard input closed is answered first.
-            answering.join()
-            return
-        job_id = str(job.get('id'))
-        if job_id in cancelled:
-            say(id=job_id, event='cancelled')
-            continue
-        run_job(job, say, lambda: job_id in cancelled, kept)
+    from .engine.split import keep_crew, let_crew_go
+    keep_crew(CREW_IDLE_S)
+    try:
+        while True:
+            job = jobs.get()
+            if job is None:
+                # What was asked before standard input closed is answered first.
+                answering.join()
+                return
+            job_id = str(job.get('id'))
+            if job_id in cancelled:
+                say(id=job_id, event='cancelled')
+                continue
+            run_job(job, say, lambda: job_id in cancelled, kept)
+    finally:
+        let_crew_go()
 
 
 if __name__ == '__main__':

@@ -6638,9 +6638,9 @@ own times until then (`wholeSolveMs`) and parts apart take fewer steps than it
 does; not under **always**, which keeps a share per core; and not for a sample
 solved in parts, whose workers keep their bin built from one realisation to the
 next (`apart: false` in `splitDesignFor`). A realisation replayed is solved
-apart as a run is. The C++ and Python engines decide alike (`plan_split`), and
-the Julia engine where the builds are expected to pay for themselves (*Each part
-apart on the Julia engine*, below).
+apart as a run is. The C++ engine decides alike (`plan_split`), and the Julia
+and Python engines where the builds are expected to pay for themselves (*Each
+part apart on the Julia engine*, below).
 
 The progress of parts taken in turn has no single clock: a part not yet
 started is at the start, and the slowest part's clock would hold the page's
@@ -7179,7 +7179,8 @@ realisations is sized by where no whole solve has been timed.
 
 **The Python engine packs and builds bins as the application does**
 (`python/kompartment/engine/split.py`), one per core, since its processes have
-no shared heap to run out of. It once built each job on its own: on a made-up
+no shared heap to run out of, and no more than half of the machine's memory has
+room for (`_room_for`, below). It once built each job on its own: on a made-up
 model of twelve independent chains, 10,080 states, one job built in 0.18 of
 the whole's time and half of them in 0.46, and a job's run was the same
 whichever others shared its process. But on an assessment whose equations and
@@ -7193,29 +7194,112 @@ whole model's solve is estimated two ways (`whole_solve_ms`, as
 `wholeSolveMs`), the slowest bin stretched by its share of the states, and
 from every bin's cost per step and the most steps any bin took, and the smaller
 is taken -- a bin of nuclides that decay into each other costs more per state
-than one of nuclides that do not, and stretched, it overstates the whole. And
-since its series are worked out on the whole model's system, which no part
-solved, a compiled split compiles the whole model in a process of its own
-beside the parts, where the application's JavaScript needs nothing compiled.
+than one of nuclides that do not, and stretched, it overstates the whole. What
+every bin repeats of a step is taken to be a tenth of the whole's on the Python
+path and 0.03 compiled (`SHARED_COMPILED`): at a tenth, a compiled model's whole
+came to half of what it takes, and a split three times as fast was remembered as
+one that did not pay. And since its series are worked out on the whole model's
+system, which no part solved, a compiled split compiles the whole model in a process
+of its own beside the parts, where the application's JavaScript needs nothing
+compiled.
 Once a run of the model has been timed, auto solves each part apart, as the
 application and the C++ engine do (`plan_split`, `split_work`): as many
 processes as there are bins, one a core, take the parts one after another,
 the largest first, up to sixteen a process (`PARTS_A_WORKER`); not before,
 since until then the whole is estimated from the bins, and parts alone take
-fewer steps than it does. Its plans are the application's in everything but
+fewer steps than it does. And only where the builds that takes are expected to
+cost less than the steps it saves, by the Julia engine's rule and its number
+(`PART_SAVES`, `_apart_pays`): made-up models of 28 and 32 parts of an
+assessment's kind took 1.3 to 1.5 times as long with their parts apart as in ten
+bins, models of parts alike about as long, and one whose parts are each stiff at a
+time of its own a tenth less. Its plans are the application's in everything but
 the weighing, whether the parts are solved apart and on how many processes
-included; `PlanParity` compares them so, and holds the weighing to the
+included, and what it says where the memory has room for fewer; `PlanParity`
+compares them so, the builds left unweighed, and holds the weighing to the
 engine's own formula. It is in the Python engine's tests
 (`python/tests/test_engine_split.py`), not in `test/run.js`, so a change to
 `planSplit` wants them run as well: when the application began to solve its
 parts apart nothing ran them, and they failed until the rule was ported here.
 
+**A run from the page in its parts, on the Python engine: the processes are
+kept.** The service solves a page's **Run** by `run_whole_or_split`, as it solves
+a replay and *Check the run*, and as the package's own `run` does. In processes
+started for the run that gained little: ten of them took 1.7 to 1.9 s to start
+and to load the engine and its compiled code (`START_MS`), beside a whole solve
+of 1 to 4 s of the models that Python is used for. So the service keeps them from
+run to run (`Crew`, `keep_crew`), until two minutes have passed without one
+(`CREW_IDLE_S`), and lets them go before a sample, whose realisations at once the
+page reckons from the machine's memory without them (`let_crew_rest`). Kept, a
+split of four made-up models of 11,520 to 30,000 states took 0.3 to 1.3 s where
+the whole solves took 1.2 to 6.7 and a split in fresh processes 2.1 to 3.8. Their
+start is then not weighed: `split-memory.json` holds what a whole solve took, a
+split, and the start its processes added, each apart (`_as_known`), so that a
+script that starts its own decides by all three and the page by two. A run through
+the service of the one of 16,188 states took 7.1 to 7.3 s the first time, where it
+took 8.0 to 8.3 whole, and 4.9 to 5.6 after that: 3.4 s of each are the build and
+the writing, which no split shortens. The one of 30,000, whose whole run took 3.4,
+took 3.5 to 3.9 the first time and 1.7 to 1.9 after that. Four things stood in the
+way:
+
+- *Sizes and numbers were written into the generated code*, `X[57:1652]` and
+  `0.3`, and numba compiles a text: every part of a model was code of its own, 5
+  to 10 s of compiling each, and so was the model again with a number changed in an
+  equation. The code reads them from two tables now, `AT` and `NUM` (`_Tables` in
+  `compiled/model.py`), an entry for each place that names one, so that which of
+  them are equal does not show in it. A model and its parts share one module, or
+  two or three: a single material's equations are written for numbers where
+  several's are for arrays, and a sum of many terms is grouped by their widths. The
+  solves are as fast, to a per cent or two, and the same to the bit.
+- *The processes started one after another.* A spawned process is given its
+  arguments through a pipe that holds 64 KB, and `Process.start` waits until it is
+  up and has read the rest: with a model of 700 KB as an argument the tenth began
+  when the first had solved its part. The model goes in a file (`handed_over`).
+- *Each compiled what all of them needed.* After an update the solvers' loops
+  themselves are compiled anew, and ten processes each compiled them, for 244 s.
+  One does it now and the others wait and load it (`_take_turn`, a lock on a file a
+  function in the cache): 118 s, as one process alone.
+- *A stop was not heard* by a process that built or compiled its part, and the
+  engine waited for it: 9 to 13 s, past the two seconds the server gives it
+  (`GRACE`), so that the engine was ended with every run it held, and its
+  processes stayed. A process that waits for its next part waits on a pipe it holds
+  the other end of, and is not told that nobody is left. Now each looks for its
+  parent and for a stop ten times a second beside its work (`leave_with`), and ends
+  itself half a second after a stop it has not acted on (`STOP_GRACE_S`); five runs
+  stopped while they built and compiled were given up in 0.55 to 1.02 s, the run
+  held beside them kept. A solver that asks at every step whether it is to stop
+  asks the event itself at most every 50 ms (`seldom`): a look takes a lock that all
+  the processes share, and a sample of 4,000 realisations of a small model in eight
+  processes took 7.6 s with it and 2.6 without. An interrupt from the keyboard goes
+  to every process of the terminal and is the caller's to act on: the processes
+  start with it held back, and it does not break into starting them or letting them
+  go (`_undisturbed`) -- Python before 3.13 takes a thread for ended when joining it
+  is interrupted, and of 120 runs interrupted at any moment two never ended.
+
+*What is measured* is each part's processor time where that is less than the
+clock's, with compiling and loading apart (`Stretch`, in `compiled/__init__.py`): a
+machine with other work to do is not a slower model, and what is compiled is paid
+for once.
+
+*The memory.* Ten processes with the engine itself came to 5.4 GB at their peak on
+a made-up assessment of 333,700 states at 200 times, where it solved whole took
+1.8; and to 8.2 GB, where it took 1.0, on one of 78,810 states with 298,412 values
+entered, whose text of 27 MB each reads for itself. So a process is reckoned at 220
+MB and 20 bytes for each character of the text, the states at 2,500 bytes and 24 for
+each output time between them all, each a little over what was measured, and no more
+are started than half of the machine's memory has room for -- eight on 16 GB, of a
+model with the states of the first and the text of the second. A model built holds
+on to itself in circles, and a process that waits makes nothing that would set off a
+collection: each collects once it has been idle for a second (`_tidy`), which takes
+the last of those from 0.72 GB to 0.35. The run that memory bounds has a crew of
+just so many, since any of a larger one might take a part.
+
 **Each part apart on the Julia engine, where it pays.** Its planner went on
 packing the parts of a timed model by their states until its tests were run
 against the Python package's plans of one (`julia/tools/split_fixtures.py`).
 With that package's constants (`SplitConstants()`) a plan here is its plan word
-for word, and a run in its parts apart its run to the bit, parity on. Its own
-auto weighs one thing that the others leave out: what the builds cost, which is
+for word, and a run in its parts apart its run to the bit, parity on. It weighs
+one thing that the application and the C++ engine leave out, and the Python engine
+has taken over: what the builds cost, which is
 much here beside a solve, since a model's code is generated and compiled and the
 threads share one memory and one garbage collector. Measured on made-up models
 of 14,400 to 30,000 states in 16 to 32 parts, a part's build took a sixth to a

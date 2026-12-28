@@ -276,9 +276,9 @@ the steps its stiffest part needs, and often more, and every part in it takes
 them all; a part alone takes only its own. It is held to the tolerances at
 those steps, so a small amount that empties fast can be further off at an
 output time than in a bin, within what the tolerances allow. Each part then
-has a build of its own, which auto weighs here, as the others do not, against
-the steps it is expected to save, and it keeps the bins where the builds would
-cost more. A split asked for (`on`) keeps its bins.
+has a build of its own, which auto weighs here, as the Python engine does,
+against the steps it is expected to save, and it keeps the bins where the builds
+would cost more. A split asked for (`on`) keeps its bins.
 
 A model is not split where that would be wrong or cannot work: a delay, a
 snapshot or an event, which reach across parts without showing in the

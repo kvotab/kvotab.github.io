@@ -32,7 +32,7 @@
 # until then the whole is estimated from a split's bins (`whole_solve_ms`), and
 # parts alone take fewer steps than it does. A build is dear here, and apart
 # each part has one of its own, so auto weighs those builds against the steps
-# they save (`part_saves`), which the others do not.
+# they save (`part_saves`), as the Python engine does and the others do not.
 #
 # **Threads, not processes.** The Python package starts a process per bin;
 # here a bin is a task, so a part starts at once and nothing is sent back.
@@ -402,7 +402,7 @@ end
 
 """
     SplitConstants(; shared_work, auto_states, auto_solve_ms, auto_gain, auto_gain_untimed, start_ms,
-                   build_fixed, build_contention, untimed_bins)
+                   build_fixed, build_contention, untimed_bins, part_bins, part_saves)
 
 The numbers auto weighs a split by: the application's formulas, with what
 this engine measured (`SPLIT_CONSTANTS`). `SplitConstants()` holds the Python
@@ -421,7 +421,7 @@ package's, under which a plan is the Python package's plan.
   solves.
 - `build_fixed`: the share of a whole build each bin pays whatever it holds,
   until a split of the model has measured it; `nothing` takes a bin's build
-  to shrink with its share of the states, as the Python package does.
+  to shrink as its solve does (`shared_work`), as the Python package does.
 - `build_contention`: how much longer every bin's build takes for each other
   bin built at the same time -- they share the process: its allocator, its
   collector, its compiler. Above zero, auto weighs every number of bins up to
@@ -436,7 +436,7 @@ package's, under which a plan is the Python package's plan.
 - `part_saves`: the share of a bin's solve that its parts are taken to save,
   each at its own steps, for auto to weigh against the builds more they cost;
   `nothing` solves them apart whatever they cost to build, as the application
-  and the Python package do.
+  does.
 """
 Base.@kwdef struct SplitConstants
     shared_work::Float64 = 0.1
@@ -444,20 +444,20 @@ Base.@kwdef struct SplitConstants
     auto_solve_ms::Float64 = 1500.0
     auto_gain::Float64 = 1.2
     auto_gain_untimed::Float64 = 2.0
-    start_ms::Float64 = 650.0
+    start_ms::Float64 = 1700.0
     build_fixed::Union{Nothing,Float64} = nothing
     build_contention::Float64 = 0.0
     untimed_bins::Int = 0
     part_bins::Int = 16
-    part_saves::Union{Nothing,Float64} = nothing
+    part_saves::Union{Nothing,Float64} = 0.25
 end
 
 #: This engine's, measured on made-up models of independent decay chains (2,880 to 28,800
 #: states) and on a large assessment, on 2 to 8 threads of a 10-core machine:
 #: a bin's solve follows its share of the states nearly in proportion; a bin's build does not
 #: shrink -- it is mostly the model's structure and its compiled code -- and builds side by
-#: side slow each other down; and a split starts in milliseconds, where a process takes most
-#: of a second. With its parts apart, at a build each, a model of 32 parts of many sizes and
+#: side slow each other down; and a split starts in milliseconds, where processes take a second
+#: or two. With its parts apart, at a build each, a model of 32 parts of many sizes and
 #: rates (30,000 states, 1.6 s solved whole) took 1.2 times as long as in 4 or 8 bins, one of 16
 #: parts alike as long, and one whose parts are stiff each at a time of its own (5.3 s) 0.55 and
 #: 0.84 times: `part_saves` has the last solved apart, and the others in bins.
@@ -594,7 +594,7 @@ function _apart_pays(plan::SplitPlan, threads::Integer, solve_ms::Float64, build
     c.part_saves === nothing && return true
     n = length(plan.owner)
     B = max(0.0, Float64(build_ms))
-    fixed = something(_known_value(known, "build_fixed"), c.build_fixed, 0.0)
+    fixed = something(_known_value(known, "build_fixed"), c.build_fixed, c.shared_work)
     build(states, beside) = B * (fixed + (1 - fixed) * states / n) * (1 + c.build_contention * (beside - 1))
     alone = [build(j.states, threads) for j in plan.jobs]
     bins = [sum(plan.jobs[j+1].states for j in b) for b in plan.bins]

@@ -377,10 +377,14 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     on_segment = eq.get('on_segment')
     # Compiling a model (or loading it from the cache) is timed apart from
     # the solve it is part of: a split run weighs solves, not compilations.
+    # And so is compiling the solver's loop, which the first step of the first
+    # run after an update waits minutes for.
+    from .compiled import Stretch
     compile_start = time.perf_counter()
     compiled_run, compiled_why = _compiled_run(compiled, system, solver_id, opts, min_change, steps is not None,
                                                equations is not None, solver)
     compile_ms = (time.perf_counter() - compile_start) * 1000
+    solving = Stretch()
     if compiled_run is not None and not getattr(compiled_run, 'loop', True):
         store_hook[0] = compiled_run.store_step
 
@@ -518,7 +522,9 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
                                                   'solve_ms': (time.perf_counter() - solve_start) * 1000,
                                                   'total_ms': (time.perf_counter() - t0) * 1000})
     # Kept apart from the timing a saved run carries, which is the application's.
-    results.compile_ms = compile_ms
+    solving.read()
+    results.compile_ms = compile_ms + solving.compiled_ms + solving.loaded_ms
+    results.worked_ms = solving.worked_ms
     return results
 
 
@@ -937,9 +943,13 @@ class Results:
         self.y = solution['y']
         self.stats = solution.get('stats') or {}
         self.timing = timing if timing is not None else {}
-        #: How much of the solve's time went to compiling the model, or
-        #: loading it from the cache (ms): part of ``timing['solve_ms']``.
+        #: How much of the solve's time went to compiling the model and the
+        #: solver's own loop, or loading them from the cache (ms): part of
+        #: ``timing['solve_ms']``.
         self.compile_ms = 0.0
+        #: And how much to the solving itself, by the processor where the
+        #: clock says more: what auto learns of the model (:mod:`.split`).
+        self.worked_ms = 0.0
 
     @property
     def nuclides(self) -> List[str]:

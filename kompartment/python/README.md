@@ -488,38 +488,71 @@ compiled split, on the whole model compiled, which a process of its own
 compiles into the cache while the parts are solved.
 
 `auto` is the application's rule with numbers measured here, since a process
-takes longer to start than a browser's worker. A model this machine has not
-timed is split from 10,000 states, when its parts promise at least 2x over
-the cores there are. Once a whole solve has been timed, it is split when that
-solve took 1.5 s or more and the parts are expected to be at least 1.2x
-faster, each bin's build weighed as a split of the model measured it -- a
-part of a model whose equations all come along into every part costs nearly
-a whole build, whatever it holds. Once it has been split, what the split was
-measured to gain decides: its time against a whole solve worked out from its
-bins (`whole_solve_ms` in `kompartment.engine.split`), the smaller of the
-slowest bin stretched by its share of the states and every bin's cost per
+takes longer to start than a browser's worker: ten of them side by side, each
+loading the engine and what is compiled, take 1.5 to 2 s. A model this machine
+has not timed is split from 10,000 states, when its parts promise at least 2x
+over the cores there are. Once a run of it has been timed, it is split when a
+whole solve takes 1.5 s or more and the parts are expected to be at least 1.2x
+faster, the processes' start and each bin's build weighed, the build as a split
+of the model measured it -- a part of a model whose equations all come along
+into every part costs nearly a whole build, whatever it holds. Once it has been
+split, what was measured decides: the whole's time against the split's, with
+the start. A whole solve that has not been timed is worked out from the
+split's bins (`whole_solve_ms` in `kompartment.engine.split`): the smaller of
+the slowest bin stretched by its share of the states and every bin's cost per
 step over the most steps any bin took. Compiling is left out of every
-measurement, since it is paid once. What auto learns is kept in
+measurement, since it is paid once, and so is waiting for a processor that
+another program has. What auto learns is kept in
 `split-memory.json` in the cache directory (`KOMPARTMENT_CACHE`, or the
 user's cache directory) by the model's layout, the path it runs on and this
 package's code, so a script run in a process of its own decides from the
-runs before it; `KOMPARTMENT_SPLIT_MEMORY=0` keeps it to the process. A
-made-up model of 16 independent chains, 28,800 states, took 7.3 s whole and
-3.0 s split on eight processes, two chains to each (2.2 s of solve against
-6.4 s). A model of a few thousand states is quicker whole.
+runs before it; `KOMPARTMENT_SPLIT_MEMORY=0` keeps it to the process.
 
 Once a run of the model has been timed, `auto` solves each part apart, as
 the application and the C++ engine do: a process per core takes the parts
 one after another, the largest first, up to sixteen a process (past that
-they are packed as above), and `stats['split']['apart']` says so. A bin takes at least the steps its stiffest part needs, and often
-more, and every part in it takes them all; a part alone takes only its own.
-It is held to the tolerances at those steps, so a small amount that empties
-fast can be further off at an output time than in a bin, within what the
-tolerances allow. A split asked for (`on`) keeps its bins.
+they are packed as above), and `stats['split']['apart']` says so. A bin takes
+at least the steps its stiffest part needs, and often more, and every part in
+it takes them all; a part alone takes only its own. It is held to the
+tolerances at those steps, so a small amount that empties fast can be further
+off at an output time than in a bin, within what the tolerances allow. But
+each part then has a build of its own, so auto keeps the bins where those
+builds are expected to cost more than the steps they save, as the Julia engine
+does. A split asked for (`on`) keeps its bins.
 
 The processes are started with `spawn` and load only this package, never the
 calling script, so a script needs no `if __name__ == '__main__':` guard for a
 run to be split. Each process keeps its numerical libraries to one thread.
+They are the run's own and end with it, or with the program, however that ends.
+A program that makes run after run can keep them from one to the next, as the
+engine behind the page does (`kompartment.service`):
+
+```python
+from kompartment.engine.split import keep_crew, let_crew_go
+keep_crew(120)                                 # from here on: until 120 s have passed without a run in parts
+runs = [m.run() for m in models]               # the first starts the processes, and the others use them
+let_crew_go()                                  # and lets them go
+```
+
+Each holds some 200 MB while it is kept, more for a large model, and `auto` then
+weighs no start. No more are started than half of the machine's memory has room
+for, since each reads the whole model to build its part of it: some 200 MB each,
+20 bytes for each character of the model as JSON, and the states at every output
+time between them. A machine of 16 GB has room for ten on most models, and for
+six on one of 330,000 states at 400 times whose file is 27 MB; and
+`stats['split']['why']` says so where that decided.
+
+The solves of four made-up models on ten cores, once they are compiled:
+
+| Model | Whole | In parts | In parts, the processes kept |
+| --- | --- | --- | --- |
+| an assessment's kind, 32 parts of many sizes, 16,188 states | 4.0 s | 2.9 to 3.8 s | 1.2 to 1.3 s |
+| 32 decay chains of many sizes, 30,000 states | 2.3 s | 2.4 s | 0.6 to 0.7 s |
+| 16 decay chains alike, 28,800 states | 1.2 s | 2.2 s | 0.5 to 0.7 s |
+| 32 chains, each stiff at a time of its own, 11,520 states | 6.7 s | 2.1 s | 0.3 s |
+
+A model of a few thousand states is quicker whole, where the processes are to be
+started for it.
 
 ### Probabilistic runs
 
@@ -864,11 +897,14 @@ compiled code -- the solvers' loops and the sparse LUs -- is compiled on its
 first use after it is installed or changed, in about a minute, and cached too. After that, runs and
 other processes load it from the cache -- `KOMPARTMENT_CACHE`, or the user's
 cache directory -- in a fraction of a second. The compiled code
-holds the model's structure and none of its numbers, which it reads at run
-time, so a model's parts in a split run, and its realisations in a
-probabilistic one, mostly share theirs. Processes compiling at once, as a
-split run's workers do, read and write the cache under a file lock (on
-Linux and macOS): numba's own cache, written by several processes at once,
+holds the model's structure and neither its numbers nor its sizes, which it
+reads at run time. So a model's realisations in a probabilistic run share it,
+and mostly its parts in a split one -- a part of a single material has code of
+its own, the same for each such part -- and a number changed in an equation
+compiles nothing anew.
+Of processes that need the same code at once, as a split run's do, one compiles
+it and the others wait for it (on Linux and macOS), and they read and write the
+cache under a file lock: numba's own cache, written by several processes at once,
 can file one compiled version under another's types, and a model whose
 compile finds it goes to the Python path. Measured on a laptop, best of three
 runs:
@@ -921,7 +957,8 @@ In editing, nowhere that the parity tests can find. In a run:
   round-off. A sparse W is otherwise factorised by the application's own LU,
   to the bit.
 - *Split into parts* runs its parts in processes rather than workers, so
-  `auto` decides with numbers of its own (see *Solving in parts*). A run
+  `auto` decides with numbers of its own, and weighs what it costs to build
+  each part on its own (see *Solving in parts*). A run
   with a SciPy solver is split here, where the application would have each
   worker download a Python runtime; a run that is itself in a worker
   process, such as a scenario of `run_scenarios(workers=3)`, is not. A
@@ -966,7 +1003,9 @@ written by `node test/modelshape-fixtures.mjs`, and those it gives through Node
 for every kind of value in every place the format has.
 `test_engine_split.py` compares
 the partition and the plan of a split run with the application's, and split
-runs with whole ones; `KOMPARTMENT_SPLIT_TIMING=1` adds a timing of a large
+runs with whole ones, and has their processes kept from run to run, stopped,
+interrupted and left without the program that started them;
+`KOMPARTMENT_SPLIT_TIMING=1` adds a timing of a large
 made-up model, whole against split. `test_engine_compiled.py` runs the bundled
 examples and made-up models on the compiled path and the Python path, and
 asks for the same states, statistics, recorders, series and failures to the
@@ -984,10 +1023,10 @@ bundled example and of models that reach every derivative rule;
 `test_engine_sparse.py` and `test_engine_package_lu.py` hold the compiled
 sparse LUs to the application's, factorisation by factorisation;
 `test_engine_compiled_cache.py` has processes compiling at once share the
-cache, and none find code it did not ask for. `tools/gen_data.mjs` writes this
-package's `data/` and the Julia package's from the application's sources: the
-ICRP 107 table, the functions and the reserved names, and the form of a model
-file. `--check` says whether they are current.
+cache, one compile what several need, and none find code it did not ask for.
+`tools/gen_data.mjs` writes this package's `data/` and the Julia package's from
+the application's sources: the ICRP 107 table, the functions and the reserved
+names, and the form of a model file. `--check` says whether they are current.
 
 ## Licence
 

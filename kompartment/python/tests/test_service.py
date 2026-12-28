@@ -7,6 +7,7 @@ protocol, the sample to the layout the page reads (read here by the page's own
 code), and the server to answering only the page it served.
 """
 
+import concurrent.futures as cf
 import io
 import json
 import os
@@ -153,7 +154,7 @@ class Replay(unittest.TestCase):
 
 class _UnderWay(_Said):
     """Standard output that also says when a job's realisations are under way -- some share
-    of one solved, said while it solves -- and when the job ended."""
+    of one solved, said while it solves -- or a run is, and when the job ended."""
 
     def __init__(self, job_id: str) -> None:
         super().__init__(job_id)
@@ -164,7 +165,8 @@ class _UnderWay(_Said):
         for line in s.splitlines():
             if line.strip():
                 e = json.loads(line)
-                if e.get('id') == self.job_id and e.get('event') == 'progress' and e.get('part', 0) > 0:
+                if (e.get('id') == self.job_id and e.get('event') == 'progress'
+                        and (e.get('part', 0) > 0 or e.get('fraction', 0) > 0)):
                     self.under_way.set()
                 if e.get('id') == self.job_id and e.get('event') in ('done', 'error', 'cancelled'):
                     self.ended_at = time.perf_counter()
@@ -511,8 +513,7 @@ class SolvedApart(unittest.TestCase):
     def test_a_run_whose_parts_are_solved_one_after_another_says_no_clock(self):
         # Once a run of a model has been timed, more parts than cores are solved apart, taken in turn, and
         # have no clock between them: null, since JSON has no word for a number that is none. Here two
-        # cores, and the biosphere's four parts, of a check of a run held here and of a realisation. (A run
-        # of the model is given its build, and is solved whole.)
+        # cores, and the biosphere's four parts, of a run, of a check of it and of a realisation.
         from kompartment.engine import split
         bio = (EXAMPLES / 'biosphere.json').read_text()
         out = _Said('r1')
@@ -523,17 +524,132 @@ class SolvedApart(unittest.TestCase):
                      _job('c1', 'check-run', None, f'{d}/c1.json', run='h1'),
                      _job('r1', 'replay', bio, f'{d}/r1.zip', index=1, seed=3, iterations=4)]
             serve(stdin=io.StringIO('\n'.join(lines) + '\n'), stdout=out)
-            with zipfile.ZipFile(f'{d}/r1.zip') as z:
-                account = json.loads(z.read('results/meta.json'))['stats']['split']
-        self.assertTrue(account['used'] and account['apart'], account)
+            for job in ('h1', 'r1'):
+                with zipfile.ZipFile(f'{d}/{job}.zip') as z:
+                    account = json.loads(z.read('results/meta.json'))['stats']['split']
+                self.assertTrue(account['used'] and account['apart'], account)
         self.assertNotIn('NaN', out.getvalue())
         events = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual({e['id']: e['event'] for e in events if e.get('event') in ('done', 'error')},
                          {'h1': 'done', 'c1': 'done', 'r1': 'done'}, [e for e in events if e.get('event') == 'error'])
-        for job, clock in (('h1', float), ('c1', type(None)), ('r1', type(None))):
+        for job, clock in (('h1', type(None)), ('c1', type(None)), ('r1', type(None))):
             said = [e for e in events if e.get('id') == job and e.get('event') == 'progress']
             self.assertTrue(said and all(isinstance(e['at'], clock) and 0 <= e['fraction'] <= 1 for e in said),
                             (job, said[:3]))
+
+
+class InParts(unittest.TestCase):
+    """A run of the page's solved in its parts, as the model's Split into parts says, in
+    processes kept from one job to the next."""
+
+    def setUp(self):
+        from kompartment.engine import split
+        self.split = split
+        patcher = mock.patch.dict(split._MEMORY, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.bio = json.loads((EXAMPLES / 'biosphere.json').read_text())
+
+    def asked(self, how: str) -> str:
+        return json.dumps({**self.bio, 'simulation': {**self.bio['simulation'], 'split': how}})
+
+    def test_as_the_setting_says_and_in_the_same_processes(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('concurrent.futures.ProcessPoolExecutor', wraps=cf.ProcessPoolExecutor) as pool:
+            lines = [_job('r1', 'run', self.asked('on'), f'{d}/r1.zip', keep=True),
+                     _job('c1', 'check-run', None, f'{d}/c1.json', run='r1'),
+                     _job('r2', 'run', self.asked('on'), f'{d}/r2.zip'),
+                     _job('p1', 'replay', self.asked('on'), f'{d}/p1.zip', index=1, seed=3, iterations=4),
+                     _job('w1', 'run', self.asked('off'), f'{d}/w1.zip')]
+            out = io.StringIO()
+            serve(stdin=io.StringIO('\n'.join(lines) + '\n'), stdout=out)
+            events = [json.loads(line) for line in out.getvalue().splitlines()]
+            self.assertEqual({e['id']: e['event'] for e in events if e.get('event') in ('done', 'error')},
+                             {k: 'done' for k in ('r1', 'c1', 'r2', 'p1', 'w1')},
+                             [e for e in events if e.get('event') == 'error'])
+            self.assertEqual(json.loads(Path(f'{d}/c1.json').read_text())['verdict'], 'holds')
+            metas, states = {}, {}
+            for job in ('r1', 'r2', 'p1', 'w1'):
+                with zipfile.ZipFile(f'{d}/{job}.zip') as z:
+                    metas[job] = json.loads(z.read('results/meta.json'))
+                    if 'results/y.f64' in z.namelist():
+                        states[job] = np.frombuffer(z.read('results/y.f64'), '<f8')
+        # Every one of them in the processes the first was started for, which go with the engine.
+        self.assertEqual(pool.call_count, 1)
+        self.assertEqual(self.split._KEPT, [])
+        for job in ('r1', 'r2', 'p1'):
+            account = metas[job]['stats']['split']
+            self.assertEqual((account['used'], account['mode'], account['parts']), (True, 'on', 4), (job, account))
+        self.assertEqual(metas['w1']['stats']['split'],
+                         {'used': False, 'mode': 'off', 'why': 'switched off', 'predicted': None})
+        # As the package solves it, to the bit; and the whole's numbers to within the tolerance.
+        here = run(json.loads(self.asked('on')))
+        self.assertTrue(np.array_equal(states['r2'], np.asarray(here.y, dtype=float).ravel()))
+        self.assertLess(np.max(np.abs(states['r2'] - states['w1'])), 1e-4 * np.max(np.abs(states['w1'])))
+        # Said as any run is, with what building it took.
+        self.assertEqual([e['stage'] for e in events if e.get('id') == 'r1' and e.get('event') == 'stage'],
+                         ['building', 'solving', 'writing'])
+        said = [e for e in events if e.get('id') == 'r1' and e.get('event') == 'progress']
+        self.assertTrue(said and all(isinstance(e['at'], float) and 0 <= e['fraction'] <= 1 for e in said), said[:3])
+        timing = metas['r2']['timing']
+        self.assertEqual(timing['solveMs'], metas['r2']['stats']['split']['wallMs'])
+        self.assertGreater(timing['buildMs'], 0)
+        self.assertGreaterEqual(timing['totalMs'], timing['buildMs'] + timing['solveMs'])
+        # And what it took is kept for deciding the next, the whole's and the parts'.
+        (entry,) = self.split._MEMORY.values()
+        self.assertTrue(entry['solve_ms'] > 0 and entry['split_ms'] > 0 and entry['start_ms'] > 0, entry)
+
+    def test_a_sample_has_the_memory_of_the_processes_kept(self):
+        from kompartment.engine import probabilistic
+        kept, solve = [], probabilistic.run_probabilistic
+
+        def sample(*args, **kwargs):
+            (crew,) = self.split._KEPT
+            kept.append(crew._pool)
+            return solve(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('concurrent.futures.ProcessPoolExecutor', wraps=cf.ProcessPoolExecutor) as pool, \
+                mock.patch.object(probabilistic, 'run_probabilistic', sample):
+            lines = [_job('r1', 'run', self.asked('on'), f'{d}/r1.zip'),
+                     _job('s1', 'probabilistic', self.asked('on'), f'{d}/s1.zip', iterations=2, seed=1),
+                     _job('r2', 'run', self.asked('on'), f'{d}/r2.zip')]
+            out = io.StringIO()
+            serve(stdin=io.StringIO('\n'.join(lines) + '\n'), stdout=out)
+            events = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual({e['id']: e['event'] for e in events if e.get('event') in ('done', 'error')},
+                         {k: 'done' for k in ('r1', 's1', 'r2')}, [e for e in events if e.get('event') == 'error'])
+        self.assertEqual(kept, [None])
+        self.assertEqual(pool.call_count, 2)
+
+    def test_stopped_while_its_parts_solve_with_a_run_held_beside_it(self):
+        from test_engine_split import endless
+        model = endless()
+        model['simulation']['split'] = 'on'
+        with tempfile.TemporaryDirectory() as d:
+            out = _UnderWay('s1')
+            asked = [0.0]
+
+            def lines():
+                yield _job('r1', 'run', self.asked('on'), f'{d}/r1.zip', keep=True)
+                yield _job('s1', 'run', json.dumps(model), f'{d}/s1.zip', keep=True)
+                out.under_way.wait(600)
+                asked[0] = time.perf_counter()
+                yield json.dumps({'op': 'cancel', 'id': 's1'})
+                out.ended.wait(600)
+                yield json.dumps({'op': 'archive', 'id': 'q1', 'run': 'r1', 'out': f'{d}/q1.zip'})
+                yield _job('r2', 'run', self.asked('on'), f'{d}/r2.zip')
+
+            serve(stdin=lines(), stdout=out)
+            events = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+            self.assertTrue(out.under_way.is_set(), 'the run never said how far along it was')
+            self.assertEqual({e['id']: e['event'] for e in events if e.get('event') in ('done', 'error', 'cancelled')},
+                             {'r1': 'done', 's1': 'cancelled', 'q1': 'done', 'r2': 'done'},
+                             [e for e in events if e.get('event') == 'error'])
+            self.assertLess(out.ended_at - asked[0], 2.0)
+            self.assertFalse(os.path.exists(f'{d}/s1.zip'))
+            with zipfile.ZipFile(f'{d}/q1.zip') as z, zipfile.ZipFile(f'{d}/r2.zip') as y:
+                self.assertEqual(z.read('results/y.f64'), y.read('results/y.f64'))
 
 
 class Sample(unittest.TestCase):

@@ -43,16 +43,28 @@ largest first, as each comes free (:func:`split_work`), up to
 :data:`PARTS_A_WORKER` a process; past it, and for a split asked for
 (``on``), the parts are packed as above. Not before: until then the whole is
 estimated from a split's bins (:func:`whole_solve_ms`), and parts alone take
-fewer steps than it does. A part alone is held to the tolerances at its own
-steps, so a small state that empties fast may be further off at an output
-time than in a bin, within what the tolerances allow.
+fewer steps than it does. A build is dear here, and apart each part has one of
+its own, so auto weighs those builds against the steps they save
+(:data:`PART_SAVES`), as the Julia engine does and the others do not. A part
+alone is held to the tolerances at its own steps, so a small state that
+empties fast may be further off at an output time than in a bin, within what
+the tolerances allow.
 
-**What auto learns** -- a whole solve's time, a split's measured gain, the
-part of a build that does not shrink -- is kept by the model's layout, the
-path it runs on (compiled or not) and this engine's code, in a file in the
-cache directory (``KOMPARTMENT_CACHE``, else the user's cache directory), so a
-script run in a process of its own decides from the runs before it.
-Compilation is timed apart and left out: it is paid once.
+**The processes are kept, where run follows run.** A process takes a second or
+two to start and to load the engine and its compiled code, ten of them side by
+side, where a part of a model of 16,000 states is built and solved in one. A
+script's run starts its own; the engine behind the page
+(:mod:`kompartment.service`) keeps them from one run to the next
+(:class:`Crew`), and the start is not weighed there.
+
+**What auto learns** -- a whole solve's time, a split's, what starting its
+processes added, the part of a build that does not shrink -- is kept by the
+model's layout, the path it runs on (compiled or not) and this engine's code,
+in a file in the cache directory (``KOMPARTMENT_CACHE``, else the user's cache
+directory), so a script run in a process of its own decides from the runs
+before it. Compiling is timed apart and left out: it is paid once. And what
+the work took is its processor time, where that is less than the clock says:
+on a machine with other work to do, a run is not a slower one.
 
 **Refused, whatever the setting, where it would be wrong or cannot work:** a
 model the partition declines (a delay, a snapshot or an event reaches across
@@ -82,17 +94,21 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import gc
 import hashlib
 import json
 import math
 import multiprocessing as mp
 import os
 import re
+import signal as signals
 import sys
+import tempfile
+import threading
 import time
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 import numpy as np
 
@@ -100,11 +116,12 @@ from ..io.csv import JS_WHITESPACE
 from ..simulation import add_method_steps
 from .partition import partition_of
 
-__all__ = ['SPLIT_MODES', 'SHARED_WORK', 'AUTO_STATES', 'AUTO_SOLVE_MS', 'AUTO_GAIN', 'AUTO_GAIN_UNTIMED',
-           'START_MS', 'PARTS_A_WORKER', 'state_keys', 'state_materials', 'split_jobs', 'job_cost', 'pack_jobs',
-           'plan_split', 'bin_jobs', 'split_work', 'part_model', 'place_states', 'assemble_parts', 'build_part',
-           'run_split', 'whole_solve_ms', 'whole_layers',
-           'run_whole_or_split']
+__all__ = ['SPLIT_MODES', 'SHARED_WORK', 'SHARED_COMPILED', 'AUTO_STATES', 'AUTO_SOLVE_MS', 'AUTO_GAIN',
+           'AUTO_GAIN_UNTIMED', 'START_MS', 'PART_SAVES', 'PARTS_A_WORKER', 'state_keys', 'state_materials',
+           'split_jobs', 'job_cost', 'pack_jobs', 'plan_split', 'bin_jobs', 'split_work', 'part_model',
+           'place_states', 'assemble_parts', 'build_part', 'Crew', 'keep_crew', 'let_crew_go', 'let_crew_rest',
+           'run_split',
+           'whole_solve_ms', 'whole_layers', 'run_whole_or_split']
 
 #: The setting, as the application's Simulation section offers it.
 SPLIT_MODES = [
@@ -133,14 +150,22 @@ SPLIT_MODES = [
 #: prediction is pessimistic for anything larger.
 SHARED_WORK = 0.1
 
+#: The same share for a run that is compiled, where the solver's own work is a
+#: fiftieth to a twentieth of a call from 5,000 states up (measured on models
+#: of 5,170 to 30,000): for working out from a split's bins what the whole
+#: would have taken (:func:`whole_solve_ms`). At :data:`SHARED_WORK` that came
+#: to half of what it does take, and a split that was three times as fast was
+#: remembered as one that did not pay.
+SHARED_COMPILED = 0.03
+
 #: Auto splits a model it has not timed only from this many states up: below
 #: about 7,000 states a split of these models was measured slower than the
 #: whole, the processes' start eating what the parts save.
 AUTO_STATES = 10000
 
-#: Auto splits a model it has timed only when a whole solve took this long: a
-#: split was measured at break-even about a second, and at 1.3x or more from
-#: a second and a half.
+#: Auto splits a model it has timed only when a whole solve took this long:
+#: below it there is a second to gain at the most, and the processes may have
+#: to be started first.
 AUTO_SOLVE_MS = 1500.0
 
 #: How much faster auto wants the split to be expected, or measured, to be.
@@ -151,12 +176,23 @@ AUTO_GAIN = 1.2
 #: run here and the shape alone does not see it.
 AUTO_GAIN_UNTIMED = 2.0
 
-#: Starting a worker process and loading the engine into it, in wall time,
-#: once per run (the processes start side by side): spawning and importing,
-#: 0.2 to 0.3 s for one to ten processes; the first build in a process, which
-#: loads the compiled kernels, 0.2 to 0.3 s more than any later one; and the
-#: states coming back and the processes closing.
-START_MS = 650.0
+#: Starting the worker processes, once per run, ten of them side by side: each
+#: loads numpy and numba (a third of a second alone, and longer beside the
+#: others), then the engine's compiled code and the model's with its first
+#: part. So a run in processes of its own is to take some seconds before a
+#: split of it pays; where the processes are kept from run to run
+#: (:func:`keep_crew`) the start is not weighed: the next run has it back.
+START_MS = 1700.0
+
+#: How much of a bin's solve its parts are taken to save, each at its own
+#: steps, for auto to weigh against the builds more they cost
+#: (:func:`_apart_pays`): a part pays a tenth to a fifth of the whole model's
+#: build whatever it holds. The Julia engine's rule and its number
+#: (``part_saves``). Models of 28 and 32 parts of an assessment's kind took
+#: 1.3 to 1.5 times as long with their parts apart as in ten bins, and models
+#: of parts alike as long. None solves them apart whatever they cost to build,
+#: as the application does.
+PART_SAVES: Optional[float] = 0.25
 
 #: The most parts a process takes one after another, where a timed model's
 #: parts are solved apart (:func:`plan_split`); past it, the parts are packed
@@ -164,6 +200,29 @@ START_MS = 650.0
 #: and the C++ engine's ``part_bins`` for a thread: the structure's, not a
 #: number of this engine's.
 PARTS_A_WORKER = 16
+
+#: The share of the machine's memory a split's processes may plan to fill
+#: between them: half, as the application gives its workers half. This process
+#: has the whole model and its results to hold, and the machine other work.
+MEMORY_SHARE = 0.5
+
+#: What each process is reckoned to hold (:func:`_room_for`), in bytes: Python
+#: with the engine and its compiled code; and of the model, which each reads
+#: whole and builds its part of, so much a character of the text it is handed
+#: over as. Measured on models of 5,170 to 333,700 states whose texts were 0.3
+#: to 27 MB, the longest with 298,412 values entered: 180 to 230 MB, and 18
+#: bytes a character.
+PROCESS_BYTES = 2.2e8
+CHARACTER_BYTES = 20
+
+#: And what they hold between them, however many they are: a state's place in
+#: a build, and its value at each output time, three times over while a part's
+#: are sent back.
+STATE_BYTES = 2500
+STATE_TIME_BYTES = 24
+
+#: What a plan says where the memory was what decided how many.
+_BY_MEMORY = ', as many as the machine’s memory allows for a model this size'
 
 
 def _to_fixed(x: float, digits: int) -> str:
@@ -415,9 +474,11 @@ def split_jobs(system: Any) -> Dict[str, Any]:
             'owner': owner, 'keys': keys, 'parts': count, 'recorders': recorders}
 
 
-def job_cost(states: int, total: int) -> float:
-    """A job's share of a whole derivative call, from its share of the states."""
-    return SHARED_WORK + (1 - SHARED_WORK) * (states / total if total > 0 else 1)
+def job_cost(states: int, total: int, shared: Optional[float] = None) -> float:
+    """A job's share of a whole derivative call, from its share of the states
+    (``shared``: :data:`SHARED_WORK`, unless it is given)."""
+    s = SHARED_WORK if shared is None else shared
+    return s + (1 - s) * (states / total if total > 0 else 1)
 
 
 def pack_jobs(costs: Sequence[float], workers: int) -> List[List[int]]:
@@ -439,7 +500,8 @@ def pack_jobs(costs: Sequence[float], workers: int) -> List[List[int]]:
 
 def plan_split(system: Any, project: Any, *, mode: Any = 'auto', workers: int = 1, nest: bool = True,
                build_ms: float = 0.0, known: Optional[Dict[str, Any]] = None, on_grid: bool = False,
-               apart: bool = True) -> Dict[str, Any]:
+               apart: bool = True, start_ms: Optional[float] = None,
+               memory_cap: Union[None, int, Callable[[], Optional[int]]] = None) -> Dict[str, Any]:
     """Whether to split this run, and how (``planSplit``).
 
     The jobs are packed by their states into one bin per core, as the
@@ -452,22 +514,31 @@ def plan_split(system: Any, project: Any, *, mode: Any = 'auto', workers: int = 
     shape alone, with a larger margin and only for a large model. ``known``
     may hold ``build_fixed`` too, the share of a whole build each part pays
     whatever it holds, as a split measured it; without it a part's build is
-    taken to shrink as its solve does.
+    taken to shrink as its solve does. ``start_ms`` is what starting the
+    processes costs: :data:`START_MS`, unless it is given. ``memory_cap`` is
+    how many processes the machine's memory has room for, where that is known,
+    or what works it out, asked only of a model that can be split; the plan
+    has no more than that, and says so where it was what decided.
 
     Then, where the split is auto's and a run of the model has been timed
     (``known['solve_ms']``), each part is solved apart instead (``apart``):
     as many processes as there are bins take the parts one after another, the
     largest first (:func:`split_work`), up to :data:`PARTS_A_WORKER` a
-    process; past it the bins stand. ``apart=False`` keeps the bins whatever
-    has been timed. The application's rule, and the C++ engine's.
+    process and only if the builds more it takes are expected to cost less
+    than the steps it saves (:func:`_apart_pays`); otherwise the bins stand.
+    ``apart=False`` keeps the bins whatever has been timed. The application's
+    rule and the C++ engine's, which do not weigh the builds, and the Julia
+    engine's, which does.
 
     Returns ``{'use', 'mode', 'why', ...}``; when ``use``, also ``jobs``,
-    ``owner``, ``keys``, ``bins``, ``parts``, ``predicted`` and ``recorders``;
-    where the parts are solved apart, ``apart`` and ``workers``, the processes
-    that solve them.
+    ``owner``, ``keys``, ``bins``, ``parts``, ``predicted``, ``recorders`` and
+    ``capped``, whether the memory has room for fewer processes than there
+    are cores; where the parts are solved apart, ``apart`` and ``workers``,
+    the processes that solve them.
     """
     plan = _plan_by_states(system, project, mode=mode, workers=workers, nest=nest, build_ms=build_ms, known=known,
-                           on_grid=on_grid)
+                           on_grid=on_grid, start_ms=START_MS if start_ms is None else float(start_ms),
+                           memory_cap=memory_cap)
     solve_ms = _known_value(known, 'solve_ms')
     if not apart or not plan['use'] or plan['mode'] != 'auto' or solve_ms is None or not math.isfinite(solve_ms):
         return plan
@@ -477,17 +548,38 @@ def plan_split(system: Any, project: Any, *, mode: Any = 'auto', workers: int = 
     # stopping short of its cores (``MOST_APART_WORKERS``); here a share is a
     # core already.
     processes = len(plan['bins'])
-    if parts <= processes or parts > PARTS_A_WORKER * processes:
+    if parts <= processes or parts > PARTS_A_WORKER * processes or not _apart_pays(plan, solve_ms, build_ms, known):
         return plan
     plan['apart'] = True
     plan['workers'] = processes
-    plan['why'] = (re.sub(r',? on \d+ cores$', '', plan['why'])
-                   + f'; each of its {parts} parts solved apart, on {processes} cores')
+    said = re.search(rf',? on \d+ cores({_BY_MEMORY})?$', plan['why'])
+    plan['why'] = (plan['why'][:said.start()]  # type: ignore[union-attr]
+                   + f'; each of its {parts} parts solved apart, on {processes} cores' + (said[1] or ''))  # type: ignore[index]
     return plan
 
 
+def _apart_pays(plan: Dict[str, Any], solve_ms: float, build_ms: float, known: Optional[Dict[str, Any]]) -> bool:
+    """Whether a plan's parts, each solved apart by as many processes as it has
+    bins, are expected to save more than their builds cost: the builds a
+    process takes, one a part, beyond the largest bin's, against
+    :data:`PART_SAVES` of that bin's solve (``_apart_pays`` of the Julia
+    engine)."""
+    if PART_SAVES is None:
+        return True
+    n = len(plan['owner'])
+    whole = max(0.0, float(build_ms))
+    fixed = _known_value(known, 'build_fixed')
+    if fixed is None:
+        fixed = SHARED_WORK
+    alone = [whole * (fixed + (1 - fixed) * j['states'] / n) for j in plan['jobs']]
+    largest = max(sum(plan['jobs'][j]['states'] for j in b) for b in plan['bins'])
+    more = max(sum(alone) / len(plan['bins']), max(alone)) - whole * (fixed + (1 - fixed) * largest / n)
+    return more <= PART_SAVES * solve_ms * largest / n
+
+
 def _plan_by_states(system: Any, project: Any, *, mode: Any, workers: int, nest: bool, build_ms: float,
-                    known: Optional[Dict[str, Any]], on_grid: bool) -> Dict[str, Any]:
+                    known: Optional[Dict[str, Any]], on_grid: bool, start_ms: float,
+                    memory_cap: Union[None, int, Callable[[], Optional[int]]]) -> Dict[str, Any]:
     """The split by states (``planByStates``): whether to split, and into how
     many bins; see :func:`plan_split`."""
     m = mode if mode in ('on', 'off') else 'auto'
@@ -510,17 +602,25 @@ def _plan_by_states(system: Any, project: Any, *, mode: Any, workers: int, nest:
     cores = max(1, int(math.floor(workers)))
     if cores < 2:
         return no('there is one core to run on')
+    room = memory_cap() if callable(memory_cap) else memory_cap
+    capped = room is not None and room < cores
+    if capped:
+        cores = max(1, int(room))  # type: ignore[arg-type]
+        if cores < 2:
+            return no('a model this size leaves room for one process in the machine’s memory')
     # Packed by states: a bin is one build, so the work every part repeats is
     # paid once per bin whatever it holds.
     bins = pack_jobs([j['states'] for j in found['jobs']], cores)
     bin_states = [sum(found['jobs'][j]['states'] for j in b) for b in bins]
     load = max(job_cost(s, n) for s in bin_states)
     plan = {'use': True, 'mode': m, 'jobs': found['jobs'], 'owner': found['owner'], 'keys': found['keys'],
-            'bins': bins, 'parts': found['parts'], 'predicted': None, 'why': '', 'recorders': found['recorders']}
+            'bins': bins, 'parts': found['parts'], 'predicted': None, 'why': '', 'recorders': found['recorders'],
+            'capped': capped}
     largest = max(j['states'] for j in found['jobs'])
     size = f"{len(found['jobs'])} parts, the largest {_js_round(100 * largest / n)}% of the states"
+    on = f"on {len(bins)} cores{_BY_MEMORY if capped and len(bins) == cores else ''}"
     if m == 'on':
-        plan['why'] = f'asked for: {size}, on {len(bins)} cores'
+        plan['why'] = f'asked for: {size}, {on}'
         return plan
     # Auto. A split this model has had, measured, decides. (What earlier runs measured is
     # a number or nothing: an entry written by hand as anything else is not known.)
@@ -529,35 +629,59 @@ def _plan_by_states(system: Any, project: Any, *, mode: Any, workers: int, nest:
         if gain < AUTO_GAIN:
             return no(f'split, it was measured at {_to_fixed(gain, 1)}×, which is not enough to be worth it')
         plan['predicted'] = gain
-        plan['why'] = f'{size}; measured at {_to_fixed(gain, 1)}× the last time, on {len(bins)} cores'
+        plan['why'] = f'{size}; measured at {_to_fixed(gain, 1)}× the last time, {on}'
         return plan
     S = _known_value(known, 'solve_ms')
     if S is not None and math.isfinite(S):
         B = max(0.0, float(build_ms))
         fixed = _known_value(known, 'build_fixed')
         if fixed is None:
-            predicted = S / (load * (B + S) + START_MS)
+            predicted = S / (load * (B + S) + start_ms)
         else:
             # The part of a build that does not shrink with the part, as a
             # split of this model measured it.
             bin_ms = max(B * (fixed + (1 - fixed) * s / n) + S * job_cost(s, n) for s in bin_states)
-            predicted = S / (bin_ms + START_MS)
+            predicted = S / (bin_ms + start_ms)
         if S < AUTO_SOLVE_MS:
             return no(f'a whole solve takes {_js_round(S)} ms, too short to be worth dividing', predicted=predicted)
         if predicted < AUTO_GAIN:
-            return no(f'{size}; expected {_to_fixed(predicted, 1)}× on {len(bins)} cores, not enough',
+            return no(f'{size}; expected {_to_fixed(predicted, 1)}× {on}, not enough',
                       predicted=predicted)
         plan['predicted'] = predicted
-        plan['why'] = f'{size}; expected {_to_fixed(predicted, 1)}× faster on {len(bins)} cores'
+        plan['why'] = f'{size}; expected {_to_fixed(predicted, 1)}× faster {on}'
         return plan
     shape = 1 / load
     if n < AUTO_STATES:
         return no(f'{n:,} states, too few to be worth dividing before a run has been timed', predicted=shape)
     if shape < AUTO_GAIN_UNTIMED:
-        return no(f'{size}; at most {_to_fixed(shape, 1)}× on {len(bins)} cores, not enough', predicted=shape)
+        return no(f'{size}; at most {_to_fixed(shape, 1)}× {on}, not enough', predicted=shape)
     plan['predicted'] = shape
-    plan['why'] = f'{size}; up to {_to_fixed(shape, 1)}× faster on {len(bins)} cores'
+    plan['why'] = f'{size}; up to {_to_fixed(shape, 1)}× faster {on}'
     return plan
+
+
+def _machine_memory() -> Optional[int]:
+    """The machine's memory in bytes; None where it does not say (Windows)."""
+    try:
+        return int(os.sysconf('SC_PAGE_SIZE')) * int(os.sysconf('SC_PHYS_PAGES'))
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _room_for(characters: int, states: int, times: int) -> Optional[int]:
+    """How many processes the machine's memory has room for (at least one) to
+    solve the parts of a model side by side: its text of so many
+    ``characters``, which each of them reads and builds from, and its
+    ``states`` at so many output ``times``, which they have between them. None
+    where the machine does not say what memory it has. Ten processes on an
+    assessment came to 5 to 8 GB, where one that solved it whole took 1 to 2:
+    a machine with less to spare has fewer, not a run that brings it to a
+    stop."""
+    memory = _machine_memory()
+    if memory is None:
+        return None
+    between = states * (STATE_BYTES + STATE_TIME_BYTES * times)
+    return max(1, int((MEMORY_SHARE * memory - between) // (PROCESS_BYTES + CHARACTER_BYTES * characters)))
 
 
 def bin_jobs(plan: Dict[str, Any]) -> Dict[str, Any]:
@@ -748,11 +872,21 @@ def assemble_parts(plan: Dict[str, Any], outcomes: Sequence[Dict[str, Any]]) -> 
 
 # --- running the jobs -----------------------------------------------------------------------
 
-#: What a worker process is handed once, when it starts: the model as text,
-#: the channels for progress back and a stop in (None where the caller asked
-#: for neither), and the run's ``compiled`` setting. Set by
-#: :func:`_start_part_worker`.
+#: What a worker process holds from one job to the next: the channels it was
+#: given as it started (:func:`_start_part_worker`), and the model of the run
+#: in hand as text, read once a run rather than once a job
+#: (:func:`_model_of`).
 _WORKER: Dict[str, Any] = {}
+
+#: How long a worker process that is told to stop is given to stop by itself,
+#: in seconds, before it is ended where it stands (:func:`leave_with`): longer
+#: than a step takes, and with what it takes to close the processes less than
+#: the two seconds the application's server gives an engine (``serve.py``'s
+#: ``GRACE``) before it ends that, and every run it holds with it.
+STOP_GRACE_S = 0.5
+#: How often, in seconds, a worker process looks at most whether it is told to
+#: stop (:func:`seldom`).
+STOP_ASKED_S = 0.05
 
 
 #: The numerical libraries' thread pools, held to one thread in each worker
@@ -801,10 +935,263 @@ def _without_main() -> Any:
         own.update(saved)
 
 
-def _start_part_worker(text: str, heard: Any, stop: Any, compiled: Any = 'auto') -> None:
-    """A worker process's start: the model once rather than once per job, and
-    the channels, which a process can only be given as it starts."""
-    _WORKER.update(text=text, heard=heard, stop=stop, compiled=compiled)
+@contextlib.contextmanager
+def _undisturbed() -> Any:
+    """While a run's worker processes are started, or let go, a fraction of a
+    second: an interrupt from the keyboard does not break into what this
+    thread waits for (but on Windows, which has no way to hold one back). It
+    goes to every process of the terminal, and is the caller's to act on,
+    where each of the others would answer it with a traceback: a process
+    starts with what the thread that starts it holds back held back, and so
+    hears none. And one that comes while they are waited for has Python before
+    3.13 take the thread that looks after them for ended, and wait for it for
+    ever as the program ends."""
+    hold = getattr(signals, 'pthread_sigmask', None)
+    if hold is None:
+        yield
+        return
+    # Python's own helper of worker processes: started with the first of them
+    # otherwise, and as it starts that, Python lets an interrupt through again.
+    from multiprocessing import resource_tracker
+    resource_tracker.ensure_running()
+    held = hold(signals.SIG_BLOCK, {signals.SIGINT})
+    try:
+        yield
+    finally:
+        hold(signals.SIG_SETMASK, held)
+
+
+@contextlib.contextmanager
+def handed_over(text: str) -> Any:
+    """``text`` in a file for worker processes to read as they start, there
+    while the block runs: its path. What a spawned process is given as an
+    argument goes to it through a pipe that holds 64 KB, and the caller waits
+    until the process is up and has read the rest -- so that a pool given a
+    model of 700 KB started its processes one after another, half a second
+    apart, the last when the first had already solved its part."""
+    fd, path = tempfile.mkstemp(prefix='kompartment-', suffix='.json')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text)
+        yield path
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+
+
+def leave_with(stop: Any = None, meanwhile: Optional[Callable[[], Any]] = None) -> None:
+    """Has this worker process end with the run it works for: when the process
+    that started it is gone, and :data:`STOP_GRACE_S` after ``stop`` is set (an
+    event; None for a run nobody can stop) if it is still there then.
+    ``meanwhile`` is called each time it has looked.
+
+    A part that is being solved hears a stop with its next step, but one that
+    is being built or compiled hears nothing, for seconds, and its caller
+    waits for it. And a process waiting for its next part waits on a pipe it
+    holds the other end of itself, so it is not told when nobody is left to
+    send it one: without this, a killed engine's workers stayed until the
+    machine was restarted."""
+    parent = mp.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        told: Optional[float] = None
+        while parent.is_alive():
+            if stop is None or not stop.is_set():
+                told = None
+            elif told is None:
+                told = time.monotonic()
+            elif time.monotonic() - told > STOP_GRACE_S:
+                break
+            if meanwhile is not None:
+                meanwhile()
+            parent.join(0.1)
+        os._exit(1)
+
+    threading.Thread(target=watch, name='kompartment-leave', daemon=True).start()
+
+
+def seldom(stop: Any) -> Optional[Callable[[], bool]]:
+    """Whether ``stop`` is set (an event between processes; None for a run
+    nobody can stop, and then None), for a solver to ask at every step: the
+    event itself is looked at :data:`STOP_ASKED_S` apart at the most. A look
+    takes a lock that all the processes share: two microseconds for one of
+    them, ten with eight asking, at steps that take ninety in a part and a
+    few in a sample's small model."""
+    if stop is None:
+        return None
+    looked, told = [-math.inf], [False]
+
+    def asked() -> bool:
+        now = time.perf_counter()
+        if not told[0] and now - looked[0] > STOP_ASKED_S:
+            looked[0] = now
+            told[0] = bool(stop.is_set())
+        return told[0]
+
+    return asked
+
+
+def _start_part_worker(heard: Any, stop: Any) -> None:
+    """A worker process's start: the channels, which a process can only be
+    given as it starts. An interrupt from the keyboard is the caller's to act
+    on (:func:`_undisturbed`)."""
+    leave_with(stop, _tidy)
+    if mp.parent_process() is not None:
+        signals.signal(signals.SIGINT, signals.SIG_IGN)
+    _WORKER.clear()
+    _WORKER.update(heard=heard, stop=stop)
+
+
+def _tidy() -> None:
+    """Has this worker process let go of what its last part left, once it has
+    been without one for a second. A model that has been built holds on to
+    itself in circles, which only a collection undoes, and a process that waits
+    makes nothing that would set one off: of an assessment with 298,412 values
+    entered, each process kept 0.7 GB, and half of that after one."""
+    done = _WORKER.get('done')
+    if done is not None and time.monotonic() - done > 1.0:
+        _WORKER['done'] = None
+        gc.collect()
+
+
+def _model_of(run: Dict[str, Any]) -> Dict[str, Any]:
+    """The whole model of the run in hand, a copy to make a part of."""
+    if _WORKER.get('run') != run['id']:
+        _WORKER.update(run=run['id'], text=Path(run['model']).read_text('utf-8'))
+    return json.loads(_WORKER['text'])
+
+
+class Crew:
+    """The worker processes a split run is solved in, and the channels they
+    were given as they started: progress back (``heard``) and a stop in
+    (``stop``).
+
+    A run starts its own and lets them go when it ends. A program that makes
+    run after run -- the engine behind the page, :mod:`kompartment.service`
+    -- keeps them instead (:func:`keep_crew`), until ``idle_s`` seconds have
+    passed without a run: starting a process and loading the engine and the
+    compiled code into it takes a second or more, every run and before
+    anything is solved, where a part of an assessment's model is built and
+    solved in one. Not for longer, since each holds some 200 MB."""
+
+    def __init__(self, idle_s: Optional[float] = None) -> None:
+        self.idle_s = idle_s
+        self.heard: Any = None
+        self.stop: Any = None
+        #: The run in hand, by number: its jobs are given it, and what they say carries it.
+        self.run = 0
+        #: Whether the processes were started for the run in hand.
+        self.fresh = True
+        self._pool: Any = None
+        self._size = 0
+        self._busy = False
+        self._timer: Any = None
+        self._lock = threading.Lock()
+
+    def begin(self, count: int, only: bool = False) -> bool:
+        """A run in ``count`` processes begins; False where another has them.
+        ``only``: there are to be no more -- a run that hands out more jobs
+        than that at once, or that the memory has no room for more of. Else
+        there may be, for the next run to find."""
+        import concurrent.futures as cf
+        with self._lock:
+            if self._busy:
+                return False
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            if self._size < count or only and self._size > count or getattr(self._pool, '_broken', False):
+                self._let_go()
+            self.fresh = self._pool is None
+            if self.fresh:
+                ctx = mp.get_context('spawn')
+                self.heard, self.stop = ctx.Queue(), ctx.Event()
+                # Kept, the most a run can ask for; a process is started only for a job that finds none free.
+                self._size = count if only or self.idle_s is None else max(count, os.cpu_count() or 1)
+                self._pool = cf.ProcessPoolExecutor(max_workers=self._size, mp_context=ctx,
+                                                    initializer=_start_part_worker, initargs=(self.heard, self.stop))
+            self._busy = True
+            self.run += 1
+            return True
+
+    def submit(self, *args: Any) -> Any:
+        """A job (:func:`_part_job`'s arguments) to whichever process is free, one started for it where none is."""
+        return self._pool.submit(_take_part, *args)
+
+    def end(self, futures: Sequence[Any], done: bool) -> None:
+        """The run is over -- ``done``, or given up with jobs still in hand:
+        those not begun are taken back, and the others told to stop, which a
+        process that does not hear ends with (:func:`leave_with`) -- and the
+        crew with it, as where one took so long to hear that the others may
+        be about to end."""
+        import concurrent.futures as cf
+        told = time.monotonic()
+        if not done:
+            self.stop.set()
+            for f in futures:
+                f.cancel()
+            cf.wait(futures)
+        with self._lock:
+            self._busy = False
+            if (self.idle_s is None or getattr(self._pool, '_broken', False)
+                    or time.monotonic() - told > STOP_GRACE_S / 2):
+                self._let_go()
+                return
+            self.stop.clear()
+            self._timer = threading.Timer(self.idle_s, self.close)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def close(self) -> None:
+        """Lets the processes go, where no run has them."""
+        with self._lock:
+            if not self._busy:
+                self._let_go()
+
+    def _let_go(self) -> None:
+        pool, self._pool, self._size = self._pool, None, 0
+        if pool is not None:
+            with _undisturbed():
+                pool.shutdown(wait=True, cancel_futures=True)
+            self.heard.close()
+
+
+#: The crew this process keeps (:func:`keep_crew`): none, or one.
+_KEPT: List[Crew] = []
+
+
+def keep_crew(idle_s: float) -> None:
+    """From here on this process's split runs share their worker processes, let
+    go when ``idle_s`` seconds have passed without one (:class:`Crew`)."""
+    if not _KEPT:
+        _KEPT.append(Crew(idle_s))
+
+
+def let_crew_go() -> None:
+    """Lets go of the processes kept, and keeps none from here on."""
+    while _KEPT:
+        _KEPT.pop().close()
+
+
+def let_crew_rest() -> None:
+    """Lets the processes kept go for now, the next run in parts starting
+    others: before work that has a use for the memory they hold."""
+    for crew in _KEPT:
+        crew.close()
+
+
+def _crew_for(count: int, only: bool = False) -> Crew:
+    """The processes for a run in ``count`` of them (``only`` as
+    :meth:`Crew.begin` takes it): the crew kept, where there is one and no
+    other run has it, else one of the run's own."""
+    for crew in _KEPT:
+        if crew.begin(count, only):
+            return crew
+    crew = Crew()
+    crew.begin(count)
+    return crew
 
 
 def _remembered(system: Any, mem: Sequence[Any]) -> Dict[str, Any]:
@@ -852,22 +1239,40 @@ def whole_layers(system: Any, project: Any) -> Optional[Dict[str, Dict[str, Any]
     return out
 
 
-def _part_job(job: int, materials: Sequence[str], layers: Optional[Dict[str, Dict[str, Any]]] = None,
-              inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _take_part(*job: Any) -> Dict[str, Any]:
+    """:func:`_part_job`, and the time it was done with (:func:`_tidy`)."""
+    _WORKER['done'] = None
+    try:
+        return _part_job(*job)
+    finally:
+        _WORKER['done'] = time.monotonic()
+
+
+def _part_job(job: int, materials: Sequence[str], layers: Optional[Dict[str, Dict[str, Any]]],
+              inputs: Optional[Dict[str, Any]], run_: Dict[str, Any]) -> Dict[str, Any]:
     """One job, in a worker process: build the part, run it on the grid, and
     send back its states by name, its recorders' histories and its timing.
     ``layers`` are the whole model's far-field layers, which the part holds;
     ``inputs`` a realisation's, set into the part's build as into the whole
-    model's (``set_inputs``) -- a realisation replayed."""
+    model's (``set_inputs``) -- a realisation replayed. ``run_`` is what the
+    jobs of a run share: its number (``id``), the file its model is in
+    (``model``), its ``compiled`` setting, and whether the caller listens to
+    its progress and may stop it (``hears``, ``stops``)."""
+    from .compiled import Stretch, busy_ms
     from .runner import run
-    started = time.perf_counter()
-    model = part_model(json.loads(_WORKER['text']), materials, copy_it=False)
+    from .solvers import SolverError
+    stop = _WORKER.get('stop') if run_.get('stops') else None
+    if stop is not None and stop.is_set():
+        # Handed over before the run was stopped, and taken after.
+        raise SolverError('aborted', 'Simulation aborted', 0.0)
+    begun, building = busy_ms(), Stretch()
+    model = part_model(_model_of(run_), materials, copy_it=False)
     project, system, pinned = build_part(model)
     if inputs is not None:
         from .probabilistic import set_inputs
         set_inputs(system, inputs)
-    build_ms = (time.perf_counter() - started) * 1000
-    heard, stop = _WORKER.get('heard'), _WORKER.get('stop')
+    building.read()
+    heard = _WORKER.get('heard') if run_.get('hears') else None
     last = [0.0]
 
     def hear(fraction: float, at: float) -> None:
@@ -875,11 +1280,11 @@ def _part_job(job: int, materials: Sequence[str], layers: Optional[Dict[str, Dic
         now = time.perf_counter()
         if heard is not None and now - last[0] > 0.1:
             last[0] = now
-            heard.put((job, float(fraction), float(at)))
+            heard.put((run_['id'], job, float(fraction), float(at)))
 
     watched = heard is not None or stop is not None
     results = run(project, system=system, on_grid=True, on_progress=hear if watched else None,
-                  signal=stop.is_set if stop is not None else None, compiled=_WORKER.get('compiled', 'auto'),
+                  signal=seldom(stop), compiled=run_.get('compiled', 'auto'),
                   layers=layers)
     keys = state_keys(system.layout)
     if keys is None:
@@ -897,8 +1302,13 @@ def _part_job(job: int, materials: Sequence[str], layers: Optional[Dict[str, Dic
         'dis': state['dis'],
         'sampled': state['sampled'],
         'clock': state['clock'],
-        'timing': {'build_ms': build_ms, 'solve_ms': (results.timing or {}).get('solve_ms'),
-                   'compile_ms': getattr(results, 'compile_ms', 0.0) or 0.0, 'pinned': pinned},
+        'timing': {'build_ms': building.ms, 'solve_ms': (results.timing or {}).get('solve_ms'),
+                   # What the next run of the model is expected by (`run_split`), all of it without
+                   # compiling: the build and the solve by themselves, and by the processor where they
+                   # waited for one; and where the process stood before them and after, which says what
+                   # it took to start, and to load what is compiled.
+                   'built': building.worked_ms, 'solved': results.worked_ms, 'begun': begun, 'ended': busy_ms(),
+                   'pinned': pinned},
         'pid': os.getpid(),
     }
 
@@ -915,7 +1325,8 @@ def _aborted(signal: Any) -> bool:
 
 def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optional[int] = None,
               on_progress: Optional[Callable[[float, float], Any]] = None, signal: Any = None,
-              compiled: Any = 'auto', inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+              compiled: Any = 'auto', inputs: Optional[Dict[str, Any]] = None,
+              text: Optional[str] = None) -> Dict[str, Any]:
     """The whole model, solved in its parts at once, as one run (``runSplit``).
 
     Each bin of the plan is one job (:func:`bin_jobs`), or each part where the
@@ -923,34 +1334,37 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     materials switched on, built once and run in a spawned worker process --
     one process per bin, or the plan's ``workers`` for parts apart, unless
     ``workers`` says fewer, the largest job first to whichever process is
-    free. What each sends back is filed into the whole model's vector by
+    free (:func:`_job_order`), and the processes this run's own unless a crew
+    is kept (:class:`Crew`). What each sends back is filed into the whole model's vector by
     name, the states each job owns, and its recorders' histories onto the
     whole system. Each part is run with ``compiled`` as
     :func:`~kompartment.engine.runner.run` takes it, and given ``inputs`` -- a
     realisation's, set into its build by name -- where there are some.
+    ``text`` is the model as JSON text, where the caller has it.
     ``on_progress(fraction, t)`` hears the jobs' mean fraction -- each weighed
     by its states where they outnumber the processes -- and the slowest one's
     clock, or ``nan`` for parts solved apart: taken in turn, they have no clock
     between them. Returns
-    ``{'solution', 'wall_ms', 'jobs', 'whole_ms', 'expected_ms',
-    'processes'}``, ``jobs`` a line per job, ``whole_ms`` None for parts
-    solved apart; raises if anything does not add up, and the caller solves
-    the whole model instead.
+    ``{'solution', 'wall_ms', 'jobs', 'built', 'whole_ms', 'split_ms',
+    'start_ms'}``, ``jobs`` a line per job and ``built`` what each one's build
+    took of the processor (ms); ``whole_ms`` what one process would have taken,
+    None for parts solved apart, ``split_ms`` what the split takes in
+    processes that are there, and ``start_ms`` what starting them added, None
+    where they were kept -- each without compiling, which is paid once.
+    Raises if anything does not add up, and the caller solves the whole model
+    instead.
     """
     import concurrent.futures as cf
     import queue as queue_module
+    from .compiled import Stretch
     from .solvers import SolverError
     work = split_work(plan)
     jobs = work['jobs']
     most = min(int(plan['workers']), len(jobs)) if plan.get('apart') else len(jobs)
     count = most if workers is None else max(1, min(int(workers), most))
-    order = sorted(range(len(jobs)), key=lambda j: (-jobs[j]['states'], j))
-    ctx = mp.get_context('spawn')
-    started = time.perf_counter()
+    order = _job_order(jobs)
+    own = Stretch()
     outcome: List[Optional[Dict[str, Any]]] = [None] * len(jobs)
-    # Progress back and a stop in, only where the caller asked for them.
-    heard = ctx.Queue() if on_progress is not None else None
-    stop = ctx.Event() if signal is not None else None
     # Where each part is: its fraction, and its clock -- the run's start until
     # it has said, since a part that has not begun is there.
     progress = [(0.0, float(system.start_time))] * len(jobs)
@@ -958,31 +1372,34 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     # they outnumber the processes and are taken one after another.
     weight = [jb['states'] if len(jobs) > count else 1 for jb in jobs]
 
-    def stopped() -> SolverError:
-        if stop is not None:
-            stop.set()
-        return SolverError('aborted', 'Simulation aborted', 0.0)
-
     # The far-field paths' layers as the whole model lays them out, for every part to hold: a part
     # alone would size them by its own nuclides.
     layers = whole_layers(system, project)
-    executor = cf.ProcessPoolExecutor(max_workers=count, mp_context=ctx, initializer=_start_part_worker,
-                                      initargs=(json.dumps(project.to_json()), heard, stop, compiled))
+    crew = _crew_for(count, only=len(jobs) > count or bool(plan.get('capped')))
+    futures: Dict[Any, int] = {}
+    done = False
+    model = contextlib.ExitStack()
     try:
-        # A process is started as a job is handed in, while no process is free.
-        with _one_thread_each(), _without_main():
-            futures = {executor.submit(_part_job, j, jobs[j]['materials'], layers, inputs): j for j in order}
+        if text is None:
+            text = json.dumps(project.to_json())
+        shared = {'id': crew.run, 'model': model.enter_context(handed_over(text)),
+                  'compiled': compiled, 'hears': on_progress is not None, 'stops': signal is not None}
+        # A process is started as a job is handed in, where no process is free.
+        with _undisturbed(), _one_thread_each(), _without_main():
+            for j in order:
+                futures[crew.submit(j, jobs[j]['materials'], layers, inputs, shared)] = j
         pending = set(futures)
         while pending:
             if _aborted(signal):
-                raise stopped()
+                raise SolverError('aborted', 'Simulation aborted', 0.0)
             finished, pending = cf.wait(pending, timeout=0.1, return_when=cf.FIRST_COMPLETED)
-            while heard is not None:
+            while on_progress is not None:
                 try:
-                    j, fraction, at = heard.get_nowait()
+                    of, j, fraction, at = crew.heard.get_nowait()
                 except queue_module.Empty:
                     break
-                if outcome[j] is None:
+                # (What a run before this one said last may still be on its way.)
+                if of == crew.run and outcome[j] is None:
                     progress[j] = (fraction, at)
             for f in finished:
                 j = futures[f]
@@ -992,7 +1409,7 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
                     # A part that failed because the run was stopped is a
                     # stopped run, not a split that did not add up.
                     if _aborted(signal):
-                        raise stopped() from None
+                        raise SolverError('aborted', 'Simulation aborted', 0.0) from None
                     raise
                 progress[j] = (1.0, float(system.end_time))
             if on_progress is not None:
@@ -1001,17 +1418,11 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
                 # that is the start until the last begins: no clock.
                 on_progress(sum(w * p[0] for w, p in zip(weight, progress)) / sum(weight),
                             math.nan if plan.get('apart') else min(p[1] for p in progress))
-    except BaseException:
-        # Whatever ended it early, the parts still running are told to stop,
-        # where they were given the means: a run with a signal.
-        if stop is not None:
-            stop.set()
-        raise
+        done = True
     finally:
-        executor.shutdown(wait=True, cancel_futures=True)
-        if heard is not None:
-            heard.close()
-    wall_ms = (time.perf_counter() - started) * 1000
+        # Whatever ended it early, the parts still running are told to stop.
+        crew.end(list(futures), done)
+        model.close()
     assembled = assemble_parts({'keys': plan['keys'], 'owner': work['owner']}, outcome)  # type: ignore[arg-type]
     # The recorders' histories, from the job that owns what each one reads.
     state = system.run_state()
@@ -1024,36 +1435,62 @@ def run_split(project: Any, system: Any, plan: Dict[str, Any], *, workers: Optio
     first = outcome[0]
     system.restore_run_state({'mem': mem, 'dis': first['dis'], 'sampled': first['sampled'],  # type: ignore[index]
                               'clock': first['clock']})  # type: ignore[index]
-    summary = []
-    solving = []
-    for j, jb in enumerate(jobs):
-        o = outcome[j]
-        timing = o['timing']  # type: ignore[index]
-        summary.append({'materials': jb['materials'], 'states': jb['states'],
-                        'nsteps': (o['stats'] or {}).get('nsteps'),  # type: ignore[index]
-                        'buildMs': timing['build_ms'], 'solveMs': timing['solve_ms']})
-        # A part's solve without its compilation, which is paid once.
-        solving.append(max(0.0, (timing['solve_ms'] or 0.0) - (timing.get('compile_ms') or 0.0)))
+    own.read()
+    timing = [o['timing'] for o in outcome]  # type: ignore[index]
+    summary = [{'materials': jb['materials'], 'states': jb['states'],
+                'nsteps': (o['stats'] or {}).get('nsteps'),  # type: ignore[index]
+                'buildMs': t['build_ms'], 'solveMs': t['solve_ms']} for jb, o, t in zip(jobs, outcome, timing)]
     n = int(system.layout.nstate)
-    # What one process would have taken for the whole model, and what the
-    # split takes once its parts are compiled (each part's build and solve,
-    # packed as the pool hands them out) -- both without compiling: kept for
-    # deciding the next run. No whole from parts solved apart, which take
-    # fewer steps than the whole does: they are solved so only once a run of
-    # the model has been timed, and that time stands (`plan_split`).
-    whole_ms = None if plan.get('apart') else whole_solve_ms(summary, solving, n)
-    spent = [s['buildMs'] + solving[j] for j, s in enumerate(summary)]
-    packed = pack_jobs(spent, count)
-    expected_ms = max(sum(spent[j] for j in b) for b in packed) + START_MS
+
+    def side_by_side(each: Sequence[float]) -> float:
+        # What the jobs take packed as they are handed out.
+        return max(sum(each[j] for j in b) for b in pack_jobs(each, count))
+
+    # What the split takes: the jobs' work and this process's own, which sends
+    # the model out and puts the parts together. And what starting its
+    # processes added: the rest of the run by the clock, but no more than
+    # `START_MS`, since what was compiled is in it, and the machine's other
+    # work -- unless they used more themselves, the slowest before its first
+    # job and in loading for its jobs.
+    busy = side_by_side([t['built'] + t['solved'] for t in timing])
+    split_ms = busy + own.worked_ms
+    first_of: Dict[int, float] = {}
+    for o, t in zip(outcome, timing):
+        first_of[o['pid']] = min(t['begun'], first_of.get(o['pid'], math.inf))  # type: ignore[index]
+    used = max(first_of.values()) + max(0.0, side_by_side([t['ended'] - t['begun'] for t in timing]) - busy)
+    start_ms = max(used, min(START_MS, own.ms - split_ms))
+    # No whole from parts solved apart, which take fewer steps than the whole
+    # does: they are solved so only once a run of the model has been timed, and
+    # that time stands (`plan_split`).
+    compiled_ = all((o['stats'] or {}).get('compiled') for o in outcome)  # type: ignore[index]
+    whole_ms = None if plan.get('apart') else whole_solve_ms(
+        summary, [t['solved'] for t in timing], n, SHARED_COMPILED if compiled_ else None)
     return {'solution': {'t': assembled['t'], 'y': assembled['rows'], 'stats': assembled['stats']},
-            'wall_ms': wall_ms, 'jobs': summary, 'whole_ms': whole_ms, 'expected_ms': expected_ms,
-            'processes': len({outcome[j]['pid'] for j in range(len(jobs))})}  # type: ignore[index]
+            'wall_ms': own.ms, 'jobs': summary, 'built': [t['built'] for t in timing], 'whole_ms': whole_ms,
+            'split_ms': split_ms, 'start_ms': start_ms if crew.fresh else None}
 
 
-def whole_solve_ms(jobs: Sequence[Dict[str, Any]], solving: Sequence[float], states: int) -> float:
+def _job_order(jobs: Sequence[Dict[str, Any]]) -> List[int]:
+    """The order the jobs are handed out in: the largest first, but after it
+    the smallest of those with one material alone, where others have several.
+    A single material's equations are generated for numbers and several
+    materials' for arrays, so the two are different code: the smallest jobs
+    being last, theirs would be compiled only when everything else is done,
+    and is instead compiled beside the other's."""
+    order = sorted(range(len(jobs)), key=lambda j: (-jobs[j]['states'], j))
+    alone = [j for j in order if len(jobs[j]['materials']) == 1]
+    if alone and len(alone) < len(order) and order[0] != alone[-1]:
+        order.remove(alone[-1])
+        order.insert(1, alone[-1])
+    return order
+
+
+def whole_solve_ms(jobs: Sequence[Dict[str, Any]], solving: Sequence[float], states: int,
+                   shared: Optional[float] = None) -> float:
     """What one process would have taken to solve the whole model, from a
     split's bins: each one's ``states`` and ``nsteps``, and its solve without
-    compiling (``solving``, in the same order).
+    compiling (``solving``, in the same order). ``shared`` is the share of a
+    derivative call each repeats: :data:`SHARED_WORK`, unless it is given.
 
     Two estimates, each of which errs high in a way of its own; the smaller
     is taken.
@@ -1065,18 +1502,19 @@ def whole_solve_ms(jobs: Sequence[Dict[str, Any]], solving: Sequence[float], sta
       state than one of nuclides that do not: stretched, it overstates the
       whole.
     * Every bin's cost per step summed, the work each repeats every step
-      counted once (:data:`SHARED_WORK`), over as many steps as the most any
+      counted once (``shared``), over as many steps as the most any
       bin took. That weighs each bin as it was measured. It errs high where a
-      process repeats more than :data:`SHARED_WORK` of the whole's work each
+      process repeats more than that of the whole's work each
       step -- a small model -- and low in its steps, since the whole takes at
       least the steps its most demanding part takes, and usually more.
     """
-    stretched = max(solving[j] / job_cost(jb['states'], states) for j, jb in enumerate(jobs))
+    s = SHARED_WORK if shared is None else shared
+    stretched = max(solving[j] / job_cost(jb['states'], states, s) for j, jb in enumerate(jobs))
     steps = [jb.get('nsteps') for jb in jobs]
     if not all(isinstance(s, (int, float)) and s > 0 for s in steps):
         return stretched
     per_step = sum(solving[j] / steps[j] for j in range(len(jobs)))
-    summed = per_step / (SHARED_WORK * len(jobs) + 1 - SHARED_WORK) * max(steps)
+    summed = per_step / (s * len(jobs) + 1 - s) * max(steps)
     return min(stretched, summed)
 
 
@@ -1098,9 +1536,10 @@ def build_fixed(jobs: Sequence[Dict[str, Any]], states: int, build_ms: float) ->
 
 
 #: What runs of each model have cost here, for deciding whether the next one
-#: is worth splitting: :func:`memory_key` -> ``{'solve_ms', 'gain',
-#: 'build_fixed', 'when'}``, the whole solve and the split's gain without
-#: compiling. Read from and written to :func:`memory_path` as well.
+#: is worth splitting: :func:`memory_key` -> ``{'solve_ms', 'split_ms',
+#: 'start_ms', 'build_fixed', 'when'}``, the whole solve, the split and the
+#: start of its processes without compiling. Read from and written to
+#: :func:`memory_path` as well.
 _MEMORY: Dict[str, Dict[str, Any]] = {}
 _MEMORY_READ = [False]
 #: The file the memory is kept in, in the cache directory, and the most entries it keeps.
@@ -1187,6 +1626,10 @@ def _close(a: Any, b: Any) -> bool:
     return abs(x - y) <= 0.25 * max(abs(x), abs(y))
 
 
+#: What an entry of the memory says of its model.
+_REMEMBERED = ('solve_ms', 'split_ms', 'start_ms', 'build_fixed')
+
+
 def remember(key: str, entry: Dict[str, Any]) -> None:
     """Keeps what a run measured, here and in the file -- written whole under
     a name of this process's own and moved into place, the oldest entries
@@ -1196,7 +1639,7 @@ def remember(key: str, entry: Dict[str, Any]) -> None:
     _read_memory()
     before = _MEMORY.get(key)
     _MEMORY[key] = {**entry, 'when': time.time()}
-    if before is not None and all(_close(before.get(k), entry.get(k)) for k in ('solve_ms', 'gain', 'build_fixed')):
+    if before is not None and all(_close(before.get(k), entry.get(k)) for k in _REMEMBERED):
         return
     path = memory_path()
     if path is None:
@@ -1226,6 +1669,16 @@ def remember(key: str, entry: Dict[str, Any]) -> None:
         pass
 
 
+def _as_known(entry: Optional[Dict[str, Any]], start_ms: float) -> Optional[Dict[str, Any]]:
+    """What auto has learned of a model (:func:`recall`) as :func:`plan_split`
+    takes it: with the gain of the split it has had, were that made in
+    processes whose start costs ``start_ms``."""
+    whole, split = _known_value(entry, 'solve_ms'), _known_value(entry, 'split_ms')
+    if entry is None or whole is None or split is None or not split + start_ms > 0:
+        return entry
+    return {**entry, 'gain': whole / (split + start_ms)}
+
+
 def _compiled_on(compiled: Any, solver_id: str) -> bool:
     """Whether a run of ``solver_id`` asked to be compiled ``compiled`` will
     be (see :func:`~kompartment.engine.compiled.compiles`)."""
@@ -1251,18 +1704,31 @@ def _warm_whole_model(system: Any) -> None:
     Begun beside them, its module is in the cache by the time a series is
     asked for, and :func:`~kompartment.engine.compiled.run.compiled_model`
     waits for what is left of it rather than compiling it a second time. A
-    model the compiled path does not take is not started; its series are
-    worked out in Python as before."""
-    from .compiled.model import model_source, warm_module
+    module this process has at hand, series and all, is not started -- the
+    last run's, where only numbers have changed since -- nor is a model the
+    compiled path does not take; its series are worked out in Python as
+    before."""
+    from .compiled.model import at_hand, model_source
     try:
         key, source, layout, _, _ = model_source(system)
     except Exception:  # noqa: BLE001 - said where it matters, when a series is asked for
         return
+    if at_hand(key):
+        return
     calls_back = bool(layout['semi'] or layout['farf_moving'])
-    proc = mp.get_context('spawn').Process(target=warm_module, args=(key, source, calls_back), daemon=True)
-    with _one_thread_each(), _without_main():
+    proc = mp.get_context('spawn').Process(target=_warm, args=(key, source, calls_back), daemon=True)
+    with _undisturbed(), _one_thread_each(), _without_main():
         proc.start()
     system._warming = proc
+
+
+def _warm(*module: Any) -> None:
+    """The process :func:`_warm_whole_model` starts, which ends with the one
+    that started it, and has nothing to say of an interrupt from the keyboard."""
+    from .compiled.model import warm_module
+    leave_with()
+    signals.signal(signals.SIGINT, signals.SIG_DFL)
+    warm_module(*module)
 
 
 def _in_worker_process() -> bool:
@@ -1281,48 +1747,69 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
     What :func:`kompartment.engine.runner.run` does with a project it builds
     itself; ``compiled`` goes to every run it makes, the parts' included.
 
-    With ``system``, the run is of that build -- a realisation replayed, its
-    inputs set into the whole model's build (``build_ms`` what that took) --
-    weighed for a split as a run of the model is, by the same plan and what runs
-    of the model have measured, each part given ``inputs`` to set as that build
-    was set (``inputs_of``). What it takes is not kept as the model's: its inputs
-    are one realisation's."""
+    With ``system``, the run is of that build, made by the caller in
+    ``build_ms`` -- a run asked for by the page, whose engine says when the
+    model is built (:mod:`kompartment.service`). With ``inputs`` too it is a
+    realisation replayed, its inputs set into that build: weighed for a split
+    as a run of the model is, by the same plan and what runs of the model have
+    measured, each part given ``inputs`` to set as that build was set
+    (``inputs_of``). What that takes is not kept as the model's: its inputs are
+    one realisation's."""
     from ..io.dataset import layout_signature
     from .builder import build_system
     from .runner import Results, run
-    t0 = time.perf_counter()
-    prepared = system is not None
-    if not prepared:
+    replayed = inputs is not None
+    if system is None:
+        t0 = time.perf_counter()
         system = build_system(project)
         build_ms = (time.perf_counter() - t0) * 1000
     build_ms = float(build_ms or 0.0)
+    t0 = time.perf_counter() - build_ms / 1000
     compiling = _compiled_on(compiled, project.simulation.get('solver') or 'ndf')
     key = memory_key(layout_signature(system), compiling)
-    known = recall(key)
+    learned = recall(key)
+    # Processes that are kept cost no start, or one that the next run has back.
+    start_ms = _known_value(learned, 'start_ms')
+    start_ms = 0.0 if _KEPT else START_MS if start_ms is None else start_ms
     cores = int(workers) if workers is not None else (os.cpu_count() or 1)
+    text: List[str] = []
+
+    def room() -> Optional[int]:
+        text.append(json.dumps(project.to_json()))
+        return _room_for(len(text[0]), int(system.layout.nstate), len(project.time_grid()))
+
     plan = plan_split(system, project, mode=project.simulation.get('split') or 'auto', workers=cores,
-                      nest=not _in_worker_process(), build_ms=build_ms, known=known, on_grid=on_grid)
+                      nest=not _in_worker_process(), build_ms=build_ms, known=_as_known(learned, start_ms),
+                      on_grid=on_grid, start_ms=start_ms, memory_cap=room)
     results = None
     if plan['use']:
         if compiling:
             _warm_whole_model(system)
         try:
             split = run_split(project, system, plan, workers=workers, on_progress=on_progress, signal=signal,
-                              compiled=compiled, inputs=inputs)
+                              compiled=compiled, inputs=inputs, text=text[0] if text else None)
             results = Results(project, system, split['solution'],
                               {'build_ms': build_ms, 'solve_ms': split['wall_ms'],
                                'total_ms': (time.perf_counter() - t0) * 1000})
             plan['jobs'] = split['jobs']
             plan['wall_ms'] = split['wall_ms']
-            remembered = _known_value(known, 'solve_ms')
-            whole_ms = remembered if remembered is not None else split['whole_ms']
-            plan['gain'] = whole_ms / split['expected_ms'] if whole_ms is not None and split['expected_ms'] > 0 else None
-            if _ran_as(results, compiling) and not prepared:
-                remember(key, {'solve_ms': whole_ms, 'gain': plan['gain'],
-                               'build_fixed': build_fixed(split['jobs'], int(system.layout.nstate), build_ms)})
+            whole_ms = _known_value(learned, 'solve_ms')
+            if whole_ms is None:
+                whole_ms = split['whole_ms']
+            took = split['split_ms'] + (split['start_ms'] or 0.0)
+            plan['gain'] = whole_ms / took if whole_ms is not None and took > 0 else None
+            if _ran_as(results, compiling) and not replayed:
+                built = [{**jb, 'buildMs': ms} for jb, ms in zip(split['jobs'], split['built'])]
+                remember(key, {'solve_ms': whole_ms, 'split_ms': split['split_ms'],
+                               'start_ms': (split['start_ms'] if split['start_ms'] is not None
+                                            else _known_value(learned, 'start_ms')),
+                               'build_fixed': build_fixed(built, int(system.layout.nstate), build_ms)})
         except Exception as e:  # noqa: BLE001 - a split that does not add up is solved whole instead
             from .solvers import SolverError
             if isinstance(e, SolverError) and e.code == 'aborted':
+                # A run given up asks for no series.
+                if getattr(system, '_warming', None) is not None:
+                    system._warming.terminate()
                 raise
             plan['use'] = False
             plan['why'] = f'tried, and solved whole instead: {e}'
@@ -1333,9 +1820,8 @@ def run_whole_or_split(project: Any, *, on_progress: Optional[Callable[[float, f
         timing['build_ms'] = build_ms
         timing['total_ms'] = (timing.get('total_ms') or 0.0) + build_ms
         results.timing = timing
-        solving = (timing.get('solve_ms') or 0.0) - (getattr(results, 'compile_ms', 0.0) or 0.0)
-        if _ran_as(results, compiling) and not prepared:
-            remember(key, {**(known or {}), 'solve_ms': max(0.0, solving)})
+        if _ran_as(results, compiling) and not replayed:
+            remember(key, {**(learned or {}), 'solve_ms': results.worked_ms})
     account: Dict[str, Any] = {'used': bool(plan['use']), 'mode': plan['mode'], 'why': plan['why'],
                                'predicted': plan.get('predicted')}
     if plan['use']:

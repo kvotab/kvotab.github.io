@@ -8,19 +8,23 @@ their parts did that, and a part whose compile found the wrong code went to
 the Python path. This package's functions read and write their cache under a
 file lock; the tests here hold it to that: processes compiling versions of
 one function at once, and a process after them, never find code that is not
-what they asked for. And a generated module's source, which numba files its
-code by the time of, is written once.
+what they asked for. A version that several want at once is compiled by one of
+them, and the others wait for it. And a generated module's source, which numba
+files its code by the time of, is written once.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import PACKAGE
 from test_engine_compiled import HAVE_NUMBA, needs_numba
@@ -39,6 +43,16 @@ from numba import njit
 @njit(cache=True)
 def helper(a, k, j):
     return a[0] * 1000 + k * 10 + j
+
+
+@njit(cache=True)
+def outer(a, k, j):
+    return helper(a, k, j) + helper(a, float(k), j)
+
+
+@njit(cache=True)
+def broken(a, k, j):
+    return a.nothing_of_the_kind
 '''
 
 #: A process asking for every version of it, in an order of its own, once
@@ -73,6 +87,45 @@ for k in order:
         continue
     if got != 1000 + 10 * k + k % 3:
         print('wrong', k, got, flush=True)
+'''
+
+
+#: A process asking for one version of a function, once the clock reaches the
+#: start it is given: whether it compiled it or loaded it, what came back, and
+#: how its time is told apart (``Stretch``) -- the function's own work a tenth of a
+#: second of it, and a tenth asleep.
+ONE = '''
+import json
+import sys
+import time
+
+from kompartment.engine.compiled import Stretch, busy_ms, guard_numba_cache
+
+guard_numba_cache()
+
+import numpy as np
+from numba import njit
+
+import kompartment_compiled_cachetest as lib
+
+name, start = sys.argv[1], float(sys.argv[2])
+fn = getattr(lib, name)
+before = busy_ms()
+while time.time() < start:
+    time.sleep(0.001)
+spent = Stretch()
+try:
+    got = float(fn(np.ones(1), 2, 3))
+except Exception as e:
+    got = type(e).__name__
+time.sleep(0.1)
+until = time.process_time() + 0.1
+while time.process_time() < until:
+    pass
+spent.read()
+print(json.dumps({'got': got, 'compiled': sum(fn.stats.cache_misses.values()), 'loaded': sum(fn.stats.cache_hits.values()),
+                  'ms': spent.ms, 'compiled_ms': spent.compiled_ms, 'loaded_ms': spent.loaded_ms,
+                  'worked_ms': spent.worked_ms, 'busy_ms': busy_ms() - before}))
 '''
 
 
@@ -170,6 +223,102 @@ class Guarded(unittest.TestCase):
             self.assertEqual(p.returncode, 0, err[-2000:])
             self.assertEqual(out.split(), [], 'read afterwards')
             self.assertTrue(os.path.isfile(os.path.join(d, '__pycache__', CACHE_LOCK_NAME)))
+
+
+@needs_numba
+@unittest.skipUnless(os.name == 'posix', 'the turns are POSIX only')
+class Turns(unittest.TestCase):
+    """Processes that want one version of a function at the same time."""
+
+    def asked(self, d: str, name: str, processes: int) -> list:
+        """What each of so many processes says that ask at once."""
+        path = os.path.join(d, 'kompartment_compiled_cachetest.py')
+        if not os.path.exists(path):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(LIB)
+        env = {**os.environ, 'PYTHONPATH': os.pathsep.join([str(PACKAGE), d])}
+        env.pop('NUMBA_CACHE_DIR', None)   # beside the module, where it is looked at below
+        at = time.time() + (3.0 if processes > 1 else 0.0)
+        said = []
+        for p in [subprocess.Popen([sys.executable, '-c', ONE, name, str(at)], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, env=env) for _ in range(processes)]:
+            out, err = p.communicate(timeout=600)
+            self.assertEqual(p.returncode, 0, err[-2000:])
+            said.append(json.loads(out))
+        left = [x for x in os.listdir(os.path.join(d, '__pycache__')) if x.endswith('.turn')]
+        self.assertEqual(left, [])
+        return said
+
+    def test_one_compiles_it_and_the_others_wait_and_load_it(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            said = self.asked(d, 'outer', 6)
+            self.assertEqual({x['got'] for x in said}, {2046.0})
+            self.assertEqual(sorted(x['compiled'] for x in said), [0, 0, 0, 0, 0, 1])
+            self.assertEqual(sorted(x['loaded'] for x in said), [0, 1, 1, 1, 1, 1])
+            # Waiting for another to compile it is time spent on compiling, not on the work.
+            self.assertTrue(all(x['compiled_ms'] > 0 for x in said), said)
+            # A process after them loads it, and its time is told apart.
+            (after,) = self.asked(d, 'outer', 1)
+            self.assertEqual((after['compiled'], after['loaded'], after['compiled_ms']), (0, 1, 0))
+            self.assertGreater(after['loaded_ms'], 0)
+
+    def test_what_compiling_takes_is_told_from_the_work(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (first,) = self.asked(d, 'outer', 1)
+            self.assertEqual((first['compiled'], first['loaded_ms']), (1, 0))
+            self.assertGreater(first['compiled_ms'], first['worked_ms'] / 2)
+            # The tenth of a second it worked, and not the one it slept.
+            self.assertGreaterEqual(first['worked_ms'], 90)
+            self.assertLess(first['worked_ms'], first['ms'] - first['compiled_ms'] - 90)
+            self.assertGreaterEqual(first['busy_ms'], first['worked_ms'] - 1)
+            self.assertLess(first['busy_ms'], first['ms'] - first['compiled_ms'] + 50)
+
+    def test_what_will_not_compile_is_each_ones_own_to_say(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            said = self.asked(d, 'broken', 3)
+            self.assertEqual({x['got'] for x in said}, {'TypingError'})
+
+    def test_a_turn_is_one_processes_until_it_is_given_back_or_its_process_goes(self) -> None:
+        from kompartment.engine import compiled
+        with tempfile.TemporaryDirectory() as d:
+            mine = compiled._take_turn(d, 'one')
+            self.assertIsNotNone(mine)
+            holds = ('import sys, time\nfrom kompartment.engine.compiled import _take_turn\n'
+                     f'print(_take_turn({d!r}, sys.argv[1]) is not None, flush=True)\ntime.sleep(600)\n')
+            env = {**os.environ, 'PYTHONPATH': str(PACKAGE)}
+
+            def start(what: str) -> subprocess.Popen:
+                p = subprocess.Popen([sys.executable, '-c', holds, what], stdout=subprocess.PIPE, text=True, env=env)
+                self.addCleanup(p.stdout.close)
+                self.addCleanup(p.wait)
+                self.addCleanup(p.kill)
+                return p
+
+            # Another function's is another turn; this one's is waited for, and then there is nothing left to do.
+            self.assertEqual(start('two').stdout.readline().strip(), 'True')
+            waiting = start('one')
+            time.sleep(1.0)
+            compiled._end_turn(mine)
+            self.assertEqual(waiting.stdout.readline().strip(), 'False')
+            # One whose process is killed is free again.
+            other = start('one')
+            self.assertEqual(other.stdout.readline().strip(), 'True')
+            got = []
+            waits = threading.Thread(target=lambda: got.append(compiled._take_turn(d, 'one')))
+            waits.start()
+            waits.join(0.5)
+            self.assertTrue(waits.is_alive())
+            other.kill()
+            waits.join(30)
+            self.assertEqual(got, [None])
+            # And one that is held too long is not waited for.
+            third = start('one')
+            self.assertEqual(third.stdout.readline().strip(), 'True')
+            with mock.patch.object(compiled, 'COMPILE_WAIT_S', 0.1):
+                self.assertIsNone(compiled._take_turn(d, 'one'))
+            # Nor is there one where there can be no lock.
+            self.assertIsNone(compiled._take_turn(os.path.join(d, 'kompartment.txt', 'x'), 'one')
+                              if Path(d, 'kompartment.txt').write_text('a file') else None)
 
 
 @needs_numba

@@ -150,6 +150,10 @@ OPTIONS = [
     {'mode': 'auto', 'workers': 3, 'known': {'gain': 2.1}},
     {'mode': 'auto', 'workers': 3, 'known': {'solve_ms': 'fast', 'gain': 2.1}},
     {'mode': 'on', 'workers': 3, 'known': {'solve_ms': 60000, 'gain': 2.1}},
+    # Nor where a build for each would cost more than the steps it saves: one that was measured to
+    # cost the same whatever a part holds, and one that was not measured.
+    {'mode': 'auto', 'workers': 3, 'known': {'solve_ms': 60000, 'gain': 2.1, 'build_fixed': 1.0}, 'build_ms': 20000},
+    {'mode': 'auto', 'workers': 3, 'known': {'solve_ms': 60000, 'gain': 2.1}, 'build_ms': 60000},
 ]
 
 #: The models whose split runs are recorded, and the worker counts each is run at.
@@ -213,7 +217,7 @@ def fixture(name: str, model: Dict[str, Any]) -> Dict[str, Any]:
     out['jobs'] = ({'ok': True, 'jobs': plain(jobs['jobs']), 'owner': plain(jobs['owner']), 'parts': jobs['parts'],
                     'recorders': plain(jobs['recorders'])} if jobs['ok'] else {'ok': False, 'why': jobs['why']})
     out['constants'] = {k: getattr(S, k) for k in ('SHARED_WORK', 'AUTO_STATES', 'AUTO_SOLVE_MS', 'AUTO_GAIN',
-                                                   'AUTO_GAIN_UNTIMED', 'START_MS', 'PARTS_A_WORKER')}
+                                                   'AUTO_GAIN_UNTIMED', 'START_MS', 'PARTS_A_WORKER', 'PART_SAVES')}
     plans = []
     for o in OPTIONS:
         plan = S.plan_split(system, project, mode=o['mode'], workers=o['workers'], nest=o.get('nest', True),

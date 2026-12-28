@@ -128,7 +128,9 @@ python3 serve.py 8080 --no-julia         # the browser, Python and C++ only
 last chosen in this browser. `--python PATH` and `--julia PATH` say which
 interpreter to use, `--cpp PATH` which built program. The Julia engine's package
 compiles the first time it starts after a change — about a minute, said on the
-bar as *Starting Julia…*.
+bar as *Starting Julia…*. The Python engine, where it has numba, compiles its
+solvers in its first run after a change, which takes it a minute or two, and a
+new model's equations in the model's first run, a few seconds.
 
 The C++ engine is the quickest to answer: it is a program already compiled, and
 it works a model's equations out without compiling them, so a run starts at
@@ -200,7 +202,7 @@ last heard from — and of one it held before it was restarted: the page then sa
 so where a series is missing, and **Run** makes the run again. The Julia engine
 solves the scenarios run beside the chosen one side by side, one to a thread, as
 the browser solves them on its cores; the Python engine solves them one after
-another.
+another, each in its parts where a run of the model would be.
 
 A probabilistic run stays on the engine too. The engine keeps every realisation
 and sends the page their bands; each question asked of the sample afterwards —
@@ -3703,9 +3705,9 @@ been timed in this browser — on an engine on this machine, once any run of it
 has — **auto** gives each part a share of its own instead, the cores taking
 them one after another, the largest first: parts solved together take the small
 steps the fastest-changing of them needs, so solved apart they take fewer steps
-in all, though each is built on its own. The Julia engine, where a build is
-dear beside a solve, does so only where the builds are expected to cost less
-than the steps they save. An assessment's run on the C++ engine then takes
+in all, though each is built on its own. The Julia and Python engines, where a
+build is dear beside a solve, do so only where the builds are expected to cost
+less than the steps they save. An assessment's run on the C++ engine then takes
 little more than its largest part alone, on four cores as on ten.
 On the C++ engine, cores with no part left help the parts still
 running solve their matrices and work out their derivatives, to the same
@@ -3715,6 +3717,17 @@ large model solved whole there — **never**, or one that cannot be split — is
 helped the same way by the cores it would otherwise leave idle: an assessment
 solved whole on ten cores takes about two fifths less time, to the same numbers.
 **always** still shares the parts out a share per core.
+
+**On the Python engine a share is solved in a process of its own**, and ten of
+them take a second or two to start. So **auto** divides a model there from
+10,000 states up, and once a run of it has been timed, only where the whole
+solve takes more than 1.5 s. The engine keeps the processes for two minutes
+after a run, for the next one, each holding some 200 MB of memory, or more for a
+very large model; a probabilistic run lets them go before it starts. So the
+first run of a large model in parts takes about as long as one solved whole, and
+the runs that follow it are solved in about a third of the time. No more
+processes are started than half of the machine's memory has room for, and the
+run log says when that was what decided.
 
 **A model that has only ever been split is compared once.** How much a split
 gains depends on the browser and the machine as much as on the model, and

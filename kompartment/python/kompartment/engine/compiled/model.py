@@ -23,6 +23,19 @@ and interpolated between when the model asks for it, as ``at_instant`` does.
 the arrays the generated code indexes with among them, so that no array is
 frozen into the compiled code, and what a far-field path on cells whose
 settings move keeps for the compiled refresh of its rates (:mod:`.farfield`).
+
+**The code holds a model's shape, not its sizes or its numbers.** Where
+things are in those arrays -- ``X[57:1652]``, how many states there are,
+where a table starts -- and the numbers of the equations -- ``0.3``, the
+run's start and end -- are read from two tables of them (``AT``, the last
+entries of ``IW``, and ``NUM`` in ``W``: :class:`_Tables`) rather than written
+into the code. numba compiles a text, so that written in, every size was code
+of its own: each part of a split run, the same equations for fewer materials,
+compiled its own module, seconds of work each, and so did a model with a
+nuclide switched off, or a number in an equation changed. Now a model and
+its parts share one module, or two -- a single material's equations are
+written for numbers where several materials' are written for arrays -- and
+the code compiled for one runs the others.
 ``cb`` is the callback into Python for what is worked out there (``HOOK_``):
 a semi-analytical far-field path; and a path whose settings move, when its
 refresh hands it over -- to hold the matched layers just laid out, or to
@@ -590,26 +603,78 @@ def _rewrite_calls(src: str, translate: Any) -> str:
         pos = j
 
 
-def _rewrite(src: str, ns: Dict[str, Any], consts: Dict[str, np.ndarray], L: Dict[str, Any]) -> str:
-    """One generated pass, as numba code over ``(t, y, X, P, W, IW)``."""
+class _Tables:
+    """The places and the numbers a generated module reads instead of having
+    them written into it: ``AT[k]``, the whole numbers -- where a slice starts
+    and ends, a slot, how many of something there are -- and ``NUM[k]``, the
+    numbers of the equations. Each one the code names has an entry of its own,
+    in the order the code names them, whether or not another is the same
+    number: which entries are equal is one model's business, and would make
+    the code its own.
+
+    An array of nothing stays written as one, ``0:0``, and so does a count of
+    none: the loops over it then compile to nothing, as they always did, and a
+    small model, most of whose are empty, compiles as fast. And so do the
+    numbers :data:`_PLAIN`: what 1 or 2 does to the arithmetic around it is
+    something a compiler can use."""
+
+    def __init__(self) -> None:
+        self.places: List[int] = []
+        self.numbers: List[float] = []
+
+    def at(self, value: Any) -> str:
+        self.places.append(int(value))
+        return f'AT[{len(self.places) - 1}]'
+
+    def span(self, start: Any, end: Any) -> str:
+        return '0:0' if int(start) == int(end) else f'{self.at(start)}:{self.at(end)}'
+
+    def number(self, value: float) -> str:
+        self.numbers.append(float(value))
+        return f'NUM[{len(self.numbers) - 1}]'
+
+    def taken_out(self, src: str) -> str:
+        """A pass with the slots its statements read and write, and its numbers, read from the tables."""
+        def slot(m: 're.Match[str]') -> str:
+            array, start, end = m.groups()
+            return f'{array}[{self.at(start) if end is None else self.span(start, end)}]'
+
+        def number(m: 're.Match[str]') -> str:
+            return m.group(0) if float(m.group(0)) in _PLAIN else self.number(float(m.group(0)))
+        return _NUMBER.sub(number, _SLOT.sub(slot, src))
+
+
+#: A slot or a run of slots written into a pass: ``X[57]``, ``y[1650:5170]``.
+_SLOT = re.compile(r'\b([XyP])\[(\d+)(?::(\d+))?\]')
+#: A number as the code writer writes one (``CodeWriter.number``): ``repr`` of
+#: a float, which a whole number is not.
+_NUMBER = re.compile(r'(?<![\w.])(?:\d+\.\d+(?:e[+-]?\d+)?|\d+e[+-]?\d+)(?![\w.])')
+#: The numbers that stay in the code.
+_PLAIN = (0.0, 0.5, 1.0, 2.0)
+
+
+def _rewrite(src: str, ns: Dict[str, Any], consts: Dict[str, np.ndarray], L: Dict[str, Any], tables: _Tables) -> str:
+    """One generated pass, as numba code over ``(t, y, X, P, W, IW)``, its
+    places and numbers in ``tables``."""
+    at = tables.at
     out = src
     out = re.sub(r'^def (\w+)\(t, y, X\):', r'def \1(t, y, X, P, W, IW, cb):', out, flags=re.M)
     out = out.replace('T = _f64(t)', 'T = t')
     # The pass writes X in place; the compiled one returns nothing.
     out = re.sub(r'^    return X$', '    return', out, flags=re.M)
     out = out.replace('_tabs(TAB, ', 'tabs(W, IW, TD, ')
-    out = re.sub(r'TAB\[(\d+)\]\.at\(', r'tab1(W, IW, TD, \1, ', out)
-    out = re.sub(r'MEM\[(\d+)\]\.extreme\(t, ', r'extreme(W, IW, RO, HB, HC, IW[0], \1, t, ', out)
-    out = re.sub(r'MEM\[(\d+)\]\.mean\(t, ', r'running_mean(W, IW, RO, HB, HC, IW[0], \1, t, ', out)
-    out = re.sub(r'MEM\[(\d+)\]\.held\(t\)', r'snapshot(W, IW, HB, HC, IW[0], \1, t)', out)
-    out = re.sub(r'MEM\[(\d+)\]\.delayed\(t, ', r'delayed(W, IW, HB, HC, IW[0], \1, t, ', out)
+    out = re.sub(r'TAB\[(\d+)\]\.at\(', lambda m: f'tab1(W, IW, TD, {at(m[1])}, ', out)
+    out = re.sub(r'MEM\[(\d+)\]\.extreme\(t, ', lambda m: f'extreme(W, IW, RO, HB, HC, IW[0], {at(m[1])}, t, ', out)
+    out = re.sub(r'MEM\[(\d+)\]\.mean\(t, ', lambda m: f'running_mean(W, IW, RO, HB, HC, IW[0], {at(m[1])}, t, ', out)
+    out = re.sub(r'MEM\[(\d+)\]\.held\(t\)', lambda m: f'snapshot(W, IW, HB, HC, IW[0], {at(m[1])}, t)', out)
+    out = re.sub(r'MEM\[(\d+)\]\.delayed\(t, ', lambda m: f'delayed(W, IW, HB, HC, IW[0], {at(m[1])}, t, ', out)
 
     def farf(m: 're.Match[str]') -> str:
         k = int(m.group(1))
         if k in L['semi']:
             # Worked out in Python, where the path keeps its history.
             return f'_py(cb, W, y, t, YB, {float(HOOKS * k + HOOK_RELEASE)!r})'
-        call = f'release(y, X, W, FW{k}, FREL{k}, {L["farf_nrel"][k]}, FSLOT{k})'
+        call = f'release(y, X, W, FW{k}, FREL{k}, {at(L["farf_nrel"][k])}, FSLOT{k})'
         if k in L['farf_moving']:
             # Its rates and weights worked out again first, as
             # ``FarfPath.release`` refreshes them: compiled, the path handed
@@ -621,10 +686,10 @@ def _rewrite(src: str, ns: Dict[str, Any], consts: Dict[str, np.ndarray], L: Dic
     def dis(m: 're.Match[str]') -> str:
         idx = m.group(1)
         if re.fullmatch(r'\d+', idx):
-            return f'W[DISO + {idx}]'
+            return f'W[DISO + {at(idx)}]'
         sl = re.fullmatch(r'(\d+):(\d+)', idx)
         if sl:
-            return f'W[DISO + {sl.group(1)}:DISO + {sl.group(2)}]'
+            return f'W[DISO + {at(sl.group(1))}:DISO + {at(sl.group(2))}]'
         return f'W[DISO + {idx}]'
     out = re.sub(r'DIS\[([^\]]+)\]', dis, out)
     # A power is already written np_power (numpy 2's power on any numpy, ``functions.np_power``), which
@@ -643,6 +708,7 @@ def _rewrite(src: str, ns: Dict[str, Any], consts: Dict[str, np.ndarray], L: Dic
             return f'{FUNCTION_NAMES[key]}(({", ".join(args)},))'
         return f'{FUNCTION_NAMES[key]}({", ".join(args)})'
     out = _rewrite_calls(out, func)
+    out = tables.taken_out(out)
     # What is left may only be the arrays and numbers the code writer bound,
     # numpy's functions that numba compiles, and the helpers above.
     for m in re.finditer(r'\b(np\.\w+)\(', out):
@@ -664,6 +730,13 @@ def compile_model(system: Any) -> CompiledModel:
     key, source, L, int_consts, float_consts = model_source(system)
     module = _load_module(key, source)
     return CompiledModel(system, module, L, int_consts, float_consts)
+
+
+def at_hand(key: str) -> bool:
+    """Whether this process has a generated module, its results' ``algebraic_rows``
+    compiled too: nothing left for :func:`warm_module` to do."""
+    module = _CACHE.get(key)
+    return module is not None and bool(module.algebraic_rows.signatures)
 
 
 def warm_module(key: str, source: str, calls_back: bool) -> None:
@@ -765,13 +838,14 @@ def model_source(system: Any) -> Tuple[str, str, Dict[str, Any], np.ndarray, np.
 
     # --- the passes ----------------------------------------------------------------------------
     consts: Dict[str, np.ndarray] = {}
-    clock_src = _rewrite(system.source['at_instant'], ns, consts, L)
-    moving_src = _rewrite(system.source['moving'], ns, consts, L)
+    tables = _Tables()
+    clock_src = _rewrite(system.source['at_instant'], ns, consts, L, tables)
+    moving_src = _rewrite(system.source['moving'], ns, consts, L, tables)
     # The derivative's own moving pass, where it leaves out blocks only
     # results, recorders and events read (`_Builder._derivative_reads`):
     # `rhs` runs it, and everything that reads every slot runs `_moving`.
     deriv = system.source.get('moving_derivative')
-    moving_d_src = _rewrite(deriv, ns, consts, L) if deriv else None
+    moving_d_src = _rewrite(deriv, ns, consts, L, tables) if deriv else None
 
     # --- the derivative's matrix: which entries move, and how -----------------------------------
     lx_p, lx_s, lx_g, lq_p, lq_a, lq_b, lq_g = [], [], [], [], [], [], []
@@ -870,8 +944,9 @@ def model_source(system: Any) -> Tuple[str, str, Dict[str, Any], np.ndarray, np.
     # --- the constants: read at run time from IW (integers) and W (floats,
     # ahead of the histories), never written into the compiled code -- numba
     # would freeze a global array into it, which makes a large model slow to
-    # compile and impossible to cache.
-    L['nw_fixed'] = L['hb']
+    # compile and impossible to cache. Where each one is, is in the table of
+    # places, which comes last in IW, and the last entry of all says where the
+    # table starts.
     ints: List[np.ndarray] = []
     floats: List[np.ndarray] = []
     where: Dict[str, str] = {}
@@ -881,41 +956,46 @@ def model_source(system: Any) -> Tuple[str, str, Dict[str, Any], np.ndarray, np.
         arr = np.ascontiguousarray(value).ravel()
         if arr.dtype.kind in 'iub':
             arr = arr.astype(np.int64)
-            where[name] = f'IW[{ic}:{ic + arr.size}]'
+            where[name] = f'IW[{tables.span(ic, ic + arr.size)}]'
             ints.append(arr)
             ic += arr.size
         else:
             arr = arr.astype(np.float64)
-            where[name] = f'W[{fc}:{fc + arr.size}]'
+            where[name] = f'W[{tables.span(fc, fc + arr.size)}]'
             floats.append(arr)
             fc += arr.size
-    L['ic'] = (L['niw'], ic)
+    where['T0'] = tables.number(float(system.start_time))
+    where['T1'] = tables.number(float(system.end_time))
+    where['NUM'] = f'W[{tables.span(fc, fc + len(tables.numbers))}]'
+    floats.append(np.array(tables.numbers))
+    fc += len(tables.numbers)
+    scalars = {'TD': L['td'], 'RO': L['ro'], 'HB': fc, 'HC': L['hc'],
+               'DISO': L['dis'], 'DATA': L['data'], 'NNZ': L['nnz'], 'N': n, 'CI': L['ci'], 'NCLOCK': nclock,
+               'YB': L['yb'], **{f'FW{k}': L['farf_w'][k] for k in range(len(system.FARF))}}
+    for name, value in scalars.items():
+        where[name] = tables.at(value) if value else '0'
+    where['AT'] = 'IW[IW[-1]:]'
+    ints.append(np.array([*tables.places, ic], dtype=np.int64))
+    L['ic'] = (L['niw'], ic + len(tables.places) + 1)
     L['fc'] = (L['hb'], fc)
-    L['niw'] = max(ic, 1)
+    L['niw'] = L['ic'][1]
     L['hb'] = fc
     L['nw'] = max(fc + 2 * HISTORY_CAPACITY * nmem, 1)
-    int_consts = np.concatenate(ints) if ints else np.zeros(0, dtype=np.int64)
-    float_consts = np.concatenate(floats) if floats else np.zeros(0)
+    int_consts = np.concatenate(ints)
+    float_consts = np.concatenate(floats)
 
-    scalars = {'TD': L['td'], 'RO': L['ro'], 'HB': L['hb'], 'HC': L['hc'],
-               'DISO': L['dis'], 'DATA': L['data'], 'NNZ': L['nnz'], 'N': n, 'CI': L['ci'], 'NCLOCK': nclock,
-               'RECW': RECW,
-               'T0': float(system.start_time), 'T1': float(system.end_time)}
-    for k in range(len(system.FARF)):
-        scalars[f'FW{k}'] = L['farf_w'][k]
-    scalars['YB'] = L['yb']
-
-    source = _module_source(clock_src, moving_src, moving_d_src, scalars, where)
+    source = _module_source(clock_src, moving_src, moving_d_src, where)
     key = hashlib.sha256(source.encode()).hexdigest()[:24]
     return key, source, L, int_consts, float_consts
 
 
-_NAME = re.compile(r'\b(_[A-Za-z][A-Za-z0-9_]*|FREL\d+|FSLOT\d+|FDIR\d+)\b')
+_NAME = re.compile(r'\b(_[A-Za-z][A-Za-z0-9_]*|[A-Z][A-Z0-9]*)\b')
 
 
 def _with_constants(src: str, where: Dict[str, str]) -> str:
-    """Every function in ``src`` with the constants it names sliced out of
-    IW and W as it starts."""
+    """Every function in ``src`` with the constants it names read out of
+    IW and W as it starts -- after the tables that say where they are, where
+    it or they read those."""
     out: List[str] = []
     lines = src.split('\n')
     i = 0
@@ -933,7 +1013,12 @@ def _with_constants(src: str, where: Dict[str, str]) -> str:
                 name = m.group(1)
                 if name in where and name not in names:
                     names.append(name)
-            out.extend(f'    {name} = {where[name]}' for name in names)
+            reads = [f'    {name} = {where[name]}' for name in names if name not in ('AT', 'NUM')]
+            if 'NUM' in names or any('NUM[' in line for line in reads):
+                reads.insert(0, f"    NUM = {where['NUM']}")
+            if 'AT' in names or any('AT[' in line for line in reads):
+                reads.insert(0, f"    AT = {where['AT']}")
+            out.extend(reads)
             out.extend(lines[i + 1:j])
             i = j
             continue
@@ -941,8 +1026,7 @@ def _with_constants(src: str, where: Dict[str, str]) -> str:
     return '\n'.join(out)
 
 
-def _module_source(clock_src: str, moving_src: str, moving_d_src: Optional[str], scalars: Dict[str, Any],
-                   where: Dict[str, str]) -> str:
+def _module_source(clock_src: str, moving_src: str, moving_d_src: Optional[str], where: Dict[str, str]) -> str:
     header = [
         '# Generated by kompartment.engine.compiled.model -- a model\'s derivative, compiled.',
         f'# Compiled against {COMPILER_STAMP}.',
@@ -951,9 +1035,8 @@ def _module_source(clock_src: str, moving_src: str, moving_d_src: Optional[str],
         'from pathlib import Path',
         'from kompartment.engine.compiled.solvers import PASS_SIG, RHS_SIG, STORE_SIG',
         f'from kompartment.engine.compiled.runtime import ({", ".join(RUNTIME_IMPORTS)}, pyhook as _py)',
+        f'RECW = {RECW}',
     ]
-    for name, value in scalars.items():
-        header.append(f'{name} = {value!r}')
     body = []
     passes = [(clock_src, '_clock'), (moving_src, '_moving')]
     if moving_d_src:

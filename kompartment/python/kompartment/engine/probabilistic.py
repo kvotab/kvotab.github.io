@@ -914,7 +914,11 @@ _CHUNKS_PER_WORKER = 8
 def _start_slice_worker(heard: Any, raw: Dict[str, Any], opts: Dict[str, Any], stop: Any = None) -> None:
     """A worker process's start: the queue its progress goes back by, which a
     process can only be given as it starts (as split.py's workers are), the
-    model it runs, and the event that stops the realisation it is solving."""
+    model it runs, and the event that stops the realisation it is solving --
+    or, where that is still being built or compiled, or nobody is left to
+    solve for, the process (``leave_with`` there)."""
+    from .split import leave_with
+    leave_with(stop)
     _SLICE_WORKER.clear()
     _SLICE_WORKER.update(heard=heard, raw=raw, opts=opts, stop=stop)
 
@@ -956,10 +960,10 @@ def _pool_chunk(args: tuple) -> Dict[str, Any]:
 
     # Only the design's first realisation fails the run. A realisation sets its inputs
     # from the design alone (``value_set``), so it runs as it would in one process.
-    stop = _SLICE_WORKER.get('stop')
+    from .split import seldom
     return _realisations(project, system, design, frame, lo, hi, 0, hear if heard is not None else None,
                          opts.get('compiled', 'auto'), part if heard is not None and opts.get('parts') else None,
-                         stop.is_set if stop is not None else None)
+                         seldom(_SLICE_WORKER.get('stop')))
 
 
 def _run_pool(raw: Dict[str, Any], opts: Dict[str, Any], workers: int,

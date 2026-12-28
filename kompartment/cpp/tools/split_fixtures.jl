@@ -349,10 +349,10 @@ constants_json(c::K.SplitConstants) = J("shared_work" => c.shared_work, "auto_st
 constants_of(c) = K.SplitConstants(shared_work=c["shared_work"], auto_states=c["auto_states"], auto_solve_ms=c["auto_solve_ms"],
                                    auto_gain=c["auto_gain"], auto_gain_untimed=c["auto_gain_untimed"], start_ms=c["start_ms"],
                                    build_fixed=c["build_fixed"], build_contention=c["build_contention"], untimed_bins=c["untimed_bins"],
-                                   part_bins=c["part_bins"])
-#: The Julia package's own -- but `part_saves`, by which it weighs the builds of parts solved apart:
-#: the C++ engine, whose builds are cheap, has no such number -- the Python package's, and a set made
-#: up to reach the rest.
+                                   part_bins=c["part_bins"], part_saves=nothing)
+#: The Julia package's own, the Python package's, and a set made up to reach the rest -- each without
+#: `part_saves`, by which those two weigh the builds of parts solved apart: the C++ engine, whose
+#: builds are cheap, has no such number.
 const CONSTANTS = Any[constants_json(K.SPLIT_CONSTANTS), constants_json(K.SplitConstants()),
                       constants_json(K.SplitConstants(shared_work=0.2, auto_states=50, auto_solve_ms=100.0, auto_gain=1.05,
                                                       auto_gain_untimed=1.3, start_ms=5.0, build_fixed=0.4, build_contention=0.1,
