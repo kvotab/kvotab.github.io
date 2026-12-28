@@ -11,9 +11,10 @@
 # material no state carries, recorders that remember, a material named outright,
 # and every refusal -- this writes: the partition, the names states are filed back
 # by, their materials, the jobs; the plan under each of a set of options (modes,
-# threads, a run side by side, build times, what earlier runs measured) and three
-# sets of constants, its decisions and its words, with the jobs its threads would be
-# given; the far-field paths' layers as the whole model lays them out. Then split
+# threads, a run side by side, build times, what earlier runs measured, by which auto
+# solves each part apart) and three sets of constants, its decisions and its words, with
+# the jobs its threads would be given; the far-field paths' layers as the whole model
+# lays them out. Then split
 # runs at 2 and 4 threads -- and a few on bins fixed by hand -- each state at each
 # time, every series, the counts summed and the account (its timings aside), and
 # their run log with the timings fixed; a split that fails and is solved whole; the
@@ -183,6 +184,8 @@ model(name, m) = push!(models, (name, m))
 model("chains(3,4,3)", chains(3, 4, 3))
 model("chains(5,3,4)", chains(5, 3, 4))
 model("chains(6,5,4)", chains(6, 5, 4))
+# More parts than two threads take, solved apart: sixteen each.
+model("chains(34,2,3)", chains(34, 2, 3))
 model("chains(12,4,6)", chains(12, 4, 6))
 model("chains(12,4,45)", chains(12, 4, 45))
 model("chains(16,12,15)", chains(16, 12, 15; points=60, rtol=1e-8))
@@ -330,20 +333,30 @@ const OPTIONS = Any[
     J("mode" => "auto", "workers" => 5, "known" => J("solve_ms" => 1e300), "build_ms" => 1e3),
     J("mode" => "nonsense", "workers" => 4, "known" => J("solve_ms" => 60000), "build_ms" => 10),
     J("mode" => true, "workers" => 4),
+    # Its parts apart once timed: on fewer threads, which may have more parts each than one of the
+    # sets of constants allows, and than any does; not asked for, and not before it is timed.
+    J("mode" => "auto", "workers" => 2, "known" => J("solve_ms" => 60000, "gain" => 2.1)),
+    J("mode" => "auto", "workers" => 3, "known" => J("solve_ms" => 60000), "build_ms" => 100),
+    J("mode" => "auto", "workers" => 2.7, "known" => J("solve_ms" => 60000, "gain" => 2.1, "build_fixed" => 0.1), "build_ms" => 100),
+    J("mode" => "auto", "workers" => 3, "known" => J("solve_ms" => "fast", "gain" => 2.1)),
+    J("mode" => "on", "workers" => 3, "known" => J("solve_ms" => 60000, "gain" => 2.1)),
 ]
 
 constants_json(c::K.SplitConstants) = J("shared_work" => c.shared_work, "auto_states" => c.auto_states, "auto_solve_ms" => c.auto_solve_ms,
                                         "auto_gain" => c.auto_gain, "auto_gain_untimed" => c.auto_gain_untimed, "start_ms" => c.start_ms,
                                         "build_fixed" => c.build_fixed, "build_contention" => c.build_contention,
-                                        "untimed_bins" => c.untimed_bins)
+                                        "untimed_bins" => c.untimed_bins, "part_bins" => c.part_bins)
 constants_of(c) = K.SplitConstants(shared_work=c["shared_work"], auto_states=c["auto_states"], auto_solve_ms=c["auto_solve_ms"],
                                    auto_gain=c["auto_gain"], auto_gain_untimed=c["auto_gain_untimed"], start_ms=c["start_ms"],
-                                   build_fixed=c["build_fixed"], build_contention=c["build_contention"], untimed_bins=c["untimed_bins"])
-#: The Julia package's own, the Python package's, and a set made up to reach the rest.
+                                   build_fixed=c["build_fixed"], build_contention=c["build_contention"], untimed_bins=c["untimed_bins"],
+                                   part_bins=c["part_bins"])
+#: The Julia package's own -- but `part_saves`, by which it weighs the builds of parts solved apart:
+#: the C++ engine, whose builds are cheap, has no such number -- the Python package's, and a set made
+#: up to reach the rest.
 const CONSTANTS = Any[constants_json(K.SPLIT_CONSTANTS), constants_json(K.SplitConstants()),
                       constants_json(K.SplitConstants(shared_work=0.2, auto_states=50, auto_solve_ms=100.0, auto_gain=1.05,
                                                       auto_gain_untimed=1.3, start_ms=5.0, build_fixed=0.4, build_contention=0.1,
-                                                      untimed_bins=3))]
+                                                      untimed_bins=3, part_bins=2))]
 
 #: Where the C++ engine's words are its own: the Julia package tells a run on one thread to start
 #: Julia with more, which this engine cannot be told (as the Julia package's tests take the Python
@@ -502,12 +515,16 @@ function formulas_text()
         push!(lines, "whole_solve_ms $(length(jobs)) = $(bits(K.whole_solve_ms(jobs, solving, n, c)))")
     end
     Bj(states, ms) = Dict{String,Any}("states" => states, "buildMs" => ms)
-    for (jobs, n, b, k) in (([Bj(10, 550.0), Bj(30, 650.0)], 100, 500.0, 0.0), ([Bj(10, 715.0), Bj(30, 845.0)], 100, 500.0, 0.3),
+    quarters = [Bj(25, 10.0) for _ in 1:4]
+    for (jobs, n, b, k, at_once...) in (([Bj(10, 550.0), Bj(30, 650.0)], 100, 500.0, 0.0), ([Bj(10, 715.0), Bj(30, 845.0)], 100, 500.0, 0.3),
                             ([Bj(10, 550.0), Bj(30, 650.0)], 100, 0.0, 0.0), ([Bj(100, 1.0)], 100, 1.0, 0.0), ([Bj(10, 1e9)], 100, 1.0, 0.0),
                             ([Bj(10, 1.0)], 100, 100.0, 0.0), ([Bj(10, 3.0), Bj(20, 4.0), Bj(30, 5.0), Bj(40, 6.0)], 100, 9.0, 0.05),
-                            ([Bj(10, 550.0)], 0, 500.0, 0.0), ([Bj(2880, 31.5), Bj(5760, 44.25), Bj(8640, 61.0)], 28800, 102.5, 0.0))
-        v = K.build_fixed(jobs, n, b; contention=k)
-        push!(lines, "build_fixed $(length(jobs)) $n $(bits(b)) $(bits(k)) = $(num(v))")
+                            ([Bj(10, 550.0)], 0, 500.0, 0.0), ([Bj(2880, 31.5), Bj(5760, 44.25), Bj(8640, 61.0)], 28800, 102.5, 0.0),
+                            # So many built at a time, of parts taken in turn.
+                            (quarters, 100, 20.0, 0.5), (quarters, 100, 20.0, 0.5, 2), (quarters, 100, 20.0, 0.5, 1), (quarters, 100, 20.0, 0.5, 9))
+        together = isempty(at_once) ? length(jobs) : only(at_once)
+        v = K.build_fixed(jobs, n, b; contention=k, together)
+        push!(lines, "build_fixed $(length(jobs)) $n $(bits(b)) $(bits(k)) $together = $(num(v))")
     end
     for x in (0, 7, 999, 1000, 10080, 1234567, -1234567, 100000, 12345678901)
         push!(lines, "with_commas $x = $(K._with_commas(x))")

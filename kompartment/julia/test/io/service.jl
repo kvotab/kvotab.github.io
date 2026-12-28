@@ -472,6 +472,54 @@ end
           ends["e1"]["message"] == "No endpoint has been given a target value."
 end
 
+@testset "a run whose parts are solved in turn is said without a clock" begin
+    # A part more than there are threads, of a model whose run has been timed: solved apart. Of
+    # parts taken one after another there is no time that all have come to: `run_split` says `NaN`,
+    # and that is null in the line the page reads.
+    if Threads.nthreads() >= 2
+        names = ["Q$('a' + i)-100" for i in 0:Threads.nthreads()]
+        raw = K.JDict("name" => "parts", "nuclides" => Any[names...],
+                      "half_lives" => K.JDict(n => 10.0 * k for (k, n) in enumerate(names)),
+                      "simulation" => K.JDict("start_time" => 0, "end_time" => 100, "output_points" => 11,
+                                              "spacing" => "linear", "solver" => "ndf", "time_unit" => "year"),
+                      "parameters" => Any[K.JDict("name" => "k", "value" => 0.2, "index_lists" => Any[], "pdf" => K.JDict(
+                          "kind" => "unif", "params" => K.JDict("min" => 0.1, "max" => 0.3)))],
+                      "compartments" => Any[K.JDict("name" => "A", "initial" => "1"), K.JDict("name" => "B", "initial" => "0")],
+                      "transfers" => Any[K.JDict("name" => "AB", "from" => "A", "to" => "B", "rate" => "k")])
+        key = K.split_memory_key(K.layout_signature(K.build_system(K.Project(K.jcopy(raw)))))
+        dir = mktempdir()
+        job(id, kind, options) = K.json_text(Dict("op" => "job", "id" => id, "kind" => kind,
+            "model" => kind == "check-run" ? nothing : raw, "options" => options, "out" => joinpath(dir, id)); indent=0)
+        # What auto has learnt of the model decides each, one after another: a run, a check of it
+        # and a realisation of it, then the run asked for in bins.
+        said(line, held) = begin
+            empty!(K._SPLIT_MEMORY)
+            K._SPLIT_MEMORY[key] = Dict{String,Any}("solve_ms" => 60000.0, "gain" => 3.0)
+            lines = String[]
+            K._service_job(K.parse_json(line), e -> push!(lines, K.json_text(e; indent=0)), () -> false, held)
+            lines
+        end
+        held = Dict{String,Any}()
+        try
+            for (id, kind, options) in (("r", "run", Dict("keep" => true)), ("c", "check-run", Dict("run" => "r")),
+                                        ("p", "replay", Dict("index" => 2, "seed" => 5, "iterations" => 8)))
+                lines = said(job(id, kind, options), held)
+                @test K.parse_json(lines[end])["event"] == "done"
+                steps = filter(l -> occursin("\"event\":\"progress\"", l), lines)
+                @test !isempty(steps) && all(l -> occursin("\"at\":null", l), steps)
+                @test !any(l -> occursin("NaN", l), lines)
+                @test all(l -> 0 <= K.parse_json(l)["fraction"] <= 1, steps)
+            end
+            @test held["r"]["results"].stats["split"]["apart"] === true
+            raw["simulation"]["split"] = "on"
+            steps = filter(l -> occursin("\"event\":\"progress\"", l), said(job("b", "run", Dict()), held))
+            @test !isempty(steps) && all(l -> K.parse_json(l)["at"] isa Real, steps)
+        finally
+            empty!(K._SPLIT_MEMORY)
+        end
+    end
+end
+
 @testset "a replay stopped while it solves says so and writes nothing" begin
     # Stopped as a run is: left to finish, a Stop could only end the engine, and every run and
     # sample it holds with it. Stopped as soon as it says it is solving, while it builds or solves.

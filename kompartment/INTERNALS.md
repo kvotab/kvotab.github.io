@@ -3375,6 +3375,17 @@ samples were taken: cells built and failed, samples served, left to their own
 parabola, gone on to de Hoog's method and negligible — counts the parity tests
 compare between the two engines.
 
+**The same numbers whichever Python runs it.** The Python engine writes a
+product of two complex numbers out in its parts, as the code here does, never
+as `a * b`. That one is CPython's own compiled C, and a CPython built with
+clang 14 or later for ARM rounds a product and the sum it goes into once
+instead of twice. One such product, in tanh(x₀√z)√z, had a path come out up to
+1.5e-13 of its largest value apart under anaconda's Python and python.org's, and
+the Julia engine, which is held to the Python one's numbers to the bit, agree
+with the one and not with the other. `Arithmetic` in
+`python/tests/test_farfield_laplace.py` runs the whole module on complex numbers
+that refuse to be multiplied with each other.
+
 **Sharp fronts, spikes and weak singularities.** Four rules in the inversion
 keep the hard cases right:
 
@@ -6627,7 +6638,9 @@ own times until then (`wholeSolveMs`) and parts apart take fewer steps than it
 does; not under **always**, which keeps a share per core; and not for a sample
 solved in parts, whose workers keep their bin built from one realisation to the
 next (`apart: false` in `splitDesignFor`). A realisation replayed is solved
-apart as a run is. The C++ and Python engines decide alike (`plan_split`).
+apart as a run is. The C++ and Python engines decide alike (`plan_split`), and
+the Julia engine where the builds are expected to pay for themselves (*Each part
+apart on the Julia engine*, below).
 
 The progress of parts taken in turn has no single clock: a part not yet
 started is at the start, and the slowest part's clock would hold the page's
@@ -7186,6 +7199,30 @@ engine's own formula. It is in the Python engine's tests
 (`python/tests/test_engine_split.py`), not in `test/run.js`, so a change to
 `planSplit` wants them run as well: when the application began to solve its
 parts apart nothing ran them, and they failed until the rule was ported here.
+
+**Each part apart on the Julia engine, where it pays.** Its planner went on
+packing the parts of a timed model by their states until its tests were run
+against the Python package's plans of one (`julia/tools/split_fixtures.py`).
+With that package's constants (`SplitConstants()`) a plan here is its plan word
+for word, and a run in its parts apart its run to the bit, parity on. Its own
+auto weighs one thing that the others leave out: what the builds cost, which is
+much here beside a solve, since a model's code is generated and compiled and the
+threads share one memory and one garbage collector. Measured on made-up models
+of 14,400 to 30,000 states in 16 to 32 parts, a part's build took a sixth to a
+third of the whole model's by itself, 1.1 to 1.5 times as long beside three
+others and 1.5 to 2.3 beside seven; and apart, a thread builds one for each part
+it takes, where in bins it builds one. On four threads and on eight, the split
+took 0.55 and 0.84 of the time of one in bins where the parts are of many sizes
+and each is stiff at a time of its own, as long where they are all alike (1.03
+and 1.06), and longer where they are of many sizes and rates (1.23 and 1.21).
+So the builds a thread makes beyond a bin's one are set against a quarter of
+the largest bin's solve, taken to be what its parts save (`part_saves`,
+`_apart_pays`), and the bins stand where the builds are more. That chose the
+quicker, or as quick, in seven of the eight cases measured; in the eighth it
+kept the bins of 24 parts alike, each stiff at its own time, on four threads,
+which took a third less time apart.
+Parts taken in turn have no clock between them, and the service says `null` for
+one, as the page expects of a split solved apart.
 
 ## A global switch over the floor
 
@@ -8386,7 +8423,8 @@ through the page, after a run of the model, 105 s on ten cores where it took
 every thread, which with *Cores* at 4 left cores free for the other -- at an
 engine peak of 8.9 GB where it was 7.9, and 7.7 where it was 7.2. The uranium
 chain, 56,475 of the 332,575 states and 11.4 s alone, sets the floor: no packing runs
-the model sooner. The Julia and Python engines, and the browser, pack as before.
+the model sooner. The browser and the Python and Julia engines solve a timed
+model's parts apart as well since (*Parts solved apart*, above).
 
 **Parts kept built, and their inputs found at once, on the C++ engine.**
 Measured on the assessment, a pair of realisations in parts kept the ten

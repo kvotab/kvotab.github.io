@@ -753,7 +753,8 @@ export function packJobs(costs, workers) {
  * what the whole is estimated from until then (`wholeSolveMs`), and parts
  * solved apart take fewer steps than the whole does. Asked for (**always**),
  * the split keeps its bins. The C++ and Python engines decide alike
- * (`plan_split`).
+ * (`plan_split`), and the Julia engine where the parts' builds are expected to
+ * pay for themselves.
  *
  * Solved apart, a part's small states are held to the tolerances at the steps
  * that part alone needs: on the same assessment a compartment that holds at

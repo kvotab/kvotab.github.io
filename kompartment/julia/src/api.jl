@@ -152,7 +152,8 @@ Runs a model with its own simulation settings, or with some replaced for this
 run: `run(m; end_time=1e5, solver="ros23")`. A model whose `split` setting
 says so (`run(m; split="on")`) is solved in its independent parts side by
 side, one bin of them per thread -- `threads` of them, every thread Julia has
-by default -- and `res.stats["split"]` says what was done.
+by default -- or, by `auto` once a run of it has been timed, each part apart,
+the threads taking them in turn; `res.stats["split"]` says what was done.
 """
 Base.run(m::Model; on_progress=nothing, threads=nothing, settings...) =
     run_project(project(m; settings...); on_progress, threads)

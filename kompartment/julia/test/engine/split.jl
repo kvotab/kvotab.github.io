@@ -2,10 +2,14 @@
 # Python package's tests hold its split (python/tests/test_engine_split.py):
 #
 # * the partition, the names states are filed back by, their materials, the
-#   jobs, every plan -- its bins included -- and every refusal, against the
-#   Python package's (tools/split_fixtures.py), with its constants put in;
-# * a split run against the Python package's split run of the same bins, to
-#   the bit: the same parts, built the same, solved the same;
+#   jobs, every plan -- its bins, and whether its parts are solved apart and
+#   on how many threads, included -- and every refusal, against the Python
+#   package's (tools/split_fixtures.py), with its constants put in;
+# * a split run against the Python package's split run of the same bins, or
+#   of the same parts apart, to the bit: the same parts, built the same,
+#   solved the same;
+# * when a timed model's parts are solved apart, each its own model solved
+#   alone to the bit, and when their builds cost more than they save;
 # * a split run against the whole model's, to the tolerance, and what a split
 #   carries back: the recorders' histories, the far-field layers, the
 #   materials a part names outright.
@@ -48,6 +52,19 @@ function with_split(raw, mode; settings...)
     end
     return K.Project(r)
 end
+
+"""What `run` gives with `known` for what runs of the project's model have measured, and nothing kept from it."""
+function timed(run, project, known)
+    empty!(K._SPLIT_MEMORY)
+    K._SPLIT_MEMORY[K.split_memory_key(K.layout_signature(K.build_system(project)))] = Dict{String,Any}(known)
+    try
+        return run()
+    finally
+        empty!(K._SPLIT_MEMORY)
+    end
+end
+#: A long solve, and a split of it that paid: auto splits any model of parts, and solves them apart.
+const TIMED = Dict("solve_ms" => 60000.0, "gain" => 3.0)
 
 unhex(v) = Float64[parse(Float64, s) for s in v]
 same(a::AbstractVector, b::AbstractVector) = length(a) == length(b) && all(i -> a[i] === b[i], eachindex(a))
@@ -215,7 +232,10 @@ jobs_view(jobs) = [job_view(j) for j in jobs]
                 c = fx["constants"]
                 constants = K.SplitConstants(shared_work=c["SHARED_WORK"], auto_states=c["AUTO_STATES"],
                                              auto_solve_ms=c["AUTO_SOLVE_MS"], auto_gain=c["AUTO_GAIN"],
-                                             auto_gain_untimed=c["AUTO_GAIN_UNTIMED"], start_ms=c["START_MS"])
+                                             auto_gain_untimed=c["AUTO_GAIN_UNTIMED"], start_ms=c["START_MS"],
+                                             part_bins=c["PARTS_A_WORKER"])
+                # What `SplitConstants()` holds is the Python package's.
+                @test constants == K.SplitConstants()
                 for entry in fx["plans"]
                     o = entry["options"]
                     p = entry["plan"]
@@ -229,12 +249,16 @@ jobs_view(jobs) = [job_view(j) for j in jobs]
                     if p["use"]
                         @test jobs_view(mine.jobs) == jobs_view(p["jobs"])
                         @test mine.owner == p["owner"]
-                        @test mine.bins == p["bins"]
+                        @test mine.apart == p["apart"]
+                        @test K.plan_threads(mine) == p["workers"]
+                        # Apart, each part is a bin of its own here; the Python package keeps the
+                        # bins it packed beside the parts it hands out (`split_work`).
+                        @test mine.bins == (p["apart"] ? [[j] for j in 0:length(mine.jobs)-1] : p["bins"])
                         @test mine.parts == p["parts"]
-                        binned = K.bin_jobs(mine)
-                        @test jobs_view(binned.jobs) == jobs_view(p["binned"]["jobs"])
-                        @test binned.owner == p["binned"]["owner"]
-                        @test [collect(r) for r in binned.recorders] == p["binned"]["recorders"]
+                        work = K.bin_jobs(mine)
+                        @test jobs_view(work.jobs) == jobs_view(p["work"]["jobs"])
+                        @test work.owner == p["work"]["owner"]
+                        @test [collect(r) for r in work.recorders] == p["work"]["recorders"]
                     end
                 end
                 if haskey(fx, "layers")
@@ -259,10 +283,14 @@ end
         for f in sort(filter(endswith(".json"), readdir(FIXTURES)))
             fx = K.parse_json(read(joinpath(FIXTURES, f), String))
             for r in fx["runs"]
-                @testset "$(fx["name"]) on $(r["workers"])" begin
-                    res = K.run_project(with_split(fx["model"], "on"); threads=r["workers"])
+                @testset "$(fx["name"]) on $(r["workers"]), $(r["mode"])" begin
+                    project = with_split(fx["model"], r["mode"])
+                    res = r["known"] === nothing ? K.run_project(project; threads=r["workers"]) :
+                          timed(() -> K.run_project(project; threads=r["workers"]), project, r["known"])
                     account = res.stats["split"]
                     @test account["used"]
+                    @test collect(keys(account)) == r["account"]
+                    @test account["workers"] == r["ran_on"]
                     @test account["why"] == r["why"]
                     @test [(j["materials"], j["states"], j["nsteps"]) for j in account["jobs"]] ==
                           [(String.(j["materials"]), j["states"], j["nsteps"]) for j in r["jobs"]]
@@ -365,7 +393,12 @@ end
         best = findmax(expect)
         @test mine.predicted ≈ best[1] rtol = 1e-12
         @test mine.use == (best[1] >= C.auto_gain)
-        @test !mine.use || length(mine.bins) == best[2] + 1
+        # In so many bins, or -- the builds more they cost less than a quarter of a bin's solve --
+        # each part apart: a build and a half a thread for twelve parts on eight, beside a bin's one.
+        pays = B * (1 + C.build_contention * 7) * 12 / 8 - B * (1 + C.build_contention * (best[2])) <=
+               C.part_saves * S * maximum(sum(sizes[j+1] for j in b) for b in K.pack_jobs(sizes, best[2] + 1)) / n
+        @test !mine.use || mine.apart == pays
+        @test !mine.use || length(mine.bins) == (pays ? 12 : best[2] + 1)
     end
     # What a measured split says it gained decides, on the bins it ran on when the solve is not known.
     again = K.plan_split(s12, p12; mode="auto", workers=8, known=Dict("gain" => 2.5, "bins" => 3))
@@ -394,6 +427,11 @@ end
     @test K.build_fixed([Bj(10, 550.0), Bj(30, 650.0)], 100, 500.0) ≈ ((1.1 - 0.1) / 0.9 + (1.3 - 0.3) / 0.7) / 2
     @test K.build_fixed([Bj(10, 715.0), Bj(30, 845.0)], 100, 500.0; contention=0.3) ≈
           ((1.1 - 0.1) / 0.9 + (1.3 - 0.3) / 0.7) / 2
+    # Of four parts taken by two threads, a build had one other beside it, not three.
+    turns = [Bj(25, 10.0 * (0.4 + 0.6 * 0.25) * 1.5) for _ in 1:4]
+    @test K.build_fixed(turns, 100, 10.0; contention=0.5, together=2) ≈ 0.4
+    @test K.build_fixed(turns, 100, 10.0; contention=0.5) < 0.2
+    @test K.build_fixed(turns, 100, 10.0; contention=0.5, together=9) == K.build_fixed(turns, 100, 10.0; contention=0.5)
     @test K.build_fixed([Bj(10, 550.0), Bj(30, 650.0)], 100, 0.0) === nothing
     @test K.build_fixed([Bj(100, 1.0)], 100, 1.0) === nothing
     @test K.build_fixed([Bj(10, 1e9)], 100, 1.0) == 2.0
@@ -409,6 +447,104 @@ end
     @test !few.use
     @test occursin("not enough", few.why)
     @test K._with_commas(10080) == "10,080" && K._with_commas(999) == "999" && K._with_commas(1234567) == "1,234,567"
+end
+
+@testset "each part apart, once a run is timed" begin
+    # Auto's own split, of a model whose run has been timed: not when it is asked for, not when
+    # every part has a thread of its own, and not past so many parts a thread. By the Python
+    # package's constants, which weigh no builds.
+    apart = "; each of its 12 parts solved apart, on"
+    project = K.Project(chains(12, 4, 6))
+    sys = K.build_system(project)
+    plan(; workers=8, known=Dict("solve_ms" => 40000.0, "gain" => 2.0), mode="auto", build_ms=0.0, kw...) =
+        K.plan_split(sys, project; mode, workers, known, build_ms, constants=K.SplitConstants(; kw...))
+    measured = plan()
+    @test measured.use && measured.apart
+    @test (measured.workers, K.plan_threads(measured)) == (8, 8)
+    @test measured.bins == [[j] for j in 0:11]
+    @test measured.why == "12 parts, the largest 8% of the states; measured at 2.0× the last time$apart 8 cores"
+    whole = Dict("solve_ms" => 40000.0)
+    expected = plan(known=whole, build_ms=500.0)
+    @test expected.why == "12 parts, the largest 8% of the states; expected 3.7× faster$apart 8 cores"
+    @test expected.predicted == plan(known=whole, build_ms=500.0, part_bins=0).predicted
+    # What a thread is given: a part with its own states and its own recorders.
+    work = K.bin_jobs(measured)
+    @test work.jobs == measured.jobs && work.owner == measured.owner && work.recorders == measured.recorders
+    for (name, kept) in ("never apart" => plan(part_bins=0), "asked for" => plan(mode="on"),
+                         "not timed" => plan(known=Dict("gain" => 2.0)),
+                         "timed by hand as no number" => plan(known=Dict("solve_ms" => Inf, "gain" => 2.0)),
+                         "timed by hand as a word" => plan(known=Dict("solve_ms" => "fast", "gain" => 2.0)),
+                         "a thread a part" => plan(workers=12), "threads to spare" => plan(workers=20),
+                         "past so many a thread" => plan(workers=2, part_bins=5),
+                         "one past so many" => plan(workers=11, part_bins=1))
+        @testset "$name" begin
+            @test kept.use && !kept.apart
+            @test kept.bins == K.pack_jobs([j.states for j in kept.jobs], K.plan_threads(kept))
+            @test !occursin("solved apart", kept.why)
+        end
+    end
+    @test K.plan_threads(plan(workers=12)) == K.plan_threads(plan(workers=20)) == 12
+    # So many a thread and no more, whatever is left over of a thread.
+    for (workers, part_bins) in ((2, 6), (2.9, 6), (3, 4), (11, 2))
+        p = plan(; workers, part_bins)
+        @test p.apart && K.plan_threads(p) == floor(Int, workers)
+    end
+    # Not split at all, there is nothing to solve apart.
+    @test !plan(known=Dict("solve_ms" => 40000.0, "gain" => 1.0)).use
+    @test !plan(mode="off").use && !plan(workers=1).use
+end
+
+@testset "apart where it is expected to pay" begin
+    # Twelve parts alike on eight threads: a thread's builds are one and a half a part's, where a
+    # bin of one or two of them is one; and a bin of two is a sixth of the solve, of which a
+    # quarter is taken to be saved.
+    project = K.Project(chains(12, 4, 6))
+    sys = K.build_system(project)
+    on = K.plan_split(sys, project; mode="on", workers=8)
+    pays(S, B; known=nothing, kw...) = K._apart_pays(on, 8, S, B, known, K.SplitConstants(; part_saves=0.25, kw...))
+    # Builds that do not shrink: half a build more, against 1/24 of the solve.
+    @test pays(12000.0, 1000.0; build_fixed=1.0) && !pays(11999.0, 1000.0; build_fixed=1.0)
+    # Each slower by a half for each of the seven beside it.
+    @test pays(54001.0, 1000.0; build_fixed=1.0, build_contention=0.5)
+    @test !pays(53999.0, 1000.0; build_fixed=1.0, build_contention=0.5)
+    # A part's build of a fifth, and what is over by its share, as a split has measured it: 4/15
+    # of the whole's a part, a third a bin of two, so 1/15 more.
+    share = Dict{String,Any}("build_fixed" => 0.2)
+    @test pays(1601.0, 1000.0; known=share, build_fixed=1.0) && !pays(1599.0, 1000.0; known=share, build_fixed=1.0)
+    @test pays(1601.0, 1000.0; build_fixed=0.2) && !pays(1599.0, 1000.0; build_fixed=0.2)
+    # Not weighed; and a model whose build took no time has none to weigh.
+    @test K._apart_pays(on, 8, 1.0, 1e9, nothing, K.SplitConstants())
+    @test pays(1.0, 0.0; build_fixed=1.0)
+    # One part of ten twelfths beside two small ones, on two threads: its build is what is waited
+    # for either way, so the small ones' cost nothing.
+    uneven = K._no_split("auto", "")
+    uneven.jobs = [K.SplitJob(["A"], 10), K.SplitJob(["B"], 1), K.SplitJob(["C"], 1)]
+    uneven.bins = [[0], [1, 2]]
+    uneven.owner = [fill(0, 10); 1; 2]
+    @test K._apart_pays(uneven, 2, 1.0, 1e6, nothing, K.SplitConstants(part_saves=0.25))
+    # With a third small one on four threads, in two bins as before: the large one's build is slower
+    # by a half for each of three beside it, not of one. So once more what it takes alone, and that
+    # is its share of the whole's, as its solve is, of which a quarter is saved.
+    push!(uneven.jobs, K.SplitJob(["D"], 1))
+    push!(uneven.bins[2], 3)
+    push!(uneven.owner, 3)
+    large(S) = K._apart_pays(uneven, 4, S, 100.0, nothing, K.SplitConstants(part_saves=0.25, build_contention=0.5))
+    @test large(401.0) && !large(399.0)
+    # Three alike on two threads, a build and a half each to one: a half more, against a quarter
+    # of two thirds.
+    even = K._no_split("auto", "")
+    even.jobs = [K.SplitJob([m], 4) for m in ("A", "B", "C")]
+    even.bins = [[0, 2], [1]]
+    even.owner = repeat(0:2; inner=4)
+    third(S) = K._apart_pays(even, 2, S, 100.0, nothing, K.SplitConstants(part_saves=0.25, build_fixed=1.0))
+    @test third(301.0) && !third(299.0)
+    # The plan follows: this engine weighs, and says nothing of it where the bins stand.
+    known = Dict("solve_ms" => 2000.0, "gain" => 2.0)
+    dear = K.plan_split(sys, project; mode="auto", workers=8, known, build_ms=1500.0)
+    @test dear.use && !dear.apart && endswith(dear.why, "the last time, on $(length(dear.bins)) cores")
+    cheap = K.plan_split(sys, project; mode="auto", workers=8, known, build_ms=1.0)
+    @test cheap.apart && cheap.why == "12 parts, the largest 8% of the states; measured at 2.0× the last time; " *
+                                      "each of its 12 parts solved apart, on 8 cores"
 end
 
 # --- split runs -------------------------------------------------------------------------------------
@@ -515,6 +651,101 @@ end
         @test worst(two_, four) < AGREE
     end
 
+    @testset "each part apart is its own model solved alone, to the bit" begin
+        # Two threads take four parts one after another, and each part's states are those of its
+        # model solved alone, filed back by name. The whole solve's time stands in what auto
+        # learns, and the gain is the split's against it.
+        project = with_split(chains(4, 3, 3), "auto")
+        parted, entry = timed(project, TIMED) do
+            r = K.run_project(project; threads=2)
+            (r, only(values(K._SPLIT_MEMORY)))
+        end
+        account = parted.stats["split"]
+        @test collect(keys(account)) == ["used", "mode", "why", "predicted", "parts", "workers", "jobs", "wallMs", "gain", "apart"]
+        @test (account["used"], account["mode"], account["apart"], account["workers"], account["parts"]) == (true, "auto", true, 2, 4)
+        @test account["why"] == "4 parts, the largest 25% of the states; measured at 3.0× the last time; " *
+                                "each of its 4 parts solved apart, on 2 cores"
+        @test occursin("split: 4 independent parts on 2 cores (auto) — 4 parts", K.run_log(parted))
+        @test entry["solve_ms"] == 60000.0
+        @test entry["gain"] == account["gain"] > 0
+        # (Its builds two at a time, whatever their number.)
+        whole = K.build_system(project)
+        plan = K.plan_split(whole, project; mode="auto", workers=2, known=TIMED)
+        @test plan.apart
+        @test entry["build_fixed"] ≈ K.build_fixed(account["jobs"], whole.nstate, parted.timing["build_ms"];
+                                                   contention=K.SPLIT_CONSTANTS.build_contention, together=2)
+        where_ = Dict(key => i for (i, key) in enumerate(K.state_keys(whole)))
+        @test length(account["jobs"]) == 4
+        for (j, job) in enumerate(account["jobs"])
+            @test length(job["materials"]) == 3
+            part = K.build_part(K.part_model(K.project_to_json(project), job["materials"]))
+            alone = K.run_project(part.project; system=part.system, on_grid=true)
+            @test alone.stats["nsteps"] == job["nsteps"]
+            filed = 0
+            for (k, key) in enumerate(K.state_keys(part.system))
+                i = where_[key]
+                plan.owner[i] == j - 1 || continue
+                @test all(parted.y[r][i] === alone.y[r][k] for r in eachindex(parted.t))
+                filed += 1
+            end
+            @test filed == job["states"]
+        end
+        @test worst(K.run_project(with_split(chains(4, 3, 3), "off")), parted) < AGREE
+    end
+
+    @testset "the parts apart are taken in turn, the largest first" begin
+        # As many tasks as the plan says, not one a part, and one where there is room for one.
+        project = K.Project(example("landscape"))
+        sys = K.build_system(project)
+        plan = K.plan_split(sys, project; mode="auto", workers=2, known=TIMED)
+        @test plan.apart && length(plan.jobs) == 3 && plan.workers == 2
+        sizes = [j.states for j in plan.jobs]
+        function taken(threads; on_progress=nothing, hold=() -> nothing)
+            who, seen, said = Set{Task}(), Int[], ReentrantLock()
+            out = K.run_split(project, sys, plan; threads, on_progress, prepare=(s, p) -> begin
+                lock(said) do
+                    push!(who, current_task())
+                    push!(seen, s.nstate)
+                end
+                hold()
+            end)
+            return (; who, seen, out)
+        end
+        both = taken(nothing)
+        @test length(both.who) <= 2 && sort(both.seen) == sort(sizes)
+        one = taken(1)
+        @test length(one.who) == 1 && one.seen == sort(sizes; rev=true)
+        @test one.out.y == both.out.y
+        # The whole is not estimated from parts apart, which take fewer steps than it does.
+        @test both.out.whole_ms === nothing
+        bins = K.plan_split(sys, project; mode="on", workers=2)
+        @test !bins.apart && K.run_split(project, sys, bins).whole_ms > 0
+        # How far it is, each part by its states: with the first done and the second not begun, the
+        # first's share of them, and no clock. The second waits until that has been said.
+        heard, begun, waited = Tuple{Float64,Float64}[], Ref(0), Ref(false)
+        taken(1; on_progress=(f, at) -> (push!(heard, (f, at)); begun[] == 2 && (waited[] = true); nothing),
+              hold=() -> (begun[] += 1; begun[] == 2 && timedwait(() -> waited[], 60.0; pollint=0.01)))
+        @test waited[]
+        @test maximum(sizes) / sum(sizes) in first.(heard)
+        @test maximum(sizes) / sum(sizes) != 1 / 3
+        @test all(isnan(at) for (_, at) in heard)
+        @test heard[end][1] == 1.0 && issorted(first.(heard))
+    end
+
+    @testset "a min/max and a running mean come back from parts apart" begin
+        raw = K.jcopy(RECORDING)
+        raw["nuclides"] = Any["Cs-137", "Sr-90", "I-129"]
+        whole = K.run_project(with_split(raw, "off"))
+        project = with_split(raw, "auto")
+        parted = timed(() -> K.run_project(project; threads=2), project, TIMED)
+        account = parted.stats["split"]
+        @test get(account, "apart", false) === true && length(account["jobs"]) == 3
+        @test worst(whole, parted) < AGREE
+        for nuclide in raw["nuclides"]
+            @test parted["PeakB [$nuclide]"][end] > parted["B [$nuclide]"][end] * 1.5
+        end
+    end
+
     @testset "a far-field path in several parts is solved on the whole model's layers" begin
         model = farfield_two_parts()
         whole = K.run_project(with_split(model, "off"))
@@ -617,15 +848,25 @@ end
         @test !isempty(heard)
         @test heard[end] == (1.0, Float64(model["simulation"]["end_time"]))
         @test all(heard[k][1] <= heard[k+1][1] && heard[k][2] <= heard[k+1][2] for k in 1:length(heard)-1)
+        # Of parts solved apart, taken in turn, no clock.
+        auto = with_split(model, "auto")
+        empty!(heard)
+        r = timed(() -> K.run_project(auto; threads=2, on_progress=(f, at) -> (push!(heard, (f, at)); nothing)), auto, TIMED)
+        @test r.stats["split"]["apart"]
+        @test heard[end][1] == 1.0 && issorted(first.(heard)) && all(isnan(at) for (_, at) in heard)
         # Stopped: the parts stop and the run says so.
         long = with_split(model, "on"; end_time=model["simulation"]["end_time"] * 1000)
-        err = try
-            K.run_project(long; threads=4, on_progress=(f, at) -> false)
-            nothing
-        catch e
-            e
+        long_auto = with_split(model, "auto"; end_time=model["simulation"]["end_time"] * 1000)
+        for (project, threads, known) in ((long, 4, nothing), (long_auto, 2, TIMED))
+            stopping() = K.run_project(project; threads, on_progress=(f, at) -> false)
+            err = try
+                known === nothing ? stopping() : timed(stopping, project, known)
+                nothing
+            catch e
+                e
+            end
+            @test err isa K.SolverError && err.kind == "aborted"
         end
-        @test err isa K.SolverError && err.kind == "aborted"
     end
 
     @testset "not split side by side, or with the system given" begin
@@ -663,6 +904,24 @@ end
         again = run(model; threads=4)
         @test !again.stats["split"]["used"]
         @test occursin(r"^a whole solve takes \d+ ms, too short to be worth dividing$", again.stats["split"]["why"])
+    end
+
+    @testset "what a build costs is learnt from as many as are built at once" begin
+        # A build is slower for each beside it, which is taken back from what is kept of it: of
+        # eight parts taken in turn by two threads there is one beside it, in bins one a thread.
+        for (mode, apart) in (("auto", true), ("on", false))
+            project = with_split(chains(8, 3, 3), mode)
+            key = K.split_memory_key(K.layout_signature(K.build_system(project)))
+            empty!(K._SPLIT_MEMORY)
+            K._SPLIT_MEMORY[key] = Dict{String,Any}(TIMED)
+            parted = K.run_project(project; threads=2)
+            jobs, learnt = parted.stats["split"]["jobs"], K._SPLIT_MEMORY[key]
+            empty!(K._SPLIT_MEMORY)
+            @test get(parted.stats["split"], "apart", false) === apart && length(jobs) == (apart ? 8 : 2)
+            @test learnt["solve_ms"] == TIMED["solve_ms"] && learnt["bins"] == length(jobs)
+            @test learnt["build_fixed"] == K.build_fixed(jobs, sum(j["states"] for j in jobs), parted.timing["build_ms"];
+                                                         contention=K.SPLIT_CONSTANTS.build_contention, together=2)
+        end
     end
 
     @testset "what auto learns is kept for the next process" begin
@@ -830,6 +1089,25 @@ end
         worst_ < most || println("$name: the parts differ from the whole by $worst_")
         @test worst_ < most
         @test [(v.name, v.value) for v in parts.values] == [(v.name, v.value) for v in whole.values]
+    end
+    # Once a run of the model has been timed, a realisation's parts are solved apart as the
+    # model's are, each set to its inputs, and nothing it took is kept as the model's. A part
+    # more than there are threads, and a rate of the first compartment's drawn.
+    if Threads.nthreads() >= 2
+        raw = chains(Threads.nthreads() + 1, 2, 3)
+        raw["parameters"][1]["pdf"] = K.JDict("kind" => "unif", "params" => K.JDict("min" => 1e-5, "max" => 1e-4))
+        whole = K.run_realisation(with_split(raw, "off"), 4; seed=5, iterations=8)
+        project = with_split(raw, "auto")
+        parts, kept = timed(project, TIMED) do
+            r = K.run_realisation(project, 4; seed=5, iterations=8)
+            (r, copy(only(values(K._SPLIT_MEMORY))))
+        end
+        split = parts.results.stats["split"]
+        @test get(split, "apart", false) === true && split["workers"] == Threads.nthreads()
+        @test kept == TIMED
+        @test floor_worst(parts.results, whole.results, 1e-6) < 1e-4
+        # The drawn rate is a thousand times slower than the model's own.
+        @test floor_worst(K.run_project(with_split(raw, "off")), whole.results, 1e-6) > 0.1
     end
 end
 

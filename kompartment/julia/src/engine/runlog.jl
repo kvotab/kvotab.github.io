@@ -210,7 +210,7 @@ function run_log_lines(res::Results; project=nothing, build::AbstractString="", 
         push!(out, "  split: $(js_text(something(get(split, "parts", nothing), length(jobs)))) independent parts on " *
                    "$(js_text(get(split, "workers", nothing))) cores ($(js_text(get(split, "mode", nothing)))) — " *
                    "$(js_text(get(split, "why", nothing)))")
-        # One line per thread: the parts it was given, solved together.
+        # One line per bin: the parts it holds, solved together, or the one solved apart.
         for job in jobs
             materials = join((js_text(m) for m in something(get(job, "materials", nothing), Any[])), ", ")
             push!(out, "    $materials: $(js_text(get(job, "states", nothing))) states, " *

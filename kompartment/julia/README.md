@@ -191,7 +191,9 @@ print(run_log(res))            # the run log, as the application's Run log shows
 res.stats                      # the solver's counts
 ```
 
-`on_progress=(fraction, t) -> ...` is told how far a run has come.
+`on_progress=(fraction, t) -> ...` is told how far a run has come, and the time
+it has reached: `NaN` for a model whose parts are solved one after another
+(*Solving in parts*), which have no one time between them.
 
 The solvers are ports of the application's: `ndf` (the default), `ros23` and
 `dp45`. With `using OrdinaryDiffEq` loaded, the ids of the methods the
@@ -257,13 +259,26 @@ agrees with the whole run to the tolerance.
 
 `auto` splits when it expects that to be clearly quicker: a large model of
 many parts before it has been timed, and afterwards by what a whole solve
-took and what a split of it measured. A part's build costs here about as much
-as the whole model's, whatever it holds, and builds side by side slow each
-other down, so auto also weighs how many bins to pack the parts into, up to
-one per thread. What it learns is kept by the model's layout in
+took and what a split of it measured. A build is dear here beside a solve, and
+builds side by side slow each other down, so auto also weighs how many bins to
+pack the parts into, up to one per thread; until a split of the model has
+measured what a part's build costs, it is taken to cost as much as the whole
+model's. What it learns is kept by the model's layout in
 `split-memory-julia.json`, in the package's scratch space in the Julia depot
 (`KOMPARTMENT_CACHE` puts it elsewhere, `KOMPARTMENT_SPLIT_MEMORY=0` keeps
 nothing).
+
+Once a run of the model has been timed, `auto` solves each part apart, as the
+application and the Python and C++ engines do: the threads take the parts one
+after another, the largest first, up to sixteen a thread (past that they are
+packed as above), and `stats["split"]["apart"]` says so. A bin takes at least
+the steps its stiffest part needs, and often more, and every part in it takes
+them all; a part alone takes only its own. It is held to the tolerances at
+those steps, so a small amount that empties fast can be further off at an
+output time than in a bin, within what the tolerances allow. Each part then
+has a build of its own, which auto weighs here, as the others do not, against
+the steps it is expected to save, and it keeps the bins where the builds would
+cost more. A split asked for (`on`) keeps its bins.
 
 A model is not split where that would be wrong or cannot work: a delay, a
 snapshot or an event, which reach across parts without showing in the

@@ -18,12 +18,14 @@ Every number in here is made up.
 
 from __future__ import annotations
 
+import cmath
 import json
 import math
 import subprocess
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
+from unittest import mock
 
 from helpers import APP, HERE, NODE, SRC, needs_app
 
@@ -742,6 +744,95 @@ class MassBalance(unittest.TestCase):
         path = chemistry()['path']
         r = FL.unit_response(path, 3, 1)
         self.assertLessEqual(abs(r['integral'] / r['T0'] - 1), 1e-9)
+
+
+class Strict(complex):
+    """A complex number that no other is multiplied with or divided by: only its parts are.
+
+    Of two complex numbers, ``a * b`` and ``a / b`` are compiled C, and the compilers of some Pythons round a
+    product and the sum it goes into once rather than twice (``Arithmetic``). With a real number each part is
+    one product, the same everywhere."""
+
+    def __mul__(self, other: Any) -> 'Strict':
+        if isinstance(other, complex):
+            raise AssertionError('a product of two complex numbers is left to Python')
+        return Strict(self.real * other, self.imag * other)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, other: Any) -> 'Strict':
+        if isinstance(other, complex):
+            raise AssertionError('a division by a complex number is left to Python')
+        return Strict(self.real / other, self.imag / other)
+
+    def __rtruediv__(self, other: Any) -> 'Strict':
+        raise AssertionError('a division by a complex number is left to Python')
+
+    def __pow__(self, *_: Any) -> 'Strict':
+        raise AssertionError('a power of a complex number is left to Python')
+
+    __rpow__ = __pow__
+
+    def __add__(self, other: Any) -> 'Strict':
+        return Strict(complex.__add__(self, other))
+
+    __radd__ = __add__
+
+    def __sub__(self, other: Any) -> 'Strict':
+        return Strict(complex.__sub__(self, other))
+
+    def __rsub__(self, other: Any) -> 'Strict':
+        return Strict(complex.__rsub__(self, other))
+
+    def __neg__(self) -> 'Strict':
+        return Strict(-self.real, -self.imag)
+
+    def conjugate(self) -> 'Strict':
+        return Strict(self.real, -self.imag)
+
+
+class Arithmetic(unittest.TestCase):
+    """The same numbers to the last bit whichever Python runs the model: the products and the quotients of
+    complex numbers are written out in their parts, as the application writes them."""
+
+    @staticmethod
+    def answers() -> List[Any]:
+        """A network of five in a limited matrix: its Laplace transforms, single times by each way of inverting
+        them, what is held as well as what leaves, and one response tabulated; the same without a limit to the
+        matrix and without dispersion; and nuclides that move and decay alike, whose exponentials meet."""
+        net = network([3000, 700, 5000, 1e4, math.inf])
+        alike = network([3000, 3000, 3000, 3000, math.inf])
+        out: List[Any] = []
+        for made, settings in ((net, CHEMISTRY), (net, {**CHEMISTRY, 'pe': math.inf, 'pen_dep': math.inf}),
+                               (alike, {**CHEMISTRY, 'kd_f': 1e-3, 'kd_m': 0.05, 'de_m': 3e-6})):
+            path = FL.prepare_path(settings, made['decay'], names=made['list'])
+            for sr, si in ((1e-3, 0.0), (2e-3, 5e-3), (-1e-5, 2.0)):
+                for i, j in ((0, 0), (0, 1), (2, 1)):
+                    out += [FL.transfer(path, sr, si, i, j), FL.inventory_transfer(path, sr, si, i, j)]
+            for kind, t, method in (('release', 300.0, None), ('release', 2e4, 'talbot'), ('release', 2e4, 'dehoog'),
+                                    ('inventory', 300.0, None)):
+                for i, j in ((3, 1), (0, 1), (2, 1)):
+                    out += FL.response_at(path, i, j, t, kind, method).values()
+            r = FL.unit_response(path, 0, 1)
+            out += [r['T0'], r['integral']]
+        return out
+
+    def test_no_product_of_complex_numbers_is_left_to_python(self) -> None:
+        plain = self.answers()
+        self.assertTrue(all(cmath.isfinite(v) for v in plain) and any(v.imag for v in plain))
+        with mock.patch.object(FL, 'complex', Strict, create=True):
+            self.assertIsInstance(FL.transfer(chemistry()['path'], 2e-3, 5e-3, 0, 1), Strict)
+            self.assertEqual(self.answers(), plain)
+
+    def test_tau_is_its_product_by_parts(self) -> None:
+        """tanh(x0 sqrt(z)) sqrt(z), whose product was Python's own: each part of it rounded as it is written."""
+        path = chemistry()['path']
+        self.assertFalse(path.inf_x0)
+        for z in (complex(2e-3, 5e-3), complex(-0.31, 0.7), complex(11.3, -3.1), complex(1e-9, 1e-12)):
+            u = FL._csqrt(z)
+            t = FL._ctanh(complex(path.x0 * u.real, path.x0 * u.imag))
+            self.assertEqual(FL._tau_at(path, z), complex(u.real * t.real - u.imag * t.imag,
+                                                          u.real * t.imag + u.imag * t.real))
 
 
 class Settings(unittest.TestCase):

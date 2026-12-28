@@ -3696,12 +3696,14 @@ steps, and the states are filed back into the whole model by name. So
 everything after the solve is exactly as for a whole run: every series, the
 table, the exports, the dataset. The run takes as long as its slowest share
 and its build; the others run beside it. Once a whole solve of the model has
-been timed in this browser — on the C++ engine, once any run of it has —
-**auto** gives each part a share of its own instead, the cores taking them one
-after another, the largest first: parts solved together take the small steps
-the fastest-changing of them needs, so solved apart they take fewer steps in
-all, though each is built on its own. An assessment's run on the C++ engine
-then takes little more than its largest part alone, on four cores as on ten.
+been timed in this browser — on an engine on this machine, once any run of it
+has — **auto** gives each part a share of its own instead, the cores taking
+them one after another, the largest first: parts solved together take the small
+steps the fastest-changing of them needs, so solved apart they take fewer steps
+in all, though each is built on its own. The Julia engine, where a build is
+dear beside a solve, does so only where the builds are expected to cost less
+than the steps they save. An assessment's run on the C++ engine then takes
+little more than its largest part alone, on four cores as on ten.
 On the C++ engine, cores with no part left help the parts still
 running solve their matrices and work out their derivatives, to the same
 numbers: on an assessment its largest part, which the run waits for, then

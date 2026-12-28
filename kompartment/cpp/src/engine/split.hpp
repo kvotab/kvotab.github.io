@@ -160,10 +160,11 @@ SplitJobs split_jobs(const System& sys);
 /// - `untimed_bins`: the most bins auto packs a model into before a run of it has been timed
 ///   (0: one per thread).
 /// - `part_bins`: how many parts a thread may have at most for auto to make each a bin of its
-///   own, the bins more than the threads and taken by them largest first (0: packed by their
-///   states, as the application packs them). A bin takes at least the steps its stiffest part
-///   needs, and often more, so parts solved apart take fewer steps in all; past so many a
-///   thread the builds a bin each costs outweigh them.
+///   own, once a run of the model has been timed, the bins more than the threads and taken by
+///   them largest first; past it, and at zero, they are packed by their states. The
+///   application's `PARTS_A_WORKER`, and the Python package's. A bin takes at least the steps
+///   its stiffest part needs, and often more, so parts solved apart take fewer steps in all;
+///   past so many a thread the builds a bin each costs outweigh them.
 struct SplitConstants {
     double shared_work = 0.1;
     long long auto_states = 10000;
@@ -174,7 +175,7 @@ struct SplitConstants {
     std::optional<double> build_fixed;
     double build_contention = 0.0;
     long long untimed_bins = 0;
-    long long part_bins = 0;
+    long long part_bins = 16;
 };
 
 /// This engine's own (see split.cpp for how they were measured).

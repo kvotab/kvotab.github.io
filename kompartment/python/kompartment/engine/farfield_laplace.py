@@ -26,10 +26,15 @@ the method; in short:
   their first two derivatives on adaptive grids, quintic Hermite between
   samples; the exact convolution of a piecewise-linear inflow.
 
-The complex arithmetic is Python's own complex type, with the application's
+The complex numbers are Python's own complex type, with the application's
 formulas for the square root, tanh and division (Smith's, which is also
-CPython's); the exponential and trigonometric functions are the C library's
-rather than V8's, which is where the last digits part.
+CPython's). A product of two of them is written out in its real and imaginary
+parts, as the application writes it, never as ``a * b``: that one is compiled
+C, and the compilers of some Pythons (clang 14 and later, on ARM) round a
+product and the sum it goes into once instead of twice, so that the last digits
+would follow from which Python runs the model. The exponential and trigonometric
+functions are the C library's rather than V8's, which is where the last digits
+part.
 """
 
 from __future__ import annotations
@@ -503,7 +508,12 @@ def _tau_at(path: LaplacePath, z: complex) -> complex:
     u = _csqrt(z)
     if path.inf_x0:
         return u
-    return u * _ctanh(path.x0 * u)
+    ur = u.real
+    ui = u.imag
+    t = _ctanh(complex(path.x0 * ur, path.x0 * ui))
+    tr = t.real
+    ti = t.imag
+    return complex(ur * tr - ui * ti, ur * ti + ui * tr)
 
 
 def _tau_scale(path: LaplacePath, z: complex) -> float:

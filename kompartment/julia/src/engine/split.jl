@@ -22,6 +22,18 @@
 # same run on whichever thread takes it, and the Python package's run of it to
 # the bit.
 #
+# **Each part apart, once a run is timed, as in the application.** A bin takes
+# at least the steps its stiffest part needs, and often more, and every part in
+# it takes them all. So once a run of the model has been timed here, auto
+# solves each part apart (`apart`, `plan_split`), as the application and the
+# Python and C++ engines do: the threads take the parts one after another, the
+# largest first, as each comes free, up to `part_bins` a thread; past it, and
+# for a split asked for (`on`), the parts are packed as above. Not before:
+# until then the whole is estimated from a split's bins (`whole_solve_ms`), and
+# parts alone take fewer steps than it does. A build is dear here, and apart
+# each part has one of its own, so auto weighs those builds against the steps
+# they save (`part_saves`), which the others do not.
+#
 # **Threads, not processes.** The Python package starts a process per bin;
 # here a bin is a task, so a part starts at once and nothing is sent back.
 # The parts share the process's memory and its garbage collector, though, and
@@ -416,6 +428,15 @@ package's, under which a plan is the Python package's plan.
   one per thread and takes the quickest; at zero, one bin per thread.
 - `untimed_bins`: the most bins auto packs a model into before a run of it
   has been timed (0: one per thread).
+- `part_bins`: the most parts a thread takes one after another where auto
+  solves each part apart, once a run of the model has been timed (0: never
+  apart); past it the parts are packed into bins. The application's and the
+  Python package's `PARTS_A_WORKER`: the structure's number, not a measured
+  one.
+- `part_saves`: the share of a bin's solve that its parts are taken to save,
+  each at its own steps, for auto to weigh against the builds more they cost;
+  `nothing` solves them apart whatever they cost to build, as the application
+  and the Python package do.
 """
 Base.@kwdef struct SplitConstants
     shared_work::Float64 = 0.1
@@ -427,6 +448,8 @@ Base.@kwdef struct SplitConstants
     build_fixed::Union{Nothing,Float64} = nothing
     build_contention::Float64 = 0.0
     untimed_bins::Int = 0
+    part_bins::Int = 16
+    part_saves::Union{Nothing,Float64} = nothing
 end
 
 #: This engine's, measured on made-up models of independent decay chains (2,880 to 28,800
@@ -434,10 +457,13 @@ end
 #: a bin's solve follows its share of the states nearly in proportion; a bin's build does not
 #: shrink -- it is mostly the model's structure and its compiled code -- and builds side by
 #: side slow each other down; and a split starts in milliseconds, where a process takes most
-#: of a second.
+#: of a second. With its parts apart, at a build each, a model of 32 parts of many sizes and
+#: rates (30,000 states, 1.6 s solved whole) took 1.2 times as long as in 4 or 8 bins, one of 16
+#: parts alike as long, and one whose parts are stiff each at a time of its own (5.3 s) 0.55 and
+#: 0.84 times: `part_saves` has the last solved apart, and the others in bins.
 const SPLIT_CONSTANTS = SplitConstants(shared_work=0.05, auto_states=10000, auto_solve_ms=250.0, auto_gain=1.2,
                                        auto_gain_untimed=2.0, start_ms=25.0, build_fixed=1.0, build_contention=0.3,
-                                       untimed_bins=4)
+                                       untimed_bins=4, part_saves=0.25)
 
 """A job's share of a whole derivative call, from its share of the states."""
 job_cost(states::Real, total::Real, c::SplitConstants=SPLIT_CONSTANTS) =
@@ -478,6 +504,8 @@ mutable struct SplitPlan
     owner::Vector{Int}                       # per state: its job (from 0)
     keys::Vector{String}
     bins::Vector{Vector{Int}}                # per bin: its jobs (from 0)
+    apart::Bool                              # each part solved apart, a bin of its own
+    workers::Int                             # the threads that take the parts, where they are
     parts::Int
     recorders::Vector{Tuple{String,Int,Int}}
     # What a run of it did: a line per bin, its wall time and its gain.
@@ -487,8 +515,11 @@ mutable struct SplitPlan
 end
 
 _no_split(mode, why, predicted=nothing) =
-    SplitPlan(false, mode, why, predicted, SplitJob[], Int[], String[], Vector{Int}[], 0, Tuple{String,Int,Int}[],
-              OrderedDict{String,Any}[], 0.0, nothing)
+    SplitPlan(false, mode, why, predicted, SplitJob[], Int[], String[], Vector{Int}[], false, 0, 0,
+              Tuple{String,Int,Int}[], OrderedDict{String,Any}[], 0.0, nothing)
+
+"""How many threads a plan's bins are solved on: one each, or those that take the parts in turn, solved apart."""
+plan_threads(plan::SplitPlan) = plan.apart ? plan.workers : length(plan.bins)
 
 _js_round_int(x::Real) = floor(Int, x + 0.5)
 
@@ -526,11 +557,57 @@ model's build and of its solve, the bins run side by side, and a split costs
 judged on the model's shape alone, with a larger margin and only for a large
 model. `build_ms` is the whole model's build. `nest=false` is a run that is
 itself one of several side by side, which is not split.
+
+Then, where the split is auto's and a run of the model has been timed
+(`known["solve_ms"]`), each part is solved apart instead (`apart`): a bin of
+its own, the bins taken one after another, the largest first, by as many
+threads as there are (`workers`), up to `constants.part_bins` a thread -- and
+where the constants say to weigh them (`part_saves`), only if the builds more
+it takes are expected to cost less than the steps it saves.
 """
 function plan_split(sys::System, project::Project; mode="auto", workers::Real=1, nest::Bool=true,
                     build_ms::Real=0.0, known=nothing, on_grid::Bool=false,
                     constants::SplitConstants=SPLIT_CONSTANTS)
-    c = constants
+    plan = _plan_by_states(sys, project, mode, workers, nest, build_ms, known, on_grid, constants)
+    S = _known_value(known, "solve_ms")
+    (plan.use && plan.mode == "auto" && S !== nothing && isfinite(S)) || return plan
+    parts = length(plan.jobs)
+    cores = max(1, floor(Int, workers))
+    length(plan.bins) < parts <= constants.part_bins * cores || return plan
+    threads = min(parts, cores)
+    _apart_pays(plan, threads, S, build_ms, known, constants) || return plan
+    plan.bins = [[j] for j in 0:parts-1]
+    plan.apart = true
+    plan.workers = threads
+    plan.why = replace(plan.why, r",? on \d+ cores$" => "") * "; each of its $parts parts solved apart, on $threads cores"
+    return plan
+end
+
+"""
+Whether a plan's parts, each solved apart on `threads` threads, are expected
+to save more than their builds cost: the builds a thread takes, one a part,
+beyond the slowest bin's, against `part_saves` of the largest bin's solve. The
+builds are weighed as `_plan_by_states` weighs a bin's -- what of one does not
+shrink, and slower for each built beside it.
+"""
+function _apart_pays(plan::SplitPlan, threads::Integer, solve_ms::Float64, build_ms::Real, known, c::SplitConstants)
+    c.part_saves === nothing && return true
+    n = length(plan.owner)
+    B = max(0.0, Float64(build_ms))
+    fixed = something(_known_value(known, "build_fixed"), c.build_fixed, 0.0)
+    build(states, beside) = B * (fixed + (1 - fixed) * states / n) * (1 + c.build_contention * (beside - 1))
+    alone = [build(j.states, threads) for j in plan.jobs]
+    bins = [sum(plan.jobs[j+1].states for j in b) for b in plan.bins]
+    more = max(sum(alone) / threads, maximum(alone)) - maximum(build(s, length(bins)) for s in bins)
+    return more <= c.part_saves * solve_ms * maximum(bins) / n
+end
+
+"""
+The split by states (`planByStates`): whether to split, and into which bins;
+see `plan_split`.
+"""
+function _plan_by_states(sys::System, project::Project, mode, workers::Real, nest::Bool, build_ms::Real, known,
+                         on_grid::Bool, c::SplitConstants)
     m = mode in ("on", "off") ? String(mode) : "auto"
     m == "off" && return _no_split(m, "switched off")
     sys.nstate == 0 && return _no_split(m, "the model has nothing to integrate")
@@ -550,7 +627,7 @@ function plan_split(sys::System, project::Project; mode="auto", workers::Real=1,
         return (bins=bins, states=[sum((states[j+1] for j in b); init=0) for b in bins])
     end
     choice = packed(cores)
-    plan = SplitPlan(true, m, "", nothing, found.jobs, found.owner, found.keys, choice.bins, found.parts,
+    plan = SplitPlan(true, m, "", nothing, found.jobs, found.owner, found.keys, choice.bins, false, 0, found.parts,
                      found.recorders, OrderedDict{String,Any}[], 0.0, nothing)
     size = "$(length(found.jobs)) parts, the largest $(_js_round_int(100 * maximum(states) / n))% of the states"
     if m == "on"
@@ -924,24 +1001,27 @@ _split_aborted() = SolverError("aborted", "Simulation aborted", 0.0)
 
 The whole model, solved in its parts at once, as one run (`runSplit`). Each
 bin of the plan is one job (`bin_jobs`): the model with the bin's materials
-switched on, built once and run in a task of its own -- as many side by side
-as `threads` says (every bin by default), the largest bin first to whichever
-is free. What each sends back is filed into the whole model's vector by name,
-and its recorders' histories onto the whole system. `on_progress(fraction, t)`
-hears the parts' mean fraction and the slowest one's clock, about ten times a
-second, from the calling task; returning `false` stops every part and the run
-throws `SolverError` `aborted`. `prepare(sys, project)`, where given, sets each
-part's build as the whole model's was before it is solved -- a realisation
-replayed sets its inputs into each by name and draws its events
-(`run_realisation`). Throws if anything does not add up, and the caller solves
-the whole model instead.
+switched on, built once and run in a task -- one a bin, or the plan's
+`workers` for parts solved apart, unless `threads` says fewer, the largest bin
+first to whichever is free. What each sends back is filed into the whole
+model's vector by name, and its recorders' histories onto the whole system.
+`on_progress(fraction, t)` hears, about ten times a second, from the calling
+task, the bins' mean fraction -- each weighed by its states where they
+outnumber the threads -- and the slowest one's clock, or `NaN` for parts solved
+apart: taken in turn, they have no clock between them. Returning `false` stops
+every part and the run throws `SolverError` `aborted`. `prepare(sys, project)`,
+where given, sets each part's build as the whole model's was before it is
+solved -- a realisation replayed sets its inputs into each by name and draws
+its events (`run_realisation`). Throws if anything does not add up, and the
+caller solves the whole model instead.
 """
 function run_split(project::Project, sys::System, plan::SplitPlan; threads=nothing, on_progress=nothing,
                    constants::SplitConstants=SPLIT_CONSTANTS, prepare=nothing)
     work = bin_jobs(plan)
     jobs = work.jobs
     nb = length(jobs)
-    count = threads === nothing ? nb : clamp(Int(threads), 1, nb)
+    most = plan_threads(plan)
+    count = threads === nothing ? most : clamp(Int(threads), 1, most)
     order = sort(collect(0:nb-1); by=j -> (-jobs[j+1].states, j))
     started = time()
     # The far-field paths' layers as the whole model lays them out, for every part to hold: a
@@ -951,6 +1031,7 @@ function run_split(project::Project, sys::System, plan::SplitPlan; threads=nothi
     outcome = Vector{Union{Nothing,PartRun}}(nothing, nb)
     # Where each part is: its fraction, and its clock -- the run's start until it has said.
     progress = fill((0.0, sys.start_time), nb)
+    weight = nb > count ? Float64[jb.states for jb in jobs] : ones(nb)
     heard = ReentrantLock()
     stop = Threads.Atomic{Bool}(false)
     next = Threads.Atomic{Int}(1)
@@ -985,7 +1066,9 @@ function run_split(project::Project, sys::System, plan::SplitPlan; threads=nothi
             while true
                 finished = timedwait(() -> all(istaskdone, tasks), 0.1; pollint=0.005) === :ok
                 fraction, at = lock(heard) do
-                    (sum(first, progress) / nb, minimum(last, progress))
+                    (sum(w * p[1] for (w, p) in zip(weight, progress)) / sum(weight),
+                     # Of parts taken in turn, the slowest's clock is the start until the last begins.
+                     plan.apart ? NaN : minimum(last, progress))
                 end
                 if !stopped && on_progress(fraction, at) === false
                     stopped = true
@@ -1043,7 +1126,9 @@ function run_split(project::Project, sys::System, plan::SplitPlan; threads=nothi
     n = sys.nstate
     # What one thread would have taken for the whole model, and what the split takes (each
     # part's build and solve, packed as the tasks take them): kept for deciding the next run.
-    whole_ms = whole_solve_ms(summary, solving, n, constants)
+    # No whole from parts solved apart, which take fewer steps than the whole does: they are
+    # solved so only once a run of the model has been timed, and that time stands.
+    whole_ms = plan.apart ? nothing : whole_solve_ms(summary, solving, n, constants)
     spent = [s["buildMs"] + solving[j] for (j, s) in enumerate(summary)]
     expected_ms = maximum(sum((spent[j+1] for j in b); init=0.0) for b in pack_jobs(spent, count)) + constants.start_ms
     return (t=assembled.t, y=assembled.y, stats=assembled.stats, wall_ms=wall_ms, jobs=summary, whole_ms=whole_ms,
@@ -1075,11 +1160,13 @@ end
 The share of a whole build each part pays whatever it holds, from the parts'
 builds (`f` in `B * (f + (1 - f) * share)`): their mean, held to [0, 2] --
 each bin's build first taken back from what the others built beside it cost
-it (`contention`, as `SplitConstants` has it).
+it (`contention`, as `SplitConstants` has it): `together` of them at a time,
+all of them by default.
 """
-function build_fixed(jobs::AbstractVector, states::Integer, build_ms::Real; contention::Real=0.0)
+function build_fixed(jobs::AbstractVector, states::Integer, build_ms::Real; contention::Real=0.0,
+                     together::Integer=length(jobs))
     (build_ms > 0 && states > 0) || return nothing
-    slower = 1 + contention * (length(jobs) - 1)
+    slower = 1 + contention * (min(together, length(jobs)) - 1)
     seen = Float64[]
     for j in jobs
         share = j["states"] / states
@@ -1226,8 +1313,9 @@ A run of the whole model -- solved in its parts at once when
 `simulation.split` says so and the plan agrees, whole otherwise -- with the
 plan's account in `stats["split"]`, as the application gives it. What
 `run_project` does with a project it builds itself. `threads` is how many
-bins the parts are packed into, one per thread (`Threads.nthreads()` by
-default); `nest=false` is a run that is itself one of several side by side.
+threads solve the parts, packed into a bin for each or taken by them in turn
+(`Threads.nthreads()` by default); `nest=false` is a run that is itself one of
+several side by side.
 
 With `system`, the run is of that build -- a realisation replayed, its inputs
 set into the whole model's build (`build_ms` what that took) -- weighed for a
@@ -1257,11 +1345,12 @@ function run_whole_or_split(project::Project; on_progress=nothing, on_grid::Bool
                                    "total_ms" => 1000 * (time() - t0)))
             plan.ran = split.jobs
             plan.wall_ms = split.wall_ms
-            whole_ms = something(_known_value(known, "solve_ms"), split.whole_ms)
-            plan.gain = split.expected_ms > 0 ? whole_ms / split.expected_ms : nothing
+            whole_ms = something(_known_value(known, "solve_ms"), Some(split.whole_ms))
+            plan.gain = whole_ms !== nothing && split.expected_ms > 0 ? whole_ms / split.expected_ms : nothing
             remember && split_remember!(key, Dict{String,Any}("solve_ms" => whole_ms, "gain" => plan.gain,
                                                               "build_fixed" => build_fixed(split.jobs, sys.nstate, build_ms;
-                                                                                           contention=SPLIT_CONSTANTS.build_contention),
+                                                                                           contention=SPLIT_CONSTANTS.build_contention,
+                                                                                           together=plan_threads(plan)),
                                                               "bins" => length(plan.bins)))
         catch e
             (e isa SolverError && e.kind == "aborted") && rethrow()
@@ -1283,10 +1372,11 @@ function run_whole_or_split(project::Project; on_progress=nothing, on_grid::Bool
                                       "predicted" => plan.predicted)
     if plan.use
         account["parts"] = plan.parts
-        account["workers"] = length(plan.bins)
+        account["workers"] = plan_threads(plan)
         account["jobs"] = plan.ran
         account["wallMs"] = plan.wall_ms
         account["gain"] = plan.gain
+        plan.apart && (account["apart"] = true)
     end
     results.stats["split"] = account
     return results

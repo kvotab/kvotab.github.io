@@ -1,7 +1,7 @@
 // Solving a model in its independent parts, against the Julia package's
 // (tools/split_fixtures.jl writes tests/fixtures/split.json): for every bundled example
 // and models made up to reach each branch, the partition, the names states are filed back
-// by, their materials, the jobs, every plan under 33 sets of options and 3 sets of
+// by, their materials, the jobs, every plan under 38 sets of options and 3 sets of
 // constants -- its decision, its words, its bins and the jobs its threads are given -- and
 // the far-field paths' layers as the whole model lays them out; split runs at 2 and 4
 // threads and on bins fixed by hand -- every state and every series to the bit, the counts
@@ -183,6 +183,7 @@ SplitConstants constants_of(const Json& c) {
     if (!c.get("build_fixed").is_null()) k.build_fixed = c.get("build_fixed").as_double();
     k.build_contention = c.get("build_contention").as_double();
     k.untimed_bins = c.get("untimed_bins").as_int();
+    k.part_bins = c.get("part_bins").as_int();
     return k;
 }
 
@@ -415,7 +416,9 @@ std::string formulas_text(const std::vector<SplitConstants>& cs) {
         Json jobs;
         long long n;
         double b, k;
+        std::optional<long long> together = std::nullopt;
     };
+    const Json quarters = Json::array({bj(25, 10.0), bj(25, 10.0), bj(25, 10.0), bj(25, 10.0)});
     const std::vector<Fixed> fixeds = {{Json::array({bj(10, 550.0), bj(30, 650.0)}), 100, 500.0, 0.0},
                                        {Json::array({bj(10, 715.0), bj(30, 845.0)}), 100, 500.0, 0.3},
                                        {Json::array({bj(10, 550.0), bj(30, 650.0)}), 100, 0.0, 0.0},
@@ -424,10 +427,15 @@ std::string formulas_text(const std::vector<SplitConstants>& cs) {
                                        {Json::array({bj(10, 1.0)}), 100, 100.0, 0.0},
                                        {Json::array({bj(10, 3.0), bj(20, 4.0), bj(30, 5.0), bj(40, 6.0)}), 100, 9.0, 0.05},
                                        {Json::array({bj(10, 550.0)}), 0, 500.0, 0.0},
-                                       {Json::array({bj(2880, 31.5), bj(5760, 44.25), bj(8640, 61.0)}), 28800, 102.5, 0.0}};
+                                       {Json::array({bj(2880, 31.5), bj(5760, 44.25), bj(8640, 61.0)}), 28800, 102.5, 0.0},
+                                       {quarters, 100, 20.0, 0.5},
+                                       {quarters, 100, 20.0, 0.5, 2},
+                                       {quarters, 100, 20.0, 0.5, 1},
+                                       {quarters, 100, 20.0, 0.5, 9}};
     for (const auto& f : fixeds)
-        lines.push_back("build_fixed " + std::to_string(f.jobs.size()) + " " + std::to_string(f.n) + " " + bits(f.b) + " " + bits(f.k) + " = " +
-                        num(build_fixed(f.jobs, f.n, f.b, f.k)));
+        lines.push_back("build_fixed " + std::to_string(f.jobs.size()) + " " + std::to_string(f.n) + " " + bits(f.b) + " " + bits(f.k) + " " +
+                        std::to_string(f.together.value_or(static_cast<long long>(f.jobs.size()))) + " = " +
+                        num(build_fixed(f.jobs, f.n, f.b, f.k, f.together)));
     for (long long x : {0LL, 7LL, 999LL, 1000LL, 10080LL, 1234567LL, -1234567LL, 100000LL, 12345678901LL})
         lines.push_back("with_commas " + std::to_string(x) + " = " + with_commas(x));
     SplitPlan plan3 = no_split("on", "");
@@ -995,11 +1003,11 @@ int main() {
     }
 
     // Auto makes each part a bin of its own (`part_bins`) where there are no more parts a thread
-    // than that, the bins taken largest first by no more threads than the plan was made for, and
-    // the account says those threads. A split asked for is packed as the application packs it, one
-    // bin per thread, and so is one past so many parts a thread. The run in its parts apart is the
-    // run whole, to within its tolerance; a part's build is taken back from those built beside it,
-    // `together` at a time.
+    // than that, as the application solves each part apart: the bins taken largest first by no
+    // more threads than the plan was made for, and the account says those threads. A split asked
+    // for is packed one bin per thread, and so is one past so many parts a thread. The run in its
+    // parts apart is the run whole, to within its tolerance; a part's build is taken back from
+    // those built beside it, `together` at a time.
     if (wanted("part bins")) {
         const Json six = model_of("chains(6,5,4)");
         auto project = project_of(six, "auto");
@@ -1020,7 +1028,7 @@ int main() {
         CHECK_MSG(plan_split(sys, *project, untimed).bins.size() == 2, "a model not timed yet");
         PlanOptions plain = po;
         plain.constants.part_bins = 0;
-        CHECK_MSG(plan_split(sys, *project, plain).bins.size() == 2, "the application's constants");
+        CHECK_MSG(plan_split(sys, *project, plain).bins.size() == 2, "no parts apart, by the constants");
         PlanOptions asked = po;
         asked.mode = Json("on");
         CHECK_MSG(plan_split(sys, *project, asked).bins.size() == 2, "a split asked for");

@@ -192,8 +192,10 @@ is called as the run goes; returning `false` from it stops the run.
 
 A run that builds its own system is solved in its independent parts on
 several threads when `simulation.split` says so and the plan agrees (see
-`run_whole_or_split`); `threads` caps the bins (every thread Julia has by
-default), and `stats["split"]` says what was done. `layers` are far-field
+`run_whole_or_split`); `threads` caps the threads (every one Julia has by
+default), and `stats["split"]` says what was done. Where the threads take the
+parts one after another no time is reached by them all, and `on_progress` hears
+`NaN` for it (`run_split`). `layers` are far-field
 layers to hold instead of laying them out, as a split run's parts are given
 the whole model's (`whole_layers`). `rows` (a `RowPool`) is where the solver
 records its output, used again by the next run given it: the caller reads a

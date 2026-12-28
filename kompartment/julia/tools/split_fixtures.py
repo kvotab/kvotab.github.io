@@ -4,10 +4,11 @@ For every bundled example and the made-up models of the Python package's own
 split tests (``python/tests/test_engine_split.py``) this writes, as JSON: the
 partition, the names states are filed back by, their materials, the jobs, the
 plan under each of a set of options (with the constants it was planned with,
-for the Julia planner to be given the same) and the bins' jobs; and, for some
-of them, split runs at several worker counts -- the output times, every
-state's values (each float as its hex text) and each bin's materials and
-steps.
+for the Julia planner to be given the same) and what its processes are given,
+the bins' jobs or the parts apart; and, for some of them, split runs at
+several worker counts, asked for and by auto of a model already timed, whose
+parts are solved apart -- the output times, every state's values (each float
+as its hex text) and each job's materials and steps.
 
     PYTHONPATH=../python python3 tools/split_fixtures.py OUT_DIR
 
@@ -22,6 +23,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 import numpy as np
 
@@ -140,6 +142,14 @@ OPTIONS = [
     {'mode': 'auto', 'workers': 4, 'known': {'solve_ms': 4000, 'build_fixed': 1.0}, 'build_ms': 3000},
     {'mode': 'auto', 'workers': 8, 'known': {'solve_ms': 40000, 'build_fixed': 0.8}, 'build_ms': 500},
     {'mode': 'nonsense', 'workers': 4, 'known': {'solve_ms': 60000}, 'build_ms': 10},
+    # Its parts apart once timed: on two and three cores, of which the first may have too few
+    # for as many parts; not before it is timed, and not where what is known is no number.
+    {'mode': 'auto', 'workers': 2, 'known': {'solve_ms': 60000, 'gain': 2.1}},
+    {'mode': 'auto', 'workers': 3, 'known': {'solve_ms': 60000}, 'build_ms': 100},
+    {'mode': 'auto', 'workers': 3.7, 'known': {'solve_ms': 60000, 'gain': 2.1}},
+    {'mode': 'auto', 'workers': 3, 'known': {'gain': 2.1}},
+    {'mode': 'auto', 'workers': 3, 'known': {'solve_ms': 'fast', 'gain': 2.1}},
+    {'mode': 'on', 'workers': 3, 'known': {'solve_ms': 60000, 'gain': 2.1}},
 ]
 
 #: The models whose split runs are recorded, and the worker counts each is run at.
@@ -152,12 +162,15 @@ RUNS = {
     'pinned': [2],
     'farfield and I-129': [2],
 }
+#: The same by auto, once a run of the model has been timed (``TIMED``): its parts apart.
+APART = {'biosphere': [2, 3], 'chains(6,5,4)': [2]}
+TIMED = {'solve_ms': 60000.0, 'gain': 3.0}
 
 
 def models() -> Dict[str, Dict[str, Any]]:
     out = {path.stem: json.loads(path.read_text('utf-8')) for path in sorted(EXAMPLES.glob('*.json'))}
     out.update({'chains(3,4,3)': chains(3, 4, 3), 'chains(5,3,4)': chains(5, 3, 4), 'chains(6,5,4)': chains(6, 5, 4),
-                'chains(12,4,45)': chains(12, 4, 45), 'two': two(), 'recording': RECORDING, 'across': ACROSS,
+                'chains(12,4,45)': chains(12, 4, 45), 'chains(34,2,3)': chains(34, 2, 3), 'two': two(), 'recording': RECORDING, 'across': ACROSS,
                 'pinned': PINNED, 'farfield and I-129': farfield_two_parts()})
     out.update({f'refused: {k}': v for k, v in REFUSED.items()})
     return out
@@ -200,18 +213,19 @@ def fixture(name: str, model: Dict[str, Any]) -> Dict[str, Any]:
     out['jobs'] = ({'ok': True, 'jobs': plain(jobs['jobs']), 'owner': plain(jobs['owner']), 'parts': jobs['parts'],
                     'recorders': plain(jobs['recorders'])} if jobs['ok'] else {'ok': False, 'why': jobs['why']})
     out['constants'] = {k: getattr(S, k) for k in ('SHARED_WORK', 'AUTO_STATES', 'AUTO_SOLVE_MS', 'AUTO_GAIN',
-                                                   'AUTO_GAIN_UNTIMED', 'START_MS')}
+                                                   'AUTO_GAIN_UNTIMED', 'START_MS', 'PARTS_A_WORKER')}
     plans = []
     for o in OPTIONS:
         plan = S.plan_split(system, project, mode=o['mode'], workers=o['workers'], nest=o.get('nest', True),
                             build_ms=o.get('build_ms', 0.0), known=o.get('known'))
         view = {'use': plan['use'], 'mode': plan['mode'], 'why': plan['why'], 'predicted': plan.get('predicted')}
         if plan['use']:
+            apart = bool(plan.get('apart'))
             view.update(jobs=plain(plan['jobs']), owner=plain(plan['owner']), bins=plain(plan['bins']),
-                        parts=plan['parts'])
-            binned = S.bin_jobs(plan)
-            view['binned'] = {'jobs': plain(binned['jobs']), 'owner': plain(binned['owner']),
-                              'recorders': plain(binned['recorders'])}
+                        parts=plan['parts'], apart=apart, workers=plan['workers'] if apart else len(plan['bins']))
+            work = S.split_work(plan)
+            view['work'] = {'jobs': plain(work['jobs']), 'owner': plain(work['owner']),
+                            'recorders': plain(work['recorders'])}
         plans.append({'options': o, 'plan': view})
     out['plans'] = plans
     layers = S.whole_layers(system, project)
@@ -219,14 +233,16 @@ def fixture(name: str, model: Dict[str, Any]) -> Dict[str, Any]:
         out['layers'] = {path: {key: {'d': hexes(g['d']), 'h': hexes(g['h']), 'q': float(g['q']).hex()}
                                 for key, g in combos.items()} for path, combos in layers.items()}
     runs = []
-    for workers in RUNS.get(name, []):
+    for mode, workers in [('on', w) for w in RUNS.get(name, [])] + [('auto', w) for w in APART.get(name, [])]:
         m = copy.deepcopy(model)
-        m['simulation'] = {**(m.get('simulation') or {}), 'split': 'on'}
-        res = run(Project(m), workers=workers)
+        m['simulation'] = {**(m.get('simulation') or {}), 'split': mode}
+        with mock.patch.object(S, 'recall', return_value=dict(TIMED) if mode == 'auto' else None):
+            res = run(Project(m), workers=workers)
         account = res.stats['split']
-        if not account['used']:
-            raise RuntimeError(f"{name}: not split ({account['why']})")
-        runs.append({'workers': workers, 't': hexes(res.t), 'y': hexes(np.asarray(res.y)),
+        if not account['used'] or bool(account.get('apart')) != (mode == 'auto'):
+            raise RuntimeError(f"{name}: not split as it should be ({account['why']})")
+        runs.append({'mode': mode, 'workers': workers, 'ran_on': account['workers'], 'known': TIMED if mode == 'auto' else None,
+                     'account': list(account), 't': hexes(res.t), 'y': hexes(np.asarray(res.y)),
                      'nstate': int(np.asarray(res.y).shape[1]),
                      'jobs': [{'materials': j['materials'], 'states': j['states'], 'nsteps': j['nsteps']}
                               for j in account['jobs']],
