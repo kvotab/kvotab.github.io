@@ -10,6 +10,7 @@
      node rtm/tests/write-h5.js out.h5 --example batch-first
      node rtm/tests/write-h5.js out.h5 --text model.rtm --tend 100
      node rtm/tests/write-h5.js out.h5 --example farfield --cell right
+     node rtm/tests/write-h5.js out.h5 --text model.rtm --steps 40       # allowed no more: what it had come to
 
    Prints one line of JSON about the run, for the caller to check against.
    ========================================================================== */
@@ -25,6 +26,10 @@ global.FacsimileModel = require(path.join(facDir, 'facsimile-model.js'));
 global.FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 global.RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
 global.FacsimileOdeJulia = require(path.join(facDir, 'facsimile-ode-julia.js'));
+global.RtmAccount = require(path.join(rtmDir, 'rtm-account.js'));
+global.RtmEdit = require(path.join(rtmDir, 'rtm-edit.js'));
+global.RtmChecks = require(path.join(rtmDir, 'rtm-checks.js'));
+global.RtmProblems = require(path.join(rtmDir, 'rtm-problems.js'));
 const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
 const { RTM_EXAMPLES } = require(path.join(rtmDir, 'rtm-examples.js'));
 const RtmHDF5 = require(path.join(rtmDir, 'rtm-hdf5.js'));
@@ -39,6 +44,7 @@ for (let i = 0; i < args.length; i++) {
   if (a === '--example') opt.example = args[++i];
   else if (a === '--text') opt.textFile = args[++i];
   else if (a === '--tend') opt.tend = Number(args[++i]);
+  else if (a === '--steps') opt.steps = Number(args[++i]);
   // A cell by number, or an end of the column: left or right.
   else if (a === '--cell') { const c = args[++i]; opt.cell = c === 'left' || c === 'right' ? c : Number(c); }
   else if (a === '--layer') opt.layer = Number(args[++i]);
@@ -58,12 +64,13 @@ if (opt.textFile) text = fs.readFileSync(opt.textFile, 'utf8');
 // The solver options the panel would send, and the same defaults it starts on.
 const solver = {
   method: 'ndf', tend: opt.tend, rtol: 1e-6, atol: 1e-20, matrix: 'auto', norm: 'max',
-  maxSteps: 500000, maxPoints: 4000, nonNegative: true,
+  maxSteps: opt.steps || 500000, maxPoints: 4000, nonNegative: true,
 };
 
 let reply = null;
 handleRtmMessage({ type: 'run', id: 1, text, solver }, (msg) => {
   if (msg.type === 'result') reply = msg;
+  else if (msg.type === 'error' && opt.steps && msg.partial) reply = msg.partial;
   else if (msg.type === 'error') { console.error(`${msg.stage}: ${msg.error}`); process.exit(1); }
 });
 if (!reply) { console.error('the run produced nothing'); process.exit(1); }

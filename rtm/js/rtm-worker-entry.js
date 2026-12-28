@@ -14,11 +14,17 @@
 importScripts(
   '../../facsimile/js/facsimile-model.js?v=20261209',
   '../../resources/js/ode-core.js?v=20261216',
-  '../../resources/js/facsimile-solver.js?v=20261117l',
+  '../../resources/js/facsimile-solver.js?v=20261228',
   '../../resources/js/ode-julia.js?v=20261123',
-  '../../facsimile/js/facsimile-ode-julia.js?v=20261209',
-  './rtm-model.js?v=20261223',
-  './rtm-worker.js?v=20261208',
+  '../../facsimile/js/facsimile-ode-julia.js?v=20261228',
+  './rtm-notation.js?v=20261228',
+  './rtm-model.js?v=20261228',
+  './rtm-equations.js?v=20261228',
+  './rtm-edit.js?v=20261228',
+  './rtm-checks.js?v=20261228',
+  './rtm-problems.js?v=20261228',
+  './rtm-account.js?v=20261228',
+  './rtm-worker.js?v=20261228',
 );
 
 self.onmessage = (ev) => self.handleRtmMessage(

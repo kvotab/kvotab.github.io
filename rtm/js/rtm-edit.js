@@ -82,8 +82,9 @@
 
   /**
    * The places of `ranges` (in order, none over another) each replaced by
-   * `by`, as one edit from the first of them to the last: { from, to, insert,
-   * count }; null where there is none.
+   * `by`, or by what a place has of its own, [from, to, own], as one edit from
+   * the first of them to the last: { from, to, insert, count }; null where
+   * there is none.
    */
   function replaceAllEdit(text, ranges, by) {
     if (!ranges || !ranges.length) return null;
@@ -92,8 +93,8 @@
     const to = ranges[ranges.length - 1][1];
     let insert = '';
     let at = from;
-    for (const [a, b] of ranges) {
-      insert += s.slice(at, a) + by;
+    for (const [a, b, own] of ranges) {
+      insert += s.slice(at, a) + (own === undefined ? by : own);
       at = b;
     }
     return { from, to, insert, count: ranges.length };
@@ -159,7 +160,8 @@
    * A name changed at every place it stands -- places as RtmModel.usesOf
    * gives them, { line, start, end } with the line counted from 1 and the
    * columns within it -- as one edit from the first place to the last:
-   * { from, to, insert, count, lines }; null where there is no place.
+   * { from, to, insert, count, lines }; null where there is no place. A place
+   * with a `to` of its own becomes that: several names changed at once.
    */
   function renameEdit(text, places, to) {
     if (!places || !places.length) return null;
@@ -169,7 +171,7 @@
     for (let i = s.indexOf('\n'); i >= 0; i = s.indexOf('\n', i + 1)) starts.push(i + 1);
     const ranges = places
       .filter((p) => p.line >= 1 && p.line <= starts.length)
-      .map((p) => [starts[p.line - 1] + p.start, starts[p.line - 1] + p.end])
+      .map((p) => [starts[p.line - 1] + p.start, starts[p.line - 1] + p.end, p.to])
       .sort((x, y) => x[0] - y[0]);
     const edit = replaceAllEdit(s, ranges, to);
     if (!edit) return null;

@@ -21,11 +21,14 @@ The parts:
     goes      a name pressed whose row has to be fetched, in a group's contents
               and in a comparison, and another row chosen before it has; and
               where the keyboard is when a file has closed
+    handed    a file that another page hands over while the page's own scripts
+              are still on their way
 
 What the page waits for is held back here for as long as the test says: between
 the question and the answer something is done, as by a reader who does not wait.
 """
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -37,7 +40,7 @@ import numpy as np
 import page as pages
 from page import Browser, check, fixture, report
 
-PARTS = ('waits', 'link', 'visit', 'dialog', 'names', 'goes')
+PARTS = ('waits', 'link', 'visit', 'dialog', 'names', 'goes', 'handed')
 
 WITHIN = r"""
 window.__row = (path, fileKey) => findTreeItem(path, { fileKey, root: document.getElementById('tree') });
@@ -509,6 +512,46 @@ async def of_goes(browser, folder):
     await page.close()
 
 
+async def of_handed(browser, folder):
+    print('\na file handed over while the last of the page\'s scripts are on their way')
+    with open(f'{folder}/one.h5', 'rb') as f:
+        sent = base64.b64encode(f.read()).decode()
+    for late in ('rb-smui.js', 'rb-offline.js'):
+        gate, asked = asyncio.Event(), asyncio.Event()
+
+        def hold(url, _kind):
+            if f'/{late}' not in url:
+                return None
+            asked.set()
+            return gate
+        page = await browser.page('/rb/tests/handoff-demo.html', hold=hold, wait=False)
+        await page.until("document.readyState === 'complete'", 'the page that sends it')
+        # It sends the file the moment it hears that the Data Browser listens.
+        await page.ev("""(() => {
+          window.__came = [];
+          const frame = document.createElement('iframe');
+          const bytes = Uint8Array.from(atob(%s), c => c.charCodeAt(0)).buffer;
+          let gone = false;
+          window.addEventListener('message', ({ data, origin }) => {
+            if (!data || origin !== location.origin) return;
+            if (data.kvot === 'rb-ready' && !gone) { gone = true; frame.contentWindow.postMessage({ kvot: 'rb-open', name: 'one.h5', buffer: bytes }, origin, [bytes]); }
+            if (data.kvot === 'rb-opened') __came.push(['opened', data.names]);
+            if (data.kvot === 'rb-error') __came.push(['refused', data.message]);
+          });
+          frame.id = 'browser';
+          frame.style.cssText = 'width: 1200px; height: 800px;';
+          frame.src = '/rb.html#handoff=' + encodeURIComponent(location.origin);
+          document.body.append(frame);
+        })()""" % json.dumps(sent))
+        await asyncio.wait_for(asked.wait(), 60)
+        await page.ev('new Promise(done => setTimeout(done, 700))')
+        gate.set()
+        await page.until('__came.length', 'an answer')
+        check(f'{late} comes last: the file is opened', await page.ev('__came'), [['opened', ['one.h5']]])
+        check('nothing on the console', page.logs, [])
+        await page.close()
+
+
 async def main():
     asked = sys.argv[1:] or PARTS
     unknown = [part for part in asked if part not in PARTS]
@@ -517,7 +560,7 @@ async def main():
     with tempfile.TemporaryDirectory() as folder:
         files_of(folder)
         async with Browser() as browser:
-            for part, run in (('waits', of_waits), ('link', of_link), ('visit', of_visit), ('dialog', of_dialog), ('names', of_names), ('goes', of_goes)):
+            for part, run in (('waits', of_waits), ('link', of_link), ('visit', of_visit), ('dialog', of_dialog), ('names', of_names), ('goes', of_goes), ('handed', of_handed)):
                 if part in asked:
                     await run(browser, os.path.realpath(folder))
     return report()

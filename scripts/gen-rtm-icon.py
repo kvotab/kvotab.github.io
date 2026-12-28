@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Emit the reactive-transport page's icon (rtm.html): resources/images/
-rtm-icon.svg, and from it rtm-icon-32.png (the fallback) and rtm-icon-180.png
-(the touch icon, for an iPhone's home screen).
+rtm-icon.svg, and from it rtm-icon-32.png (the fallback), rtm-icon-180.png
+(the touch icon, for an iPhone's home screen) and the icons of the installed
+app that rtm/rtm.webmanifest names: 192 and 512 pixels, and one of 512 whose
+drawing stays inside the circle that Android may cut out of it.
 
-    python3 scripts/gen-rtm-icon.py            # the SVG and the two PNGs
+    python3 scripts/gen-rtm-icon.py            # the SVG and the PNGs
     python3 scripts/gen-rtm-icon.py --svg-only
 
 The drawing is a column with a dissolution front, in the kvot mark's
@@ -29,6 +31,9 @@ FRONT = 13          # how far the front has come from the inlet
 FULL = 10           # the column's height where it still holds the mineral
 BARE = 3            # its height behind the front, the mineral dissolved
 WIDTH = 7           # the column's width
+
+# The installed app's icons: file, size, and the drawing's share of the width.
+APP = (('rtm-icon-192.png', 192, 0.74), ('rtm-icon-512.png', 512, 0.74), ('rtm-icon-maskable-512.png', 512, 0.56))
 
 COMMENT = f'''\t<!--
 \t\tA column through which water has flowed and dissolved the mineral it
@@ -68,6 +73,16 @@ def main():
     # Each tone in at least half the share measured when the icon was drawn.
     K.write(OUT, PNG32, PNG180, K.svg(placed, 'Reactive Transport', COMMENT, (('the column', len(placed)),)),
             {K.TOP: 0.049, K.RIGHT: 0.051}, {K.TOP: 0.039, K.RIGHT: 0.039, K.LEFT: 0.013})
+    if '--svg-only' in sys.argv[1:]:
+        return
+    for name, size, share in APP:
+        png, drawn = K.ROOT / 'resources/images' / name, round(size * share)
+        K.rasterise(f'<!doctype html><body style="margin:0;background:{K.TOUCH_PLATE}">'
+                    f'<img src="{OUT.as_uri()}" width="{drawn}" height="{drawn}" style="display:block;margin:{(size - drawn) // 2}px">', png, size, size)
+        bad = K.looks_drawn(png, size, {K.TOP: 0.022, K.RIGHT: 0.022, K.LEFT: 0.007})
+        if bad:
+            sys.exit(bad)
+        print(f'wrote {png.relative_to(K.ROOT)}')
 
 
 if __name__ == '__main__':

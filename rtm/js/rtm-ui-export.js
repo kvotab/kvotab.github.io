@@ -11,14 +11,26 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, state, CHARTS, picked, fileStem, setStatus,
+    $, Plotly, esc, state, CHARTS, picked, fileStem, fileName, setStatus,
+    // rtm-ui-libs.js
+    newWorkbook, libText,
     // rtm-ui-solver.js
     solverPayload,
     // rtm-ui-pq.js
     pq,
     // rtm-ui-charts.js
-    PLOT_CONFIG, themeColors, timeTable,
+    PAGE_CONFIG, themeColors, endedOf, timeTable,
   } = ui;
+
+  /** What the name of every file of a run ends in, where the run did not reach its end: mywater_time_part.csv. */
+  const partOf = (ended) => (ended ? 'part' : '');
+  /** What a file of a chart is called, but for what it ends in, whatever it is saved as (CHARTS' `file`). */
+  function chartFile(pane) {
+    const chart = CHARTS[pane];
+    return fileName(chart.file(), chart.of ? chart.of() : undefined, partOf(endedOf(chart)));
+  }
+  /** What a file of the whole run is called. */
+  const runFile = () => `${fileName([], undefined, partOf(state.result.ended))}.h5`;
 
   /* ---------------------------------------------------------------------
      CSV
@@ -26,7 +38,17 @@
   async function downloadCsv() {
     if (!state.result) { setStatus('Run the model first: there is nothing to save yet.', 'error'); return; }
     const tab = await timeTable();
-    if (tab) saidSaved(await saveBlob(new Blob([csvOf(tab)], { type: 'text/csv' }), `${tab.name}.csv`));
+    if (tab) saidSaved(await saveBlob(new Blob([csvOf(abreast(tab))], { type: 'text/csv' }), `${chartFile('time')}.csv`));
+  }
+
+  /** The kept run's part of a table (timeTable), each of its columns saying whose it is: where that run has times of its own. */
+  const kepts = ({ label, head, rows }) => ({ head: head.map((h) => `${h}, ${label}`), rows });
+  /** A table with that part to the right of it, for a file that is one table; blank where the shorter of the two is over. */
+  function abreast({ head, rows, beside }) {
+    if (!beside) return { head, rows };
+    const two = [{ head, rows }, kepts(beside)];
+    return { head: two.flatMap((one) => one.head),
+      rows: Array.from({ length: Math.max(...two.map((one) => one.rows.length)) }, (_, i) => two.flatMap((one) => one.rows[i] || one.head.map(() => null))) };
   }
 
   /** A table as CSV: a header, then a row per point, a blank where there is no value. */
@@ -40,9 +62,11 @@
   }
 
   /**
-   * Saves what a chart shows: its figure as SVG or PNG, at the size it is
-   * drawn, or its numbers as CSV or as an Excel workbook -- the numbers on
-   * one sheet, the model text the run was made with on another.
+   * Saves what a chart shows: as a picture, SVG or PNG, or copied as one
+   * (savePicture, rtm-ui-figure.js), or its numbers as CSV or as an Excel
+   * workbook -- the numbers on one sheet, the model text they were made from
+   * on another, and how they were made on a third (madeFrom,
+   * rtm-ui-account.js).
    */
   async function exportPane(pane, as) {
     const chart = CHARTS[pane] || {};
@@ -55,35 +79,25 @@
     if (as === 'txt') {
       const listed = chart.text ? chart.text() : null;
       if (!listed) { setStatus('List a water first: Show the water, as PHREEQC lists it.', 'error'); return; }
-      saidSaved(await saveBlob(new Blob([listed.text], { type: 'text/plain' }), `${listed.name}.txt`));
+      saidSaved(await saveBlob(new Blob([listed], { type: 'text/plain' }), `${chartFile(pane)}.txt`));
       return;
     }
     if (as === 'html') { await saveChartPage(plot, pane); return; }
-    if (as === 'svg' || as === 'png') {
-      if (!plot || plot.hidden || !plot.data) { setStatus('Draw something first: the chart is empty.', 'error'); return; }
-      const box = plot.getBoundingClientRect();
-      const name = `${fileStem()}_${pane}.${as}`;
-      // Made by Plotly as it would download it, and saved where asked.
-      const url = await Plotly.toImage(plot, { format: as,
-        width: Math.max(400, Math.round(box.width)), height: Math.max(300, Math.round(box.height)) });
-      saidSaved(await saveBlob(await (await fetch(url)).blob(), name));
-      return;
-    }
+    if (as === 'svg' || as === 'png' || as === 'copy') { await ui.savePicture(pane, as); return; }
     // The time chart's every point, the others what they draw; false where why there is none is said already.
     const tab = chart.table ? await chart.table() : null;
     if (tab === false) return;
     if (!tab) { setStatus('Draw something first: the chart is empty.', 'error'); return; }
-    if (as === 'csv') { saidSaved(await saveBlob(new Blob([csvOf(tab)], { type: 'text/csv' }), `${tab.name}.csv`)); return; }
-    if (typeof XlsxWriter === 'undefined' || typeof JSZip === 'undefined') {
-      setStatus('The Excel writer did not load; save as CSV instead.', 'error');
-      return;
-    }
-    const xlsx = new XlsxWriter(`${tab.name}.xlsx`);
+    const name = chartFile(pane);
+    if (as === 'csv') { saidSaved(await saveBlob(new Blob([csvOf(abreast(tab))], { type: 'text/csv' }), `${name}.csv`)); return; }
+    const xlsx = await newWorkbook(`${name}.xlsx`);
+    if (!xlsx) return;
     xlsx.writeData(tab.rows.map((row) => row.map((v) => (v === null ? '' : v))), 'run', { header: tab.head });
-    for (const more of tab.extra || []) xlsx.writeData(more.rows.map((row) => row.map((v) => (v === null ? '' : v))), more.name, { header: more.head });
-    const text = (state.ran && state.ran.text) || state.text;
-    xlsx.writeData(text.split('\n').map((ln) => [ln]), 'model', { header: ['the model text the run was made with'] });
-    saidSaved(await saveBlob(await xlsx.save(), `${tab.name}.xlsx`));
+    for (const more of [...(tab.beside ? [{ name: 'kept run', ...kepts(tab.beside) }] : []), ...(tab.extra || [])]) xlsx.writeData(more.rows.map((row) => row.map((v) => (v === null ? '' : v))), more.name, { header: more.head });
+    const from = ui.madeFrom(chart);
+    xlsx.writeData(from.text.split('\n').map((ln) => [ln]), 'model', { header: [from.textIs] });
+    if (from.rows.length) xlsx.writeData(from.rows, from.about, { header: ['what', 'value'] });
+    saidSaved(await saveBlob(await xlsx.save(), `${name}.xlsx`));
   }
 
   /*
@@ -131,7 +145,7 @@
     });
   }
   async function smallPicture(plot) {
-    if (typeof Plotly === 'undefined' || !plot || plot.hidden || !plot.data || !plot.data.length) return null;
+    if (!Plotly.there || !plot || plot.hidden || !plot.data || !plot.data.length) return null;
     const plain = (v) => JSON.parse(JSON.stringify(v, (k, x) => (ArrayBuffer.isView(x) ? Array.from(x) : x)));
     const data = plain(plot.data);
     const { width, height, title, updatemenus, sliders, ...layout } = plain(plot.layout || {});
@@ -194,25 +208,15 @@
     written as \u escapes, so that no name or comment can end the script it
     is in.
   */
-  // plotly.js as this page loads it, once read: { src, integrity, text }.
+  // plotly.js once read (libText).
   let plotlyRead = null;
 
-  /** plotly.js to put in a page: its text, or where this page loads it from when that cannot be read. */
+  /** plotly.js to put in a page: its text, or where its makers have it when that cannot be read. */
   async function plotlyForPage() {
     if (plotlyRead) return plotlyRead;
-    const el = document.querySelector('script[src*="plotly"]');
-    if (!el) return null;
-    const linked = { src: el.src, integrity: el.integrity || '', text: null };
-    try {
-      const res = await fetch(el.src, { integrity: el.integrity || undefined, credentials: 'omit' });
-      const text = res.ok ? await res.text() : '';
-      // Nothing in it may end the script it goes into.
-      if (text && !/<\/script|<!--/i.test(text)) {
-        plotlyRead = { ...linked, text };
-        return plotlyRead;
-      }
-    } catch (e) { /* offline, or not the build the hash names: linked instead */ }
-    return linked;
+    const lib = await libText('plotly');
+    if (lib && lib.text) plotlyRead = lib;
+    return lib;
   }
 
   /** JSON to write into a script: typed arrays as arrays, and nothing that HTML reads as markup. */
@@ -240,13 +244,14 @@
     const chart = CHARTS[pane] || {};
     const noteEl = $(chart.note);
     const note = noteEl ? noteEl.textContent.trim() : '';
-    const name = `${fileStem()}_${pane}`;
-    const title = `${fileStem()}: ${chart.name || pane}`;
+    const name = chartFile(pane);
+    const title = `${chart.of ? chart.of() : fileStem()}: ${chart.name || pane}`;
     // A batch's chart is of PHREEQC's runs over a table, not of the model's run: under it, the input each row was run with.
     const batch = chart.ofBatch && pq.batchResult;
-    const text = batch ? pq.batchResult.text : (state.ran && state.ran.text) || state.text;
-    const version = (typeof Plotly !== 'undefined' && Plotly.version) || '';
-    const config = scriptJson({ ...PLOT_CONFIG, showTips: true, toImageButtonOptions: { filename: name } });
+    const from = batch ? { text: batch.text, textIs: 'the PHREEQC input each row was run with', about: '', rows: [] } : ui.madeFrom(chart);
+    const Said = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+    const version = Plotly.version;
+    const config = scriptJson({ ...PAGE_CONFIG, toImageButtonOptions: { filename: name } });
     const day = new Date().toISOString().slice(0, 10);
     const library = lib.text ? `<script>\n${lib.text}\n</script>`
       : `<script src="${esc(lib.src)}"${lib.integrity ? ` integrity="${esc(lib.integrity)}" crossorigin="anonymous"` : ''}></script>`;
@@ -266,6 +271,9 @@
   #chart { width: 100%; height: ${tall}px; }
   details { margin-top: 14px; }
   summary { cursor: pointer; }
+  table { border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  th, td { padding: 4px 12px 4px 0; text-align: left; vertical-align: baseline; overflow-wrap: anywhere; }
+  th { font-weight: 600; white-space: nowrap; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
   .made { margin-top: 12px; font-size: 12px; opacity: 0.7; }
 </style>
@@ -274,8 +282,9 @@
 <main>
 <h1>${esc(title)}</h1>
 ${note ? `<p class="note">${esc(note)}</p>\n` : ''}<div id="chart"></div>
-<details><summary>${batch ? 'The PHREEQC input each row was run with' : 'The model text the run was made with'}</summary><pre>${esc(text)}</pre></details>
-<p class="made">Saved from rtm.html, kvotab.github.io/rtm.html, on ${day}. Drawn by plotly.js ${esc(version)} (MIT licence)${
+<details><summary>${esc(Said(from.textIs))}</summary><pre>${esc(from.text)}</pre></details>
+${from.rows.length ? `<details><summary>${esc(Said(from.about))}</summary><table>${from.rows.map(([what, v]) => `<tr><th scope="row">${esc(what)}</th><td>${esc(v)}</td></tr>`).join('')}</table></details>
+` : ''}<p class="made">Saved from Reactive Transport, https://kvotab.se/rtm.html, on ${day}. Drawn by plotly.js ${esc(version)} (MIT licence)${
   lib.text ? ', which is in this file' : `, which this page loads from ${esc(new URL(lib.src).host)}`}.</p>
 </main>
 ${library}
@@ -408,7 +417,7 @@ Plotly.newPlot('chart', ${data}, ${layout}, ${config});
         + '“HDF5” beside it and open the file in the Data Browser yourself.', 'error');
       return;
     }
-    const name = `${fileStem()}.h5`;
+    const name = runFile();
     try {
       setStatus(`Writing ${name}…`);
       await new Promise((r) => setTimeout(r, 0));     // let that reach the screen
@@ -426,7 +435,7 @@ Plotly.newPlot('chart', ${data}, ${layout}, ${config});
   /** The same file, saved where asked. */
   async function downloadHdf5() {
     if (!state.result) { setStatus('Run the model first: there is nothing to save yet.', 'error'); return; }
-    const name = `${fileStem()}.h5`;
+    const name = runFile();
     let bytes;
     try {
       bytes = buildHdf5();
@@ -459,6 +468,6 @@ Plotly.newPlot('chart', ${data}, ${layout}, ${config});
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    csvOf, smallPicture, plotlyForPage, scriptJson, saveBlob, saidSaved,
+    chartFile, partOf, csvOf, smallPicture, plotlyForPage, scriptJson, saveBlob, saidSaved,
   });
 }(RtmUI));

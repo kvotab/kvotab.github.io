@@ -10,11 +10,11 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, listOf, someOf, state, SOLVER_DEFAULTS, worksInline, timeUnit, fmtTime,
+    $, listOf, someOf, state, SOLVER_DEFAULTS, worksInline, timesOf, textUnit, fmtTime,
     // rtm-ui-solver.js
-    methodLabel,
+    solverNow, tendGiven, methodLabel,
     // rtm-ui-pq.js
-    pq, pqDatabase,
+    pq, pqFileSaid, pqDatabase,
     // rtm-ui-text.js
     EXAMPLES, DROP_MAX_FILES, DROP_MAX_BYTES,
     // rtm-ui-batch.js
@@ -41,7 +41,8 @@
    */
   function readers(key) {
     const menu = Array.from($('rtmMethod').options);
-    const ids = menu.map((o) => o.value);
+    // The first entry is one of the others, the one nobody has chosen.
+    const ids = menu.map((o) => o.value).filter(Boolean);
     const reads = (id) => FacsimileSolverPanel.optionsFor(id).includes(key);
     // The menu's own names, without where each came from.
     const name = (id) => menu.find((o) => o.value === id).textContent.replace(/\s*\(.*$/, '').trim();
@@ -53,27 +54,35 @@
   }
 
   /** How long a run would go: the panel's time, or the TEND of the text. */
-  function runTend() {
-    const typed = String(state.solver.tend ?? '').trim();
-    if (typed && Number(typed) > 0) return Number(typed);
-    return state.compiled ? state.compiled.settings.TEND : null;
-  }
+  const runTend = () => tendGiven() || (state.compiled ? state.compiled.settings.TEND : null);
+  /** A time of the text's, in its unit. */
+  const textTime = (t) => timesOf(state.compiled, () => fmtTime(t));
 
-  // A chart saved as a page, the same on every chart's (i).
-  const SAVE_HTML = '**HTML**: the chart as a page of its own, as live as it is here — zoom, pan, hover — with the note above it and the model text under it, plotly.js in the file, so that it opens in any browser without the internet.';
+  // A chart saved as a page, and the report that it can be in, the same on every chart's (i).
+  const SAVE_PAGES = ['**HTML**: the chart as a page of its own, with the model text under it. It opens in any browser, without the internet.',
+    '**Report…**: the model, its charts with their numbers, how it was solved and the text as one document, to print, to save as a PDF or to send.'];
+  /** A chart as a picture, the same on every chart's (i): what it is like, its size as it is chosen, and where that is done. */
+  const savePictures = () => {
+    const { width, type, dpi } = state.figure;
+    return `**SVG**, **PNG**: the chart as a figure for a report, on white whatever the page looks like, ${width} cm wide, its type ${type} points, a PNG at ${dpi} dots per inch. **Copy the picture** puts it on the clipboard. **Figure…** shows it as it will be, and sets its size, its type and its title.`;
+  };
   /** What can be done to a run's chart by hand, in the (i) of its tab; `names`, where there are curves to take out. */
-  const byHand = (names = true) => ({ heading: 'The chart', text: [
-    `Drag over a part of the chart, and it shows that part alone. **Whole chart**, on it meanwhile, gives the whole of it back, and so does a double click on it.${names
-      ? ' A click on a name under it takes that curve out, and another brings it back; a double click on the name leaves that curve alone.' : ''}`,
-    'What you have done to the chart stays as it is drawn again — after another run, with a number on its slider, once another tab has been looked at — until an axis comes to show something else or another model is opened.',
-  ] });
+  const byHand = (names = true) => ({ heading: 'The chart', text:
+    `Drag over a part of it to see that part alone. **Whole chart**, on it meanwhile, or a double click gives all of it back.${names
+      ? ' Click a name under it to take that curve out, or to bring it back. Double-click the name to see that curve alone.' : ''} It stays so when the model is run again.` });
   /** A tab's Export menu in its (i): what each of its formats saves; after, where the menu waits for a chart. */
   const exportSection = (list, after) => ({
     heading: 'Export',
-    text: after ? 'The menu at the right end of the bar over the chart, once there is a chart: a format each.'
-      : 'The menu at the right end of the bar: a format each.',
+    text: after ? 'The menu at the right end of the bar, once there is a chart.' : 'The menu at the right end of the bar.',
     list,
   });
+
+  /** What distances are in, what the thin lines of a chart along the column are, and what a round column's axis is: the same on every such chart's (i). */
+  const alongSection = { heading: 'Along the column', list: [
+    'Distances are in metres. A column shorter than 0.1 m has them in millimetres or micrometres. A file you save has them in metres all the same.',
+    '**A thin line** stands where the material changes from one layer to the next, and the note gives the places.',
+    'A cylinder or a sphere is drawn by its **radius**, from its axis or its middle outwards. A table of `<DATA>` headed `radius` is on that axis; one headed `distance` is counted from the inner face.',
+  ] };
 
   const TOPICS = {
     'sec:model': () => {
@@ -81,36 +90,29 @@
       const warned = m ? m.warnings.length : 0;
       return {
         kicker: 'Section', title: 'Model',
-        lead: 'What the model is, in its own words, and what the page solves, read from the text on the Model tab. Nothing here is set in the panel: change the text, and this follows.',
+        lead: 'What the text on the Model tab says of itself, and what the page has made of it. Nothing is set here: change the text, and this follows a moment later.',
         facts: [
-          ['Compiles', '0.4 s after the last keystroke, or on Apply'],
-          ['Warnings', m ? (warned ? `${warned}, listed under the text on the Model tab` : 'none')
-            : (state.compileError ? 'the text does not compile; the status line says why' : 'not compiled yet')],
+          ['To look at', m ? (warned ? `${warned}, listed under the text on the Model tab` : 'nothing')
+            : (state.compileError ? 'the text cannot be read; the line under the buttons says why' : 'the text has not been read yet')],
         ],
         sections: [{
-          heading: 'Examples and your models…',
-          text: 'Opens a window with the examples, each with a picture of what it draws, and the models you keep in this browser. A press on an example opens it, runs it and goes to the tab it is read on; one of your own is opened as a file is.',
-        }, {
           heading: 'Its own words',
+          text: 'The comment that the text begins with. Its first line, written with `##`, is the title. **More** opens a long one. Nothing stands here for a text that begins with no comment.',
+        }, {
+          heading: 'What is solved',
           list: [
-            'The comment the text begins with, before anything else in it: its lines run together into paragraphs, a line of only `#` between them, and a line indented further than the rest — a table of reactions, a formula — keeps its line. A rule of `=` or `-` alone is left out. Nothing is shown where the text begins with no comment.',
-            'Its first line with words, written `##` — as MATLAB’s `%%` starts a cell — is its title, in bold: `## Zinc on ferrihydrite`.',
-            'A long one, more than 300 characters, is folded after its first paragraph — after the first sentences of a first paragraph that is long itself — and **More** opens the rest, **Less** folds it again.',
+            'One stirred water, or a column: its length, its cells and its layers, and for how long it runs. A cylinder or a sphere goes by its radii.',
+            'What moves, and how fast: by diffusion, with the flowing water, into the rock beside a fracture. The Peclet number says which of the two counts most: far above 1 the flow, far below 1 the diffusion.',
+            'What happens at the two ends.',
+            'The relations that hold at every moment, and what they conserve; whether the start is put on them first; and how the activity coefficients are worked out.',
+            'How many equations that makes, one for each species in each cell. The more there are, the longer a run takes.',
           ],
         }, {
-          heading: 'What is solved, a sentence at a time',
-          list: [
-            'A batch, one well-mixed water, or a column: how many cells, over what length and how laid out (`CELLS`, `LENGTH`, `GRID` with its `GRID_RATIO` or `GRID_POWER`, a first cell pinned by `SURFACE_LAYER`); and for how long it runs, `TEND` in the model’s time unit.',
-            'How many species, and how many reactions with a rate law: `<SPECIES>` and `<REACTIONS>`.',
-            'With a rock matrix: how many layers behind each cell, `matched` or `reference`, to `MATRIX_DEPTH`; the first layer, why it is that thick and how fast the rest grow; the `MATRIX_POROSITY`, the wall area per m³ of flowing water, and the species that have a `De=` and so enter the rock.',
-            'What moves: diffusion (Nernst-Planck diffusion under `DIFFUSION = nernst-planck`, down the activities under `DIFFUSION_GRADIENT = activity`), advection at the `VELOCITY` with the travel time it makes (limited advection under `ADVECTION_SCHEME = limited`) and the Peclet number; or nothing.',
-            'The two ends, `LEFT` and `RIGHT`, with `cauchy` and `outflow` read as the `robin` and `free` they mean, and how many cells stand for the column past a `semi-infinite` end.',
-            'The relations of `<EQUILIBRIUM>` and the totals they conserve; whether `EQUILIBRATE` puts the starting water on them, and holds them exactly at every step; whether they hold between activities, by which `ACTIVITY` and at what temperature, or between concentrations; exchangers, surfaces, the electron, a gas phase and solid solutions.',
-            'The temperature, where it goes with the cell or the time, and the log K that follow it.',
-            'Parameters and tables by name; the tables a rate law reads at the clock, and how many corners of theirs the run is started again at; a species held in some cells only.',
-            '`A mass matrix is in force`: a species has an `R=`, or a rock matrix gives it a capacity.',
-            'How many equations — the species times the cells, the rock layers counted — and the non-zeros of their Jacobian.',
-          ],
+          heading: 'Its equations…',
+          text: 'Opens a window with the equations that the solver is given, written as in a textbook: how fast each reaction goes, what is held in balance, what becomes of each species, how it all moves and what is so at the two ends. A press on the number of a line goes to it in the text. **Copy as LaTeX** puts them on the clipboard for a paper.',
+        }, {
+          heading: 'Examples and your models…',
+          text: 'Opens a window with the examples, a picture of each, and the models that you keep in this browser.',
         }],
         more: more('<SETTINGS>', 'help-settings'),
       };
@@ -120,30 +122,18 @@
       const ms = state.runMs;
       return {
         kicker: 'Section', title: 'Try a number',
-        lead: 'What if this number were another? Take one of the model’s numbers, move it on the slider, and the charts show what becomes of the run, with the run as it was dashed beside it.',
+        lead: 'What if this number were another? Move it on the slider, and the charts show what becomes of the run, with the run as it was dashed beside it.',
         facts: [
           ['A run of this model', typeof ms !== 'number' ? 'not timed yet: it has not been run' : ms < 950 ? `${Math.max(1, Math.round(ms))} ms, drawing and all` : `${(ms / 1000).toFixed(1)} s, drawing and all`],
           ['The charts follow', typeof ms === 'number' && ms < ui.TUNE_QUICK ? 'the slider as it moves' : 'when the slider is let go'],
         ],
         sections: [{
-          heading: 'Which numbers',
           list: [
-            'A **parameter**; a **reaction’s constant**, such as `k` or `kf`; a **relation’s log K**; how much of a **species** there is at the start, or in the water flowing in; and the **settings** that are numbers, how long the run is and the temperature among them.',
-            'Each as the text gives it, written as a number. A constant written as arithmetic, `kb = kf/4`, is not in the list: it follows the numbers it is made of.',
-            '**Another number** takes a second one, so that two can be weighed against each other. A number taken away again with × stays as it was left.',
-          ],
-        }, {
-          heading: 'The slider and the box',
-          list: [
-            'The slider goes from a tenth of the number to ten times it, by equal factors: a rate or a concentration is seldom known better than to so many times. How many cells there are goes from a quarter to four times, a log K three each way, a temperature from 0 to 100 °C.',
-            'The box takes any number, with a decimal point or a decimal comma. One beyond the slider’s ends gives a slider about that number.',
-          ],
-        }, {
-          heading: 'What is changed',
-          list: [
-            'Nothing, while the slider is held: the runs that follow it are made on trial. A model whose run takes longer than ' + `${(ui.TUNE_QUICK / 1000).toFixed(1)} s` + ' is run when the slider is let go.',
-            'Let go, or typed, the number is in the model text, on its own line, as if it had been typed there. **Put it back** writes it as it was written, and so does undoing it in the text.',
-            'The run as it was goes from the charts when every number is back. **beside it**, under Run, chooses what is drawn beside the run, or nothing.',
+            'The list has every number that the text writes out. One written as a calculation, `kb = kf/4`, is not in it: it follows the numbers it is made of.',
+            'The slider goes from a tenth of the number to ten times it, a log K three up and three down, a temperature from 0 to 100 °C. The box takes any number.',
+            'Let go, and the number is on its line in the text, as if you had typed it there.',
+            '**Another number** puts a second slider under the first. **Put it back** writes the number as it was.',
+            '**beside it**, under Run, chooses what is drawn beside the run.',
           ],
         }],
         more: more('Try a number', 'help-tune'),
@@ -154,11 +144,13 @@
       kicker: 'Section', title: 'Solver',
       lead: 'How the equations are integrated: which method, for how long and how accurately. The same settings, by the same names and in the same order, as on the canister radiolysis page, which runs the same solvers.',
       facts: [
-        ['Method', methodLabel()],
+        ['Method', `${methodLabel()}${{ text: ', by METHOD in the text', panel: ', chosen here' }[solverNow().from.method] || ', the page’s own'}`],
         ['Runs on', worksInline() ? 'this page, which it holds until the run ends' : 'a background worker'],
         ['Kept', 'in this browser, between visits'],
       ],
       sections: [
+        { text: 'A model can say itself how it wants to be solved: `METHOD`, `RTOL` and `ATOL` in the text go with it to whoever opens it. A box left empty here stands for that line, or for the page’s own where there is none, and says which. What you choose here goes before the text.' },
+        { text: 'What you choose stays from model to model and from visit to visit, but for **Simulated time**, which is emptied when another model is opened. While anything is set here, a line under the heading says what, with a button that puts it back.' },
         { text: 'Only the settings the chosen method reads are shown. The note at the foot of Advanced settings names the ones it passes over, and says where a method reads one differently from the NDF.' },
         { text: 'The defaults are this page’s own, set for its reaction networks: among them a tighter relative tolerance than the canister radiolysis page’s, and a stalled Newton correction taken (the stall tolerance).' },
         { text: 'A change applies to the next run. A run already going keeps what it was given, and so does the HDF5 file written from it.' },
@@ -167,49 +159,53 @@
     }),
 
     'set:method': () => {
-      const cur = $('rtmMethod').value;
+      const { method: cur, from } = solverNow();
       return {
         kicker: 'Solver', title: 'Method',
-        lead: 'Which integrator solves the model: the same methods Kompartment and the canister radiolysis page offer. NDF is the page’s own and the right first choice; Auto chooses for itself as the run goes. The Julia ports are ported from DifferentialEquations.jl and run here in the page, on the same analytic Jacobian; nothing is downloaded.',
+        lead: 'What solves the equations. Leave it at NDF. Another is worth a try when a run does not get through, or for a second opinion.',
         sections: [{
           choices: [
-            ['NDF', 'The numerical differentiation formulas of Shampine and Reichelt, as in MATLAB’s ode15s: variable order 1 to 5, on the sparse Jacobian. With **BDF formulas** under Advanced settings it runs as the plain BDF.', cur === 'ndf'],
-            ['Auto', 'An explicit start (Tsit5, or Vern7 below a relative tolerance of 1e-5) at a tenth of the tolerances, watched every step for stiffness as DifferentialEquations.jl’s default watches it; once it is found, the NDF takes the rest of the run. A model that never turns stiff stays explicit, and costs less than on the NDF; one that does costs about what the NDF does.', cur === 'auto'],
-            ['Rosenbrock 2-3', 'Kompartment’s Rosenbrock (2,3): one Jacobian and one factorisation a step, no Newton iteration, second order, and steady through a discontinuity. Several times the NDF’s steps on the examples here.', cur === 'ros23'],
-            ['Dormand–Prince 4-5', 'Kompartment’s explicit (4,5) pair: no Jacobian, no matrix. Cheap on a smooth model that is not stiff; on a stiff one it says so and stops.', cur === 'dp45'],
-            ['DefaultODEAlgorithm', 'DifferentialEquations.jl’s default as it is: Tsit5 or Vern7 until the run turns stiff, then Rosenbrock23 up to 50 equations (Rodas5P below a relative tolerance of 1e-6), FBDF up to 500 and FBDF by GMRES above, and back again. For comparing with Julia: on a large column it is many times Auto’s time.', cur === 'julia_auto'],
-            ['FBDF', 'Fixed-leading-coefficient BDF, variable order. It reuses one factorisation over many steps, which on a system of hundreds of equations is most of the cost: the one to try on a large column, and first when NDF will not get through.', cur === 'julia_fbdf'],
-            ['FBDF by GMRES', 'FBDF with its Newton iterations solved by GMRES instead of a factorised matrix: products J·v by differencing the model, nothing formed. What DifferentialEquations.jl’s default takes above 500 equations; where the Jacobian is known, as here, the factorising FBDF is usually the faster.', cur === 'julia_fbdf_krylov'],
-            ['QNDF', 'The same formulas as NDF, with the same κ, written by other people: the most direct check of the built-in solver. With **BDF formulas** it is QBDF.', cur === 'julia_qndf'],
-            ['KenCarp4', 'A fourth-order diagonally implicit Runge–Kutta method (ESDIRK), L-stable. A middle course, cheap at moderate tolerances.', cur === 'julia_kencarp4'],
-            ['RadauIIA5', 'Fully implicit, fifth order, L-stable: the most accurate per step and the least troubled by stiffness, the one to believe when two others disagree. It factorises its complex half densely, which is slow past a few thousand equations.', cur === 'julia_radau5'],
-            ['Rodas5P', 'A Rosenbrock method, fifth order, with no Newton iteration at all, so nothing to fail to converge. The one to try when a run will not get past something.', cur === 'julia_rodas5p'],
-            ['Rosenbrock23', 'The method of Rosenbrock 2-3, as DifferentialEquations.jl runs it: its step control, error norm and starting step.', cur === 'julia_rosenbrock23'],
-            ['TRBDF2', 'Second order, L-stable, fast at loose tolerances on smooth problems. On sharp transients at a tight tolerance it can be far out and still report success.', cur === 'julia_trbdf2'],
-            ['Tsit5', 'Tsitouras’s explicit pair of order 5(4), SciML’s first choice for a non-stiff problem and where Auto starts. No Jacobian; on a stiff model its step is held to the edge of its stability, and it grinds.', cur === 'julia_tsit5'],
-            ['Vern7', 'Verner’s explicit pair of order 7(6), for tight tolerances on a non-stiff problem: fewer steps than Tsit5 below a relative tolerance of about 1e-6.', cur === 'julia_vern7'],
+            ['NDF', 'The page\'s own, and the first choice: made for models where some things are over at once and others take years. With **BDF formulas**, under Advanced settings, it is steadier and takes more steps.', cur === 'ndf'],
+            ['Auto', 'Begins with a method for problems that are not stiff, and hands over to the NDF when it finds that this one is.', cur === 'auto'],
+            ['Rosenbrock 2-3', 'Steady where something changes at once. Several times as many steps as the NDF.', cur === 'ros23'],
+            ['Dormand–Prince 4-5', 'Only for a model that is not stiff. On a stiff one it says so and stops.', cur === 'dp45'],
+            ['DefaultODEAlgorithm', 'What Julia\'s DifferentialEquations.jl does when nobody chooses. To compare with Julia. Slow for a large column.', cur === 'julia_auto'],
+            ['FBDF', 'The first to try when the NDF does not get through, and for a very large column.', cur === 'julia_fbdf'],
+            ['FBDF by GMRES', 'The same without a matrix to keep. Usually slower here.', cur === 'julia_fbdf_krylov'],
+            ['QNDF', 'The formulas of the NDF, written by others: the most direct check of it. With **BDF formulas** it is QBDF.', cur === 'julia_qndf'],
+            ['KenCarp4', 'Fourth order. Cheap when the tolerances are not very small.', cur === 'julia_kencarp4'],
+            ['RadauIIA5', 'The most exact step for step: the one to believe when two others disagree. Slow above a few thousand equations.', cur === 'julia_radau5'],
+            ['Rodas5P', 'Solves nothing by repeated guesses, so nothing can fail to settle. For a run that will not get past something.', cur === 'julia_rodas5p'],
+            ['Rosenbrock23', 'Rosenbrock 2-3, with Julia\'s own choice of steps.', cur === 'julia_rosenbrock23'],
+            ['TRBDF2', 'Second order, quick at rough tolerances. Where something changes quickly it can be far out and not say so.', cur === 'julia_trbdf2'],
+            ['Tsit5', 'For a model that is not stiff. On a stiff one it takes a very long time.', cur === 'julia_tsit5'],
+            ['Vern7', 'The same, for tolerances below about 1e-6.', cur === 'julia_vern7'],
           ],
         }, {
-          heading: 'Keep in mind',
-          text: 'The Julia ports keep a species non-negative by projecting each step back and nothing more, and do not read the stall tolerance. An explicit method -- Dormand–Prince, Tsit5, Vern7 -- on a stiff model is a run of many steps that ends in a message; Auto finds that out for itself. The canister radiolysis page’s Help describes them at more length.',
+          heading: 'In the text',
+          text: `\`METHOD = ros23\` among the settings of a model asks for a method, and is then what the first entry of the menu stands for. One chosen here goes before it.${from.method === 'text' ? ' This text has such a line.' : ''}`,
+        }, {
+          heading: 'Which are Julia\'s',
+          text: 'Those marked Julia port are written after DifferentialEquations.jl and run here in the page. Nothing is fetched. They do not read **Stall tolerance**, and `EQUILIBRATE = always` needs the NDF.',
         }],
         more: more('Choosing a solver', 'help-solver'),
       };
     },
 
     'set:tend': () => {
-      const u = timeUnit();
+      const u = textUnit();
       const m = state.compiled;
       const tend = m ? m.settings.TEND : null;
       const said = tend == null ? null
-        : `${tend} ${u.symbol}${fmtTime(tend).endsWith(` ${u.symbol}`) ? '' : ` (${fmtTime(tend)})`}`;
+        : `${tend} ${u.symbol}${textTime(tend).endsWith(` ${u.symbol}`) ? '' : ` (${textTime(tend)})`}`;
       return {
         kicker: 'Solver', title: 'Simulated time',
         lead: u.clock ? `How long to run, on the model’s clock, which counts ${u.clock}: a number of ${u.plural}. Blank runs to the TEND the model text gives.`
           : `How long to run, in the model’s own time unit, ${u.plural}, or with a unit of its own after the number — \`1890 days\`, \`5 a\` — put into the model’s. Blank runs to the TEND the model text gives.`,
         facts: [['TEND', said], ['Unless the text gives one', `1 ${u.symbol}`], ['Allowed', 'a number above 0, or blank']],
         sections: [
-          { text: 'A plain number: the box takes no unit, because the model has one. `TIME_UNIT` in the text converts nothing; it says which unit every rate constant, diffusivity and velocity is already written in, so 10 here is ten of those.' },
+          { text: 'A number alone is in the model’s unit, which `TIME_UNIT` in the text names. That line converts nothing: it says which unit every rate constant, diffusivity and velocity is already written in.' },
+          { text: 'The time belongs to the model it was given for: when another one is opened, the box is empty again.' },
           { text: 'The Times box on Against distance does take a unit, `500 a` or `30 d`, and converts it into the model’s.' },
         ],
         more: more('The time unit', 'help-time-unit'),
@@ -219,7 +215,7 @@
     'set:rtol': () => ({
       kicker: 'Solver', title: 'Relative tolerance',
       lead: 'The error a step may make, as a fraction of each quantity’s own size: 1e-6 is about six significant digits. Tighter is slower and more accurate.',
-      facts: [['Default', SOLVER_DEFAULTS.rtol], ['Allowed', 'above 0 and below 1'], ['Read by', readers('rtol')]],
+      facts: [['Default', SOLVER_DEFAULTS.rtol], ['Allowed', '1e-13 or more, and below 1'], ['Read by', readers('rtol')], ['In the text', '`RTOL`, which this box goes before']],
       sections: [
         { text: 'It holds for every species in every cell alike. Near zero, where a fraction of the value is no error at all, the absolute tolerance takes over.' },
         { heading: 'Keep in mind', text: 'The way to tell whether an answer has converged is to run it again at a tenth of this: what moves was not settled. The stall tolerance is a share of this one.' },
@@ -229,7 +225,7 @@
     'set:atol': () => ({
       kicker: 'Solver', title: 'Absolute tolerance',
       lead: 'The error allowed on a quantity near zero, in the units the model’s concentrations are written in. Below it a species is not controlled, so set it below the smallest amount that matters.',
-      facts: [['Default', SOLVER_DEFAULTS.atol], ['Allowed', '0 or more'], ['Read by', readers('atol')]],
+      facts: [['Default', SOLVER_DEFAULTS.atol], ['Allowed', 'above 0'], ['Read by', readers('atol')], ['In the text', '`ATOL`, which this box goes before']],
       sections: [
         { text: 'Each species in each cell may be out by about the larger of this and rtol times its value. One number serves every species: the canister radiolysis page’s tolerances per species are not here.' },
         { heading: 'Keep in mind', text: 'A species that matters at 1e-12 is carried along, but not resolved, under an atol of 1e-10: its error is never looked at. **Absolute tolerance follows the solution** raises this as the run goes.' },
@@ -280,7 +276,7 @@
     }),
 
     'set:hmax': () => {
-      const u = timeUnit();
+      const u = textUnit();
       const tend = runTend();
       return {
         kicker: 'Solver', title: 'Maximum step',
@@ -288,7 +284,7 @@
         facts: [
           ['Default', SOLVER_DEFAULTS.hmax],
           ['0, where the model gives MAX_STEP', 'that, in its time unit'],
-          ['0, for NDF and the two one-step methods', tend ? `a tenth of the run, ${fmtTime(tend / 10)}` : 'a tenth of the run'],
+          ['0, for NDF and the two one-step methods', tend ? `a tenth of the run, ${textTime(tend / 10)}` : 'a tenth of the run'],
           ['0, for the Julia ports', 'no limit but the run itself'],
           ['0, for Auto', 'no limit while it is explicit, a tenth of what is left on the NDF'],
           ['Allowed', '0 or more'],
@@ -299,7 +295,7 @@
     },
 
     'set:h0': () => {
-      const u = timeUnit();
+      const u = textUnit();
       return {
         kicker: 'Solver', title: 'First step',
         lead: `The first step to try, in ${u.plural}. 0 lets the solver choose it from the derivative at the start, which is almost always better than a guess.`,
@@ -413,15 +409,16 @@
       const pts = Math.max(1000, Number(state.solver.maxPoints) || Number(SOLVER_DEFAULTS.maxPoints));
       return {
         kicker: 'Solver', title: 'Points kept',
-        lead: 'How many points of the solution are kept for the charts and the files. Past this the stored points are thinned as the run goes, so a long run still fits; the solution itself is not affected.',
+        lead: 'How many of the solver’s steps are kept for the charts and the files. Past this they are thinned as the run goes, so that a long run still fits; the solution itself is not affected.',
         facts: [
           ['Default', SOLVER_DEFAULTS.maxPoints],
           ['Least', '1000'],
           ['This model', m ? `${m.speciesStates || m.states} numbers a point, ${mb(8 * (m.speciesStates || m.states) * pts)} at ${pts}` : null],
         ],
         sections: [
-          { text: 'When the store is full, every other point is dropped and from then on every second step is kept, and so on. A long run ends with between half and all of this many, dense where the solver crept and sparse where it flew.' },
-          { heading: 'Keep in mind', text: 'A time asked for on Against distance is drawn at the nearest stored point, not interpolated. More points bring those closer, at the cost of memory.' },
+          { text: 'When the store is full, every other step is dropped and from then on every second one is kept, and so on. A long run ends with between half and all of this many, dense where the solver crept and sparse where it flew.' },
+          { heading: 'Between the steps', text: 'A quiet run takes few steps, and the charts draw a straight line from one point to the next. So where two steps lie far apart the page reads the run between them too, off the solver’s own curve and at equilibrium there: some 200 points spread evenly over the run, and more at its beginning. They are kept besides these. **About this run** says how many there are.' },
+          { heading: 'Keep in mind', text: 'A time asked for on Against distance is drawn at the nearest point kept. More of them bring those closer, at the cost of memory.' },
         ],
         more: more('Reading the charts', 'help-charts'),
       };
@@ -458,23 +455,42 @@
       ],
     }),
 
-    'run:beside': () => ({
-      kicker: 'Runs', title: 'Keep this run',
-      lead: 'A run kept to draw beside the next: change the model or its settings, run again, and the two are on the same charts.',
+    'run:check': () => ({
+      kicker: 'Runs', title: 'Check the run',
+      lead: 'How far the run on show can be relied on: it is solved again a hundred times more carefully, and the two are set against each other at every step kept.',
       sections: [
-        { heading: 'Keeping', list: [
-          '**Keep this run**: the run on show, kept with the text it was made with, its species, cells and time unit its own. Four are kept at most, the oldest let go.',
-          '**beside it**: which kept run is drawn beside the one on show, or nothing. A kept run outlives its model: another example, or a file opened since, is drawn beside it as well.',
+        { heading: 'What it says', list: [
+          '**holds**: no species, in any cell, moved by as much as 0.1 % of its highest.',
+          '**nearly holds**: none moved by 1 %. **does not hold**: one did; which, where and when is said, and **Run with the careful setting** runs the model so.',
+          'It is said under **every species in numbers** on Against time, where the table gains a column of how far each species moved.',
         ] },
-        { heading: 'Drawn beside', list: [
-          '**Against time**: each line ticked, of the kept run at the same cell and layer, dashed in the same colour, its times in this run\'s unit.',
-          '**Against distance**: each profile, of the kept run at its stored time nearest, dashed in the same colour along its own cells.',
-          '**Gradient**: the kept run\'s map under this run\'s, on one colour scale.',
-          '**Composition**: its waters beside these on the Piper, Durov, Schoeller, Stiff, Wilcox and USSL diagrams and the principal components; not where an element is, whose bands stack.',
-          'Only what the kept run has: the chart\'s note says where it has not the species or quantity, the cell or the rock.',
+        { heading: 'Stop', text: 'Ends a run and draws what it has come to so far. A line over the charts says where it ends, and can bring back the run before it.' },
+        { heading: 'The page itself', text: 'Whether the page works as it should in this browser is another question. **Check this page…**, at the top of the Help, solves problems whose answer is known.' },
+        { heading: 'Said without asking', list: [
+          'Of every run: a species that was used when it had run out, what the lines of the model all leave as it is and that changed all the same, and why a run came no further. A line over the charts says it, with the line of the text it is about.',
+          '**About this run**, under Run: which text, which settings, how it ended and what was checked. The same goes with every file saved of the run.',
         ] },
       ],
-      more: more('Two runs side by side', 'help-beside'),
+      help: { id: 'help-charts', label: 'Reading the charts' },
+    }),
+    'run:beside': () => ({
+      kicker: 'Runs', title: 'Keep this run',
+      lead: 'Keep a run, change something and run again: the two are drawn together, and the page says what was done differently.',
+      sections: [
+        { heading: 'Under Run', list: [
+          '**Keep this run**: the run on show is kept, with the text it was made with. Four are kept at the most; the oldest goes when a fifth is kept.',
+          '**beside it**: which of them is drawn beside the run on show, or nothing. It may be a run of another model.',
+          '**Kept runs…**: all of them in a window. Give each a name, see what differs between them and what came of it, put the text of one back, or forget it.',
+        ] },
+        { heading: 'On the charts', list: [
+          '**Against time** and **Against distance**: the kept run\'s curves, dashed in the same colours.',
+          '**Gradient**: its map under this one\'s, with the same colours for the same amounts.',
+          '**Composition**: its waters, in the diagrams where a water is a point, a line or a shape.',
+          'The line over the chart says what was different in the kept run, and what of it cannot be drawn.',
+        ] },
+        { text: 'Kept runs stay in this browser, and are there the next time you open the page.' },
+      ],
+      more: more('Runs side by side', 'help-beside'),
     }),
 
     'pane:time': () => {
@@ -482,63 +498,53 @@
       const still = m && m.transport ? m.species.filter((_, i) => !m.mobile[i]) : [];
       return {
         kicker: 'Tab', title: 'Against time',
-        lead: 'What is ticked in the list, at one cell, at every stored point of the run: species, and what the run comes to besides them — pH, totals, saturation indices and the rest.',
+        lead: 'What is ticked in the list, at one place, as the time goes.',
+        facts: still.length ? [['Do not move', someOf(still)]] : [],
         sections: [
-          { heading: 'The toolbar', list: [
-            '**Cell**: which cell of the column, with its centre in metres from the left-hand face; or, after the cells, the **flux through the left end** or **the right end**: what crosses it per m² of the water’s cross-section, positive to the right, which at an outlet is the release. A batch is one cell and has no picker.',
-            '**Cells**: what is ticked at several cells at once, breakthrough curves down the column — a list of cell numbers such as `4, 9, 14, end`, `end` the last; six at most. Each keeps its colour, in steps of lightness down the column, faintest at the cell nearest the inlet; the legend and the CSV give each cell’s distance. Empty, the one cell **Cell** chooses.',
-            '**Layer**: with a rock matrix, the fracture or a layer of rock behind the cell, by the depth of its centre.',
-            '**Time in**: the model’s own unit; another of seconds, minutes, hours, days and years, the model’s times scaled; or — where the water flows — pore volumes: the time over the time the water takes to cross the column, `TRAVEL_TIME`, or `LENGTH` over the pore water’s speed |`VELOCITY`|/`POROSITY`. One choice for Against time, Against distance and Gradient; the model and its run are not changed, only the times shown. A time unit chosen is the one the other tabs, and every time written out, show too; rates stay per the model’s own unit, and pore volumes are for these three charts alone. Opening skbrtm’s files with their script chooses the unit its `t_span` names. A run kept beside is drawn in its own pore volumes, so that two runs at different speeds line up; what `<DATA>` measured is put on the axis by its time.',
-            '**breakthrough numbers**, in a column: two tables under the chart. Of each curve drawn, where it starts, the farthest it gets from there and when, and when it is first half-way from the one to the other, read off every stored point; where the water flows, that time in pore volumes and the retardation it implies — those pore volumes over the share of the column the water has crossed to get there, 1 for what moves with the water. It is a front’s median, not its mean, and a front that spreads much moves it a little: set a species against a tracer of the same run. Of each species and each element’s total ticked, what has come out of the column, from its budget as the Composition tab keeps it: what was there at the start, what came in at the left, what went out at the right, what is there at the end, what reactions made or took, and the share gone out of what was there and came in. A run kept beside has its own rows; Excel has both tables on sheets of their own.',
-            '**every species in numbers**: a table under the chart of each species at the cell shown: where it starts and ends, its highest and when, and when it settles — from when it stays within 1 % of where it ends, for a tenth of the run at least — or that it is still changing at the end. A species held fixed says what was put in, or taken out, over the run to keep it there: what the reactions took of it, less what they made. Under the table, the pressure each dissolved gas — CO2, O2, H2, N2, CH4, NH3 — would need to stay in the water at its highest, by phreeqc.dat, one needing more than 1 atm in bold. A click on a species draws it, or takes it off the chart; **Copy the table** puts it on the clipboard. **Check the run**, under it, solves the run again a hundred times more carefully, both tolerances a hundred times tighter, and sets the two against each other at every stored point: a column says how far each species moved at the cell, as a share of the most it reaches there, and a line under the table says that the run holds, no species having moved by 0.1 % of its highest, that it nearly holds, none by 1 %, or that it does not; and where it does not quite hold, which species moved most, when and where, and what it is in each run, with **Run with the careful setting**, which puts the tighter tolerances in the panel and runs again. A species smaller than the absolute tolerance over the relative is judged against that size, not on digits the run was not asked for. On until turned off.',
-            '**log time**, **log concentration**: logarithmic axes. A log axis cannot show zero, so t = 0, and values at or below zero, are left off.',
-            '**from**, after log time: where a log time axis starts, a plain number in the unit **Time in** shows, or in pore volumes where they are chosen; changing **Time in** turns it into the other. Empty, the axis starts a little before the first of what is drawn begins to change: a stiff run’s first steps are femtoseconds long, and from the first of them it would open on a dozen empty decades. A time that the run has nothing after is passed over, and the note says so. A linear axis starts at 0 whatever it says.',
-            '**from**, after log concentration: where a log concentration axis starts, a plain number such as `1e-10`; empty, it reaches the least drawn. A redox run’s species can span 150 decades, and a floor keeps the ones that matter readable. A curve below it drops out of view, and the note names any that lie wholly below; the CSV and Excel files have every value still. pH, pe and the like on the right are drawn as they are.',
-            '**Units**: the unit the concentrations are shown in, one choice for every chart and the water’s listing. Under an `ACTIVITY`, mol/kgw, mmol, µmol or nmol per kgw, or mg or µg per kgw by the formula mass — a species by its name, a nuclide by its mass number, a mineral by its relation, an element’s total by its atomic weight; without one, the same per L or per kgw where the model names its unit, `CONC_UNIT = mol/L`, and else the model’s own unit times 10³, 10⁶ or 10⁹. pH, pe and the like stay as they are; what has no such unit — a pressure, a species whose name is no formula in mg — is left off, and the note says which. The measured points, the run kept beside, the **from** of the log axis, the axis title and the CSV and Excel files are in it too.',
-            '**clear**: unticks everything.',
+          { heading: 'Over the chart', list: [
+            '**Cell**: the place, by its distance from the left end, or by its radius in a cylinder or a sphere. Below the cells is what goes through each end, which at an outlet is the release.',
+            '**Cells**: several places at once, `4, 9, 14, end`, six at the most. The farther along, the stronger the colour.',
+            '**Layer**: with a rock matrix, the fracture, or a layer of the rock behind the cell.',
+            '**Time in**: the unit that the whole page shows times in. Or pore volumes: how many times the water in the column has been renewed.',
+            '**Units**: what every chart shows concentrations in. What cannot be told in that unit is left off, and the note says so.',
+            '**log time**, **log concentration**: for what goes over many powers of ten. The axis begins where **from** says, and at a place the page finds when that is empty. What is 0 has no place on such an axis. A file has every value all the same.',
+            '**breakthrough numbers**: when each curve is half-way, how much later that is than the water, and how much of each thing has come in, gone out and is still there.',
+            '**every species in numbers**: where each begins and ends, its highest, and when it settles. Press one to draw it. **Check the run**, below it, solves the run again, a hundred times more carefully, and compares the two.',
+            '**clear**: takes away every tick.',
+          ] },
+          { heading: 'The list', list: [
+            'Tick what you want to see. After a model\'s first run the page has ticked what `<DATA>` has measured over time, or else what changes most.',
+            'Under the species is what can be worked out from them: pH, totals, saturation indices, gases, your own `<OUTPUT>`, what each reaction does. What is no amount is read on the axis to the right.',
+            'Drag its lower right corner to make the list taller. Double-click the corner, and it has its own height again.',
           ] },
           byHand(),
           exportSection([
-            '**CSV**: what is ticked, or every species when nothing is, at the cell and layer shown, at each of the Cells, or through the end shown, a row per stored point; in pore volumes a column of them first, then the time.',
-            '**Excel**: the same as a workbook, with the model text on a sheet of its own, and every species in numbers and the breakthrough numbers where they are shown. **SVG** and **PNG**: the chart as a figure, at the size it is drawn.',
-            SAVE_HTML,
-            '**HDF5**: the whole run as an HDF5 file, as a download.',
-            '**View in Data Browser**: the same file, opened in the Data Browser in a new tab without touching the disk. The browser has to let the page open a tab.',
+            '**CSV**, **Excel**: a row for each time, of what is ticked, or of every species when nothing is. The workbook has the model text and the tables under the chart too.',
+            savePictures(),
+            ...SAVE_PAGES,
+            '**HDF5**: the whole run as a file.',
+            '**View in Data Browser**: the same, opened in a new tab.',
           ]),
-          { heading: 'The list', text: [
-            'Drag its bottom right-hand corner to make it as tall as you like; the page keeps the height, for the next visit too. A double click on the corner gives it back its own.',
-            'Where nothing is ticked when a run is done, the page ticks the species that change most at the cell shown, five at the most, and the note over the chart says so. What you tick or clear yourself stays as you leave it until another model is opened.',
-            'A ticked entry is filled in the accent colour. The species come first, then what the model can be read as besides them, in groups that open and shut: the water (pH, pe, Eh, ionic strength, a(H2O), charge balance), the totals of each element in the water and, in a model with the electron where it is in two valence states or more, in each, tot(Fe(2)) as PHREEQC’s TOT("Fe(2)"), saturation indices, gases, what is on an exchanger or a surface, the text’s `<OUTPUT>`, what each reaction does (shut until opened where there are more than six lines), and under an `ACTIVITY` the log activities, shut until opened. They are worked out from the stored concentrations with the model’s own activity model, the first time they are asked for.',
-            'What each reaction does: for each `<REACTIONS>` line its **rate** — the forward rate less the backward one, from the very code the solver runs, times what the cell holds of the species for a rate on the inventory and times the porosity in the rock, so that it is what the reaction moves in the cell’s water in a unit of time — on the right with pH and the like; and its **extent**, what it has done since the start, the rate summed over the stored points, as close as they are to each other. A rate drawn on Gradient shows where a reaction runs and when; an extent at the end of the run along the column, how much it did where. A held equilibrium has no rate of its own and is not among them; Diagrams, Sweeps and Uncertainty, which read a quantity point by point, offer the rates and not the extents.',
-            'An amount goes on the left-hand axis with the species, log or not; pH, pe, Eh, a saturation index, a log activity or a share on the right, as it is. What `<DATA>` measured of something ticked is drawn as points beside it, at the cell its table names.',
-            'In a column a species diffuses when it has a `D`, and with `ADVECTION` and a `VELOCITY` the flow carries every species that is not `fixed`, whatever its `D`.',
-            still.length ? `In this model these do not move: ${someOf(still)}.` : '',
-          ].filter(Boolean) },
         ],
-        more: more('Taking the run away with you', 'help-export'),
+        more: more('Reading the charts', 'help-charts'),
       };
     },
 
     'pane:profile': () => ({
       kicker: 'Tab', title: 'Against distance',
-      lead: 'One species, or one quantity, across the column at several times, a curve for each; or those ticked on Against time, together at one time. It needs a run in transport mode: a batch has no distance.',
+      lead: 'One thing along the column, a curve for each of several times. A single stirred water has no distance, so this needs a column.',
       sections: [
-        { heading: 'The toolbar', list: [
-          '**Show**: its own choice, apart from the ticks on Against time: a species, or a quantity of the water — pH, a total, a saturation index, a share of an exchanger, an `<OUTPUT>`. What `<DATA>` measured of it along the column is drawn as points; across the rock behind a cell, its tables in `depth` behind that cell.',
-          '**Those ticked against time, at one time**, first in Show: each species and quantity ticked on Against time, a curve each in its colour there, at one time — a plume’s zones side by side. pH, pe, a saturation index and the like go on an axis of their own on the right, as they are.',
-          '**Across**: with a rock matrix, along the fracture at one layer, or into the rock behind one cell, with the fracture at depth 0.',
-          '**Layer**, or **At cell** into the rock: which layer the curve runs along, or which cell the rock is behind.',
-          '**Times**: a list such as `0, 1 h, 30 d, 500 y`, in s, min, h, d, a or y (both years of 365.25 days), or PV, pore volumes, where the water flows; a bare number is in the unit **Time in** shows, or in pore volumes where they are chosen. Empty draws eight, spread evenly over the stored points, the last at the end of the run. With those ticked against time, the first time alone, and empty the end of the run.',
-          '**Time in**: as on Against time, one choice for the three charts: the model’s own unit, another time unit, or pore volumes. The legend, the slider and the note name each time in it; a run kept beside is drawn at the stored point nearest the same pore volume of its own. Changing it turns the bare numbers of Times into the other, so that the same curves are drawn.',
-          '**log concentration**: a logarithmic axis, for an amount; pH, a saturation index or a share is drawn as it is.',
-          '**from**: where the log concentration axis starts, a plain number such as `1e-10`; empty, it reaches the least drawn. What lies below drops out of view, and the note names any curve wholly below it; the CSV and Excel files have every value still.',
-          '**Units**: as on Against time, one choice for every chart. A species or quantity with no such unit is drawn as the model has it, and the note says so; with those ticked against time it is left off.',
-          '**The slider** under the bar: one time at a time, a stored point a step. The chart draws what Show has at that time — one curve, or those ticked against time — on axes that span the whole run, so that a front moves across a still frame. What `<DATA>` measured is faint, and as itself at the stored time nearest its own.',
-          '**play**: moves the slider on from where it is, or from the start, at the **Pace** chosen: the whole run in 5, 10 or 30 s, evenly in time, or a stored point a frame, slower where the solver stored more; **pause** stops it. **back to Times** draws the Times again, and so does typing them.',
+        { heading: 'Over the chart', list: [
+          '**Show**: what to draw, whatever is ticked on Against time. Until you choose, it is something that is not the same all along the column. First stands **those ticked against time, at one time**, side by side, each in its own colour. pH and the like are then read on the axis to the right.',
+          '**Across**: with a rock matrix, along the fracture, or into the rock behind one cell. **Layer** or **At cell** says which.',
+          '**Times**: `0, 1 h, 30 d, 2 PV`, or `0,5 h; 1 h`. A number alone is in the unit under **Time in**, and PV is pore volumes. Left empty, there are eight, spread over the run. The nearest time that the run has is drawn, and the legend says which.',
+          '**Time in** and **Units**: the same choices as on the other charts.',
+          '**log concentration**: for what goes over many powers of ten. **from** is where the axis begins, and the page finds a place when it is empty. A file has every value all the same.',
+          '**The slider** under the bar takes the run a step at a time, and **play** goes through it, while the axes stand still. **back to Times** draws the chosen times again.',
         ] },
+        { heading: alongSection.heading, list: alongSection.list },
         byHand(),
-        exportSection(['**CSV**, **Excel**: the curves drawn, a row per distance. **SVG**, **PNG**: the chart as a figure.', SAVE_HTML]),
-        { heading: 'Which times are drawn', text: 'Each time asked for is drawn at the nearest stored point; nothing is interpolated. The legend names the time drawn, and the note says which moved by more than 1 %, which could not be read and which lie past the end of the run. Where every one of them does, times spread over the run are drawn, as with none.' },
+        exportSection(['**CSV**, **Excel**: the curves that are drawn, a row for each distance.', savePictures(), ...SAVE_PAGES]),
       ],
       more: more('Reading the charts', 'help-charts'),
     }),
@@ -547,29 +553,27 @@
       const cur = $('rtmGradScale').value;
       return {
         kicker: 'Tab', title: 'Gradient',
-        lead: 'The whole run in one picture: time along x, distance from the left-hand face up y, and one species or quantity as colour, a band per cell and a column per stored point. It needs a run in transport mode.',
+        lead: 'The whole run in one picture: time to the right, distance upwards, and one thing as colour. A front is the border between two colours. The steeper it rises, the faster it goes. It needs a column.',
         sections: [
-          { heading: 'The toolbar', list: [
-            '**Show**, and **Layer** with a rock matrix: what is drawn — a species, or a quantity such as pH or a saturation index — along the fracture or along one layer of rock.',
-            '**The redox zones**, first in Show in a model with the electron: each cell at each time coloured by the couple that holds its pe, the one with the most poising capacity there, n·Tox·Tred/(Tox + Tred) of what the cell holds in its two states, O₂ and H₂ against the water itself; oxic first and down the ladder, in the Colours chosen at equal steps of lightness. Hover for the couple and the pe; the note gives each zone\'s share. A map only.',
-            '**As**: a map, contours of it with their values on them, or a surface in three dimensions, the value up, which the mouse turns.',
-            '**Time in**: as on Against time, the model’s own unit, another time unit, or pore volumes where the water flows; a run kept beside in its own.',
-            '**log time** and **from**: as on Against time; the note says how many points are left off.',
-            '**log concentration**: colours by log₁₀ c. Values at or below zero are left blank rather than put at the bottom of the scale, and the note counts them.',
-            '**from**, after log concentration: where the colour scale starts, a plain number such as `1e-10`; empty, the least value there is. What lies below it takes its colour, or on a surface lies below the box; the CSV and Excel files have every value still.',
-            '**Units**: as on Against time, one choice for every chart. A species or quantity with no such unit is drawn as the model has it, and the note says so.',
-            '**smooth**: interpolates between the cells. It looks better and claims a resolution the run has not got, which is why it is off.',
+          { heading: 'Over the chart', list: [
+            '**Show**, and with a rock matrix **Layer**: what the colours are of. Until you choose, it is something that is not the same all along the column.',
+            '**The redox zones**, first under Show in a model with an electron: which pair of valence states holds the pe at each place and time. The note says how much of the picture each has.',
+            '**As**: a map; contours, with their values on them; or a surface, which you turn by dragging it.',
+            '**Time in** and **Units**: the same choices as on the other charts.',
+            '**log time**, **log concentration**: for what goes over many powers of ten. **from** is where the axis, or the colours, begin. What is 0 or less is left blank, and the note says how much that was.',
+            '**smooth**: evens out the bands, which are the cells. It looks better, and shows more than the run knows.',
           ] },
-          byHand(false),
-          exportSection(['**CSV**, **Excel**: the numbers drawn, a row per cell and a column per time. **SVG**, **PNG**: the picture.', SAVE_HTML]),
           { heading: 'Colours', choices: [
             ['yellow to red', 'Light for low, dark red for high.', cur === 'YlOrRd'],
-            ['viridis', 'Dark purple to yellow, even in lightness, and in order when printed in grey.', cur === 'Viridis'],
-            ['cividis', 'Dark blue to yellow, made to read the same to most colour-blind readers.', cur === 'Cividis'],
+            ['viridis', 'Dark purple to yellow. In order when printed in grey too.', cur === 'Viridis'],
+            ['cividis', 'Dark blue to yellow. Reads the same to most who are colour-blind.', cur === 'Cividis'],
             ['grey', 'Black for low, white for high.', cur === 'Greys'],
           ] },
+          { heading: alongSection.heading, list: alongSection.list },
+          byHand(false),
+          exportSection(['**CSV**, **Excel**: the numbers behind the colours, a row for each cell and a column for each time.', savePictures(), ...SAVE_PAGES]),
         ],
-        more: more('Reading the charts', 'help-charts'),
+        more: more('Everything in one picture', 'help-charts-map'),
       };
     },
 
@@ -577,42 +581,36 @@
       const view = $('rtmCompView').value;
       return {
         kicker: 'Tab', title: 'Composition',
-        lead: 'What the water is made of, from the stored concentrations and what each species is made of: where an element is, one water listed as PHREEQC prints it, the water\'s major ions as the Piper, Durov, Schoeller and Stiff diagrams draw them, and its class for irrigation.',
+        lead: 'The water as a whole: where an element is, whether the run has kept account of it, and what type of water it is.',
         sections: [
           { heading: 'Show', choices: [
-            ['where an element is', 'Each species with any of the element, as its share of all of it, stacked to 100 %, or as its amount: in the water, or in the whole cell, on an exchanger or a surface, in a mineral and a gas too. A species that never comes to 1 % is drawn with the others like it, as one band.', view === 'where'],
-            ['the water, as PHREEQC lists it', 'One water — a **Cell**, **At** a stored time, the end of the run unless given — set out as PHREEQC prints a solution, from the model\'s own speciation: its composition; its description, pH, pe, Eh, temperature, ionic strength, the water\'s activity and the percent error; the distribution of species, each element in each of its valence states, every species with its molality, activity and log gamma; the saturation indices with log IAP and log K; the minerals; an exchanger\'s or a surface\'s species and their shares; a gas\'s pressure. **beside PHREEQC**: the same water given to PHREEQC, through the database the PHREEQC tab has chosen, as that tab gives it a run\'s — its element totals, the pH walked onto its [H+], its pe — and PHREEQC\'s molality and log gamma beside each species, its SI beside each phase, its pH, ionic strength, activity of water and percent error beside the water\'s; what PHREEQC finds that the model has not, apart; the note how far apart the two are at most, and what PHREEQC was not given. **Units**, other than the model\'s own: a column in that unit after PHREEQC\'s own, in the composition, each element by its atomic weight, and in the distribution, each species by its formula mass.', view === 'listing'],
-            ['a budget over the run', 'Of an element, or of one species (**Of**): what the column holds of it at each stored time — in the water, on an exchanger or a surface, in each mineral, in the rock — stacked, with what has gone out at the right-hand end on top; dashed, what was there at the start with what has come in at the left; the gap between them, what the reactions made of it, dotted on its own. Per m² of the water\'s cross-section in a column, per kg of water in a batch. What no reaction makes or takes closes to the solver\'s tolerance and the summing of the ends\' fluxes over the stored points, and the note says how far; a nuclide\'s decay, or a source among the reactions, shows as what the reactions made. A species held fixed stays where it is because what the reactions take of it is put back, and what they make of it taken away: what holding put in, dash-dotted, beside what the reactions made, the reactions\' lines counting what they did to it as to any other. **every element**, first in **Of**: each element\'s balance side by side — start, in, out, end, made by reactions, put in by holding — and how far it is off, a bar each on a log axis; below 1e-4 it closes, above a reaction makes or takes it. **By** each reaction, where the model has `<REACTIONS>`: what each line makes of it and takes, a rate worked out as the solver\'s derivative works it out, a line and one written apart that undoes it as one reaction; stacked over the whole column or at a cell (**Over**), made above nought and taken below, the eight reactions that move most named; under the chart what each made and took over the run, and over the whole column what each relation moved, its extent read off the balance of a species of its own, the summing\'s error left, and what holding put in. **By** where it goes, of an element: a flow diagram over the run of its species and the ends of its account — put in by holding, came in or went out, made or lost by reactions, drawn from what was there or built up — each band what went from one to the other, net, a reaction and its reverse netted as one; hovering on a band names the reactions that carried it; a table of every flow under it.', view === 'budget'],
-            ['where the minerals\' fronts are', 'In a column, each mineral\'s fronts from the inlet through the run: of one the column holds at the start, the length of column cleared of it — each cell its width times the share of its first amount gone, a sharp front\'s place inside its cell; of one that forms, the first and the last cell holding any. A table of each front at the end and its speed over the second half of the run, fitted at even times, against the water\'s own speed, and when each mineral was gone or first formed. A dissolution front moves at v S/(S + M), S the water\'s at saturation and M the mineral\'s.', view === 'fronts'],
-            ['a Piper diagram', 'The cations\' shares in the triangle on the left, the anions\' on the right, and the two together in the diamond: a path through the run at one cell, coloured by time, or along the column at one time, coloured by distance.', view === 'piper'],
-            ['a Durov diagram', 'The cations\' shares in a triangle on the left of a square, the anions\' in one on top, and the water in the square where the two meet: HCO₃ + SO₄/2 across, Ca + Mg/2 up, Na–Cl at the foot on the left, Ca–HCO₃ at the head on the right. Under the square its pH, to the right its total dissolved solids in mg/kgw, from each species\' formula, where the model has them.', view === 'durov'],
-            ['a Schoeller diagram', 'Each water a line through its six major ions, in equivalents on a log axis: the same shape is the same water diluted.', view === 'schoeller'],
-            ['Stiff diagrams', 'Each water a polygon, cations to the left of zero and anions to the right, on one scale so that their sizes compare.', view === 'stiff'],
-            ['a USSL diagram', 'The U.S. Salinity Laboratory\'s classes of irrigation water: the specific conductance across, C1 to C4 split at 250, 750 and 2,250 µS/cm, and the sodium adsorption ratio up, S1 to S4 split by lines that fall as the conductance rises. Needs SC, which a model has with <CONDUCTANCE>, and SAR.', view === 'ussl'],
-            ['a Wilcox diagram', 'Wilcox\'s (1948) classes of irrigation water: the cations\' total in meq/kgw across, about a hundredth of the conductance in µS/cm, and the percent sodium up; lines at 7.5, 20 and 30 and three curves split it from excellent to good to unsuitable. The curves are traced from his figure. Needs mol/kgw, which ACTIVITY gives, and sodium.', view === 'wilcox'],
-            ['principal components (PCA)', 'Gibbs Studio\'s principal component analysis: each water a row of the variables **Of** names, or its pH and each element dissolved, each standardised; the components the eigenvectors of their correlation matrix. The waters at their scores on the first two, coloured by time or distance, and each variable an arrow to its correlation with them.', view === 'pca'],
+            ['where an element is', 'How it is divided between its species, as shares or as amounts, in the water or in the whole cell.', view === 'where'],
+            ['the water, as PHREEQC lists it', 'One cell at one time, every number of it, set out as PHREEQC prints a solution. **beside PHREEQC** gives the same water to PHREEQC and sets its numbers next to the model\'s.', view === 'listing'],
+            ['a budget over the run', 'What the column holds of an element, what has come in and gone out, and what the reactions have made of it. The best check that a run makes sense: the two lines should lie on each other. **By** divides it by where it is held, by reaction, or by where it goes.', view === 'budget'],
+            ['where the minerals\' fronts are', 'How far into the column each mineral has dissolved, or where it has formed, and how fast its front moves beside the water.', view === 'fronts'],
+            ['a Piper diagram', 'The shares of the positive ions in the triangle to the left, of the negative ones to the right, both in the diamond.', view === 'piper'],
+            ['a Durov diagram', 'The same two triangles beside a square and on top of it, with the pH and all that is dissolved.', view === 'durov'],
+            ['a Schoeller diagram', 'Each water a line through its six major ions. Diluted, it keeps its shape.', view === 'schoeller'],
+            ['Stiff diagrams', 'Each water a shape. Waters of one kind have the same.', view === 'stiff'],
+            ['a USSL diagram', 'Whether it will do for irrigation: conductance across, sodium up. The model needs `<CONDUCTANCE>`.', view === 'ussl'],
+            ['a Wilcox diagram', 'The same question, by the sum of the positive ions and the share of sodium.', view === 'wilcox'],
+            ['principal components (PCA)', 'What sets the waters apart, on two axes. **Of** says which numbers to go by.', view === 'pca'],
           ] },
-          { heading: 'The major ions', list: [
-            'Ca and Mg are twice their dissolved totals, **Na + K** the two together, Cl its total, **SO₄** twice the sulfur in sulfate — a species with four O to each S, so not HS⁻ — and **HCO₃ + CO₃** the carbonate\'s alkalinity, HCO₃⁻ one and CO₃⁻² two. A total is everything dissolved: CaHCO₃⁺ counts in Ca and in the carbonate.',
-            'In meq/kgw under an ACTIVITY, whose concentrations are mol/kgw; otherwise the concentrations times the charge.',
-            'Measured waters come from <DATA>, by the names the model gives them: tot(Ca) or Ca+2, alk(CO3) or HCO3- and CO3-2. One the table has no column for counts as none.',
-            'A USSL diagram reads SC and SAR, or the SAR from tot(Na), tot(Ca) and tot(Mg). Its classes are for the conductance at 25 °C; the model\'s, as PHREEQC\'s, is at the water\'s own temperature.',
-            'A Wilcox diagram\'s percent sodium is Na over Ca, Mg, Na and K, all in milliequivalents, Na alone on top as Wilcox has it; its curves are traced from his figure, to 0.4 % in percent sodium.',
-          ] },
-          { heading: 'The toolbar', list: [
-            '**Along**, in a column: the run at one **Cell**, or the column at one time, **At**.',
-            '**The slider** under the bar, along the column, for where an element is and the diagrams: the column at one stored time at a time, and **play** to move it on through the run at the **Pace** chosen, as on Against distance. The axes hold still: the triangles and the diamond of themselves, the rest drawn to what every stored point of every cell comes to — the Schoeller’s and the Stiff’s scales, the Durov’s pH and dissolved solids, the USSL’s conductance and SAR, the Wilcox’s cations, an element’s amounts and which of its species are bands of their own; principal components are the whole run’s, each time’s waters put on them. **back to At** draws At’s time again, and so does typing At.',
-            '**Times**: the waters a Schoeller or Stiff diagram draws, six spread over the run unless given; a Piper, a USSL or a Wilcox diagram, and principal components, draw every stored point.',
-            '**Of**: the variables of a principal component analysis, as the time chart names them — `pH, tot(Ca), Na+, SI(Calcite)`. **logs of amounts**: an amount as its log, where every water has some of it. A variable the same in every water is left out.',
+          { heading: 'Which waters', list: [
+            '**Along**: one cell through the run, or the whole column at one time.',
+            'The slider takes the column a step in time at a time, and **play** goes through the run. The axes stand still meanwhile.',
+            '**Times**: the waters of a Schoeller or a Stiff diagram, six spread over the run unless you say.',
+            'Waters in `<DATA>` are drawn too, where its columns have the model\'s names: `tot(Ca)` or `Ca+2`, `alk(CO3)` or `HCO3-`.',
           ] },
           byHand(),
           exportSection([
-            '**CSV**, **Excel**: the numbers drawn — each band, or each water\'s ions, shares and type, or its scores; for principal components Excel adds the loadings and the variance each component carries. **SVG**, **PNG**: the picture.',
-            '**Text**, for the water as PHREEQC lists it: every block in PHREEQC\'s columns, to set beside its output; its CSV is the distribution of species, its Excel workbook every block on a sheet of its own.',
-            SAVE_HTML,
+            '**CSV**, **Excel**: the numbers that are drawn.',
+            '**Text**: the water in PHREEQC\'s own columns.',
+            savePictures(),
+            ...SAVE_PAGES,
           ]),
         ],
-        more: more('Reading the charts', 'help-composition'),
+        more: more('What the water is made of', 'help-composition'),
       };
     },
 
@@ -620,31 +618,30 @@
       const two = !!(state.dgResult && state.dgResult.reply.y);
       return {
         kicker: 'Tab', title: 'Diagrams',
-        lead: 'The model\'s own chemistry, as PhreePlot draws PHREEQC\'s: the water of one cell held at each point of a range — a pH, a pe or an Eh, a species\' activity, a cation\'s over the hydrogen ion\'s or an element\'s total, or two of them — and speciated there by the relations of <EQUILIBRIUM>.',
+        lead: 'What the same water would be at another pH, or pe, or with more of something in it: speciated at each point of a range by the relations of <EQUILIBRIUM>. No time goes by, and no reaction with a rate takes part.',
         sections: [
           { heading: 'What is worked out', list: [
-            '**The water of cell**, **as it starts** or **ends the run**: the water held. Its totals stay as they are, but for what is varied; there is no charge balance, as in PHREEQC\'s SOLUTION.',
-            '**Vary**: **pH**, the activity of H+; **pe**, the electron\'s; **Eh (V)**, that pe in volts at the water\'s temperature; **log activity of** a species dissolved; **log activity over H+ of** a cation, log a(K+)/a(H+) or log a(Ca+2)/a(H+)², the cation held at the activity that gives it over the H+ there, the pH of the other axis or the water\'s; **log total of** an element in the cell, mol/kgw. **and** a second one makes a grid; **and the pH held at** a number holds the water at that pH at every point, as PHREEQC\'s SOLUTION holds the pH it is given.',
-            '**and the water at saturation with**: one thing varied, and at each point the water held at saturation with each phase named — every phase of the model where none is — each a water of its own: the phase\'s first element, H and O aside — gibbsite\'s aluminium, calcite\'s calcium, CO2(g)\'s carbon — set to the total at which its saturation index is 0, or the number after its name: `CO2(g) -3.5`. As PHREEQC\'s SOLUTION sets an element by a phase, `Al 1 Gibbsite 0`. A point whose total would be outside 1e-30 to 100 mol/kgw is left blank.',
-            'A mineral there stays at saturation while there is any of it. A point that settles neither from the point before it nor from the water is tried again from the point after it; one that still does not is left blank, and the status line counts them.',
-            '**Work it out**: in the background; a grid of 101 × 41 takes a second or less.',
+            '**The water of cell**, **as it starts** or **ends the run**: the water that is held. What you do not vary keeps its total.',
+            '**Vary**: pH; pe, or Eh in volts; **log activity of** a species; **log activity over H+ of** an ion, as diagrams of silicates have it; **log total of** an element.',
+            '**and**: a second thing, which makes a map; **the pH held at** a number; or **the water at saturation with** a phase or several, which tells how much dissolves. A number after a phase is another saturation index than 0: `CO2(g) -3.5`.',
+            'Points that do not come to rest are left empty, and are counted.',
           ] },
           { heading: 'Show', list: two ? [
-            '**the species that holds most of an element**, in the water or the whole cell: over pH and pe or Eh, a Pourbaix diagram, with the water\'s own limits, O₂ above and H₂ below at 1 atm and 25 °C: in volts 1.229 − 0.0592 pH and −0.0592 pH.',
-            '**the species or the phase that holds most of an element**: where a phase made of the element is at saturation or over, the most stable of them per mole of it — its saturation index over its count of the element — holds it, a solid\'s field; elsewhere the species dissolved holding most of it. Over pH and pe or Eh, a Pourbaix diagram with its solids — hematite and siderite beside Fe+2 and Fe+3 — at the water\'s own total of the element dissolved, as textbooks draw one at 10⁻⁶ mol/kgw. Its boundaries are found as the others\' are: between two phases where their indices per mole are equal, between a phase and a species where the phase comes to saturation.',
+            '**the species that holds most of an element**: over pH and pe or Eh, a Pourbaix diagram.',
+            '**the species or the phase that holds most of an element**: the same with the solids, as in textbooks.',
             '**the phase furthest over saturation, or at it**: a mineral stability diagram.',
-            '**the phases of an element, the most stable per mole of it**: each phase\'s saturation index over its count of the element — aluminium in a silicate — the largest the phase the rest would turn into, the element kept in the solids, whatever of it is dissolved: over log a(H4SiO4) and log a(K+)/a(H+), Garrels and Christ\'s diagram of K-feldspar, muscovite, kaolinite and gibbsite. A phase without the element that comes to saturation on the map, quartz say, is dotted across it where it does.',
-            '**the redox couples, as lines**, over pH and pe or Eh: each couple of the redox ladder traced across the map, where the water holds as much of its element in either state — the textbooks\' diagram of a water\'s couples — a colour to each element and a dash to each couple, between where water gives way, the water itself marked. A couple that does not turn over on the map is said in the note.',
-            '**a species or a quantity, as contours**: its log where it is an amount.',
-            'A map\'s **boundaries** are found between the grid\'s points, the water speciated again there, to 1e-10; where three fields meet, the point is solved for. A field narrower than the grid can be missed.',
+            '**the phases of an element, the most stable per mole of it**: for silicates, with the element that stays in the solid.',
+            '**the redox couples, as lines**: where the water holds as much of one valence state as of the other.',
+            '**a species or a quantity, as contours**.',
+            'A field narrower than the distance between two points can be missed.',
           ] : [
-            '**the redox couples, as a ladder**, along pe or Eh with the pH held: each relation of <EQUILIBRIUM> with the electron in it between two valence states of an element — SO4-2 + 9 H+ + 8 e- <=> HS- + 4 H2O — placed where it turns over, the pe at which this water holds as much of the element in the oxidised state as in the reduced one, in the water or the whole cell, found to 1e-10. Where water gives way, O₂ and H₂ at 1 atm and 25 °C, dashed; the water\'s own pe dotted. The note says which couples turn over outside the range.',
-            '**what dissolves: the total at saturation**, after a saturation: each phase\'s element dissolved at saturation with it, as its log — a solubility diagram; with one phase, each species of the element beside it, what it holds of it, 2 for Al2(OH)2+4, so that they add up to the total. The views below are then of the water at saturation with the phase chosen in **at saturation with**.',
-            '**the species of an element** as shares of it, or as log concentrations.',
-            '**the saturation indices** of every phase and mineral.',
-            '**a species or a quantity**: pH, a total, an <OUTPUT>, …',
+            '**the species of an element**, as shares of it or as log concentrations.',
+            '**the saturation indices** of every phase and mineral. Above 0 it can form.',
+            '**what dissolves: the total at saturation**, where the water is held at saturation with something.',
+            '**the redox couples, as a ladder**, along pe or Eh with the pH held: which gives way first.',
+            '**a species or a quantity**: whatever the model can work out.',
           ] },
-          exportSection(['**CSV**, **Excel**: a row per point, what is drawn there, or per couple of a ladder, its pe and its Eh; a map\'s Excel workbook has its boundaries on a sheet of their own. **SVG**, **PNG**: the picture.', SAVE_HTML], true),
+          exportSection(['**CSV**, **Excel**: a row for each point, or for each couple of a ladder. The workbook of a map has its boundaries too.', savePictures(), ...SAVE_PAGES], true),
         ],
         more: more('Diagrams of the model\'s own chemistry', 'help-diagrams'),
       };
@@ -652,72 +649,68 @@
 
     'pane:sweep': () => ({
       kicker: 'Tab', title: 'Sweeps',
-      lead: 'The model run again for each value of what is varied, as Gibbs Studio\'s parametric runs: the text with that number put in, run with the panel\'s solver settings, and the runs drawn together.',
+      lead: 'The model run once for each of several values of a number, or of two, and the answers drawn together.',
       sections: [
         { heading: 'What is run', list: [
-          '**Vary**: a setting with a number — VELOCITY, TEMPERATURE, TEND, … — a parameter of <PARAMETERS>, a species\' concentration at the start on its line, what flows in at the left, its left=, a relation\'s or a phase\'s logK, or a number a reaction\'s line names. **and** a second one runs every pair.',
-          '**over**: a list, 0.5, 1, 2, or a range, 1e-6 to 1e-4 in 5, with log after it to space them in the logarithm. A new choice starts from half, the value and twice it, a log K from a unit either side. 400 runs at most.',
-          '**each constant in turn**, first in **Vary** where the model has any: every number a reaction\'s line names and every parameter given one value throughout, each raised 1 % and lowered 1 %, one at a time, with the model as written — twice as many runs as constants, and one. Lines alike with other values, a parameter with a value for each cell, an expression or nought are left out, and the note says which. **each log K in turn**: every relation\'s and phase\'s log K moved by log₁₀ 1.01 either way, its K 1 % more and 1 % less; and both together.',
-          '**keeping cell**: the cell whose every species and quantity is kept along each run; along the column, each run\'s end is kept whole.',
-          'A run that fails says why on the status line, and the rest go on. Stop stops them all.',
+          '**Vary**: any number that the text writes out. A parameter given for several layers can be varied a layer at a time, or all of it at once. **and** takes a second number, and runs every pair.',
+          '**over**: a list, `0.5, 1, 2` or `0,5; 1; 2`, or a range, `1e-6 to 1e-4 in 5`. With `log` after it there is the same factor between the values. 400 runs at the most.',
+          '**each constant in turn**, **each log K in turn**, first under Vary: every one of them 1 % up and 1 % down, one at a time, to see which the answer depends on. No values are given then.',
+          '**keeping cell**: the place that is followed through every run. Of the rest of the column, the end of each run is kept.',
+          'Several runs go at the same time, on as many of the computer\'s processor cores as are free. **Stop** keeps those that are finished. A run that fails says why, and the others go on.',
         ] },
         { heading: 'Show', list: [
-          '**against what was varied**: a species or a quantity at the cell, its value at the end, its largest or its smallest, a point per run; over two, a curve for each value of the second, contours or a surface.',
-          '**against time, a curve per run**, at the cell; **along the column at the end, a curve per run**. The curves go from dark to light as the value grows.',
-          '**each constant, by how much it moves it**, after each in turn: a bar for each of the 25 that move it most, the per cent a species or an amount changes for 1 % more of the constant — the change in its logarithm over the change in the constant\'s, between the run 1 % up and the run 1 % down; for pH, an SI and the like, how much it changes. Blue raises it, orange lowers it. A log K on the same scale: the per cent it changes for 1 % more of K. At the end, its largest or its smallest, at the cell.',
-          '**through the run, the eight that move it most**, after each in turn: every run read at the same 200 times by the solver itself, a hundred spread evenly and a hundred in the logarithm, and at each the per cent it changes for 1 % more of each, a curve for each of the eight that move it most anywhere in the run. A reaction\'s rate or extent is kept at the end only.',
+          '**against what was varied**: a point for each run. With two numbers, a curve for each value of the second, or a map of both.',
+          '**against time**, **along the column at the end**: every run\'s own curve, darker to lighter as the number grows.',
+          '**each constant, by how much it moves it**: a bar for each, the change in per cent for 1 % more of the constant. Blue raises the answer, orange lowers it. For a pH or a saturation index it is the change itself.',
+          '**through the run, the eight that move it most**: the same against time, since a constant may decide the beginning and not the end.',
         ] },
-        exportSection(['**CSV**, **Excel**: what is drawn, a row per value or per point. **SVG**, **PNG**: the picture.', SAVE_HTML], true),
+        exportSection(['**CSV**, **Excel**: what is drawn, a row for each value or point.', savePictures(), ...SAVE_PAGES], true),
       ],
       more: more('Sweeps over runs', 'help-sweeps'),
     }),
 
     'pane:fit': () => ({
       kicker: 'Tab', title: 'Fit',
-      lead: 'The model fitted to what <DATA> measured, as PhreePlot and Gibbs Studio fit PHREEQC: the numbers named moved until the run is as near to the measurements as it can be, by least squares.',
+      lead: 'Moves up to four numbers of the model until the run comes as near as it can to what <DATA> has measured.',
       sections: [
         { heading: 'What is fitted', list: [
-          '**Fit** … **from**: up to four numbers and where each starts — a setting, a parameter, a species\' start or what flows in, a relation\'s or a phase\'s log K, a number a reaction\'s line names (k, kf, or a constant of a rate law). A new choice starts from the value the text gives it.',
-          '**to**: the columns of <DATA> fitted to, every one unless unticked.',
-          'A table against pH, pe or Eh — a sorption edge, the share of a metal on a surface at each pH — needs no run: its water is held at each value it measured and speciated there, as on the Diagrams tab, and the fit draws it against that value.',
-          'A column sd(Ca+2) beside Ca+2 in <DATA> gives each value its standard deviation: the fit is then weighted, each residual over its own deviation, the misfit χ² on the points less the numbers fitted, the standard errors the deviations\' own. Every value fitted needs one, or none does.',
-          'A table against pH may have a water of its own — `pH  Zn_sorbed  Zn+2 = 1e-4` — the model with those species started there: edges at several loadings or ionic strengths fitted together, which pins down what one edge leaves loose, a weak site\'s constant beside a strong one\'s. Each is drawn as a curve of its own, named by its water.',
-          'A table against sys(Zn) — `sys(Zn)  Zn_sorbed  pH = 6.5` — is a sorption isotherm: the water with that much zinc in the cell, dissolved, sorbed and as minerals, as PHREEQC\'s SYS("Zn") counts it, at the pH its line holds it at, or where the water has it. Fitted beside the edges, it ties a site\'s constant to how many sites there are. **against** chooses which tables the chart draws, where the fit has tables against more than one thing; an isotherm on a log axis.',
-          'A number above zero is fitted in its logarithm, so it stays above zero; a log K and the temperature as they are. Give each a start above zero where it is fitted in its logarithm.',
+          '**Fit** … **from**: a number of the model, and where to start. It begins at what the text has. A guess within a factor of ten or so usually does.',
+          '**to**: the columns of `<DATA>` to come near. All of them are ticked at first.',
+          'A column `sd(Ca+2)` beside `Ca+2` says how sure each value is, and each then counts by that. Either everything that is fitted has one, or nothing has.',
+          'A table against pH, pe or Eh, or against how much there is of an element, `sys(Zn)`, needs no run over time: each of its waters is worked out at rest. It may have a water of its own, `pH  Zn_sorbed  Zn+2 = 1e-4`. **against** chooses which tables the chart shows.',
         ] },
-        { heading: 'How', list: [
-          'Levenberg and Marquardt\'s least squares, each derivative from a run with one number moved a little, with the panel\'s solver settings. The run is read at exactly the times measured.',
-          'An amount\'s residual is log₁₀ of the run over what was measured, so a factor of two counts the same at any size; pH, SI and the like count as their difference.',
-          'The standard errors and correlations are the Jacobian\'s at the end, the residuals giving the scatter; about 95 % is 1.96 standard errors either way, as a factor for a number fitted in its logarithm.',
-          'The band shaded about each curve is about 95 % for the curve: 1.96 of its standard deviation either way, from the fitted numbers\' standard errors and correlations — the delta method, the curve worked out again with each number moved a step either side. An amount\'s goes as a factor either way, as the fit compares amounts. It is narrow where the measurements pin the curve down, wider between them and past them. The CSV gives it at each point measured, Excel at every point of every curve, on a sheet of its own.',
+        { heading: 'What it says', text: 'How far off the measurements typically lie, now and before the fit, and what to know before the numbers are used. **The fits of this visit** has the last six side by side.' },
+        { heading: 'Show', list: [
+          '**the run and what was measured**: the shaded band is where the curve lies with about 95 % likelihood.',
+          '**the residuals**: what is left between the run and each measurement. They should lie to both sides at random.',
+          '**the misfit as it fell**: step by step of the fit.',
+          '**the run against what was measured, one to one**: needs no fit. The table under it says how far off the run is, column by column.',
         ] },
-        { heading: 'Then', list: [
-          '**Show** the run at the fitted numbers with the measurements, the residuals, or the misfit as it fell.',
-          '**the run against what was measured, one to one**, last in Show, with a fit or without one: each value measured set against the run’s at the same place and time — the run on show read between its stored points and its cells, linearly — on equal axes with the line of one to one, amounts on log axes with twice and half dashed, pH, SI and the like on their own. Under it, for each column: its points, the bias (the mean residual, for an amount shown as the factor the run is of what was measured), the spread (their root mean square), the sum of squares, the Nash–Sutcliffe efficiency of the values themselves (1 the same, 0 no better than their mean) and the worst point; then all the columns together, as the Fit sums them. After a fit the fitted run is there as diamonds, at the times measured; a run kept beside, hollow.',
-          '**Put the fitted values in the model**: each written into the text where it came from, to six figures.',
-        ] },
-        exportSection(['**CSV**, **Excel**: each point measured, the run there and its residual. **SVG**, **PNG**: the picture.', SAVE_HTML], true),
+        { heading: 'Then', text: '**Put the fitted values in the model** writes them into the text, to six figures.' },
+        exportSection(['**CSV**, **Excel**: each point measured, the run there, what is left between them, and the band. The workbook has the band along the whole of every curve.', savePictures(), ...SAVE_PAGES], true),
       ],
       more: more('Fitting to what was measured', 'help-fit'),
     }),
 
     'pane:uncertainty': () => ({
       kicker: 'Tab', title: 'Uncertainty',
-      lead: 'The model run for draws of what is uncertain, as Gibbs Studio\'s Monte Carlo: each number given a distribution, drawn, run, and the runs drawn as bands.',
+      lead: 'The model run many times, each time with its uncertain numbers drawn at random. The answer is then a band and not a line.',
       sections: [
         { heading: 'What is drawn', list: [
-          '**Draw** … **from a**: up to eight numbers — anything Sweeps can vary — each with a distribution: normal (mean, SD), lognormal (median, and the factor one standard deviation takes it × or ÷ by), uniform or log-uniform (from, to), triangular (from, most likely, to). A new one starts about the value the text gives it.',
-          '**From the fit**: the last fit\'s numbers, each about its fitted value by its standard error — lognormal for one fitted in its logarithm — and **with the fit\'s correlations** drawn together, through a Gaussian copula.',
-          '**Runs**, **drawn by** Latin hypercube, Sobol or simple random, and **seed**: distributions.html\'s own sampling, each number from a stream of its own, the same draws from the same seed.',
-          '**keeping cell**: the cell whose every species and quantity each run keeps; along the column, each run\'s end is kept whole. The model as it is written runs too, for reference.',
+          '**Draw** … **from a**: up to eight numbers of the model, each with how it varies: about a mean, by a factor either way (lognormal), or anywhere between two limits.',
+          '**From the fit**: the numbers of the last fit, as uncertain as it found them, and with the correlations between them.',
+          '**Runs**: a hundred do for a band. The sensitivity indices want a few hundred, and at least twenty.',
+          '**drawn by**: a Latin hypercube or Sobol says as much with fewer runs than simple random does. The same **seed** gives the same draws again.',
+          '**keeping cell**: the place that is followed through every run.',
+          'Several runs go at the same time, and **Stop** keeps those that are finished.',
         ] },
         { heading: 'Show', list: [
-          '**bands against time** at the cell, or **along the column at the end**: 5 to 95 % and 25 to 75 % of the runs at each time or cell, their median, the model as written dashed, and what <DATA> measured there.',
-          '**the spread of one value** — at the end, its largest or its smallest — as a histogram, with its 5 %, median and 95 %.',
-          '**what matters, by rank correlation**: Spearman\'s rank correlation of each number drawn with that value, from −1 to 1.',
-          '**what matters, by sensitivity indices**: from the same runs, nothing run again, each number\'s first-order Sobol\' index (EASI), the share of the value\'s variance it explains alone; Borgonovo\'s δ, how far knowing it moves the value\'s whole distribution, read off the value\'s normal scores so that runs that end alike do not throw it; and PAWN\'s median Kolmogorov–Smirnov distance — each with a 95 % interval from 100 bootstrap resamples. A dummy drawn and never used shows how large chance alone makes them: a number whose bars are no longer than the dummy\'s makes no difference the runs can tell. Twenty runs at the least; a few hundred narrow the intervals.',
+          '**bands against time**, **bands along the column at the end**: where half of the runs lie, and nine out of ten, with the median. The model as it is written is dashed.',
+          '**the spread of one value**: how often each came out.',
+          '**what matters, by rank correlation**: near 1 the answer goes up with the number, near −1 down, near 0 it does not follow it.',
+          '**what matters, by sensitivity indices**: for answers that do not simply go up or down. A number whose bars are no longer than those of the dummy makes no difference that these runs can tell.',
         ] },
-        exportSection(['**CSV**, **Excel**: the percentiles at each time or cell, or each run\'s numbers and value; the indices with their intervals, Excel adding the runs. **SVG**, **PNG**: the picture.', SAVE_HTML], true),
+        exportSection(['**CSV**, **Excel**: the bands, or the numbers and the value of each run, or the indices with their intervals.', savePictures(), ...SAVE_PAGES], true),
       ],
       more: more('Uncertainty', 'help-uncertainty'),
     }),
@@ -726,7 +719,7 @@
       kicker: 'Model text', title: 'Find and replace',
       lead: 'What is typed in the bar is looked for in the model text at once. Every match is marked in the text, and the bar says how many there are and which the search stands at: that one is marked more strongly and selected in the text.',
       facts: [
-        ['Marked and stepped through', `the first ${RtmEdit.FIND_MOST.toLocaleString()} matches; all are counted`],
+        ['Marked and stepped through', `the first ${RtmEdit.FIND_MOST.toLocaleString('en')} matches; all are counted`],
         ['Capitals', state.findCase ? 'count: match case is ticked' : 'make no difference'],
         ['A match inside a longer word', state.findWord ? 'is left out: whole words is ticked' : 'is found'],
       ],
@@ -800,56 +793,54 @@
 
     'pane:model': () => ({
       kicker: 'Tab', title: 'Model',
-      lead: 'The model the page solves, as text. It compiles 0.4 s after the last keystroke; the status line says what it compiled to or where it went wrong, and any warnings are listed under the text. A line a warning or an error names is a link to it: a click goes to that line and selects it. The line under the text is about the word the cursor is on: what it means, or, of a name, where it is used, each line a link. Once the text has changed, a line under it says how much since it was opened, and Show lists each change, what it was and what it is, with the line of skbrtm’s file it came from for a set of those.',
+      lead: 'The model as text. It is read again a moment after you stop writing. What is wrong in it, and what to look at, is listed under the box, each with its line.',
       facts: [
         ['Examples', `${EXAMPLES.length} in ${new Set(EXAMPLES.map((e) => e.group)).size} groups`],
-        ['Open… or a drop reads', `up to ${DROP_MAX_FILES} files, ${DROP_MAX_BYTES / 1048576} MB`],
+        ['Open… or a drop reads', `up to ${DROP_MAX_FILES} files, ${RtmFiles.sizeSaid(DROP_MAX_BYTES)}`],
         ['The text is kept', 'in this browser, between visits'],
       ],
       sections: [
-        { heading: 'The toolbar', list: [
-          '**Example**: loads one of the examples, and a line under the picker says what the model is and where it comes from. Under **Your earlier texts** it lists the last five texts put aside, by title and when, and under **Your models** the ones you keep. **Browse…** has both too, to keep, rename or be rid of.',
-          '**Browse…**: a window with the examples, a picture and a sentence of each, and beside them **Your models**, those you give the page to keep in this browser under names of your own. **Add files…** there, or several model texts dropped on the page at once, puts them all among those.',
-          '**Open…**: a model text (`.rtm`, `.txt`), or skbrtm’s database files and the Python script that runs them (`.in`, `.py`), read as one model — or a `.zip` of either, read as its folder would be. Dropping files, their folder or a `.zip` anywhere on the page does the same.',
-          '**From PHREEQC…**: opens a panel where PHREEQC speciates a water and the water, as PHREEQC leaves it, becomes the text. Its own (i) says how.',
-          '**Reset to the built-in model**: water radiolysis and uranium dissolution at a spent-fuel surface, 127 reactions over 36 species. It too replaces the text without asking.',
-          '**Find**: a bar over the text that looks for what is typed in it, marks every match and replaces them; its own (i) says how. Ctrl+F with the keyboard in the text opens it too.',
-          '**Copy link**: an address of the page, on the clipboard, that opens it on this text: by name for an example as it comes, and carrying the text itself for any other.',
-          '**colour the syntax**, in the row under the bar: paints comments, section headings, numbers, functions and the words that mean something where they stand. Turn it off for a very large model. The choice is kept.',
-          '**line numbers**, beside it: a number beside each line, as the warnings and errors name them; the lines the warnings under the text name are marked in amber, the line an error names in red. The choice is kept.',
-          '**Save…**: the text, where you choose: the system’s save dialog opens, offering the name the text was saved under last, or of the file it came from, or of its title. Where the browser has no such dialog (Safari, Firefox), it is downloaded.',
-          '**Apply**: compiles the text now.',
+        { heading: 'Over the text', list: [
+          '**Example**, **Browse…**: the examples, with a picture of each, your own models, and the last texts that something took the place of.',
+          '**Open…**, or files dropped on the page: a model text; skbrtm\'s database files with the script that runs them; a `.zip` of either. An input or a database of PHREEQC\'s goes where it is used, and the model text is left as it is.',
+          '**From PHREEQC…**: a water that PHREEQC speciates, as the start of a model.',
+          '**Reset to the built-in model**: the one that the page had at the first visit.',
+          '**Find**, or Ctrl+F: look for something, and replace it.',
+          '**Copy link**: an address that opens the page with this model.',
+          '**Save…**: the text as a file.',
         ] },
         { heading: 'In the text', list: [
-          'The cursor on a word of the model language — a section, a setting, `D`, `logK`, a function — and the line under the text says what it means, with **Help** for the rest. A setting that takes one of a few words has the others there too: a press puts one in.',
-          'The cursor on a number, or on what it is given to: **try other numbers…** opens Try a number on it, beside the charts.',
-          'The cursor on a name, and the line says where it is used; **rename…** there, or F2, changes the name at every one of those places.',
-          'Ctrl+/ comments out the lines selected, or gives them back.',
-          'Ctrl+Enter runs the model and Ctrl+S saves the text, wherever the keyboard is. On a Mac the Command key does what Ctrl does.',
+          'Put the cursor on a word, a number or a name, and the line under the text is about it: what it means, other numbers to try, where it is used.',
+          'A list at the cursor offers the words that what you are writing may become, and the names of your own. The arrow down goes to one and Enter puts it in; Tab takes the first. Ctrl+Space shows all that may stand there. **offer words**, over the text, turns it off.',
+          'F2 changes a name everywhere. Ctrl+/ takes a line out for a while, or puts it back. F8 goes to the next thing to look at.',
+          'Ctrl+Enter runs the model and Ctrl+S saves it. On a Mac it is the Command key.',
         ] },
-        { heading: 'Nothing lost', text: 'Whatever replaces the text — an example, Reset, a file, a water from PHREEQC, the fitted values put in — first puts it aside, if it is one you changed or opened: **Bring it back**, in the line under the toolbar, swaps the two back, and the Example picker keeps the last five between visits, until you **Forget** them: under **Your models**, by **Browse…**. An example or the built-in model as it comes, or one of your models as it is kept, is not put aside, as it can be had again. A reload does not bring the built-in model back: the text stays in this browser until something replaces it.' },
+        { heading: 'Nothing is lost', text: 'When an example or a file takes the place of what you have written, **Bring it back** in the line under the toolbar swaps the two. **Earlier versions…** has the text as it was an hour ago, or yesterday.' },
       ],
       more: more('The model text', 'help-model-text'),
     }),
 
     'pq:water': () => ({
       kicker: 'Model tab', title: 'A water from PHREEQC',
-      lead: 'PHREEQC speciates a water, from its analysis or after whatever else the input does to it, and the water as PHREEQC leaves it becomes the model text: its species, and its equilibria with constants that hold at this water.',
+      lead: 'PHREEQC works out what species a water holds, from its analysis. The page writes them as a model, with the relations between them and the constants that go with them.',
       facts: [
-        ['PHREEQC', 'the U.S. Geological Survey’s, version 3, compiled to run in the browser: the water goes nowhere'],
+        ['PHREEQC', 'version 3 of the U.S. Geological Survey, which runs here in the browser: the water goes nowhere'],
         ['Database', pqDatabase() ? pqDatabase().name : 'phreeqc.dat, which comes with the page'],
         ['Kept', 'the water and these settings, in this browser between visits'],
       ],
       sections: [
-        { heading: 'What is written', list: [
-          'Every aqueous species above the floor, at PHREEQC’s molality, in `<SPECIES>`.',
-          'Every complexation and acid–base reaction among them, as the database writes it, in `<EQUILIBRIUM>`: held exactly through the run (`EQUILIBRATE = always`), as fast pairs with a `kf`, or at the start only, as **The equilibria during the run** says.',
-          'Between activities that follow the ionic strength, with the database’s own log K (`ACTIVITY`), or with each `logK` **conditional**, the activity coefficients at this water folded in, as **Activity coefficients** says.',
-          'The redox couples, as **Hold the valence states at one pe** says: each species the database writes with electrons tied to the electron, `e-`, by that reaction, so that every couple is at one pe as in PHREEQC; or none of them, each valence state keeping its own total.',
-          'A name rtm.html cannot write, such as `(UO2)2(OH)2+2`, is renamed (`UO2_2(OH)2+2`), and the text lists each one at the top.',
+        { heading: 'The input', list: [
+          'Ordinary input for PHREEQC: a `SOLUTION`, and whatever is to be done to it first, such as `EQUILIBRIUM_PHASES` or a `MIX`. The last water that PHREEQC works out is the one that is written.',
+          '**Open…** reads a file, and so does dropping one on the page. **An example water** puts one in. **Use the model text as the input** takes what has been pasted on the Model tab. **Bring back the input before** undoes any of these.',
+          'What PHREEQC would read otherwise than you mean it is listed under the box as you type, each with a button that mends it.',
         ] },
-        { heading: 'The input', text: 'Ordinary PHREEQC input: a `SOLUTION`, and anything PHREEQC should do to it first, such as `EQUILIBRIUM_PHASES`, `REACTION` or `MIX`. The water of its last calculation is the one written. **Open…** reads a PHREEQC input file; **An example water** puts in a granitic groundwater made of round numbers.' },
-        { heading: 'Keep in mind', text: 'The model text is replaced, as an example replaces it. Concentrations are molalities, so rate constants you add must use the same unit. The constants belong to this water’s ionic strength; the PHREEQC tab says how far a run moves from it.' },
+        { heading: 'Write the model', list: [
+          'The water takes the place of the model text, which is put aside and can be brought back.',
+          'Concentrations are in mol/kgw. Rate constants that you add have to be so too.',
+          'Names that a model cannot have are changed, `(UO2)2(OH)2+2` into `UO2_2(OH)2+2`. The top of the text lists them.',
+          'The report says how near the page\'s own working out of the water comes to PHREEQC\'s, and what of the input was not taken along.',
+          'The button says **Stop** while PHREEQC works. An input with a long `TRANSPORT` may take hours.',
+        ] },
       ],
       more: more('A water from PHREEQC', 'help-phreeqc-water'),
     }),
@@ -858,12 +849,16 @@
       kicker: 'PHREEQC', title: 'Database',
       lead: 'Where PHREEQC takes its species, their reactions and constants, the activity model and the phases from.',
       facts: [
-        ['In use', pqDatabase() ? `${pqDatabase().name}, opened this visit` : 'phreeqc.dat, which comes with the page'],
+        ['In use', pqDatabase() ? pqDatabase().name : 'phreeqc.dat, which comes with the page'],
         ['Opened this visit', pq.opened.size ? someOf([...pq.opened.keys()], 6) : 'none'],
+        ['Kept in this browser', pq.kept.length ? pq.kept.map((d) => `${d.name} (${pqFileSaid(d)})`).join('; ') : 'none'],
       ],
       sections: [
         { text: '**phreeqc.dat** is the database that comes with PHREEQC 3.8.6, unchanged.' },
-        { text: '**Open a database…** reads another, such as `llnl.dat`, `wateq4f.dat`, `minteq.v4.dat` or a project’s own, and PHREEQC reads it at once and says whether it can. It is used for this visit only: a database is never stored in the browser, and one opened last time is named until it is opened again.' },
+        { text: '**Open a database…** reads another, such as `llnl.dat`, `wateq4f.dat`, `minteq.v4.dat` or a project’s own, and PHREEQC reads it at once and says whether it can; one dropped on the page, or opened with **Open…** on the Model tab, is read likewise.' },
+        { heading: 'Keep it in this browser', text: 'A database you have opened is there until the page is closed. With this ticked, under the list, the file is kept in this browser, on your computer, and it is in the list the next time you open the page; the one used last is in use again. **Forget it** takes it away. It is not sent anywhere, and no other browser or computer has it.' },
+        { heading: 'Which file it is', text: 'Two files of one name can hold different constants. So the size, the date and a checksum of the file are shown, and the name and the checksum go with every input that is written and with the record of every batch. The checksum is the first twelve digits of the file’s SHA-256: `shasum -a 256 thermo.dat` gives it on a Mac or Linux, `Get-FileHash thermo.dat` in Windows’ PowerShell.' },
+        { heading: 'Keep the file too', text: 'A browser may throw away what a page has kept: when you clear its data, when the disk is full, and in Safari when you have not opened the page for a week or so.' },
         { text: 'The choice is shared by the panel on the Model tab, the PHREEQC tab and the Batch tab: one database for all of them.' },
       ],
       more: more('PHREEQC in the page', 'help-phreeqc'),
@@ -882,13 +877,13 @@
 
     'pq:activity': () => ({
       kicker: 'PHREEQC', title: 'Activity coefficients',
-      lead: 'PHREEQC holds its relations between activities. This says how the model written from the water holds them.',
+      lead: 'PHREEQC\'s constants hold between activities. This is how the model that is written goes from concentrations to those.',
       facts: [['Default', 'following the ionic strength']],
       sections: [{ choices: [
-        ['following the ionic strength', 'The relations hold between activities, as PHREEQC’s do, and each species’ activity coefficient follows the ionic strength of its cell as the run goes on: `ACTIVITY = debye-huckel` at the water’s `TEMPERATURE`, by the database’s `-gamma` (`a=` and `b=`) where it gives one and Davies for any other ion; with a SIT database `ACTIVITY = sit`, the database’s interaction coefficients between the species written in `<SIT>`; with a Pitzer database `ACTIVITY = pitzer`, its parameters between them in `<PITZER>`, each with its terms in the temperature; with an LLNL database (`llnl.dat`) `ACTIVITY = llnl`, each species’ `-llnl_gamma` as `a=` and the database’s tables in `<LLNL>`. Each relation is written with its water and the database’s own log K, as it goes with temperature, and the comment on it gives the conditional log K at this water.', pq.act === 'follow'],
-        ['fixed at this water', 'Each log K is conditional: the activity coefficients at this water, and the activity of water, are folded into it, and the relations hold between concentrations. Exact at this water; a run that moves the ionic strength moves away from it, and the PHREEQC tab says how far. The database’s temperature terms stay with it, and the coefficients folded in are this water’s at any temperature.', pq.act === 'fixed'],
-      ] }, { heading: 'Keep in mind', text: 'Following costs a little: one ionic strength a cell each time the rates are worked out, and a fuller Jacobian within a cell. Under SIT each coefficient reads the species it is paired with as well, so more again, and under Pitzer every solute of its cell, so a cell is speciated whole. An isotope database’s forms of water, `iso.dat`’s HDO, D2O and H2[18O], are water to PHREEQC (`-activity_water`): following, each is written with `activity_water`, its coefficient the water’s activity times 0.018 as PHREEQC’s is, under Debye–Hückel and LLNL’s model; under SIT and Pitzer such a water is refused, and fixed at this water it starts on PHREEQC’s under any model.' }],
-      more: more('A water from PHREEQC', 'help-phreeqc-water'),
+        ['following the ionic strength', 'The model works the coefficients out as the run goes, by the database\'s own formulas, as PHREEQC would. Each relation has the database\'s log K, and a comment says what it comes to in this water.', pq.act === 'follow'],
+        ['fixed at this water', 'They are put into the constants once and for all. Exact for this water, and quicker. A run that changes the ionic strength moves away from it, and the PHREEQC tab says how far.', pq.act === 'fixed'],
+      ] }],
+      more: more('How the constants are written', 'help-phreeqc-water-activity'),
     }),
 
     'pq:minerals': () => ({
@@ -942,21 +937,18 @@
 
     'pq:besideT': () => ({
       kicker: 'PHREEQC', title: 'PHREEQC\'s own column, to set beside the run',
-      lead: 'For an input with a `TRANSPORT` block: PHREEQC runs that column too, in the page, and its cells go into the model as what was measured, so that the run is drawn and measured against PHREEQC\'s own.',
+      lead: 'For an input with a `TRANSPORT`: PHREEQC runs its column too, and what is in its cells is written into the model as if it had been measured. The run is then drawn against it.',
       facts: [['Now', pq.besideT ? 'ticked: Write the model runs PHREEQC\'s column as well' : 'not ticked']],
       sections: [
-        { heading: 'What goes in', list: [
-          'Each cell\'s **pH**, its **element totals** — `tot(Ca)`, or the species where the element has one only; with the redox carried, its valence states\' totals, `tot(S(6))` — and its **minerals**, under `<DATA>` at the end of the text, a table in distance for each time. A total PHREEQC\'s cells hold at one value is left out.',
-          'The shifts the input punches (`-punch_frequency`), up to **12** of them evenly through, the first and the last always; up to 100 cells a table. Where the input punches one cell only, its water in a table in time, as an effluent is drawn.',
-          'A cell of PHREEQC\'s after shift k is read as the model\'s cell of the same number half a time step later, at its centre — the two schemes meet there as the cells are refined. With no flow, at k times the time step. The run goes on half a time step past the last shift (`TEND` moved), so that PHREEQC\'s last cells are read too.',
-          'With **KINETICS** in the input, the water of a table in distance is set at the cell\'s downstream face at the shift instead, the run read there between its cells: PHREEQC has carried it as many cells as it has reacted time steps, half a time step longer than the cell\'s own water, and what a rate makes on the way is measured against as much of it. Its minerals, which stay in the cell, in tables of their own at the centre.',
-          'Stagnant cells of one layer, where punched, under `layer = 1`.',
-          'PHREEQC runs the input to the **END** of the TRANSPORT\'s own part: what the input does after it, which the model does not carry — a pulse of another water, the first water back after it — is not in the tables either.',
+        { heading: 'What is written', list: [
+          'The pH, the total of each element and each mineral, under `<DATA>`, along the column at up to twelve of the times that the input prints. Where it prints one cell, over time in that.',
+          'What is the same in every cell is left out.',
+          'PHREEQC runs the input to the end of the last `TRANSPORT` that the model has. What comes after it is in neither.',
         ] },
         { heading: 'Then', list: [
-          '**Run**: the points are drawn beside the run, Against distance and Against time; Against distance a table at a time shown under Times in that line\'s colour, the others faint.',
-          '**Fit, Show: the run against what was measured, one to one**: each column\'s bias, spread and **Nash–Sutcliffe efficiency**, which is 1 where the two are the same. A mineral whose amount hardly changes — calcite in excess — has a small one however close: its values do not vary.',
-          'It takes PHREEQC as long as the input takes it: about 20 s for 160 cells over 192 shifts.',
+          '**Run**, and look at Against distance or Against time: PHREEQC\'s cells are the points.',
+          'On the Fit tab **the run against what was measured, one to one** says how near each of them is.',
+          'It takes PHREEQC as long as the input does: some 20 s for 160 cells and 192 shifts.',
         ] },
       ],
       more: more('Against PHREEQC\'s own transport', 'help-phreeqc-transport'),
@@ -977,35 +969,30 @@
           '**Fit, Show: the run against what was measured, one to one**: each column\'s bias, spread and **Nash–Sutcliffe efficiency**, which is 1 where the two are the same.',
         ] },
       ],
-      more: more('A path', 'help-phreeqc-path'),
+      more: more('Along PHREEQC\'s path', 'help-phreeqc-path'),
     }),
 
     'pane:phreeqc': () => ({
       kicker: 'Tab', title: 'PHREEQC',
-      lead: 'The run, seen through PHREEQC: every stored water is given to PHREEQC, which speciates it with its own constants, activity model and ion pairs.',
+      lead: 'The waters of the run, given to PHREEQC: a second opinion on the pH, and on which minerals the water would form if it could.',
       facts: [
         ['Database', pqDatabase() ? pqDatabase().name : 'phreeqc.dat'],
-        ['Waters', pq.view ? `${pq.view.report.waters.toLocaleString()} in the last look` : 'none looked at yet'],
+        ['Waters', pq.view ? `${pq.view.report.waters.toLocaleString('en')} in the last look` : 'none looked at yet'],
       ],
       sections: [
-        { heading: 'What PHREEQC is given', list: [
-          'Each species of the run that the database has, under the same name or the renamed one, counted into the element totals PHREEQC takes: `HCO3-` into C(4), `H2` twice into H(0), `(UO2)2(OH)2+2` twice into U(6).',
-          'The pH, walked until PHREEQC’s molality of H+ is the run’s [H+].',
-          'A mineral, an exchanger or a surface of the model, the species on them, and a gas, are not part of the water: a mineral is listed with the phases, an exchanger or a surface is looked at whole, and a gas against the pressure the water holds it at.',
-          'Left out, and listed: water; rtm.html’s `e-`, which is the hydrated electron and not PHREEQC’s; radicals and anything else the database lacks.',
-          'The temperature the model was written at, read from the top of its text; 25 °C for a model that does not say.',
-          '**fill in from the water** (off unless ticked): the water in the panel on the Model tab gives the temperature, and any element the model does not carry at all, such as a background electrolyte, held at its totals. A model written from a water carries all of them already; this is for one that leaves its counter-ions out. A water PHREEQC will not take is said, and left out.',
+        { heading: 'What to look at', list: [
+          '**Phases**: names from the database, `Calcite, CO2(g)`. Left empty, every phase that comes within 3 of saturation somewhere in the run.',
+          '**Cells**: `0, 5, 10-19`. Left empty, all of them.',
+          '**Times per cell**: at most so many of the stored times, spread over the run. 0 takes them all.',
+          '**fill in from the water**: for a model that leaves out what takes no part, such as the salt. The water in the panel on the Model tab then gives what the model has none of, and the temperature.',
         ] },
         { heading: 'What comes back', list: [
-          'The pH as an activity, and the saturation index of every phase that comes within 3 of saturation, or of the **Phases** named, drawn against time for one cell or, under **Show**, against distance at one of the times looked at. The CSV holds every cell and the ionic strength, the charge balance and the activity of water as well.',
-          'Which phases are supersaturated anywhere, and where and when.',
-          'How far the activity coefficients of the model’s own equilibria moved along the run, in log K. That is how far constants made for the start have gone wrong; a model with `ACTIVITY` follows them, and then it says how close its own stay to PHREEQC’s.',
-          'Each mineral of the model: the saturation index PHREEQC finds where the model has some of it, and where it has none.',
-          'An exchanger or a surface of the model: how close what the run has on it is to what PHREEQC loads onto one of the same sites from the same water. The electron: how close the run’s valence states are to PHREEQC’s at the run’s pe. A gas phase: how close each gas’s partial pressure in the run, its fugacity for a real gas, is to the pressure PHREEQC finds the water holds it at.',
-          'A water that is far from neutral, which usually means the model leaves out a counter-ion.',
+          'The pH, and below it how each phase stands to the water: at 0 the water holds all it can of it, above 0 the phase may form, below 0 it dissolves. **Show** draws them over time in one cell, or along the column at one time.',
+          'Under the chart: each phase at its highest, and what the model has of it; how far the activity coefficients have moved; how near an exchanger, a surface, a gas or the electron comes to PHREEQC\'s; and whether the waters are neutral.',
+          'What was left out, and why: radicals, water itself, whatever the database does not know.',
         ] },
-        { heading: 'Settings', text: '**Times per cell**: at most this many stored times, spread over the run (0 reads them all). **Cells**: a list such as `0, 5, 10-19`, or empty for all.' },
-        exportSection(['**CSV**: every water looked at, a row each: its time, cell and layer, its ionic strength, pH, −log m(H+), charge balance and a(H2O), and the saturation index of each phase.', SAVE_HTML], true),
+        { heading: 'While it works', text: 'The button says **Stop**. What was shown before stays if you press it.' },
+        exportSection(['**CSV**: a row for each water that was looked at, with its pH, ionic strength, charge and every saturation index.', savePictures(), ...SAVE_PAGES], true),
       ],
       more: more('A run through PHREEQC', 'help-phreeqc-run'),
     }),
@@ -1027,96 +1014,36 @@
         { heading: 'What comes back', list: [
           'Each model’s mole transfers as bars, dissolving above zero, the ranges as whiskers; and a table of each, with the adjustments PHREEQC made and its three measures of misfit. To four figures, as PHREEQC prints them.',
         ] },
-        exportSection(['**CSV**: every number of every model.', SAVE_HTML], true),
+        exportSection(['**CSV**: every number of every model.', savePictures(), ...SAVE_PAGES], true),
       ],
       more: more('Inverse models through PHREEQC', 'help-phreeqc-inverse'),
     }),
 
     'pq:batch': () => ({
       kicker: 'PHREEQC', title: 'A batch over a table of waters',
-      lead: 'One PHREEQC input run for every row of a table: each {name} in it the row\'s value in the column of that name, the selected output kept row by row.',
-      facts: [['Table', pq.batchTable ? `${pq.batchTable.name}, ${pq.batchTable.rows.length.toLocaleString()} row${pq.batchTable.rows.length === 1 ? '' : 's'}` : 'none opened yet'],
+      lead: 'One PHREEQC input, run once for every water of a table.',
+      facts: [['Table', pq.batchTable ? `${pq.batchTable.name}, ${pq.batchTable.rows.length.toLocaleString('en')} row${pq.batchTable.rows.length === 1 ? '' : 's'}` : 'none opened yet'],
         ['Last batch', pq.batchResult ? batchFact(pq.batchResult) : 'none run yet']],
       sections: [
-        { heading: 'The table', list: [
-          '**Open a table…**: CSV, or an Excel workbook, a water a row and the columns\' names in the first row with anything in it; **Sheet** chooses among a workbook\'s sheets. Read for this visit, never stored or sent anywhere.',
-          '**Rows**: all, or a list such as `1-100, 205` of the table\'s rows, to try a few before the rest.',
-          '**Waters**: **each in turn**, every row asked for; or **drawn at random**, as the Simple Functions draw them -- see Realisations.',
-          '**Solids**: none, or a list such as `Calcite, Gypsum`: each row then runs once for each, in turn, `{solid}` in the input the solid -- see Several solids.',
+        { heading: 'What you give', list: [
+          '**Open a table…**: CSV or an Excel workbook, a water in each row, the names of the columns in the first. One dropped on the tab is opened too. **Sheet** chooses among a workbook\'s sheets.',
+          '**Rows**: all, or a list such as `1-100, 205`, to try a few first.',
+          '**Waters**: each in turn, or drawn at random, as many as **Realisations** says.',
+          '**Solids**: each in turn as `{solid}` in the input, and the lowest kept: `Calcite, Gypsum`. Or a list for each element: `Ba: Barite, Witherite; Sr: Celestite, Strontianite`.',
+          '**Uncertain**: values drawn at random, each a `{name}` in the input: `dU normal 0 0.5`, `dU uniform -1 1` or `dU triangular -1 0 0.5`, with semicolons between. **Draws** is how many times each water is run. The same **Seed** draws the same values again.',
+          'The input: `{Ca}` is the row\'s value in the column named Ca, and what `SELECTED_OUTPUT` or `USER_PUNCH` gives is what comes back. What there is to look at in it is listed under the box. When another input has taken the place of yours, **Bring back the input before** has it, with its settings, until the page is closed.',
         ] },
-        { heading: 'The input', list: [
-          'PHREEQC input as PHREEQC takes it, with the database chosen -- one choice with the PHREEQC tab and the panel: a `SOLUTION`, and whatever PHREEQC should do with it -- `EQUILIBRIUM_PHASES`, `REACTION`, `PHASES` and `NAMED_EXPRESSIONS` of its own.',
-          '`{name}`: the row\'s value in the column of that name, as the table has it, `{pH}` or `{[Ca]tot (m)}`. A name the table has no column for is said before anything runs; one after a `#`, in a comment, is not asked for.',
-          '`SELECTED_OUTPUT`: what to keep of each row\'s run, its `-totals`, `-pH` and the like, or a `USER_PUNCH`; the last row it gives is kept. A table opened with the box empty starts it: a `SOLUTION` with `pH` where the table has it, every other column below, commented, to take or leave.',
-          '**Open an input…**, **Save the input…**: the input as a file, its settings above it as comments -- `# Solids: Calcite, Gypsum`, `# Draws: 100` -- so that it is PHREEQC input still. Opened, they fill their fields, any it does not give left empty; the table and the database it was saved with are said where they are not the ones open.',
+        { heading: 'What you get', list: [
+          'The rows. Press a heading to put them in order by it, and a water\'s name to see all that PHREEQC says of it. A dash means that the water has nothing to make the mineral of.',
+          '**Spread of**, or with solids **Lowest in**: the column that the charts are of. **against**: what it is drawn against in the second. **Named by**: the column that says which water is which.',
+          '**Keep this batch** and **Open a reference…** put another result, in grey, beside the one you run next.',
+          '**Stop** keeps every row that is done.',
         ] },
-        { heading: 'What comes back', list: [
-          'Every row runs on a clean slate (`DELETE -all` first), so nothing one row saved is there for the next; a row PHREEQC refuses keeps the first line of what it said, and the rest go on.',
-          'The first 100 rows as a table; **Stop** ends it once the parts running are done, keeping every part done.',
-          'The parts run on as many copies of PHREEQC at once as the computer has cores to spare, at most eight, the status saying how many; what comes back is the same however many, only sooner.',
-        ] },
-        { heading: 'Several solids', list: [
-          'With solids listed, `{solid}` in the input is each in turn, as `{solid} 0 10` under `EQUILIBRIUM_PHASES`: each row runs once for each solid; a column of the table named solid is then not used.',
-          '**Lowest in**: for each row, the run with the lowest value in that column of the selected output, and the solid that gave it -- the least that stays dissolved with whichever solid holds it lowest. Unless another is chosen, the first total of an element.',
-          'Above the rows, each solid: in how many rows it was the lowest, how many of its runs PHREEQC refused, and what it said first. A row with a solid refused names it, for the lowest is then of the others.',
-          'Several elements at once: a list for each, `Ba: Barite, Witherite; Sr: Celestite, Strontianite`. Each element\'s lowest is kept in its total, `Ba(mol/kgw)`, among its own solids only -- another\'s leave it where it was -- so the input\'s `-totals` must give each. The table has every element\'s lowest and the solid that gave it; **Spread of** chooses whose spread is drawn.',
-        ] },
-        { heading: 'Uncertain values', list: [
-          '**Uncertain**: none, or values to draw at random, each a name, how it varies and its numbers, apart by semicolons: `dU normal 0 0.5` (a mean and a standard deviation), `dU uniform -1 1` (the least and the most), `dU triangular -1 0 0.5` (the least, the likeliest and the most).',
-          'Each is a `{name}` in the input, where the value drawn goes: in a `log_k`, or a named expression\'s `log_k` that `-add_logk` adds. A name the input has not, or that the table has as a column, is said before anything runs.',
-          '**Draws**: with the waters each in turn, how many times each row runs, 10 unless said, each time with values drawn afresh; with solids, every solid of a draw has the same values. **Seed**: 1 unless said; the same seed draws the same values again, a row\'s the same whichever other rows run.',
-          'Each draw keeps the values it drew, in the table and in what Export saves; the spread is over every row\'s every draw.',
-        ] },
-        { heading: 'Realisations', list: [
-          'With **Waters** drawn at random, the batch runs **Realisations**, as many as the rows asked for unless said: each takes a water at random from those rows, with replacement, and draws its values afresh -- as the Simple Functions drew them for SR-Site and the PSAR.',
-          'Each by a Latin hypercube over the realisations, as @Risk drew them: the shares 0 to 1 cut into as many strata as realisations, every stratum taken once, in an order of its own for the water and for each value, a point at random in it. With as many realisations as rows, every water is taken once.',
-          '**Seed** draws the same waters and values again; a realisation\'s are the same whichever others run. The table has the realisation, the row it took and its values; the spread is over the realisations.',
-        ] },
-        { heading: 'Every element at a glance', list: [
-          'With solids listed for two elements or more, above the spread: each element\'s lowest of every row, draw or realisation in one box plot, on a log axis -- the box from the 25th to the 75th percentile, the median in it, the whiskers from the 5th to the 95th, the smallest and the largest marked -- the batch kept grey beside.',
-          'Under it a table of the same numbers, the solids that held each element lowest and in what share, and the share above a line: **share above**, 0.01 mol/kgw unless said, the Simple Functions\' line for an element its solubility does not limit, drawn across the plot.',
-          'A box or a row clicked draws that element\'s spread below. Export has the plot as SVG, PNG or a page under Every element; the workbook has the table on a sheet of its own; MATLAB (CSOL) every element\'s lowest of every unit, as SR-Site\'s and the PSAR\'s files.',
-        ] },
-        { heading: 'The spread over the waters', list: [
-          'A chart of the column chosen -- **Lowest in**, or **Spread of** without solids -- a step for each water, or each draw of a water: for each value, the share at or below it. On a log axis where the values are all above nought and span a factor of ten or more.',
-          'The median and the 95th percentile marked; beside the chart, the number of waters, the smallest, the 5th percentile, the median, the 95th percentile and the largest. A percentile lies between the two nearest values, as Excel\'s PERCENTILE.INC and NumPy\'s percentile put it.',
-          'A row PHREEQC refused, or whose run gives no number there, is left out, and counted.',
-          '**Show**: the share at or below each value, the share above it (an exceedance curve), or a histogram of the values\' logarithms, a tenth of a decade a bar -- with solids, a bar a solid, stacked.',
-          '**fitted, normal and skew-normal**: the two distributions of the logarithms that fit the values best, by maximum likelihood as SimpleFunctions.html fits them, dashed and dotted over the chart; under the numbers, the normal\'s mean and standard deviation, the skew-normal\'s ξ, ω and α, and the better of the two by Akaike\'s criterion.',
-        ] },
-        { heading: 'Beside a reference', list: [
-          '**Open a reference…**: a file of values set beside the batch as a batch kept is, grey -- MATLAB (a struct array as SR-Site\'s and the PSAR\'s CSOL, a struct of vectors, or vectors), CSV or Excel (a column each, named as an element or as a column of the batch, as a batch saved as CSV has them), or HDF5 (a dataset an element). For the visit, in place of a batch kept; **Forget it** lets it go.',
-          'With a batch kept or a reference beside, the two-sample Kolmogorov–Smirnov distance D between them and its p-value: under the spread\'s numbers, and for each element in Every element. Two samples of one distribution, 7,000 a side, give D below about 0.02.',
-        ] },
-        { heading: 'What carries the spread', list: [
-          'Under the spread, for its column: Spearman\'s rank correlation of each value drawn, and of each column of the table that varies -- a property of the water -- with it over the rows, draws or realisations, the largest in size as bars, **the** 10, 15, 30 or all; a value drawn in one colour, a column of the table in another. Within ±2/√n, dotted, is what chance alone gives.',
-          'With the realisations of one water -- **Rows** that row, **Waters** drawn at random -- the values drawn alone: what carries the spread for that water.',
-          'Export has the bars under What carries the spread; the workbook every input\'s ρ with every element, on a sheet of its own.',
-        ] },
-        { heading: 'A map', list: [
-          'Where the table has columns of places, each water at its place -- **Map over** two of the table\'s columns, those named X and Y unless others are chosen, — for none -- coloured by its result on one hue, light to dark (dark to light on the dark page), the key beside it, logarithmic where the values span a factor of ten or more.',
-          'With draws, each water\'s colour is the median of its draws, and a click looks at the draw nearest it. Two columns named as places keep the same scale both ways. Export has it as SVG, PNG or a page, under The map.',
-        ] },
-        { heading: 'A batch kept beside', list: [
-          '**Keep this batch**: kept for the visit, and the next batch you run drawn beside it -- the kept spread\'s curve grey behind the new one, its numbers in a column of their own, its points faint behind in the chart against a column -- where it has a result in the same column.',
-          'The line under the bar says what is kept; **Forget it** lets it go. The workbook has the kept batch\'s table, input and spread too.',
-        ] },
-        { heading: 'One water in full', list: [
-          'A row of the table, or a point of either chart, clicked: that water is run again -- the input as the batch filled it, the same draw, with solids the solid that gave the lowest -- and PHREEQC\'s whole output for it shown: its species with their molalities and activities, its saturation indices, what each phase did.',
-          'Where every run of it was refused, the first, and what PHREEQC said with the input as filled. **Save as text…** keeps it; **Close** puts it away. Only with the database the batch ran with.',
-        ] },
-        { heading: 'Against a column', list: [
-          'Under the spread, the same result against something else, a point for each water or draw: **against** a column of the table with numbers in it, a value drawn, or another of PHREEQC\'s columns, of the run kept.',
-          'With solids, a colour for each solid, in the order they are listed, the legend naming them. Each axis is logarithmic where its values are all above nought and span a factor of ten or more.',
-          'Unless another is chosen, a value drawn, else the table\'s pH, else its first column. A point with no number for either is left out, and the note under the chart counts them.',
-        ] },
-        exportSection(['**Report**: the batch as one page that opens in any browser -- what was run (the table, rows, database, PHREEQC\'s version, solids, values drawn, the input in full, the batch kept), the spread\'s numbers, the solids and the rows, and the charts, live.',
-          '**CSV**: every row, with the table\'s values the input asked for, what PHREEQC gave, and what it said where it refused; with solids, each row\'s lowest and the solid that gave it.',
-          '**CSV, every run**: with solids, each row with each solid.',
-          '**Excel**: the same, a sheet each, the spread\'s numbers on one, and the input on a sheet of its own.',
-          '**MATLAB (CSOL)**, with solids listed for each element: the file SR-Site and the PSAR kept their solubility limits in -- a struct array CSOL(1×N), a row, draw or realisation each, one field per element, its lowest in mol/kgw; NaN where it has no number, the status line counting them. **as SR-Site\'s**: the elements those files gave no limit too, Ac, C, Ca, Cd, Cl, Cs, Eu, H, I, Mo and Rn, at 1e17. SimpleFunctions.html\'s Compare tab reads it.',
-          '**SVG**, **PNG**: the spread\'s chart as it is drawn; **HTML**: the chart, live, as a page of its own, the input under it.',
-          'The chart against a column and the map, each the same, under headings of their own.']),
+        { heading: 'What is kept', text: 'The table and what came of it stay in this browser, and nowhere else. When the page is loaded again **Bring it back** has them as they were, and **Forget it** takes them away. More than 64 MB is not kept, which is said under the table. Of a workbook the sheet that was run is kept, not its others.' },
+        exportSection(['**Report**: everything as one page that opens in any browser.',
+          '**CSV**, **Excel**: every row, by name, with what the input asked of the table and what PHREEQC gave.',
+          '**MATLAB (CSOL)**, with solids for each element: the lowest totals as SKB\'s safety assessments keep them.',
+          '**SVG**, **PNG**, **HTML**: each chart. **Figure…** sets its size and type for a report.']),
       ],
       more: more('A batch over a table of waters', 'help-phreeqc-batch'),
     }),
@@ -1127,28 +1054,21 @@
       const b = pq.batchRebuilt;
       return {
         kicker: 'Batch', title: 'The waters rebuilt from reference waters',
-        lead: 'Each water of the batch\'s table taken as a mixture of a few reference waters, each with all it has: its shares fitted to what both tables have, the reference waters mixed in those shares in PHREEQC, each mixture brought to the phases asked for -- and the batch then runs on whole waters.',
+        lead: 'For a table that has only a few numbers for each water. If each is a mixture of some reference waters, where everything has been measured, what is missing can be worked out.',
         facts: [['Reference waters', ref ? (ref.error ? ref.error : ref.waters.map((w) => w.name).join(', ')) : 'none given yet'],
           ['Fitted on', pq.mix.fit || 'what both tables have, unless said'],
           ['Then', `${pq.mix.phases || 'nothing'}${pq.mix.temp ? ` at ${pq.mix.temp} °C` : ''}`],
           ['The batch on', b ? (pq.batchTable === b.rebuilt ? 'the rebuilt waters' : 'the table as opened') : 'the table as opened']],
         sections: [
-          { heading: 'The reference waters', list: [
-            'A row each, the names in the first: its **name**, **pH**, **pe** and **temp** (°C, 25 unless given), then what it has in mol/kgw, each column named as PHREEQC names it in a SOLUTION -- Ca, Cl, S(6), S(-2), C(4), Fe(2) -- or as the Simple Functions\' columns are, [Ca]tot (m). Written in the box, CSV or tab between, or opened from a CSV file or an Excel workbook\'s first sheet. Two at least, eight at most.',
-            'They go into PHREEQC as written, each a SOLUTION of its own: a constituent the database names otherwise -- C(+4) in some, C(4) in others -- is refused there, and the report says so.',
-          ] },
-          { heading: 'The shares', list: [
-            'For each row, a share of each reference water, none below nought, all summing to one: the mixture nearest the row on what the shares are fitted on, in the weighted relative misfit -- every subset of the reference waters tried free, the best of those whose shares are all at least nought, which is the least-squares mixture exactly.',
-            '**Fit the shares on** says what with: Cl, Na, Ca, SO4 and HCO3 at a third of the weight unless said, of those both tables have; a table\'s column is found by what it is of, [SO4-2]tot (m) for SO4. Carbonate is weighted less: reactions move it, and a table may give the free HCO3- where the reference waters give the total.',
-            'A row with nothing of any of them has no shares, and is left as it is.',
-          ] },
-          { heading: 'The mixture', list: [
-            'In PHREEQC, with the batch\'s database: the reference waters, their MIX in the row\'s shares, then, at the temperature given, each phase brought to saturation (or to the SI given after its name) with 10 mol of it there to dissolve or form -- Calcite unless said. The batch\'s lanes run it, as many PHREEQCs at once as the batch uses.',
+          { heading: 'What to give', list: [
+            '**The reference waters**: two to eight, a row each, with the names of the columns in the first row: `name`, `pH`, `pe`, `temp` in °C, and then what is in them in mol/kgw, named as in a `SOLUTION`: `Ca`, `S(6)`, `C(4)`. Written in the box, or opened from a CSV file or a workbook.',
+            '**Fit the shares on**: what to go by, each with its weight if that is not 1: `Cl, Na, Ca, SO4, HCO3 0.3`. Chloride says the most, since nothing but mixing moves it, and carbonate the least.',
+            '**Then bring each mixture to**: minerals that the mixture is put at rest with, `Calcite, Quartz -0.2`, and **at** which temperature.',
           ] },
           { heading: 'What comes out', list: [
-            'A table, which the batch then runs on: the table\'s own columns that are no constituent (a place, a name), then the Simple Functions\' -- pH, Eh (mV), I (m), [HCO3-] (m), [SO4-2]tot (m), [Cl]tot (m), [Ca]tot (m), [Mg]tot (m), [Na]tot (m), [K]tot (m), [Fe]tot (m), [Si]tot (m), of those the reference waters have -- then every other element\'s total and each valence state\'s, the pe, the shares, the misfit and each phase\'s saturation index.',
-            'The Simple Functions\' menu takes it as it is: Version A reads each water\'s own Eh and iron. **Use the table as opened** puts the batch back on the table, **Use the rebuilt waters** on the rebuilt one again; **Save the rebuilt waters…** keeps them as CSV.',
-            'The report says how well each water is a mixture of them, the shares, how near the rebuilt water is to the table\'s own on what was fitted and the pH, and its Eh.',
+            'For each row the shares that come nearest it, none below zero and all of them together 1, mixed in PHREEQC. A row with nothing to go by is left as it is.',
+            'A table with your own columns and all that the mixtures hold. The batch runs on it. **Use the table as opened** goes back, and **Save the rebuilt waters…** writes it to a file.',
+            'The report says how well each water is a mixture of them.',
           ] },
         ],
         more: more('The waters rebuilt from reference waters', 'help-phreeqc-mix'),
@@ -1194,32 +1114,15 @@
         ['Ticked', listOf([sfChoices().pHm && 'the pH as a concentration', sfChoices().kept && 'the water kept as it is'].filter(Boolean))
           || 'neither: PHREEQC\'s own ways']],
       sections: [
-        { heading: 'What the menu sets up', list: [
-          '**The database**: phreeqc.dat with the Simple Functions\' species and solids put in, every constant theirs to the last digit; chosen for the batch, the PHREEQC tab and the panel alike, and made again on the next visit.',
-          '**The input**, Version B or A, below. **Solids**: each element\'s candidates, its lowest kept, as the Simple Functions keep it.',
-          '**Uncertain**, with the constants drawn: every constant of the 20 elements drawn normal about its value, its ± two standard deviations, as the Simple Functions draw them; **Waters** drawn at random, a realisation a water unless **Realisations** says otherwise, the water and the constants by Latin hypercube, as SR-Site and the PSAR drew them. The major ions keep phreeqc.dat\'s constants, undrawn.',
-          '**The table**: the one open, where it has the columns, named as the Simple Functions read them -- pH, Eh (mV), [HCO3-] (m), [Ca]tot (m) and the like; with none open, their reference waters, which **Their reference waters** opens too. **Rows** then asks for those with every value the version needs.',
-        ] },
-        { heading: 'Version B and Version A', list: [
-          '**Version B**: each water first conditioned with goethite and magnetite at its own pH, its free HCO3- held at the table\'s; then each solid in turn with them, the pH held. Conditioning dissolves iron, the more the lower the pH: below pH 7 tenths of a mole, the ionic strength 1 or more, which the Simple Functions do not count.',
-          '**Version A**: each water at its own pH and Eh, with the table\'s iron; then each solid in turn, the pH and the Eh held.',
-        ] },
-        { heading: 'As the Simple Functions take it', list: [
-          'No methane and no sulfide; calcite and siderite never form; the free HCO3- the table gives held, not the total. Mg and K go in as themselves where the table has them; the Simple Functions add Mg to Ca.',
-          'Each solid offered as 0.02 mol to a kilogram of water, twice the Simple Functions\' line between a solubility limit and none (0.01 mol/kgw): a solid that dissolves completely gives its element 0.02 mol/kgw for each atom of it in its formula, above the line, so that Every element\'s share above 0.01 is the share not solubility limited.',
-        ] },
-        { heading: 'As the Simple Functions do, where ticked', list: [
-          '**The pH as a concentration**: [H+] = 10^-pH, as the Simple Functions read the pH; PHREEQC reads it as a pH meter does, as the activity of H+, a tenth of a unit apart in a saline water. Nickel, whose solid dissolves with [H+] squared, comes out some 0.2 log units lower ticked.',
-          '**The water kept as it is**: no solid dissolves; a trace of the solid (1e-12 mol) goes into the water, and its limit is the total that would saturate the water with it, from its saturation index. Unticked, a dissolving solid brings its own sulphate or carbonate into the water: strontium 0.1 to 0.5 log units lower.',
-          'With both, every element\'s median within 0.06 log units of SimpleFunctions.html on the reference waters; left in Version B, the conditioning\'s iron and acid at a low pH. A tick writes the batch\'s input again at once while it is as the menu set it up.',
-        ] },
-        { heading: 'Where PHREEQC differs', list: [
-          'Its activity model and its own species of the major ions, and every mass balance: a dissolving solid changes the water it dissolves in. On the reference waters the two agree within 0.3 log units in 156 of 159 results, apart from the three most saline, for which neither activity model is made.',
-          'The pH is held with hydrochloric acid, added or taken out. A run whose pH could not be held gives no totals, so that it is never the lowest; PHREEQC refuses some solids that dissolve away, as elemental selenium, and in Version B the cement pore water, at pH 12.5 with no acid in it to take out.',
-        ] },
-        { heading: 'For the transport calculations', list: [
-          '**Export, MATLAB (CSOL)**: the realisations as SR-Site and the PSAR kept them, a struct array CSOL(1×N) with each element\'s lowest in mol/kgw; **as SR-Site\'s** adds the elements they gave no limit, at 1e17. SimpleFunctions.html\'s Compare tab reads the file, element by element against its own run, with the Kolmogorov–Smirnov distance.',
-        ] },
+        { heading: 'What the menu sets up',
+          text: 'The database, which is phreeqc.dat with the Simple Functions\' own species, solids and constants put in; the input; the solids of each element; and with the constants drawn, what to draw. Then press the run button.',
+          list: [
+            '**Version B**: each water is first at rest with goethite and magnetite, as SR-Site and the PSAR had it. **Version A**: the Eh, in mV, and the iron are the table\'s own.',
+            '**The constants drawn**: each constant at random about its value, each time in a water at random. **as they are**: each water once.',
+            '**The pH as a concentration**, **The water kept as it is**: ticked, the two are taken as the Simple Functions take them, and each element\'s median is within 0.06 log units of what SimpleFunctions.html gives. Without the ticks PHREEQC takes the pH as an activity, and a solid that dissolves changes the water.',
+            '**Their reference waters**: the twelve of TR-10-61 as the table.',
+          ] },
+        { heading: 'The table', text: 'The one that is open, with its columns named as the Simple Functions read them: pH, Eh (mV), [HCO3-] (m), [Ca]tot (m) and so on, in mol/kgw. With none open, their reference waters are taken. **Rows** is set to those that have every value the version needs.' },
       ],
       more: more('The Simple Functions on PHREEQC', 'help-phreeqc-sf'),
     }),

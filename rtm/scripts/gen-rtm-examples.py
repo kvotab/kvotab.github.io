@@ -26,12 +26,13 @@ OUT = ROOT / 'rtm/js/rtm-examples.js'
 EXAMPLES = [
     dict(
         id='ab', group='Getting started', label='A → B → C',
-        about='The smallest thing that runs: three species, two first-order steps, one stirred '
-              'cell. B rises and falls; the three always add up to one.',
         view={'tab': 'time', 'picked': ['A', 'B', 'C'], 'cell': 0, 'logT': False, 'logY': False},
         text='''\
-# The smallest model that does anything: A decays to B, B to C.
-# Everything after a # is a comment.
+# A turns into B, and B into C, in one stirred glass.
+#
+# What stands after a # is a comment, for you and not for the page. Each part
+# of the text begins with its name in < >. On the line of a reaction, k says
+# how fast it goes: k times what there is of the substance before the arrow.
 
 <SETTINGS>
 MODE = batch          # one stirred cell, no transport
@@ -50,15 +51,14 @@ B => C, k = 0.2
     ),
     dict(
         id='mm', group='Getting started', label='Michaelis–Menten',
-        about='A rate law of your own rather than mass action: v_max·S/(K_m + S), with the '
-              'constants named on the line. Shows the r = form and [S] for a concentration.',
         view={'tab': 'time', 'picked': ['S', 'P'], 'cell': 0, 'logT': False, 'logY': False},
         text='''\
-# A rate law written out, instead of mass action.
+# An enzyme that turns S into P, and can only work so fast.
 #
-# With k = the rate is k times each reactant raised to its coefficient. With
-# r = you write the rate yourself, and a concentration goes in brackets so
-# that a name like H+ is never read as arithmetic.
+# With k = the page works out the rate by itself: k times what there is of
+# each substance before the arrow. With r = you write the rate. [S] is how
+# much there is of S. The brackets keep a name like H+ from being read as an
+# addition.
 
 <SETTINGS>
 MODE = batch
@@ -75,27 +75,25 @@ S => P, r = vmax*[S]/(km + [S]), vmax = 1.0E-5, km = 2.0E-4
     ),
     dict(
         id='robertson', group='Standard test cases', label='Robertson (1966), stiff kinetics',
-        about='The test case stiff solvers are measured against: three rate constants spanning '
-              'nine orders, and A + B + C exactly 1 for all time. At t = 0.4 the published '
-              'answer is 0.9851721, 3.3864e-5, 0.0147939 — this page gives it to seven figures.',
         reference='H. H. Robertson, "The solution of a set of reaction rate equations", in '
                   'J. Walsh (ed.), Numerical Analysis: An Introduction, Academic Press (1966). '
                   'Used as the stiff benchmark by Hairer & Wanner and by every ODE suite since.',
         view={'tab': 'time', 'picked': ['A', 'B', 'C'], 'cell': 0, 'logT': True, 'logY': True, 'yFrom': '1e-10'},
         text='''\
-# Robertson's problem, the classic test of a stiff solver.
+# Robertson's problem, from 1966: the classic test of a solver.
 #
 #   A       -> B         k1 = 0.04
-#   B + B   -> C + B     k2 = 3e7      (B is consumed and remade: a catalyst)
+#   B + B   -> C + B     k2 = 3e7      (one B is used up, the other comes back)
 #   B + C   -> A + C     k3 = 1e4
 #
-# A + B + C is exactly 1 for all time, which is the first thing to check: at
-# a tight tolerance this page holds it to 3e-15. B rises to 3.65e-5 within the
-# first hundredth of a second and then falls away for ever.
+# The fastest reaction is nearly a billion times as fast as the slowest. A
+# solver has to take long steps all the same, or it never gets to the end.
 #
-# The point everyone quotes is t = 0.4, where the answer is
+# A + B + C is exactly 1 at every time, which is the first thing to check. B
+# rises to 3.65e-5 within the first hundredth of a second, and then falls and
+# falls. The answer that everybody quotes is the one at t = 0.4:
 #     A = 0.9851721   B = 3.3864e-5   C = 0.0147939
-# Tick all three species, set the time axis to log, and read it off.
+# Tick all three, with a log time axis, and read it off.
 
 <SETTINGS>
 MODE = batch
@@ -115,18 +113,18 @@ B + C => A + C, k = 1.0E4
     ),
     dict(
         id='brusselator', group='Standard test cases', label='Brusselator, an oscillator',
-        about='A reaction set that does not settle: X and Y go round a limit cycle for ever. '
-              'Worth drawing with a linear time axis rather than a log one.',
         reference='Prigogine and Lefever (1968). The parameters here are the usual A = 1, B = 3, '
                   'which is past the Hopf bifurcation at B = 1 + A².',
         view={'tab': 'time', 'picked': ['X', 'Y'], 'cell': 0, 'logT': False, 'logY': False},
         text='''\
-# The Brusselator: an autocatalytic set with a limit cycle.
+# The Brusselator: two substances that never come to rest.
 #
-# A and B are held (fixed), so the set never runs down. With B = 3 > 1 + A²
-# the steady state is unstable and X and Y circle it for ever.
+# X makes more of itself, and uses up Y as it does. When the Y is gone it
+# stops, until there is enough Y again. A and B are fixed: what they give is
+# never used up.
 #
-# Turn the log time axis OFF to see the oscillation.
+# It goes round for ever when B is more than 1 + A², which is 2 here. With less
+# it comes to rest, at X = A and Y = B/A.
 
 <SETTINGS>
 MODE = batch
@@ -148,19 +146,16 @@ X => , k = 1.0                    # X leaves
     ),
     dict(
         id='carbonate', group='Chemistry', label='Carbonate speciation',
-        about='Three coupled equilibria solved before the run: pH, the carbonate system, and the '
-              'conserved totals worked out from the stoichiometry alone.',
         view={'tab': 'composition', 'comp': {'view': 'listing', 'along': 'time', 'cell': 0}},
         text='''\
-# Equilibria rather than rates.
+# Carbon dioxide in water: what becomes of it, and the pH that makes.
 #
-# EQUILIBRATE = 1 puts the starting concentrations on these relations before
-# anything is integrated: a damped Newton iteration in ln C. What it may not
-# change is worked out from the relations themselves -- total carbon and
-# charge here -- so no table of elements is needed.
+# There are no rates here. What is under <EQUILIBRIUM> goes so fast that it is
+# always done. EQUILIBRATE = 1 has the page put the water in balance before
+# the run begins. All the carbon together stays the same as it does, and so
+# does the charge: the page finds out from the relations what is to be kept.
 #
-# Compile this and the panel reports the conserved totals. The starting
-# numbers below are deliberately nowhere near equilibrium.
+# The amounts below are far from the answer on purpose.
 
 <SETTINGS>
 MODE = batch
@@ -183,19 +178,16 @@ HCO3- <=> H+ + CO3-2,   logK = -10.33
     ),
     dict(
         id='tracer', group='Transport', label='Tracer in a column',
-        about='Advection and dispersion along a column, against the Ogata–Banks solution. The '
-              'upwind scheme adds v·Δx/2 of dispersion of its own, which is what the warning '
-              'about the grid is for: halve the cells and watch it appear.',
         view={'tab': 'profile', 'picked': ['X'], 'profile': {'species': 'X', 'times': '2.5e4, 5e4, 1e5, 2e5, 3e5', 'log': False}},
         text='''\
-# A tracer entering a column of flowing water.
+# Something dissolved follows the water down a column.
 #
-# LEFT = dirichlet holds the face at the concentration on the species line;
-# the front then travels at the pore velocity and spreads by D.
+# LEFT = dirichlet holds the water at the inlet at left=. The front goes as
+# fast as the water in the pores, and gets wider by D.
 #
-# The answer is Ogata and Banks (1961), with D + v*dx/2 rather than D --
-# first-order upwinding disperses on its own, and the page says so when that
-# part gets large. Try CELLS = 20 and read the warning.
+# The exact answer is Ogata and Banks's, from 1961. The cells widen the front
+# too, as if D were larger by half a cell's length times the speed. With
+# CELLS = 20 that is a lot, and the page says so under the text.
 
 <SETTINGS>
 MODE = transport
@@ -219,25 +211,18 @@ X  0.0  D=2.0E-8  left=1.0
     ),
     dict(
         id='danckwerts', group='Transport', label='Danckwerts inlet and free exit',
-        about='The third-type inlet: the flow carries the concentration in and nothing else '
-              'crosses. The column then balances exactly — what goes in less what leaves is all '
-              'that changes the mass in it, to one part in 10^15. It opens on Against time in pore '
-              'volumes, X at four cells a quarter of the column apart: at a Péclet number of 5 the '
-              'front spreads as it goes, half-way up at 0.29 pore volumes a quarter of the way along '
-              'and at 0.86 at the outlet.',
         view={'tab': 'time', 'picked': ['X'], 'cells': '9, 19, 29, 39', 'timeIn': 'pv', 'logT': False, 'logY': False},
         text='''\
-# The four kinds of face, and why the inlet matters.
+# What may cross the ends of a column, and why it matters at the inlet.
 #
-#   robin (cauchy)  the flow carries left= in and NOTHING else crosses:
-#                   the whole flux through the face is u*c. Danckwerts' inlet.
-#   free (outflow)  zero gradient; the flow takes what it takes.
-#   dirichlet       the face HELD at left=, which adds a diffusive flux on top
-#                   of what the water brings -- more goes in than the flow
-#                   carries, and the column's mass balance does not close.
-#   neumann         nothing crosses.
+#   robin      the water carries left= in, and nothing else crosses. This is
+#              the inlet of a column that is fed. Danckwerts described it.
+#   free       the water takes out what it has.
+#   dirichlet  the end is held at left=. More comes in than the water brings,
+#              for it spreads in by itself as well.
+#   neumann    nothing crosses: a wall.
 #
-# Switch LEFT to dirichlet and compare the profiles at the same time.
+# Write LEFT = dirichlet, and compare the column at the same time.
 
 <SETTINGS>
 MODE = transport
@@ -259,16 +244,15 @@ X  0.0  D=2.0E-7  left=1.0
     ),
     dict(
         id='retarded', group='Transport', label='Sorption: a retarded front',
-        about='R = on a species line is the coefficient on the left of R·dC/dt = …: a retardation '
-              'factor. R = 4 makes the front travel at a quarter of the water speed, and slows '
-              'the reactions by the same factor.',
         view={'tab': 'profile', 'picked': ['X', 'Y'], 'profile': {'species': '*ticked', 'times': '6e5', 'log': False}},
         text='''\
-# Sorption as a retardation factor.
+# Two fronts: one goes with the water, the other clings to the grains.
 #
-# R= (or mass=) divides everything that happens to a species, transport and
-# reactions alike. Y has R = 4 and so travels at a quarter of X's speed.
-# It may also name a parameter, which is how it varies down a column.
+# R= on a species' line says how many times slower it goes. Y has R = 4: three
+# quarters of it sit on the grains at any time, and one quarter goes with the
+# water. Its reactions are slowed as much, for they reach only what is in the
+# water. R= may also be the name of a parameter, and so differ from cell to
+# cell.
 
 <SETTINGS>
 MODE = transport
@@ -291,18 +275,15 @@ Y  0.0  D=2.0E-8  left=1.0  R=4     # four times slower
     ),
     dict(
         id='doseprofile', group='Transport', label='A source that varies down the column',
-        about='<PARAMETERS> gives a named number that may differ from cell to cell — here a dose '
-              'rate dying away from a surface over the range of an alpha particle. The '
-              'expression may use x, the cell centre in metres.',
         view={'tab': 'profile', 'picked': ['P'], 'profile': {'species': 'P', 'times': '0.5, 1, 2, 5, 10, 20', 'log': False}},
         text='''\
-# A parameter that varies with position.
+# A source that is strong at one end and hardly there at the other.
 #
-# The value is an expression in x (the cell centre, in metres), i (the cell
-# index) and any parameter named above it, worked out once when the model
-# compiles. This is how a dose rate that dies away from a surface is written,
-# or a porosity that changes down a column, or a rate constant following a
-# temperature.
+# Under <PARAMETERS> a number can be worked out for every cell, from x, how
+# many metres in its middle lies, and i, its place in the row. Here it is the
+# dose rate of a radiation that fades away from a surface. A porosity that
+# changes along a column, or a rate that follows a temperature, is written in
+# the same way.
 
 <SETTINGS>
 MODE = transport
@@ -326,25 +307,25 @@ DOSE  all  0.64*exp(-x/3.0E-5)    # Gy/s, falling over the alpha range
     ),
     dict(
         id='matrixtracer', group='Dual porosity', label='Matrix diffusion: a tracer',
-        about='A fracture beside porous rock. The breakthrough is held back by diffusion into the '
-              'stagnant pore water, and follows the erfc solution for a semi-infinite matrix.',
         view={'tab': 'time', 'picked': ['X'], 'cell': 99, 'logT': False, 'logY': False},
         text='''\
-# Dual porosity: water flows along a fracture, the rock beside it is stagnant.
+# Water flows along a crack. The rock beside it holds water that stands still.
 #
-# Every cell of the column has layers of rock behind it, reaching MATRIX_DEPTH
-# into the rock: twelve unless MATRIX_CELLS says otherwise. They grow
-# geometrically from the wall, because the gradient is steepest there, and the
-# first is worked out from the path -- here about 9 cm, thin enough for the
-# fastest change the outflow can still show. MATRIX_FIRST sets it instead.
+# Each cell of the column has layers of rock behind it, down to MATRIX_DEPTH:
+# twelve, unless MATRIX_CELLS says otherwise. The first is thin, and each one
+# is thicker than the one before, for most of it happens next to the crack.
+# The page works out the first by itself, here about 9 cm. MATRIX_FIRST sets
+# another.
 #
-# WETTED_SURFACE is the rock surface a cubic metre of flowing water touches;
-# APERTURE (2b) says the same thing as 2/aperture.
+# WETTED_SURFACE is how many square metres of rock each cubic metre of the
+# water in the crack touches. APERTURE, the width of the crack, says the same
+# thing in another way.
 #
-# The breakthrough at the far end follows
+# The exact answer at the far end is
 #     c/c0 = erfc( aw*tw*sqrt(De*Rm) / (2*sqrt(t - tw)) )
-# with tw the water travel time -- to within 0.01 on this grid, and better on
-# a finer one. Set MATRIX_CELLS = 0 and the tracer arrives at once instead.
+# with aw the wetted surface and tw the time the water takes. The run is within
+# 0.01 of it on these cells, and nearer on more. With MATRIX_CELLS = 0 there is
+# no rock, and the tracer comes with the water.
 
 <SETTINGS>
 MODE = transport
@@ -370,36 +351,30 @@ X  0.0  D=0  left=1.0  Dm=1.0E-3    # Dm: the effective diffusivity in the rock
     dict(
         id='farfield', group='Dual porosity',
         label='A far-field path, as Kompartment starts one',
-        about='Kompartment’s far-field path with its own defaults: a travel time of 100 years, '
-              'F = 10⁵ a/m, Péclet number 10, 20 cells, twelve matrix layers matched to diffusion '
-              'into 12.5 m of rock, and the rock going on past the release point. Pick “flux '
-              'through the right end” on Against time for the release.',
         reference='The path is the one a new far-field block in Kompartment starts with, and this '
                   'text gives the same transport matrix to round-off (rtm/tests, '
                   'section 9). FARF31 solves the same path exactly, in the Laplace domain.',
         view={'tab': 'time', 'picked': ['Tracer', 'Ra226'], 'cell': 'right', 'logT': True, 'logY': True, 'yFrom': '1e-8'},
         text='''\
-# A far-field path, said the way SKB describes one, with Kompartment's
-# defaults for a new far-field block.
+# Two substances on their way through rock, set up as the app Kompartment does
+# it for a new path through the rock.
 #
-# The path is a travel time and a flow-related transport resistance F, the
-# wetted surface times the travel time: aw = F/tw = 1000 m2 of wall per m3 of
-# water. The rock is MATRIX_DEPTH deep, its porosity and density given, and
-# each nuclide brings its De and Kd, which become its capacity in the rock,
-# eps + rho*Kd. Kdf= would add sorption on the fracture coating.
+# TRAVEL_TIME is how long the water takes. TRANSPORT_RESISTANCE, called F, is
+# that time multiplied by how much rock the water touches: 1000 m2 to each m3
+# of it here.
+# Every substance has a De, how fast it spreads in the rock, and a Kd, how
+# strongly it clings to it. Kdf= would let it cling to the walls of the crack
+# as well.
 #
-# The numerics are Kompartment's: 20 cells along the path, twelve matrix
-# layers matched to diffusion into the rock with the first worked out from
-# the path, and the rock going on past the release point -- RIGHT =
-# semi-infinite, with as many cells past the end as the dispersion needs.
-# "Flux through the right end" on the time chart is then the release FARF31
-# gives, here for a unit release a year into the path from t = 0.
+# There are 20 cells along the crack and twelve layers of rock behind each.
+# RIGHT = semi-infinite lets the rock go on beyond the place where the release
+# is read. One unit a year is let in from the start, and "flux through the
+# right end" on Against time is what comes out.
 #
-# The tracer all comes through in the end, held back by the rock. Ra-226
-# sorbs and decays on the way, and of a steady unit release 2.2E-5 a year
-# arrives in the end on these 20 cells, where FARF31's exact answer is
-# 1.72E-5. The cells along the path decide that, not the layers: 40 give
-# 1.84E-5 and 80 give 1.75E-5, a fourth of the error per doubling.
+# The tracer all gets through in the end. Radium-226 clings to the rock, and
+# decays there: 2.2E-5 of what is let in comes out on these 20 cells, where the
+# exact answer, FARF31's, is 1.72E-5. More cells come nearer: 40 give 1.84E-5,
+# and 80 give 1.75E-5.
 
 <SETTINGS>
 MODE = transport
@@ -429,27 +404,21 @@ Ra226 => , k = 4.3322E-4, on = inventory   # 1 600 a, of the whole inventory
     dict(
         id='releasehistory', group='Dual porosity',
         label='A release history through a far-field path',
-        about='What a near field lets out, year by year, read from a table at the clock and fed '
-              'into Kompartment\u2019s default far-field path: I-129, which the rock hardly holds, and '
-              'Cs-135, which it holds back beyond the million years of the run. Pick \u201cflux through the right end\u201d '
-              'on Against time for what comes out, and a cell for what the path holds.',
         view={'tab': 'time', 'picked': ['I129', 'Cs135'], 'cell': 'right', 'logT': True, 'logY': True, 'yFrom': '1e-6'},
         text='''\
-# A release history into a far-field path.
+# What leaks out of a canister, year by year, on its way through the rock.
 #
-# The history is a <TABLE> read at the clock, t: one column per nuclide,
-# named in its first row, the times in the model's own unit. A source that
-# reads it is a reaction with nothing on the left. IN puts it into the first
-# cell, per m2 of the water's cross-section, so that "flux through the right
-# end" on the time chart is the release out of the path in the same units as
-# the release going in.
+# <TABLE release> is the leak: the time first, in the model's own unit, and a
+# column for each nuclide. release(t, I129) reads it at the clock, and
+# "=> I129" with nothing before the arrow lets it in. IN puts it in the first
+# cell. "flux through the right end" on Against time is what comes out of the
+# path, in the same unit as what goes in.
 #
-# The run is started again at every row of the history, so that no pulse in
-# it can be stepped over: the panel says how many corners there are. Beyond
-# its last row a table holds its last value, so a history that ends, ends in
-# zeros.
+# The run starts anew at every row of the table, so that it steps over nothing.
+# After its last row a table goes on with the last value. So a leak that ends
+# has to end in zeros.
 #
-# The path is Kompartment's default far-field path, as in the example before.
+# The path is the one of "A far-field path, as Kompartment starts one".
 
 <SETTINGS>
 MODE = transport
@@ -496,40 +465,30 @@ Cs135 => , k = 3.0E-7,  on = inventory    # 2.3e6 a
     dict(
         id='u238chain', group='Dual porosity',
         label='U-238 chain in a fracture (SKB TR-19-06)',
-        about='Six radionuclides decaying into one another while diffusing into the rock and '
-              'sorbing there, along a real flow path. Decay is written on = inventory, because it '
-              'removes sorbed atoms as readily as dissolved ones.',
         reference='SKB TR-19-06, Appendix B: Table B-2 (nuclide data) and the representative '
                   'trajectory of Figure B-6 — travel time 235.2 a, F = 80 090 a/m, length '
                   '2 237 m, matrix porosity 0.0019, bulk density 2 700 kg/m³, penetration depth '
                   '4.5 m, Peclet number 10.',
         view={'tab': 'time', 'picked': ['U238', 'U234', 'Th230', 'Ra226', 'Pb210', 'Po210'], 'cell': 'right', 'logT': True, 'logY': True, 'yFrom': '1e-16'},
         text='''\
-# The U-238 chain along a fracture in rock, with matrix diffusion.
+# Uranium-238 and five that it decays into, along a crack in the rock.
 #
-# Everything here is per YEAR: half-lives, diffusivities in m2/a, the travel
-# time. TIME_UNIT = year tells the page so; it converts nothing.
+# Everything is per year. TIME_UNIT = year tells the page so, and changes no
+# number.
 #
-# The flow path is the representative trajectory of SKB TR-19-06 Appendix B:
-# 2237 m travelled in TRAVEL_TIME = 235.2 a, and a flow-related transport
-# resistance F = 80 090 a/m, which is the wall area per unit volume of water
-# times the travel time: aw = F/tw = 340.5 m2/m3.
+# The path is the one of SKB TR-19-06, Appendix B: 2237 m in 235.2 years, with
+# a transport resistance F of 80 090 a/m, which is 340.5 m2 of rock to each m3
+# of water. Kd is how strongly each clings to the rock. That holds some of them
+# back by thousands of years.
 #
-# Each nuclide's Kd becomes the rock's capacity for it, eps_m + rho*Kd with
-# MATRIX_POROSITY = 0.0019 and MATRIX_DENSITY = 2700 kg/m3. That is what holds
-# the sorbing members of the chain back by thousands of years.
+# There are twenty layers of rock behind each cell. Polonium-210 is gone in a
+# few years and needs a first layer of 5 micrometres. With twelve layers, the
+# last would have to be so thick that the uranium came out 4 % wrong. With
+# twenty it is 0.2 %.
 #
-# The rock goes on past the release point, RIGHT = semi-infinite, and the
-# layers are matched to diffusion into the rock, as in Kompartment's far-field
-# path. Twenty rather than its twelve: Po-210, half-life 0.38 a, sizes the
-# first layer by its own decay, at 5 micrometres, and twelve layers would
-# have to grow by 3.4 each to reach 4.5 m -- too coarse at depth for U-238,
-# whose releases came out 4 % off. Twenty grow by 2.0, and are 0.2 % off.
-#
-# DECAY IS on = inventory. A rate law is per unit pore water, and a cubic metre
-# of rock holds only eps_m of water -- right for chemistry, wrong for decay,
-# which takes the sorbed atoms too. Written as on = water instead, the sorbing
-# nuclides would decay at eps_m/Rm of their real rate.
+# "on = inventory" lets a decay take everything there is, what sits on the rock
+# as well. A rate on its own takes what is in the water, which is right for a
+# reaction and wrong for a decay.
 
 <SETTINGS>
 MODE = transport
@@ -578,12 +537,15 @@ Po210 => ,      k = 1.8289E+0,  on = inventory   # 0.379 a
         id='calciterate',
         group='Reading a run',
         label='Calcite at a rate: pH, SI and measurements',
-        about="Calcite dissolving at a rate into water that holds CO2. Run it: the time chart shows the pH and the calcite's saturation index on the right-hand axis, the calcium in mg/kgw — an <OUTPUT> of the text's own — on the left, and made-up measurements from <DATA> as open circles beside them.",
         text='''\
-# Calcite dissolving at a rate into water that holds CO2, read as more than
-# its species: the pH, the calcite's saturation index, the calcium in mg/kgw
-# from <OUTPUT>, and measurements beside them from <DATA>. The constants are
-# phreeqc.dat's; the rate and the measurements are made up.
+# Calcite dissolves slowly in water with CO2 in it.
+#
+# The rate is written out: kc times how far the water is from having had
+# enough. SR(Calcite) is that: 0 in pure water, and 1 when it is full.
+#
+# Under <OUTPUT> stand the calcium in mg/kgw and the alkalinity, and under
+# <DATA> what was measured. The constants are those of phreeqc.dat. The rate
+# and the measurements are made up.
 
 <SETTINGS>
 MODE = batch
@@ -637,12 +599,13 @@ time   pH     Ca_mg    cell = 0
         id='acidcolumn',
         group='Reading a run',
         label='Acid through calcite: contours of pH',
-        about='Acid water through a column of calcite held at saturation, the calcite dissolving away cell by cell. Run it: the Gradient tab draws the pH as contours over time and distance, the front a line moving down the column. As a surface turns it into a landscape; SI(Calcite) and tot(Ca) are in the same picker.',
         text='''\
-# Acid water through a column of calcite held at saturation: where the
-# calcite dissolves away, the acid goes on, and the pH front moves down the
-# column a cell at a time. The Gradient tab draws the pH as contours over
-# time and distance. phreeqc.dat's constants; D stands for the dispersion.
+# Acid water eats its way through a column with calcite in it.
+#
+# The line of Calcite under <EQUILIBRIUM> says that it dissolves at once, for as
+# long as there is any. Where it is gone the acid goes on to the next cell, and
+# so the front of the pH moves down the column. The constants are those of
+# phreeqc.dat. D stands for the spreading in the flow.
 
 <SETTINGS>
 MODE = transport
@@ -684,15 +647,18 @@ Calcite <=> Ca+2 + CO3-2,      logK = -8.48
         id='salinisation',
         group='What the water is made of',
         label='Salty water into a fresh aquifer: a Piper path',
-        about="Salty water into an aquifer with calcite and an exchanger: sodium and magnesium take the exchanger, calcium comes off it. Run it: the Composition tab draws the outlet's water as a path through a Piper diagram, from Ca–HCO3 to Na–Cl by way of a calcium peak, with waters measured there; Schoeller and Stiff diagrams of the same waters are on the Show menu, where calcium is along the column, and a USSL diagram, the outlet's water going from C2-S1 to C4-S3 as the salt comes through.",
         text='''\
-# Salty water into a fresh aquifer with calcite and an exchanger: sodium and
-# magnesium take the exchanger, calcium comes off it, and the water at the
-# outlet goes from Ca-HCO3 to Na-Cl by way of a calcium peak. The Composition
-# tab draws its path on a Piper diagram, beside waters measured at the outlet,
-# and, from the conductance <CONDUCTANCE> gives, a USSL diagram of its class
-# for irrigation. The constants are phreeqc.dat's; the waters and the
-# measurements are made up, and D stands for the dispersion.
+# Salt water pushes into an aquifer with fresh water in it.
+#
+# The grains of the aquifer hold calcium. They let it go for the sodium and the
+# magnesium of the salt water, so the water that comes out has more calcium
+# for a while than either water had. X- is a place on the grains, and CaX2, NaX
+# and the others are what sits there.
+#
+# <DATA> has waters measured at the outlet, and <CONDUCTANCE> what the electric
+# conductance is worked out from. The constants are those of phreeqc.dat. The
+# waters and the measurements are made up. D stands for the spreading in the
+# flow.
 <SETTINGS>
 MODE = transport
 CELLS = 20
@@ -780,12 +746,12 @@ time   tot(Ca)  tot(Mg)  tot(Na)  K+       Cl-      tot(S)   alk(CO3)  SC     ce
         id='bjerrum',
         group='Equilibrium diagrams',
         label='Carbonate against pH',
-        about="A carbonate water held at each pH from 2 to 12 and speciated there by its own relations. Run it: the Diagrams tab works out the carbonate's distribution — CO2, HCO3-, CO3-2 and the complexes — as shares of the carbon; the saturation indices and log concentrations are on the Show menu.",
         text='''\
-# The carbonate in a water, held at each pH from 2 to 12 and speciated there:
-# CO2 below pH 6.3, HCO3- to 10.3, CO3-2 above, the classic distribution. The
-# Diagrams tab draws it from this water, with its activity coefficients, and
-# calcite's saturation index beside it. phreeqc.dat's constants.
+# The form that carbon takes in water at each pH.
+#
+# It is CO2 below pH 6.3, HCO3- up to 10.3 and CO3-2 above that. Nothing runs
+# here: on Diagrams the page holds this water at one pH after another, and
+# works out what is in it. The constants are those of phreeqc.dat.
 
 <SETTINGS>
 MODE = batch
@@ -825,13 +791,12 @@ Calcite <=> Ca+2 + CO3-2,      logK = -8.48
         id='pourbaix',
         group='Equilibrium diagrams',
         label='Iron: an Eh–pH (Pourbaix) diagram',
-        about="Iron in a dilute water, Fe+2 and Fe+3, their hydrolysis and ferrihydrite. Run it: the Diagrams tab holds the water at each pH and Eh and draws the species that holds most of the iron, in the whole cell, ferrihydrite's field among them, with where water itself gives way drawn across it.",
         text='''\
-# Iron in a dilute water: Fe+2 and Fe+3, their hydrolysis and ferrihydrite.
-# The Diagrams tab holds the water at each pH and Eh and draws the species
-# that holds most of the iron -- a Pourbaix diagram -- with where water itself
-# gives way, oxygen above and hydrogen below. pe on its menu draws the same in
-# pe. phreeqc.dat's constants.
+# A map of iron: the form it takes at each pH and each voltage.
+#
+# Diagrams holds this water at one pH and voltage after another, and colours
+# the place by the form that has most of the iron. "e- electron" lets the page
+# work with the voltage. The constants are those of phreeqc.dat.
 <SETTINGS>
 MODE = batch
 TEND = 1
@@ -873,11 +838,12 @@ Ferrihydrite + 3 H+ <=> Fe+3 + 3 H2O,  logK = 4.891
         id='stability',
         group='Equilibrium diagrams',
         label='Calcite or gypsum: a mineral stability diagram',
-        about='A calcium water held at each activity of carbonate and of sulfate. Run it: the Diagrams tab draws where calcite is furthest over saturation, where gypsum is and where neither is; contours of either saturation index are on the Show menu.',
         text='''\
-# A calcium water held at each activity of carbonate and of sulfate: where
-# calcite is furthest over saturation, where gypsum is, and where neither is,
-# a mineral stability diagram on the Diagrams tab. phreeqc.dat's constants.
+# Would calcite form in this water, or gypsum, or neither?
+#
+# Diagrams holds the water at one amount of carbonate and of sulfate after
+# another, and colours the place by the mineral it is furthest over saturation
+# with. The constants are those of phreeqc.dat.
 
 <SETTINGS>
 MODE = batch
@@ -907,16 +873,17 @@ Gypsum <=> Ca+2 + SO4-2 + 2 H2O, logK = -4.58
         id='silicates',
         group='Equilibrium diagrams',
         label='K-feldspar, muscovite, kaolinite, gibbsite: a silicate stability diagram',
-        about="Which of K-feldspar, muscovite, kaolinite and gibbsite is stable, the aluminium kept in the solids, over the activity of silica and that of potassium over the hydrogen ion's. Run it: the Diagrams tab draws Garrels and Christ's diagram, each phase weighed per mole of aluminium, quartz and amorphous silica dotted where they come to saturation.",
         text='''\
-# K-feldspar, muscovite (K_mica), kaolinite and gibbsite: which of them is
-# stable, the aluminium kept in the solids, over the activity of silica and
-# that of potassium over the hydrogen ion's -- the diagram of Garrels and
-# Christ. The Diagrams tab weighs each phase per mole of aluminium, so that
-# what is dissolved of it does not matter, and dots quartz and amorphous
-# silica where they come to saturation. No ACTIVITY: the axes are activities,
-# and the water's own is 1, as the diagram takes it. phreeqc.dat's constants
-# at 25 C, quartz's and amorphous silica's from its analytic expressions.
+# What feldspar weathers into: mica, kaolinite or gibbsite.
+#
+# Which one lasts goes by the silica in the water, and by its potassium
+# against its acid. All four hold aluminium, and hardly any of it dissolves, so
+# they are weighed against each other for each mole of aluminium. The dotted
+# lines are where quartz and amorphous silica begin to form. The diagram is
+# Garrels and Christ's.
+#
+# There is no ACTIVITY here, for the axes are activities already. The constants
+# are those of phreeqc.dat at 25 C.
 <SETTINGS>
 MODE = batch
 TEND = 1
@@ -958,13 +925,14 @@ SiO2(a) + 2 H2O <=> H4SiO4,                        logK = -2.7118
         id='sorptionedge',
         group='Equilibrium diagrams',
         label='Zinc on ferrihydrite: a sorption edge',
-        about='Zinc and a ferrihydrite surface, its strong and weak sites as Dzombak and Morel give them. Run it: the Diagrams tab holds the water at each pH from 4 to 9 and draws where the zinc is — dissolved at low pH, on the surface at high — as shares of all of it.',
         text='''\
-# Zinc on ferrihydrite, its strong and weak sites as Dzombak and Morel give
-# them: held at each pH from 4 to 9, the water gives its zinc to the surface,
-# and the Diagrams tab draws where the zinc is -- dissolved below pH 6, on the
-# surface above it -- the sorption edge. phreeqc.dat's constants; no double
-# layer.
+# Zinc in a water with rust in it.
+#
+# The rust has places where zinc can sit: a few strong ones, Hfo_s, and many
+# weak ones, Hfo_w. In acid water hydrogen ions sit there. Diagrams holds the
+# water at each pH from 4 to 9 and draws where the zinc is. The constants are
+# those of phreeqc.dat, after Dzombak and Morel. The charge of the surface is
+# left out.
 
 <SETTINGS>
 MODE = batch
@@ -1008,13 +976,13 @@ Hfo_wOH + Zn+2 <=> Hfo_wOZn+ + H+,      logK = -1.99
         id='exchangesweep',
         group='Sweeps',
         label='An exchange front, its capacity swept',
-        about='Calcium chloride water into a column whose exchanger holds sodium. Run it: the Sweeps tab runs it again for four capacities of the exchanger and draws the calcium at the outlet, a curve for each: the larger the capacity, the later the calcium comes.',
         text='''\
-# Calcium chloride water into a column whose exchanger holds sodium: the
-# chloride arrives with the water, the calcium only once the exchanger has
-# taken its fill, the later the larger its capacity. The Sweeps tab runs it
-# again for each capacity and draws the calcium at the outlet. Gaines-Thomas
-# exchange with phreeqc.dat's constants; D stands for the dispersion.
+# Calcium flows into a column whose grains hold sodium.
+#
+# The chloride comes with the water. The calcium comes only when the grains
+# have taken all they can hold. How much that is stands on the line of X-, and
+# Sweeps runs the column with more and more of it. The constants are those of
+# phreeqc.dat. D stands for the spreading in the flow.
 
 <SETTINGS>
 MODE = transport
@@ -1046,12 +1014,12 @@ Ca+2 + 2 X- <=> CaX2,          logK = 0.8
         id='ratesweep',
         group='Sweeps',
         label='Calcite at a rate, over the rate and the CO2',
-        about='Calcite dissolving at a rate, run again for nine rates and five amounts of CO2 at the start. Run it: the Sweeps tab draws the calcium after three days over the two, as contours — limited by the rate on one side, by the saturation the CO2 allows on the other.',
         text='''\
-# Calcite dissolving at a rate into water that holds CO2, run again for each
-# rate and each amount of CO2 at the start: the Sweeps tab draws the calcium
-# after three days over the two, as contours. The constants are phreeqc.dat's;
-# the rate is made up.
+# Calcite dissolves in water with CO2 in it, once for each rate and each
+# amount of CO2.
+#
+# The calcium after three days is drawn as a map over the two. The constants
+# are those of phreeqc.dat. The rate is made up.
 
 <SETTINGS>
 MODE = batch
@@ -1097,17 +1065,16 @@ alk    = [HCO3-] + 2*[CO3-2] + [CaHCO3+] + 2*[CaCO3] + [OH-] - [H+],  unit = eq/
         id='ironoxygen',
         group='All together',
         label='Oxygen into iron(II) water: redox, a mineral, exchange',
-        about="Water with oxygen in it into a column of anoxic water that holds iron(II), dissolved and on an exchanger: the iron is oxidised and comes out as ferrihydrite, and the acid that leaves takes the pH down at the front. Run it: the Composition tab shows where the iron is along the column — in the water, on the exchanger, in the ferrihydrite. Then the Gradient tab's pe or pH as contours, the Diagrams tab's Pourbaix diagram of the water as the run leaves it, and a sweep of the oxygen flowing in.",
         text='''\
-# Water with oxygen in it into a column of anoxic water that holds iron(II),
-# in the water and on an exchanger: where the oxygen arrives, the iron is
-# oxidised, ferrihydrite comes out of the water and the acid it leaves takes
-# the pH down; the exchanger gives up its iron as the water's goes, and holds
-# the front back. Redox at one pe, a mineral held at saturation, exchange,
-# carbonate and activities together. The Composition tab draws where the iron
-# is along the column; the Gradient tab the pH or the pe; the Diagrams tab the
-# Pourbaix diagram of the water as the run leaves it. phreeqc.dat's constants;
-# D stands for the dispersion.
+# Water with oxygen in it pushes into a column with iron in its water.
+#
+# Where the two meet the iron turns to rust, and the acid that this gives off
+# lowers the pH. There is iron on the grains as well. They let it go as the
+# water's is used up, and all of it has to go before the oxygen gets further.
+#
+# Everything is here at once: a mineral, grains that hold ions, oxygen that
+# takes electrons, and carbonate. The constants are those of phreeqc.dat. D
+# stands for the spreading in the flow.
 
 <SETTINGS>
 MODE = transport
@@ -1189,6 +1156,125 @@ def _after(eid, *new):
 
 
 # ---------------------------------------------------------------------------
+# Layers of different material in a cylinder, and a round grain that uses up
+# what comes into it, the exact profile into it under <DATA> by the radius.
+# ---------------------------------------------------------------------------
+def _grain_data(phi=5, radius=0.005, at=7200):
+    """C/C0 in a sphere that uses up what comes in at a rate k C, once nothing changes any more: (a/r) sinh(phi r/a)/sinh(phi),
+    phi the radius over sqrt(D/k)."""
+    import math
+    out = [f'radius  O2  at = {at}']
+    for i in range(1, 21):
+        r = i / 20
+        out.append(f'{r * radius:<7.5g} {math.sinh(phi * r) / r / math.sinh(phi):.5g}')
+    return '\n'.join(out)
+
+
+_after('doseprofile', dict(
+    id='barrier',
+    group='Transport',
+    label='Round a canister: clay, backfill and rock',
+    text="""\
+# What gets out of a canister through a ring of clay, a ring of backfill and
+# the rock round them.
+#
+# GEOMETRY = cylinder makes the column a cut through rings: it begins at the
+# canister's wall, INNER_RADIUS from the middle, and LENGTH is counted from
+# there outwards. The further out, the more room there is, and the thinner
+# everything is spread.
+#
+# Each material has its numbers under <PARAMETERS>, from and to in metres from
+# the canister's wall. D is how fast something spreads in the water of the
+# pores, POROSITY how much of the material is pores, and R how many times
+# slower it goes for sticking to what is solid.
+#
+# Iodide sticks to nothing: a hundred years on, it is through the clay and in
+# the rock. Caesium sticks, and has come some 15 cm. In the end, when nothing
+# changes any more, as much of either gets out of each metre of the canister,
+#     2 pi / (the sum over the rings of ln(outer/inner radius)/(porosity*D)),
+# which is 2.42e-4 a year. Sticking delays, and does not stop. What lets so
+# little out is the rock with its few pores: it is 98 % of that sum.
+
+<SETTINGS>
+MODE = transport
+GEOMETRY = cylinder
+INNER_RADIUS = 0.5    # m: the canister's own
+LENGTH = 2            # m, from its wall outwards
+CELLS = 100
+DIFFUSION = 1
+POROSITY = pores
+LEFT = dirichlet      # the water at the canister's wall, held at left=
+RIGHT = dirichlet     # the water that flows by outside, held at right=
+TEND = 1e6
+TIME_UNIT = year
+
+<SPECIES>
+Iodide   0  left=1  right=0  D=Dp
+Caesium  0  left=1  right=0  D=Dp  R=slower
+
+<PARAMETERS>
+pores   0-0.4m  0.4      # the clay
+pores   0.4-1m  0.4      # the backfill
+pores   1-2m    0.01     # the rock
+Dp      0-0.4m  0.005    # m2/a
+Dp      0.4-1m  0.01
+Dp      1-2m    0.002
+slower  0-0.4m  200
+slower  0.4-1m  50
+slower  1-2m    1000
+
+<REACTIONS>
+""",
+    view={'tab': 'profile', 'picked': ['Iodide', 'Caesium'], 'cell': 'right', 'logT': True, 'logY': False,
+          'profile': {'species': '*ticked', 'times': '100', 'log': False}},
+), dict(
+    id='grain',
+    group='Transport',
+    label='Oxygen into a grain that uses it up',
+    text="""\
+# Oxygen into a round grain, a centimetre across, that uses it up.
+#
+# GEOMETRY = sphere with an INNER_RADIUS of 0 is solid to its middle: LENGTH
+# is its radius, the left end its middle, where nothing crosses, and the right
+# end its surface, held at what the water round it has.
+#
+# The oxygen spreads in at D and is used at k times what there is of it. How
+# far it gets goes by the radius over the square root of D/k, here 5 (Thiele's
+# modulus, phi). Well below 1 the oxygen is everywhere; well above it, only
+# under the surface. Once nothing changes any more, at a distance r from the
+# middle of a grain of radius a, there is
+#     C/C0 = (a/r) sinh(phi r/a)/sinh(phi)
+# of it, which is under <DATA>: the circles on the chart. The whole grain then
+# uses 3/phi^2 (phi/tanh(phi) - 1) = 48 % of what it would if the oxygen got
+# everywhere. The tracer, which nothing uses, goes on until the grain is full of
+# it: after two hours there is 88 % in the middle.
+
+<SETTINGS>
+MODE = transport
+GEOMETRY = sphere
+INNER_RADIUS = 0
+LENGTH = 0.005        # m: its radius
+CELLS = 50
+DIFFUSION = 1
+POROSITY = 0.3
+RIGHT = dirichlet     # the water round it, held at right=
+TEND = 7200
+TIME_UNIT = second
+
+<SPECIES>
+O2      0  right=1  D=1e-9     # m2/s, in the water of its pores
+Tracer  0  right=1  D=1e-9
+
+<REACTIONS>
+O2 => , k = 1e-3               # per second
+
+<DATA>
+""" + _grain_data() + '\n',
+    view={'tab': 'profile', 'picked': ['O2', 'Tracer'], 'cell': 0, 'logT': False, 'logY': False, 'profile': {'species': 'O2', 'times': '60, 300, 900, 7200', 'log': False}},
+))
+
+
+# ---------------------------------------------------------------------------
 # Diffusion into the rock against the exact solution: the profile into a slab
 # held at C0 on one face and closed on the other, under <DATA> in depth.
 # ---------------------------------------------------------------------------
@@ -1222,34 +1308,27 @@ _after('matrixtracer', dict(
     id='rockdiffusion',
     group='Dual porosity',
     label='Diffusion into the rock, against the exact solution',
-    about='A tracer diffusing from a fracture whose water is held at 1 into half a metre of rock, closed at its far face, against the exact profile into such a slab, under <DATA> as tables in depth behind cell 0 at a quarter of a year, one and four, to where it falls below a hundredth. Run it: Against distance draws the rock behind cell 0 with the exact points, and the Fit tab\'s the run against what was measured, one to one, gives the Nash–Sutcliffe efficiency, 0.99998 on these 30 layers from a first of 1 mm.',
     text='''\
-# A tracer diffusing into the rock from a fracture whose water is held at 1:
-# half a metre of rock, closed at its far face, its effective diffusivity
-# De = 1e-12 m2/s (3.15576e-5 m2/a here, the time in years) and its porosity
-# 0.005, so that the tracer moves through its pore water at De/0.005. The
-# exact profile into such a slab, by the method of images,
+# A tracer creeps out of a crack, half a metre into the rock beside it.
+#
+# The water in the crack is held at 1, and the far side of the rock is shut.
+# The pores are 0.005 of the rock. De = 3.15576e-5 m2 a year, which is 1e-12 m2
+# a second, is how fast the tracer spreads through the rock. In the water of
+# its pores that is Dp = De/0.005.
+#
+# Under <DATA> is the exact answer, after a quarter of a year, one year and
+# four:
 #     C/C0 = sum over n of (-1)^n [erfc((2nd + y)/(2 sqrt(Dp t)))
 #                                  + erfc((2(n+1)d - y)/(2 sqrt(Dp t)))]
-# (Crank 1975, chapter 4; Dp = De/porosity, d the depth), is under <DATA> as
-# tables in depth behind cell 0, at a quarter of a year, one and four. Run it:
-# Against distance draws the rock behind cell 0 with the exact points beside
-# the run, and the Fit tab's the run against what was measured, one to one,
-# gives the Nash-Sutcliffe efficiency.
+# (Crank 1975, chapter 4; d is the depth). Against distance draws it as rings
+# beside the run. The rings stop where a hundredth is left. Further in the
+# layers are too thick for so steep a curve, and the run lies above the exact
+# one. Tick log concentration to see it.
 #
-# The tables stop where the profile falls below a hundredth of the fracture's
-# water. Further in, the layers are centimetres thick beside a tail that falls
-# tenfold in a few centimetres, and the run's tail lies above the exact one:
-# at a quarter of a year, twice it where it is a ten-thousandth (tick log
-# concentration to see it).
-#
-# MATRIX_FIRST sets the first layer at 1 mm: with no flow and no decay, nothing
-# in the model sizes it, and left alone it would start at a millionth of the
-# depth, finer than the profile needs and coarser further in (0.9987 against
-# the exact points; 0.99998 with the millimetre). The 30 layers grow from it
-# to the far face. Fewer, or a first layer much thinner or thicker than a
-# fortieth of how far the tracer has got by the first table (some 4 cm), and
-# the run falls further from the exact profile.
+# MATRIX_FIRST makes the first layer 1 mm, and the 30 layers grow from there.
+# Left to itself the page would begin with a millionth of the depth. That is
+# finer than this needs, and the layers further in would be coarser: Fit would
+# tell an efficiency of 0.9987, where a millimetre gives 0.99998.
 
 <SETTINGS>
 MODE = transport
@@ -1282,14 +1361,14 @@ _after('silicates', dict(
     id='gibbsite',
     group='Equilibrium diagrams',
     label='Gibbsite: its solubility against pH',
-    about="The aluminium a water of 10 mM NaCl holds at saturation with gibbsite, at every pH from 4 to 10, as PhreePlot's solubility diagrams draw it from PHREEQC. Run it: the Diagrams tab draws what dissolves, falling with the pH as Al³⁺, least near pH 6.4 and rising again as Al(OH)₄⁻, each species of the aluminium beside it. Write Al(OH)3(a) after Gibbsite, with a comma, and work it out again: the amorphous solid's line comes above, nearly three orders of magnitude more soluble.",
     text='''\
-# The aluminium a water holds at saturation with gibbsite, at every pH: the
-# solubility diagram PhreePlot draws from PHREEQC. 10 mM NaCl gives the water
-# its ionic strength, under Davies' activity coefficients. The Diagrams tab
-# sets the aluminium at each pH so that gibbsite's saturation index is 0, as
-# PHREEQC's SOLUTION does with "Al 1 Gibbsite 0"; amorphous Al(OH)3 is in
-# <PHASES> too, to be named beside it. phreeqc.dat's constants at 25 C.
+# How much aluminium a water can hold before gibbsite forms, at each pH.
+#
+# Diagrams sets the aluminium at each pH so that the saturation index of
+# gibbsite is 0. PHREEQC does the same with "Al 1 Gibbsite 0". The water has
+# 10 mmol/kgw of table salt in it. Al(OH)3(a) under <PHASES> is the amorphous
+# solid, which forms first and dissolves better. The constants are those of
+# phreeqc.dat at 25 C.
 <SETTINGS>
 MODE = batch
 TEND = 1
@@ -1328,15 +1407,15 @@ _after('salinisation', dict(
     id='sodicwater',
     group='What the water is made of',
     label='Sodic water on a soil: a Wilcox diagram',
-    about="A sodic well water — sodium and bicarbonate, little calcium — onto a soil with calcite and an exchanger. Run it: the Composition tab draws the water leaving the soil on Wilcox's diagram, excellent to good while the exchanger takes the sodium and lets calcium go, then doubtful to unsuitable as the well water comes through; the USSL diagram of the same waters, from the conductance <CONDUCTANCE> gives, is on the Show menu.",
-    text='''# A sodic well water -- sodium and bicarbonate, little calcium -- onto a soil
-# whose water is calcium and bicarbonate, with calcite and an exchanger. The
-# exchanger takes the sodium and lets calcium go for as long as it can, and
-# then the well water comes through as it is. The Composition tab draws the
-# water leaving the soil on Wilcox's diagram, from excellent to good to where
-# the well water's sodium puts it; the USSL diagram of the same waters, from
-# the conductance <CONDUCTANCE> gives, is on the Show menu. The constants are
-# phreeqc.dat's; the waters are made up, and D stands for the dispersion.
+    text='''# A well water with much sodium and little calcium goes onto a field.
+#
+# The soil holds calcite, and calcium on its grains. The grains take up the
+# sodium and give off calcium for as long as they can. Then the well water
+# comes through as it is.
+#
+# <CONDUCTANCE> has what the electric conductance is worked out from, which the
+# diagrams for irrigation go by. The constants are those of phreeqc.dat. The
+# waters are made up. D stands for the spreading in the flow.
 <SETTINGS>
 MODE = transport
 CELLS = 20
@@ -1419,13 +1498,14 @@ H2O       gfw 18.016
     id='salinitypca',
     group='What the water is made of',
     label='Salty water into a fresh aquifer: principal components',
-    about="The salty water and the aquifer of the Piper path. Run it: the Composition tab's principal components of the outlet's water, from its pH and each element dissolved, as their logs: the first, near nine tenths of the variance, is the salt coming through; the water bows out along the second where the calcium peaks as the exchanger lets it go, the calcium's arrow pointing there.",
-    text=_retitled(_text('salinisation'), '''# Salty water into a fresh aquifer with calcite and an exchanger, as in the
-# Piper path: sodium and magnesium take the exchanger, calcium comes off it.
-# The Composition tab's principal components of the water at the outlet: the
-# first the salt coming through, the second the calcium peak. The constants
-# are phreeqc.dat's; the waters and the measurements are made up, and D stands
-# for the dispersion.'''),
+    text=_retitled(_text('salinisation'), '''# Salt water pushes into an aquifer with fresh water in it, as in "Salty water
+# into a fresh aquifer: a Piper path".
+#
+# Here the pH and all the elements of the water that comes out are boiled down
+# to two numbers. The first is the salt that comes through, the second the
+# calcium that the grains let go of on its way. The constants are those of
+# phreeqc.dat. The waters and the measurements are made up. D stands for the
+# spreading in the flow.'''),
     view={'tab': 'composition', 'comp': {'view': 'pca', 'along': 'time', 'cell': 19, 'pcaVars': '', 'pcaLog': True}},
 ))
 
@@ -1433,27 +1513,27 @@ _after('ratesweep', dict(
     id='calcitefit',
     group='Fitting and uncertainty',
     label='Calcite at a rate: kc and the CO2 fitted',
-    about="Calcite dissolving at a rate into water that holds CO2, as in Reading a run, its rate constant kc and its CO2 at the start fitted to the made-up measurements of pH and calcium in <DATA>, as PhreePlot fits PHREEQC. Run it: the Fit tab moves them from 1e-4 and 5e-4 until the run meets the measurements as nearly as it can — about 5.1e-4 and 1.0e-3 — and gives their standard errors and their correlation, with the run at the fitted numbers beside the measurements.",
-    text=_retitled(_text('calciterate'), '''# Calcite dissolving at a rate into water that holds CO2, its rate constant kc
-# and its CO2 at the start fitted to the measurements of pH and calcium below:
-# the Fit tab moves them from 1e-4 and 5e-4 until the run is as near as it can
-# be to what <DATA> measured. The constants are phreeqc.dat's; the rate and the
-# measurements are made up.'''),
+    text=_retitled(_text('calciterate'), '''# How fast does this calcite dissolve, and how much CO2 was there?
+#
+# The pH and the calcium have been measured, under <DATA>. Fit begins with
+# 1e-4 for the rate constant kc and 5e-4 for the CO2, and moves the two until
+# the run comes as near the measurements as it can. The constants are those of
+# phreeqc.dat. The rate and the measurements are made up.'''),
     view={'tab': 'fit', 'fit': {'params': [{'what': 'parameter:kc', 'start': '1e-4'}, {'what': 'initial:CO2', 'start': '5e-4'}],
                                 'off': []}, 'go': True},
 ), dict(
     id='frontuncertainty',
     group='Fitting and uncertainty',
     label='A sorbing front: its uncertainty',
-    about="A sorbing radionuclide and a tracer through a column, the sorbing one's retardation factor and the flow uncertain. Run it: the Uncertainty tab draws Rf from a lognormal distribution about 4, a factor of 1.5 either way, and the velocity from a normal one about 1e-6 m/s, ten per cent either way, runs the column a hundred times by Latin hypercube, and draws the sorbing one at the outlet as bands, with the model as written through them; the spread of one value and what matters most, by rank correlation, are on its Show menu.",
-    text='''# A sorbing radionuclide and a tracer through a column: the sorbing one is
-# held back by its retardation factor Rf, the tracer is not. How uncertain is
-# the sorbing one's breakthrough when Rf and the flow are? The Uncertainty
-# tab draws Rf from a lognormal distribution about 4 and the velocity from a
-# normal one about 1e-6 m/s, runs the column for each draw -- a hundred, by
-# Latin hypercube -- and draws Y at the outlet as bands: half the runs within
-# the inner one, nine tenths within the outer, and their median. The numbers
-# are made up, and D stands for the dispersion.
+    text='''# A radioactive substance on its way through a column, with two numbers that
+# nobody knows well.
+#
+# Rf is how strongly it is held back: about 4, but it may be off by a factor of
+# 1.5. The speed of the water is about 1e-6 m/s, give or take ten per cent.
+# Uncertainty draws both at random, a hundred times, and runs the column with
+# each pair. The bands show where half of the runs go, and where nine out of
+# ten do. The tracer X is not held back. The numbers are made up. D stands for
+# the spreading in the flow.
 
 <SETTINGS>
 MODE = transport
@@ -1484,22 +1564,21 @@ Rf  all  4
     id='inversecolumn',
     group='Through PHREEQC',
     label="Calcite and gypsum: PHREEQC's inverse model",
-    about="Water with CO2 in it through a column of calcite and gypsum, written from PHREEQC: each dissolves to saturation and the water leaves with what they gave it. Run it: the PHREEQC tab's inverse model between the water flowing in and the outlet's at the end gives back what the column dissolved — 1.268e-3 mol/kgw of calcite and 1.470e-2 of gypsum, the run's own to the four figures PHREEQC prints — with how far each could go at 5 %. PHREEQC is fetched the first time it is used.",
-    text='''# Water with CO2 in it through a column of calcite and gypsum: each dissolves
-# to saturation in every cell, and the water leaves with the calcium, the
-# carbonate and the sulfate they gave it. Run it: the PHREEQC tab's inverse
-# model between the water flowing in and the water at the outlet gives back
-# how much of each the column dissolved, to the four figures PHREEQC prints.
-# Written from PHREEQC by From PHREEQC... on the Model tab (the relations held
-# exactly, the phases kept), from this input to phreeqc.dat:
+    text='''# Water with CO2 in it goes through a column of calcite and gypsum.
+#
+# It dissolves some of both, and PHREEQC then works out backwards how much of
+# each, from the water that went in and the water that came out.
+#
+# The model was written by the page (From PHREEQC... on this tab, with the
+# phases kept at saturation) from this input and phreeqc.dat:
 #   SOLUTION 0  water with CO2 in it        SOLUTION 1-10  the column's water
 #    units mmol/kgw; pH 4.5 charge           units mmol/kgw; pH 7 charge
 #    Na 1; Cl 1; C(4) 2                      Na 1; Cl 1
 #   EQUILIBRIUM_PHASES 1-10: Calcite 0 0.5; Gypsum 0 0.5
 #   TRANSPORT: -cells 10, -lengths 0.01, -shifts 100, -time_step 1000,
 #    -dispersivities 0.01, -diffusion_coefficient 0
-# A hundred shifts are ten pore volumes, which leave none of the column's
-# first water at the outlet to be taken for something the minerals did.
+# A hundred shifts change the water of the column ten times. Nothing is then
+# left of its first water at the outlet, to be taken for the minerals' doing.
 
 <SETTINGS>
 MODE = transport
@@ -1573,22 +1652,19 @@ _after('inversecolumn', dict(
     id='besidecolumn',
     group='Through PHREEQC',
     label="Fresh water through a salty column with calcite, beside PHREEQC's own",
-    about="A fresh water pushes a salty one through 2 m of a column with calcite, written from PHREEQC with PHREEQC's own column, to set beside the run, ticked: PHREEQC's TRANSPORT of the same input is under <DATA>, its cells at ten times. Run it: Against distance draws PHREEQC's cells as points beside the run's calcium, and the Fit tab's the run against what was measured, one to one, gives each column's Nash–Sutcliffe efficiency, 0.999 for the pH and every total on these 40 cells. The calcite, in excess, hardly changes: its efficiency is small however close the two are.",
-    text='''# A fresh water pushes a salty one through 2 m of a column with calcite, the
-# calcite in every cell at saturation, the salty water diluted as it goes and
-# calcite dissolving a little where the two mix, the pH rising to the fresh
-# water's. Written from PHREEQC by From PHREEQC... on the Model tab (the
-# relations held exactly, the phases kept) with PHREEQC's own column, to set
-# beside the run, ticked: PHREEQC ran the input's TRANSPORT as well, and its
-# cells are under <DATA> at the end, a table in distance at each of ten times.
-# Run it, and they are the points beside the run; the Fit tab's Show, the run
-# against what was measured, one to one, gives each column's Nash-Sutcliffe
-# efficiency: 0.999 for the pH and every total on these 40 cells, the two
-# schemes meeting as the cells are refined. The input, to phreeqc.dat:
+    text='''# Fresh water pushes salt water through 2 m of a column with calcite in it.
+#
+# The curves are this page's, and the points PHREEQC's own column, which the
+# page ran as well: its cells stand under <DATA> at the end, at ten times. On
+# the Fit tab the two are set against each other.
+#
+# The model was written by the page (From PHREEQC... on this tab, with the
+# phases kept at saturation and PHREEQC's own column ticked) from this input
+# and phreeqc.dat:
 #   SOLUTION 0  a fresh water, flowing in    SOLUTION 1-40  a salty water
 #    units mmol/kgw; pH 8.4                   units mmol/kgw; pH 7.8
 #    Na 0.2; Ca 0.3; C(4) 0.6; Cl charge      Na 60; Ca 2; C(4) 1.5; Cl charge
-#   brought to saturation with calcite first  EQUILIBRIUM_PHASES 1-40: Calcite 0 1
+#   brought to saturation with calcite first EQUILIBRIUM_PHASES 1-40: Calcite 0 1
 #   TRANSPORT: -cells 40, -lengths 0.05, -shifts 80, -time_step 1577880,
 #    -diffusion_coefficient 1e-9, -dispersivities 0.01, -punch_frequency 8
 
@@ -2101,25 +2177,21 @@ _after('besidecolumn', dict(
     id='exchangebeside',
     group='Through PHREEQC',
     label="Ions off an exchanger, beside PHREEQC's own column",
-    about="A calcium-magnesium water pushes a sodium-potassium one through 10 cm of a column with an exchanger, written from PHREEQC with PHREEQC's own column, to set beside the run, ticked: the water PHREEQC's column lets out, at every shift, is under <DATA>. Run it: Against time at the outlet, in pore volumes, the sodium leaving first, then the potassium at nearly five times what the column held, then the magnesium, above what flows in at first, and the calcium, as the exchanger holds each more strongly than the last, PHREEQC's points beside the run; the Fit tab's the run against what was measured, one to one, gives each column's Nash–Sutcliffe efficiency, 0.998 or more.",
-    text='''# A calcium-magnesium water pushes a sodium-potassium water through 10 cm of
-# a column whose exchanger holds the column's sodium and potassium. The
-# exchanger holds calcium most strongly, then magnesium, potassium and
-# sodium, and the water leaving the column changes in that order: the
-# bromide, which nothing holds, after one pore volume; the sodium first; then
-# the potassium, at nearly five times what the column's water held, as the
-# ions behind push it ahead; then, after two pore volumes, the magnesium and
-# the calcium together, the magnesium at first above what flows in (0.37
-# mmol/kgw against 0.25) as the calcium takes its place on the exchanger.
-# Written from PHREEQC by From PHREEQC... on the Model tab (the relations held
-# exactly, the exchanger as PHREEQC has it) with PHREEQC's own column, to set
-# beside the run, ticked: PHREEQC punched only its last cell, so the water it
-# lets out is under <DATA> as a table in time there, at every shift. Run it:
-# Against time at the outlet, in pore volumes, PHREEQC's points beside the
-# run; the Fit tab's Show, the run against what was measured, one to one,
-# gives each column's Nash-Sutcliffe efficiency: 0.998 or more on these 50
-# cells, the magnesium's the least, its overshoot the sharpest thing in the
-# run. The input, to phreeqc.dat:
+    text='''# Water with calcium and magnesium flows into a column whose grains hold sodium
+# and potassium.
+#
+# The harder the grains hold something, the later it comes out. The bromide,
+# which they do not hold, comes with the water. The sodium goes first. Then
+# the potassium, pushed ahead by what comes behind it to nearly five times what
+# the water held. After two changes of the water come the magnesium and the
+# calcium, the magnesium at first above what flows in, 0.37 mmol/kgw against
+# 0.25, as the calcium takes its place.
+#
+# The curves are this page's. The points are PHREEQC's own column, which the
+# page ran as well: its last cell stands under <DATA>, at every shift.
+#
+# The model was written by the page (From PHREEQC... on this tab, with PHREEQC's
+# own column ticked) from this input and phreeqc.dat:
 #   SOLUTION 0  flowing in                SOLUTION 1-50  the column's water
 #    units mmol/kgw; pH 7.2                units mmol/kgw; pH 7.2
 #    Ca 0.5; Mg 0.25; Br 0.1; Cl charge    Na 1.2; K 0.3; Cl charge
@@ -2365,28 +2437,23 @@ time  pH  Br-  tot(Ca)  tot(Cl)  K+  tot(Mg)  Na+  cell = 49
 _after('exchangebeside', dict(
     id='sulphidebeside',
     group='Through PHREEQC',
-    label="Sulphide from sulphate at a rate, beside PHREEQC's own column",
-    about="A sulphate water flows through 1 m of a column whose rock holds organic carbon, which bacteria oxidise with the sulphate at a rate: written from PHREEQC, its RATES as a rate law and the electrons held at one pe, with PHREEQC's own column, to set beside the run, ticked. Run it: Against distance draws the sulphide coming up along the column at four times, PHREEQC's cells the points beside the run; the Fit tab's the run against what was measured, one to one, gives each column's Nash–Sutcliffe efficiency, 0.999 or more for the pH and the totals of each valence state.",
-    text='''# A sulphate water flows through 1 m of a column whose rock holds organic
-# carbon, which bacteria oxidise with the sulphate at a rate in it,
-# k [S(6)] / (Ks + [S(6)]): the sulphate goes down along the column and
-# sulphide comes up in its place, the water gaining carbonate and hydrogen
-# sulphide, a weak acid, and its pH falling from 7.4 to 7.0. Written from
-# PHREEQC by From PHREEQC... on the Model tab with PHREEQC's own column, to set
-# beside the run, ticked: the rate is PHREEQC's RATES as a rate law, and the
-# electrons the organic carbon gives are held at one pe with the sulphate and
-# the sulphide, which the water starts with none of. PHREEQC's cells are under
-# <DATA>, a table in distance at each of ten times, each cell at its downstream
-# face, where the water in it has come to and reacted for as long. Run it:
-# Against distance draws the sulphide coming up along the column, PHREEQC's
-# cells the points beside the run; the Fit tab's Show, the run against what
-# was measured, one to one, gives each column's Nash-Sutcliffe efficiency:
-# 0.999 or more for the pH and the totals of each valence state on these 20
-# cells. The input, to phreeqc.dat:
-#   RATES Sulphate_reduction: rate = PARM(1) * s / (PARM(2) + s), s = TOT("S(6)")
+    label="Sulfide from sulfate at a rate, beside PHREEQC's own column",
+    text='''# Bacteria in the rock turn the sulfate of the water into sulfide.
+#
+# They live on organic carbon in the rock, and take what they breathe with from
+# the sulfate, at the rate k [S(6)] / (Ks + [S(6)]). The sulfate goes down
+# along the column and sulfide comes in its place. The pH falls from 7.4 to 7.0,
+# for hydrogen sulfide is a weak acid.
+#
+# The curves are this page's. The points are PHREEQC's own column, which the
+# page ran as well: its cells stand under <DATA>, at ten times.
+#
+# The model was written by the page (From PHREEQC... on this tab, with PHREEQC's
+# own column ticked) from this input and phreeqc.dat:
+#   RATES Sulfate_reduction: rate = PARM(1) * s / (PARM(2) + s), s = TOT("S(6)")
 #   SOLUTION 0, and 1-20 the same: units mmol/kgw; pH 7.4; Na 25; Ca 1;
 #    Cl 22 charge; S(6) 2.5; C(4) 3
-#   KINETICS 1-20: Sulphate_reduction, -formula CH2O 2, -m 1, -parms 1e-10 1e-4
+#   KINETICS 1-20: Sulfate_reduction, -formula CH2O 2, -m 1, -parms 1e-10 1e-4
 #   TRANSPORT: -cells 20, -lengths 0.05, -shifts 60, -time_step 788940,
 #    -diffusion_coefficient 1e-9, -dispersivities 0.005, -punch_frequency 6
 
@@ -2435,7 +2502,7 @@ HS-                 0                       a=3.5  b=0  D=1e-9  left=0
 O2                  0                       D=1e-9  left=0
 S-2                 0                       a=5  b=0  D=1e-9  left=0
 e-                                          electron
-Sulphate_reduction  1                       mineral
+Sulfate_reduction  1                       mineral
 
 <EQUILIBRIUM>
 CO3-2 + H+ <=> HCO3-,                 analytic = 107.8871 0.03252849 -5151.79 -38.92561 563713.9              # here 10.0702
@@ -2512,11 +2579,11 @@ S-2      gfw 32.064  dw 7.31e-10
 H2O      gfw 18.016
 
 <REACTIONS>
-# Sulphate_reduction: PHREEQC's RATES Sulphate_reduction, M its moles, M0 1, PARM 1e-10 0.0001, a time step TIME:
+# Sulfate_reduction: PHREEQC's RATES Sulfate_reduction, M its moles, M0 1, PARM 1e-10 0.0001, a time step TIME:
 #   10 s = TOT("S(6)")
 #   20 rate = PARM(1) * s / (PARM(2) + s)
 #   30 SAVE rate * TIME
-Sulphate_reduction => 2 CO3-2 + 12 H+ + 8 e-, r = rate, p1 = 1e-10, p2 = 0.0001, rate = p1*([SO4-2] + [NaSO4-] + [CaSO4] + [HSO4-] + [CaHSO4+])/(p2 + ([SO4-2] + [NaSO4-] + [CaSO4] + [HSO4-] + [CaHSO4+]))
+Sulfate_reduction => 2 CO3-2 + 12 H+ + 8 e-, r = rate, p1 = 1e-10, p2 = 0.0001, rate = p1*([SO4-2] + [NaSO4-] + [CaSO4] + [HSO4-] + [CaHSO4+])/(p2 + ([SO4-2] + [NaSO4-] + [CaSO4] + [HSO4-] + [CaHSO4+]))
 
 <DATA>
 # PHREEQC's own TRANSPORT of the input this model was written from, run in the page: a cell of PHREEQC's
@@ -2747,17 +2814,18 @@ _after('salinitypca', dict(
     id='freshening',
     group='What the water is made of',
     label='Fresh water through a salty aquifer: a Durov diagram',
-    about="Fresh water, calcium and bicarbonate, through an aquifer that still holds brackish water, with calcite and an exchanger loaded from it — the Piper path the other way round. Run it: the Composition tab draws the outlet's water on a Durov diagram, from Na–Cl through Na–HCO₃, the exchanger giving up its sodium for the fresh water's calcium and the pH rising near 9, and Mg–HCO₃ to Ca–HCO₃, a freshening aquifer's sequence, beside waters measured there; the pH is under the square, and the total dissolved solids, falling from near 3700 mg/kgw to 500, to its right. Against time draws the outlet's calcium, magnesium, sodium and chloride in mg/kgw, each by its atomic weight, beside the same measurements.",
-    text='''# Fresh water, calcium and bicarbonate, through an aquifer that still holds
-# brackish water, with calcite and an exchanger loaded from it: the exchanger
-# gives up its sodium, then its magnesium, for the fresh water's calcium, and
-# calcite dissolves where the calcium is taken. The water at the outlet goes
-# from Na-Cl through Na-HCO3, its pH near 9, and Mg-HCO3 to Ca-HCO3, the
-# sequence of an aquifer freshening. The Composition tab draws its path on a
-# Durov diagram, the pH under the square and the total dissolved solids to its
-# right, beside waters measured at the outlet. The constants are
-# phreeqc.dat's; the waters and the measurements are made up, and D stands
-# for the dispersion.
+    text='''# Fresh water rinses an aquifer that has held brackish water.
+#
+# The grains hold sodium and magnesium from the brackish water. They give up
+# first the one and then the other for the calcium of the fresh water. The
+# calcite dissolves meanwhile, to make up for the calcium that goes. So the
+# water that comes out is in turn one of sodium and chloride, of sodium and
+# bicarbonate with a pH near 9, of magnesium and bicarbonate, and of calcium
+# and bicarbonate.
+#
+# <DATA> has waters measured at the outlet. The constants are those of
+# phreeqc.dat. The waters and the measurements are made up. D stands for the
+# spreading in the flow.
 <SETTINGS>
 MODE = transport
 CELLS = 20
@@ -2829,21 +2897,19 @@ _after('frontuncertainty', dict(
     id='nuclideindices',
     group='Fitting and uncertainty',
     label='A decaying nuclide: what matters, by sensitivity indices',
-    about="A nuclide with a half-life of 30 years through ten metres of a rock it sorbs on, four of its numbers uncertain: its retardation factor, the water's velocity, the dispersivity and the concentration flowing in. Run it: the Uncertainty tab runs the column three hundred times by Latin hypercube and works out how much each explains of what reaches the outlet by the end, beside a dummy drawn and never used: the retardation factor most and the velocity next, their first-order indices and deltas clear of the dummy's; the dispersivity and the concentration flowing in sit with it. The outlet's breakthrough as bands is on its Show menu.",
-    text='''# A nuclide with a half-life of 30 years through ten metres of a rock it
-# sorbs on: how much of it reaches the far end once the column is steady, and
-# which of four uncertain numbers decides that? Its retardation factor Rf,
-# the water's velocity, the dispersivity -- LENGTH/PECLET, a metre here -- and
-# the concentration flowing in are each drawn from a distribution, three
-# hundred times by Latin hypercube, and the Uncertainty tab's sensitivity
-# indices say how much each explains of the outlet's concentration at the
-# end, beside a dummy drawn and never used: the retardation factor most, the
-# velocity next, both clear of the dummy, the other two with it. By the end
-# the column is steady, and what reaches its outlet is what Wehner and
-# Wilhelm's formula for these boundaries gives (1956), whose own first-order
-# indices -- 0.71, 0.23, 0.01 and 0.004 -- are each inside the page's
-# interval. Times are in years, so the velocity is in metres a year. The
-# numbers are made up.
+    text='''# How much of a nuclide gets through ten metres of rock, and which of four
+# uncertain numbers decides it?
+#
+# It halves in 30 years. The four are how strongly the rock holds it back (Rf),
+# the speed of the water, how much it spreads in the flow, and how much flows
+# in. Uncertainty draws them three hundred times and works out how much of the
+# spread in the answer each accounts for. The dummy is a number that is drawn
+# and never used: what matters no more than it does not matter.
+#
+# By the end nothing changes any more, and the exact answer is known: Wehner
+# and Wilhelm's, from 1956. From it the shares are 0.71, 0.23, 0.01 and 0.004,
+# and the page's own agree with them. Everything is per year. The numbers are
+# made up.
 
 <SETTINGS>
 MODE = transport
@@ -2883,18 +2949,17 @@ _after('pourbaix', dict(
     id='redoxladder',
     group='Equilibrium diagrams',
     label="A groundwater's redox ladder at pH 7",
-    about="A groundwater with nitrogen, sulfate, carbonate and a little iron, phreeqc.dat's couples between their valence states. Run it: the Diagrams tab holds the water at pH 7 and at each pe and draws where each couple turns over — the pe at which the water holds as much of the element in the couple's oxidised state as in its reduced one — as a ladder: nitrate to nitrogen near pe 12, to nitrite and to ammonium near 7 and 6, ferric iron to ferrous near 4.5, sulfate to sulfide and carbonate to methane below −3.5, between where water itself gives way, O₂ above and H₂ below; and the water itself, at pe 4, dotted between iron and sulfate. Eh in place of pe draws the same in volts.",
-    text='''# The redox ladder of a groundwater: where each of its couples turns over at
-# pH 7, the pe at which the water holds as much of the element in the
-# couple's oxidised state as in its reduced one. Nitrate goes first, to
-# nitrogen near pe 12, then to nitrite and ammonium; ferric iron to ferrous
-# near pe 4.5; sulfate to sulfide and carbonate to methane below -3.5: the
-# order in which a water's oxidants are used up as it grows more reducing.
-# The Diagrams tab holds the water at pH 7 and at each pe, its own totals,
-# complexes and activities kept, and draws the ladder between where water
-# itself gives way, O2 above and H2 below at 1 atm. The water itself is at
-# pe 4: its nitrate gone to nitrogen, its iron ferrous, its sulfate not yet
-# touched. The constants are phreeqc.dat's; the water is made up.
+    text='''# In what order a groundwater without oxygen uses up what it has.
+#
+# Each rung of the ladder is a pair of forms of one element, such as sulfate
+# and sulfide. It stands at the pe where there is as much of the one as of the
+# other. What is higher up gives way first: nitrate becomes nitrogen near pe
+# 12, iron(3) becomes iron(2) near 4.5, and sulfate and carbonate give way
+# below -3.5.
+#
+# Diagrams holds the water at pH 7 and at one pe after another. The water itself
+# is at pe 4: its nitrate has become nitrogen, and its sulfate is untouched.
+# The constants are those of phreeqc.dat. The water is made up.
 
 <SETTINGS>
 MODE = batch
@@ -2963,18 +3028,21 @@ _after('carbonate', dict(
     id='redoxzones',
     group='Chemistry',
     label="Redox zones: organic carbon through a groundwater's oxidants",
-    about="Organic carbon oxidised in a groundwater at a steady rate, its electrons taken by the water's oxidants one after another, as PhreePlot draws a water titrated with organic carbon. Run it: the time chart draws the oxygen used up first, then the nitrate; manganese(2) and iron(2) appearing as pyrolusite and ferrihydrite dissolve; the sulfate reduced, its sulfide taking the iron(2) as FeS until the iron is gone; and methane last — each element's total in a valence state, as PHREEQC's TOT(\"Fe(2)\") gives it, in the order the redox ladder places their couples.",
-    text='''# Organic carbon oxidised in a groundwater at a steady rate, a hundredth of a
-# millimole a day, its electrons taken by the water's oxidants one after
-# another: the oxygen, the nitrate to nitrogen, the manganese(4) of
-# pyrolusite, the iron(3) of ferrihydrite, the sulfate to sulfide -- the
-# ferrous iron and the sulfide meeting as FeS -- and last carbon to methane:
-# the redox zones of a groundwater, in the order a redox ladder places their
-# couples, as PhreePlot draws a water titrated with organic carbon. Each is
-# drawn as its element's total in a valence state, tot(N(5)) as PHREEQC's
-# TOT("N(5)"). Nitrogen gas is left inert, as it is in a groundwater: there is
-# no ammonium here. FeS is the one mineral that can form. The constants are
-# phreeqc.dat's; the water is made up.
+    text='''# What a groundwater turns to when its oxygen is gone.
+#
+# Organic matter, CH2O, is broken down at a steady rate, a hundredth of a
+# millimole a day. That sets electrons free, and something has to take them.
+# One store after another gives out: the oxygen, the nitrate (which becomes
+# nitrogen), the manganese of pyrolusite, the iron of ferrihydrite, and the
+# sulfate (which becomes sulfide). In the end the carbon takes them itself and
+# becomes methane. Iron and sulfide that meet fall out as FeS.
+#
+# The order is not written in. It follows from the constants, which are those
+# of phreeqc.dat. The water is made up. The nitrogen gas takes no further part,
+# as in the ground, so no ammonium is made.
+#
+# tot(N(5)) is all the nitrogen in the form that nitrate has, as PHREEQC
+# writes it.
 
 <SETTINGS>
 MODE = batch
@@ -3052,13 +3120,11 @@ _after('redoxladder', dict(
     id='redoxcouples',
     group='Equilibrium diagrams',
     label="The same groundwater's couples across pH: a pe–pH diagram",
-    about="The groundwater of the redox ladder, its couples traced across pH 4 to 10: each a line where the water holds as much of the element in the couple's oxidised state as in its reduced one, the ladder's rung at every pH. Run it: the Diagrams tab draws nitrate's three lines, ferric to ferrous, sulfate to sulfide and carbonate to methane on a pe–pH diagram, between where water itself gives way, O₂ above and H₂ below, the water itself marked at its pH and pe.",
-    text=_retitled(_text('redoxladder'), '''# The groundwater of the redox ladder, its couples traced across pH 4 to 10:
-# each a line where the water holds as much of the element in the couple's
-# oxidised state as in its reduced one, the ladder's rung at every pH. The
-# Diagrams tab draws them on a pe-pH diagram between where water itself gives
-# way, O2 above and H2 below, the water itself marked at its pH and pe. The
-# constants are phreeqc.dat's; the water is made up.'''),
+    text=_retitled(_text('redoxladder'), '''# The rungs of "A groundwater's redox ladder at pH 7", at every pH from 4 to 10.
+#
+# Each line is a pair of forms of one element, and stands where there is as
+# much of the one as of the other. The water itself is marked. The constants
+# are those of phreeqc.dat. The water is made up.'''),
     view={'tab': 'diagram', 'go': True, 'dg': {'cell': 0, 'at': 'start', 'x': {'kind': 'pH', 'sp': '', 'from': '4', 'to': '10', 'n': '61'},
                                                'y': {'kind': 'pe', 'sp': '', 'from': '-10', 'to': '17', 'n': '55'}, 'show': 'couples',
                                                'el': '', 'in': 'water', 'q': 'pH'}},
@@ -3069,17 +3135,18 @@ _after('redoxzones', dict(
     id='redoxplume',
     group='Chemistry',
     label="Redox zones along a plume: leachate into an oxic aquifer",
-    about="Leachate rich in organic carbon flowing into an oxic aquifer whose sediment holds pyrolusite, ferrihydrite and calcite, the organic carbon oxidised at a rate as it travels and its electrons taken by the couples. Run it: the Gradient tab draws the pe over time and distance as contours, the zones in space and moving downstream as each oxidant is used up -- from the inlet the leachate's sulfate reduced and then methane, the iron zone where ferrihydrite dissolves and siderite takes the iron(2), the manganese zone, the nitrate, and the oxic water ahead of the plume. Against distance draws what is ticked against time together at the end, on a log axis from 1e-10: the pe on the right, its steps the zones, and the oxygen, the nitrate, manganese(2), ferrihydrite and siderite, the sulfate, the methane and the organic carbon left, each rising or falling through its zone.",
-    text='''# Leachate rich in organic carbon flowing into an oxic aquifer whose sediment
-# holds pyrolusite, ferrihydrite and calcite: the organic carbon, CH2O, is
-# oxidised at a rate as it travels, its electrons taken by the couples, and
-# the zones form in space. From the inlet: the leachate's sulfate reduced,
-# FeS taking the sulfide, then methane where the oxidants are used up; the
-# iron zone, ferrihydrite dissolving and siderite taking the iron(2); the
-# manganese zone; the nitrate; and the oxic water ahead of the plume. Each
-# moves downstream as its oxidant is used up. Times are in days and the
-# velocity in metres a day. The constants are phreeqc.dat's; the waters and
-# the sediment are made up.
+    text='''# Water from a landfill seeps into an aquifer, and zones form along its way.
+#
+# The water is full of organic matter, CH2O, which is broken down as it goes.
+# The ground holds pyrolusite (manganese), ferrihydrite (iron) and calcite.
+# Nearest the inlet the sulfate is used up, its sulfide falling out with iron
+# as FeS, and then methane is made. Further out comes iron, some of which
+# falls out again as siderite, then manganese, then nitrate, and ahead of them
+# all the water that still has its oxygen. Each zone moves on as what it lives
+# on gives out.
+#
+# The times are in days, and the speed in metres a day. The constants are
+# those of phreeqc.dat. The waters and the ground are made up.
 
 <SETTINGS>
 MODE = transport
@@ -3179,19 +3246,20 @@ _after('calcitefit', dict(
     id='zincfit',
     group='Fitting and uncertainty',
     label='Zinc on ferrihydrite: its sorption edges and isotherm fitted',
-    about="Zinc and a ferrihydrite surface, as in Zinc on ferrihydrite, with the share of the zinc on the surface measured at eight pHs, again at a hundred times the zinc -- the second table's own water, Zn+2 = 1e-4 on its line -- and at pH 6.5 at eight totals of zinc, an isotherm: a table against sys(Zn), the zinc in the cell, its line holding the pH. Each measurement has a standard deviation of 1 %, all made up for the purpose. Run it: the Fit tab moves the log K of the zinc on the strong sites and on the weak ones from phreeqc.dat's 0.99 and -1.99 until the edges and the isotherm go through what <DATA> measured, as PhreePlot fits sorption data, and draws them through their measurements, the edges against pH and, under against, the isotherm against the zinc in the cell: 1.311 and -1.595, chi-square 12.2 on 22 degrees of freedom. The second edge, its strong sites full, halves the standard error of the weak sites' constant that one edge leaves it, and the isotherm halves it again.",
-    text=_retitled(_text('sorptionedge'), '''# Zinc on ferrihydrite, its strong and weak sites as Dzombak and Morel give
-# them, and the share of the zinc on the surface measured at eight pHs, in
-# <DATA>: a table against pH is of the water held at each pH, as the Diagrams
-# tab holds it. The Fit tab moves the log K of the zinc on each kind of site
-# until the edges go through the measurements, as PhreePlot fits them, each
-# measurement weighed by its standard deviation, sd(Zn_sorbed): the misfit is
-# then chi-square. A second edge at a hundred times the zinc, Zn+2 = 1e-4 on
-# its table's line, fills the strong sites and pins the weak sites' constant
-# down; an isotherm at pH 6.5, a table against sys(Zn) -- the zinc in the
-# cell, dissolved and sorbed -- pins it down further. phreeqc.dat's
-# constants; no double layer; the measurements and their deviations are made
-# up.''') + '''
+    text=_retitled(_text('sorptionedge'), '''# How strongly does zinc bind to rust?
+#
+# The rust has a few strong places for it, Hfo_s, and many weak ones, Hfo_w,
+# and each kind has a constant. Fit moves the two until the curves go through
+# what was measured. There are three tables under <DATA>:
+#   the share of the zinc on the rust at eight pHs;
+#   the same with a hundred times as much zinc, which fills the strong places
+#   and so tells of the weak ones;
+#   at pH 6.5, with eight amounts of zinc. sys(Zn) is all the zinc there is.
+# sd(Zn_sorbed) is how far off each measurement may be, and counts for how much
+# it weighs.
+#
+# The constants to begin with are those of phreeqc.dat, after Dzombak and Morel.
+# The charge of the surface is left out. The measurements are made up.''') + '''
 <OUTPUT>
 Zn_sorbed = 100 * ([Hfo_sOZn+] + [Hfo_wOZn+]) / ([Zn+2] + [ZnOH+] + [Zn(OH)2] + [ZnCl+] + [Hfo_sOZn+] + [Hfo_wOZn+]),  unit = %
 
@@ -3235,15 +3303,13 @@ _after('pourbaix', dict(
     id='pourbaixsolids',
     group='Equilibrium diagrams',
     label='Iron and carbonate: an Eh–pH diagram with hematite and siderite',
-    about="Iron at 1e-6 mol/kgw in a water with carbonate, its species dissolved and two of its solids from phreeqc.dat, hematite and siderite. Run it: the Diagrams tab holds the water at each pH and Eh and draws the species or the phase that holds most of the iron -- the textbook Pourbaix diagram with its solids: Fe+3 in acid and oxidising water, Fe+2 in acid and reducing, hematite over most of the rest, and siderite where reducing water meets the carbonate, between where water itself gives way.",
     text='''\
-# Iron at 1e-6 mol/kgw in a water with carbonate, its species dissolved and
-# two of its solids, hematite and siderite. The Diagrams tab holds the water
-# at each pH and Eh and draws the species or the phase that holds most of the
-# iron: where a solid is at saturation or over, the most stable of them per
-# mole of iron; elsewhere the species dissolved holding most of it -- the
-# Eh-pH diagram textbooks draw at a total of 1e-6, with where water itself
-# gives way. phreeqc.dat's constants at 25 C.
+# A map of iron with two minerals on it.
+#
+# There is little iron, 1e-6 mol/kgw, as in the maps of textbooks, and some
+# carbonate. Where hematite or siderite can form, the one that lasts has the
+# field; elsewhere it is the form in the water that has most of the iron. The
+# constants are those of phreeqc.dat, at 25 C.
 <SETTINGS>
 MODE = batch
 TEND = 1
@@ -3310,6 +3376,8 @@ CARDS = {
     'danckwerts': 'A column that balances to the last digit: what flows in, less what flows out, is what is inside.',
     'retarded': 'Two fronts. One travels with the water; the other clings to the rock and moves at a quarter of its speed.',
     'doseprofile': 'Radiation that fades within a hair’s breadth of a surface, and what it makes at each depth.',
+    'barrier': 'Clay, backfill and rock round a canister. One substance is through the clay in a hundred years; the other clings to it.',
+    'grain': 'Oxygen soaks into a grain that uses it up, and little of it gets to the middle. The circles are the exact answer.',
     'matrixtracer': 'A tracer runs along a crack; the rock beside it soaks it up and holds it back.',
     'rockdiffusion': 'A tracer creeps half a metre into solid rock over four years. The circles are the exact answer.',
     'farfield': 'Two substances on their way through rock, one passing freely and one held back, set up as Kompartment does it.',
@@ -3339,16 +3407,287 @@ CARDS = {
     'inversecolumn': 'Worked out backwards: how much calcite and gypsum must have dissolved to give this water.',
     'besidecolumn': 'Fresh water through a salty column: this page’s curves with PHREEQC’s own points on them.',
     'exchangebeside': 'Sodium, potassium, then magnesium and calcium leave a column in turn, PHREEQC’s points on the curves.',
-    'sulphidebeside': 'Bacteria turn sulphate into sulphide along a column, PHREEQC’s points on the curves.',
+    'sulphidebeside': 'Bacteria turn sulfate into sulfide along a column, PHREEQC’s points on the curves.',
     'ironoxygen': 'Oxygen meets water with iron in it: rust forms, and the exchanger’s iron holds the front back.',
+}
+
+
+# What an example shows, in words for somebody who has not met it before; what to try in it, each with what comes of it; and the
+# place in the Help that explains it. The numbers are worked out by the page itself. No jargon here: what something is called is
+# in the text of the model and in the Help.
+WORDS = {
+    'ab': dict(
+        about=('A turns into B, and B into C, in one stirred glass. B rises while it is made faster than it is used up, and then falls. The three '
+               'always add up to 1.'),
+        tries=[('Write k = 2 for the second reaction. B is then used up almost as fast as it is made, and never gets above 0.16.')],
+        read='help-first'),
+    'mm': dict(
+        about=('An enzyme turns S into P. While there is plenty of S it works as fast as it can, and S falls in a nearly straight line. When little '
+               'is left it goes slower and slower. The rate is written out on the line of the reaction, with its two constants.'),
+        tries=[('Write km = 1.0E-5. The line is then straight almost to the end, and S is gone after about 100 seconds.')],
+        read='help-reactions-law'),
+    'robertson': dict(
+        about=('Three reactions, the fastest nearly a billion times as fast as the slowest. A method that is not made for such a thing takes for '
+               'ever, so solvers are measured against it. A, B and C always add up to 1. At t = 0.4 the published answer is 0.9851721, 3.3864e-5 '
+               'and 0.0147939, and the page gives the same to seven figures.'),
+        tries=[],
+        read='help-solver'),
+    'brusselator': dict(
+        about=('Two substances that never come to rest. Y builds up slowly, turns into X all at once, and it begins again, like a clock. A and B '
+               'are held fixed, as if there were no end to them.'),
+        tries=[('Write 1.5 for B in place of 3.0. The swings die out, and X stays at 1.')],
+        read='help-species-fixed'),
+    'carbonate': dict(
+        about=('Carbon dioxide in water. Most of it stays as it is, some becomes bicarbonate and a little of that carbonate, and this sets the pH. '
+               'The page puts the water in balance before the run, and since nothing else goes on it stays so. The list is what there is of each '
+               'thing.'),
+        tries=[('Write 1.0E-2 for CO2, ten times as much. The pH goes from 4.8 to 4.2.')],
+        read='help-equilibrium-section'),
+    'redoxzones': dict(
+        about=('Organic matter is broken down at a steady rate, and something has to take its electrons. Oxygen does so first. When that is gone it '
+               'is nitrate, then manganese and iron out of the minerals, then sulfate. In the end the carbon itself does it, and becomes methane. '
+               'Each curve is one of them, going down as it is used up or rising as it is made.'),
+        tries=[('Tick pe in the list over the chart. It goes down in steps, and the longest is where the manganese gives out.')],
+        read='help-redox'),
+    'redoxplume': dict(
+        about=('Water from a landfill, full of organic matter, seeps into an aquifer with oxygen in it. Time goes to the right, and the way along '
+               'the aquifer upwards. The lines are the pe. Between them lie zones where one thing after another takes the electrons: sulfate and '
+               'carbon nearest the landfill, then iron, manganese and nitrate, and oxygen ahead of the plume.'),
+        tries=[('Choose The redox zones under Show. Each zone gets a colour of its own, with a name.'),
+               ('On Against distance the zones stand side by side, as they are at the end.')],
+        read='help-charts-map'),
+    'tracer': dict(
+        about=('Something dissolved follows the water down a column. Its front is steep at the start, and wider the further it has gone. The curves '
+               'are five times.'),
+        tries=[('Write CELLS = 40. The front gets a fifth wider, and only because the cells are larger. The warning under the text is about this.'),
+               ('Add ADVECTION_SCHEME = limited to the settings as well. Forty cells then do as well as four hundred.')],
+        read='help-solves-carried'),
+    'danckwerts': dict(
+        about=('What flows into this column carries its concentration with it, and nothing else crosses the end. So the column balances exactly: '
+               'what has come in, less what has gone out, is what is inside. The curves are X at four places. Time is counted in pore volumes, '
+               'which is how many times the water in the column has been changed. The front is half-way after 0.29 at the first place and 0.86 at '
+               'the outlet.'),
+        tries=[('Write LEFT = dirichlet. X then also spreads in from the end by itself, and early on there is twice as much in the column as the '
+                'water has brought.')],
+        read='help-ends-inlet'),
+    'retarded': dict(
+        about=('Two substances go into a column together. X follows the water, and has come 0.60 m. Y clings to the grains. R = 4 means that only a '
+               'quarter of it is in the water at any time, so it moves at a quarter of the speed and has come 0.15 m.'),
+        tries=[('Write 5e6 under Simulated time, choose the last cell on Against time and tick breakthrough numbers. The table finds 1 for X and 4 '
+                'for Y.')],
+        read='help-species-r'),
+    'doseprofile': dict(
+        about=('Radiation from a surface reaches a few hundredths of a millimetre into the water beside it, and makes a substance P there: much at '
+               'the surface, hardly any a little way out. How much is made in each cell is worked out under <PARAMETERS> from x, the distance to '
+               'the surface. P then spreads, so that there is nearly as much of it everywhere.'),
+        tries=[('Write D=1.0E-13. P then stays where it was made, and has the shape of the dose.')],
+        read='help-parameters-section'),
+    'barrier': dict(
+        about=('A canister with clay, backfill and rock round it. Each ring has a D, a porosity and an R of its own. The chart is a hundred years '
+               'on: iodide, which sticks to nothing, is through the clay and in the rock, and caesium, which sticks, has come some fifteen '
+               'centimetres. The thin lines are where one material ends and the next begins.'),
+        tries=[('Press play to follow both for a million years. In the end as much of the one gets out as of the other: sticking delays, and does '
+                'not stop.'),
+               ('Write 0.1 for the pores of the rock in place of 0.01. Nearly nine times as much gets out in the end.')],
+        read='help-geometry'),
+    'grain': dict(
+        about=('A round grain, a centimetre across, lies in water with oxygen in it. Oxygen soaks in from the surface and is used up on its way, so '
+               'there is 7 % of it left in the middle. The tracer, which nothing uses, has come to 88 % there in the same two hours. The rings are '
+               'the exact answer.'),
+        tries=[('Write LENGTH = 0.0025, a grain half the size. The middle then has 41 %.')],
+        read='help-geometry'),
+    'matrixtracer': dict(
+        about=('A tracer is let into a crack in the rock. The water takes 20 seconds to the other end, and by then hardly any of the tracer has '
+               'come. It creeps into the still water in the pores of the rock on its way, and after two minutes the water that comes out has a '
+               'third of what went in.'),
+        tries=[('Write Dm=0, so that nothing goes into the rock. The front comes after 20 seconds.'),
+               ('Choose a layer under Layer to see how much there is some way into the rock.')],
+        read='help-matrix'),
+    'rockdiffusion': dict(
+        about=('A tracer in a crack creeps half a metre into the rock beside it. The curves are the run after three months, one year and four. The '
+               'rings are the exact answer, from a formula. On the Fit tab the two are set against each other: the efficiency is 0.99998, where 1 '
+               'is no difference at all.'),
+        tries=[],
+        read='help-data-depth'),
+    'farfield': dict(
+        about=('Two substances come with the water along a crack in the rock. The water takes a hundred years. The tracer creeps into the rock on '
+               'the way, and what comes out is half of what goes in only after 1,800 years. Radium clings to the rock as well, and nearly all of it '
+               'decays before it is out. The path is set up as the app Kompartment does it from the start.'),
+        tries=[('Take away Kd=4.5E-4, so that the radium no longer clings to the rock. Nearly half of it then gets through.')],
+        read='help-matrix-decay'),
+    'releasehistory': dict(
+        about=('A canister in the rock fails after a thousand years. Some of what is in it comes out at once, and the rest slowly, as the fuel '
+               'dissolves: <TABLE release> has it, year by year. The curves are what reaches the other end of the path. Iodine-129 comes through. '
+               'Caesium-135 clings to the rock, and hardly any of it is out in a million years.'),
+        tries=[('Choose a cell in place of the flux under Cell, to see what is still on its way.')],
+        read='help-release'),
+    'u238chain': dict(
+        about=('Uranium-238 is let into a crack in the rock, as much every year. It decays into uranium-234, that into thorium-230, and so on down '
+               'to polonium. Each of the six creeps into the rock, and clings to it more or less. The curves are what comes out at the other end. '
+               "The numbers are those of a path in SKB's report TR-19-06."),
+        tries=[],
+        read='help-matrix-decay'),
+    'calciterate': dict(
+        about=('Calcite dissolves slowly in water with CO2 in it. The calcium rises, and the pH with it. The saturation index goes towards 0, and '
+               'there the water has had enough. The rings are measurements, made up for the example.'),
+        tries=[('Write 5e-3 for kc, ten times as fast. The water is then full after a few hours.')],
+        read='help-minerals'),
+    'acidcolumn': dict(
+        about=('Acid flows into a column with calcite in it, and dissolves it cell by cell. Time goes to the right, and the way along the column '
+               'upwards. The lines are the pH: about 3 where the calcite is gone, and over 7 where some is left.'),
+        tries=[('Choose a surface under As, and turn it with the mouse.'),
+               ('Choose SI(Calcite) under Show. It is 0 where there is calcite, and far below where it is gone.')],
+        read='help-minerals'),
+    'salinisation': dict(
+        about=('Salt water pushes into an aquifer with fresh water in it. The path on the Piper diagram is the water that comes out at the far end, '
+               'from the calcium and bicarbonate of fresh water to the sodium and chloride of salt. It does not go straight. On the way the sodium '
+               'takes the place of calcium on the grains, and that calcium comes out with the water. The rings are waters measured there, made up '
+               'for the example.'),
+        tries=[('Choose Stiff diagrams under Show. The same waters are drawn as shapes along the column.')],
+        read='help-composition-types'),
+    'sodicwater': dict(
+        about=("Is this well water fit for a field? It has much sodium and little calcium. The path on Wilcox's diagram is the water after it has "
+               'gone through the soil. At first it is good, for the soil takes up the sodium and gives off calcium. When the soil can take no more, '
+               'the water becomes doubtful and then unsuitable.'),
+        tries=[('Choose a USSL diagram under Show, which judges by the salt and the sodium.')],
+        read='help-composition-irrigation'),
+    'salinitypca': dict(
+        about=('Salt water pushes into a fresh aquifer, and the pH and all the elements change at once. Principal components boil them down to two '
+               'numbers that can be drawn. The one across is the salt coming through, and has nearly nine tenths of all the change. The one upwards '
+               'is the calcium that the salt drives off the grains on its way.'),
+        tries=[],
+        read='help-composition-pca'),
+    'freshening': dict(
+        about=('Fresh water rinses an aquifer that has held brackish water. On the Durov diagram the water that comes out goes through four types: '
+               'sodium chloride, sodium bicarbonate, magnesium bicarbonate and calcium bicarbonate. The grains give off their sodium for the '
+               'calcium of the fresh water. Under the square is the pH, which rises to nearly 9 on the way. To the right is how much is dissolved, '
+               'from 3,700 mg/kgw down to 500.'),
+        tries=[('Look at Against time too: calcium, magnesium, sodium and chloride in mg/kgw, beside the same measurements.')],
+        read='help-composition-types'),
+    'bjerrum': dict(
+        about=('The form that carbon takes in water at each pH. In acid water it is CO2, in the middle bicarbonate, and in basic water carbonate. '
+               "Each curve is one species' share of all the carbon. Nothing runs here: the water is worked out at each pH, one after another."),
+        tries=[('Choose the saturation indices under Show. Calcite goes over 0 where the water becomes basic enough.')],
+        read='help-diagrams-one'),
+    'pourbaix': dict(
+        about=('A map of iron. To the right the water gets more basic, and upwards more oxidising. Each field is the form that most of the iron has '
+               'there. The lines across the map are where water itself gives way: above the upper one it turns into oxygen, and below the lower one '
+               'into hydrogen.'),
+        tries=[],
+        read='help-diagrams-two'),
+    'pourbaixsolids': dict(
+        about=('The map of iron again, for a water with less iron and some carbonate, and with two minerals on it. Hematite, which is rust that has '
+               'aged, has most of the map. Siderite, iron carbonate, has a field where the water is reducing and basic enough to hold carbonate.'),
+        tries=[],
+        read='help-diagrams-two'),
+    'redoxladder': dict(
+        about=('When a groundwater has lost its oxygen, what goes next? Each rung is a pair of forms of one element, at the pe where there is as '
+               'much of the one as of the other. The highest gives way first: nitrate, then iron, and last sulfate and carbonate. The dotted line '
+               'is the water itself, at pe 4.'),
+        tries=[('Choose Eh in place of pe under what to vary. The same ladder is drawn in volts.')],
+        read='help-diagrams-couples'),
+    'redoxcouples': dict(
+        about=('The redox ladder of the same groundwater, at every pH from 4 to 10. Each rung has become a line, where there is as much of the one '
+               'form as of the other. Above a line the element is in its oxidised form, and below it in the reduced one.'),
+        tries=[],
+        read='help-diagrams-couples'),
+    'stability': dict(
+        about=('Would calcite form in this water, or gypsum, or neither? Across is how much carbonate the water holds, and upwards how much '
+               'sulfate, both as powers of ten. Each field is the mineral that the water is furthest over saturation with.'),
+        tries=[('Choose contours of a saturation index under Show, to see how far over or under it is.')],
+        read='help-diagrams-two'),
+    'silicates': dict(
+        about=('What feldspar weathers into. Across is the silica in the water, and upwards its potassium against its acid. Each field is the '
+               'mineral that lasts there. Rain begins at the lower left, where gibbsite is. As it dissolves the rock it moves up to the right, '
+               'through kaolinite, towards feldspar. The dotted lines are where quartz and amorphous silica begin to form. The diagram is Garrels '
+               "and Christ's."),
+        tries=[],
+        read='help-diagrams-two'),
+    'gibbsite': dict(
+        about=('How much aluminium a water can hold before gibbsite forms, at each pH. The least is near pH 6.4. There is more in acid water, where '
+               'it is Al+3, and in basic, where it is Al(OH)4-. The other curves are the species that make up the sum.'),
+        tries=[('Write Gibbsite, Al(OH)3(a) for the phases, and work it out again. The amorphous solid, which forms first, dissolves some five '
+                'hundred times as well.')],
+        read='help-diagrams-solubility'),
+    'sorptionedge': dict(
+        about=('Zinc in a water with rust in it. In acid water the zinc is dissolved. Over a unit or two of pH it goes over to the surface of the '
+               'rust, and above that hardly any is left in the water. The curves are shares of all the zinc.'),
+        tries=[],
+        read='help-surface'),
+    'exchangesweep': dict(
+        about=('Calcium flows into a column whose grains hold sodium. They let the sodium go and take the calcium, so the calcium comes out late. '
+               'The column is run four times, with more and more room on the grains. The more room there is, the later the calcium comes.'),
+        tries=[('Write other values in the box, such as 2e-3 to 1e-2 in 5.')],
+        read='help-sweeps'),
+    'ratesweep': dict(
+        about=('Calcite dissolves in water with CO2 in it, forty-five times: for nine rates and five amounts of CO2. The map is how much calcium '
+               'there is after three days. Where the lines stand up, the rate decides, and where they lie down, the CO2 does.'),
+        tries=[],
+        read='help-sweeps'),
+    'calcitefit': dict(
+        about=('How fast does this calcite dissolve, and how much CO2 was there? Neither is known, but the pH and the calcium have been measured. '
+               'The page moves the two numbers until the curves come as near the points as they can: 5.1e-4 for the rate constant and 1.0e-3 for '
+               'the CO2. Under the chart stands how sure each of them is. The measurements are made up.'),
+        tries=[('Press Put the fitted values in the model, and the two numbers are written into the text.')],
+        read='help-fit'),
+    'zincfit': dict(
+        about=('How strongly does zinc bind to rust? Three sets of measurements tell: how much of the zinc is on the rust at eight pHs, the same '
+               'with a hundred times as much zinc, and at pH 6.5 with eight amounts of it. The page moves two constants, for the few strong sites '
+               'and the many weak ones, until the curves go through the points. They come to log K 1.311 and -1.595. The measurements are made up.'),
+        tries=[],
+        read='help-fit-ph'),
+    'frontuncertainty': dict(
+        about=('A radioactive substance on its way through a column. Two numbers are uncertain: how strongly it is held back, which may be off by a '
+               'factor of 1.5, and the speed of the water, which may be off by ten per cent. The column is run a hundred times with numbers drawn '
+               'at random. The bands show where half of the runs go, and where nine out of ten do.'),
+        tries=[('Choose what matters, by rank correlation, under Show. Being held back matters more than the speed.')],
+        read='help-uncertainty'),
+    'nuclideindices': dict(
+        about=('A nuclide that halves in 30 years goes through ten metres of rock. Four numbers are uncertain. Which of them decides how much comes '
+               'out? Three hundred runs give the answer: most of all how strongly the rock holds it back, then the speed of the water. The other '
+               'two matter no more than the dummy, which is a number that is drawn and never used.'),
+        tries=[],
+        read='help-uncertainty-indices'),
+    'inversecolumn': dict(
+        about=('Water with CO2 in it goes through a column, and comes out with calcium and sulfate. What has it dissolved? PHREEQC works that out '
+               'backwards, from the two waters alone: 1.268e-3 mol/kgw of calcite and 1.470e-2 of gypsum. That is what the run dissolved, to every '
+               'figure that PHREEQC prints. PHREEQC is fetched the first time it is used.'),
+        tries=[],
+        read='help-phreeqc-inverse'),
+    'besidecolumn': dict(
+        about=("Fresh water pushes salt water through two metres of a column with calcite in it. The curves are this page's, and the points "
+               "PHREEQC's own column, from the same input. On the Fit tab the two are set against each other. The efficiency is 0.999 for the pH "
+               'and for every total, where 1 is no difference. The calcite gets a low number all the same: there is so much of it that it hardly '
+               'changes.'),
+        tries=[],
+        read='help-phreeqc-transport'),
+    'exchangebeside': dict(
+        about=('Water with calcium and magnesium flows into a column whose grains hold sodium and potassium. First the sodium comes out. Then comes '
+               'the potassium, gathered up to nearly five times what the water held, and last the magnesium and the calcium. The harder the grains '
+               "hold a thing, the later it comes. The points are PHREEQC's own column."),
+        tries=[('On the Fit tab, choose the run against what was measured, one to one. The efficiency is 0.998 or more for each.')],
+        read='help-phreeqc-transport'),
+    'sulphidebeside': dict(
+        about=('Bacteria in the rock live on its organic carbon, and breathe with the sulfate in the water that flows by. The sulfate becomes '
+               "sulfide. The curves are the sulfide along the column at four times, and the points are PHREEQC's own column."),
+        tries=[('On the Fit tab, choose the run against what was measured, one to one. The efficiency is 0.999 or more for the pH and for each form '
+                'of sulfur.')],
+        read='help-redox-rates'),
+    'ironoxygen': dict(
+        about=('Water with oxygen in it pushes into a column with iron in its water. The iron turns to rust, and the acid that this gives off '
+               'lowers the pH at the front. There is iron on the grains too, and all of it has to go before the oxygen gets any further. The bands '
+               'show where the iron is along the column.'),
+        tries=[('On Gradient, choose pe or pH under Show to see the front move.'),
+               ('On Diagrams, work out the map of iron for the water as the run leaves it.')],
+        read='help-redox'),
 }
 
 
 def main():
     # Each text opens with its title, the label the picker gives it, written ## as the panel's Model reads a title. Put
     # here, where the texts are written out, so that an example made from another's text takes that text untitled.
-    assert [e['id'] for e in EXAMPLES] == list(CARDS), 'every example has a card, in the same order'
-    examples = [dict(list(e.items())[:3], card=CARDS[e['id']], **{k: v for k, v in list(e.items())[3:] if k != 'text'},
+    assert [e['id'] for e in EXAMPLES] == list(CARDS) == list(WORDS), 'every example has a card and words, in the same order'
+    examples = [dict(list(e.items())[:3], card=CARDS[e['id']], **WORDS[e['id']], **{k: v for k, v in list(e.items())[3:] if k != 'text'},
                      text=f"## {e['label']}\n{e['text']}") for e in EXAMPLES]
 
     body = ',\n'.join(

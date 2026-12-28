@@ -7,8 +7,9 @@
    the reader has given the page to keep, in this browser and nowhere else
    (rtm-library.js); one pressed is opened, as a file is; and after them the
    texts put aside (rtm-ui-text.js), each to be brought back, kept or
-   forgotten. And, where nothing has been run yet, some of the examples in
-   the empty place under Against time.
+   forgotten. And, where nothing has been run yet, a model of one's own to
+   begin (rtm-ui-new.js) and some of the examples, in the empty place under
+   Against time.
    ========================================================================== */
 (function (ui) {
   'use strict';
@@ -17,6 +18,8 @@
   const {
     // rtm-ui-core.js
     $, howMany, afterPress, redraw, ownNumber, state, CHARTS,
+    // rtm-ui-libs.js
+    asSentence, need,
     // rtm-ui-export.js
     smallPicture, saveBlob,
     // rtm-ui-panel.js
@@ -27,11 +30,14 @@
 
   const PICTURES = 'rtm/images/examples';
   // The pictures' own cache stamp, a new one when they are made again.
-  const PICTURES_STAMP = '20261223';
+  const PICTURES_STAMP = '20261228';
   /** The examples without a picture: what they open on is a table. */
   const NO_PICTURE = new Set(['carbonate']);
-  /** Those offered where nothing has been run yet, each a different kind of answer: a row of them. */
-  const FIRST = ['calciterate', 'acidcolumn', 'pourbaix', 'salinisation'];
+  const pictureAt = ({ id }) => (NO_PICTURE.has(id) ? '' : `${PICTURES}/${id}.webp?v=${PICTURES_STAMP}`);
+  /** All of them, for the copy of the page that is kept for work without a network (rtm-ui-offline.js). */
+  const examplePictures = () => EXAMPLES.map(pictureAt).filter(Boolean);
+  /** Those offered where nothing has been run yet, each a different kind of answer, after a new model: a row of them. */
+  const FIRST = ['calciterate', 'acidcolumn', 'pourbaix'];
 
   const store = RtmLibrary.openStore();
   let mine = [];              // the reader's own models, the latest first
@@ -81,9 +87,23 @@
   function exampleCard(e) {
     const b = button('rtm-card', '', e.id);
     b.dataset.onClick = 'rtm:galleryExample';
-    b.append(pictureOf(NO_PICTURE.has(e.id) ? '' : `${PICTURES}/${e.id}.webp?v=${PICTURES_STAMP}`, e.text),
+    b.append(pictureOf(pictureAt(e), e.text),
       el('span', 'rtm-card-title', e.label), el('span', 'rtm-card-said', e.card));
     if (e.text === state.text) markOpen(b);
+    return b;
+  }
+
+  /** The card a model of one's own begins with, before the examples where nothing has been run. */
+  function newCard() {
+    const b = button('rtm-card', '', '');
+    b.dataset.onClick = 'rtm:new';
+    b.setAttribute('aria-haspopup', 'dialog');
+    const pic = el('span', 'rtm-card-pic rtm-card-new');
+    pic.setAttribute('aria-hidden', 'true');
+    pic.innerHTML = '<svg viewBox="0 0 160 100"><path d="M52 14h38l18 18v54H52zM90 14v18h18"/>'
+      + '<path class="q" d="M62 44h20M62 56h20M62 68h20"/><path class="t" d="M88 44h10M88 56h10M88 68h10"/></svg>';
+    b.append(pic, el('span', 'rtm-card-title', 'New model…'),
+      el('span', 'rtm-card-said', 'A beaker, a column, a mineral, a crack in rock. A few questions – how long, how fast – and the text is written for you.'));
     return b;
   }
 
@@ -228,8 +248,10 @@
     const all = button('rtm-more', 'Forget them all', '');
     all.dataset.onClick = 'rtm:earlierForget';
     all.hidden = state.aside.length < 2;
+    const more = button('rtm-more', 'Earlier versions…', '');
+    more.dataset.onClick = 'rtm:versions';
     head.append(el('h3', 'rtm-gallery-group', 'Your earlier texts'),
-      el('span', 'rtm-gallery-about', 'The last five that an example, a file or Reset replaced.'), all);
+      el('span', 'rtm-gallery-about', 'The last five that an example, a file or Reset replaced.'), more, all);
     part.append(head, cards(items.map(earlierCard)));
     return part;
   }
@@ -263,6 +285,9 @@
     // The button pressed went with its card: the keyboard goes on from the one that undoes it.
     if (undo && document.activeElement === document.body) $('rtmMineUndo').focus({ preventScroll: true });
   }
+
+  /** The same from another file: what was dropped while the window lies over the page. */
+  const gallerySay = (text) => say(text);
 
   /** What the line says of the list when nothing has just been done. */
   function sayList() {
@@ -378,6 +403,7 @@
   async function put(models) {
     try {
       await store.put(models);
+      ui.askToKeep();
       return true;
     } catch (e) {
       say(e && e.name === 'QuotaExceededError' ? 'There is no room for that in what the browser keeps for the page: save some as files, and delete them here.'
@@ -401,7 +427,13 @@
    */
   async function keep(asNew, byKey) {
     const text = state.text;
+    const was = openedFrom();
+    // As the browser has it now: another tab with the page may have saved to it since.
+    if (was && !asNew) mine = await store.all();
     const from = openedFrom();
+    const elsewhere = !!was && !!from && !asNew && from.text !== was.text;
+    // What is saved over can be had back.
+    if (from && !asNew) ui.keepVersion('saved', from.text);
     const { title } = ui.modelAbout(text);
     const name = from && ui.modelAbout(from.text).title === title ? from.name : title || String(state.modelName || '').replace(/\.[^.]*$/, '');
     const m = !asNew && from ? { ...from, text, at: Date.now(), picture: '' }
@@ -414,13 +446,14 @@
     toList('mine', true);
     await refreshMine();
     if (state.modelNumber === model) $('rtmExample').value = `mine:${m.id}`;
-    say(!asNew && from ? `The changes are saved to “${m.name}”.` : `Kept as “${m.name}”.`);
+    say(!asNew && from ? `The changes are saved to “${m.name}”.${elsewhere
+      ? ' It had been saved to from another tab since it was opened here: that text is under Earlier versions.' : ''}` : `Kept as “${m.name}”.`);
     if (byKey) toRename(m.id);
   }
 
   /** Files' models kept, all of them: [{ name, text }]; and how many files came with them that are none, or that were too many. */
   async function keepFiles(files, { others = 0, skipped = 0 } = {}) {
-    if (!files.length) { say('No model text among those: one has its species under <SPECIES>.'); return; }
+    if (!files.length) { say(`No model text among those: one has its species under <SPECIES>.${skipped ? ` ${leftOut(skipped)}` : ''}`); return; }
     const texts = new Set(mine.map((m) => m.text));
     const names = mine.map((m) => m.name);
     const at = Date.now();
@@ -453,7 +486,7 @@
     let read;
     try { read = await readFiles([], picked, false); } catch (e) { say(e.message); return; }
     const models = read.files.filter((f) => RtmLibrary.isModel(f.text));
-    keepFiles(models, { others: read.files.length - models.length + read.passed, skipped: read.skipped });
+    keepFiles(models, { others: read.files.length - models.length + read.passed + read.refused.length, skipped: read.skipped });
   }
 
   function openMine(id) {
@@ -570,24 +603,25 @@
   }
 
   async function saveAll() {
-    if (typeof JSZip === 'undefined') { say('What makes a .zip did not load with the page: save them one at a time.'); return; }
+    let JSZip;
+    try { JSZip = await need('jszip'); } catch (e) { say(`${asSentence(e.message)} The models can be saved one at a time meanwhile.`); return; }
     const zip = new JSZip();
     const names = RtmLibrary.fileNames(mine);
     mine.forEach((m, i) => zip.file(names[i], m.text, { date: new Date(m.at) }));
     const saved = await saveBlob(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', comment: RtmLibrary.ALL_SAVED }),
-      'reactive transport models.zip');
+      'rtm_models.zip');
     if (saved) say(`${howMany(mine.length, 'model')} saved in ${saved.name}. Add files… takes it back, here or on another computer.`);
   }
 
   /* ---------------------------------------------------------------------
      Nothing run yet
      --------------------------------------------------------------------- */
-  /** Under Against time while there is no run: some of the examples, to start from. */
+  /** Under Against time while there is no run: a new model, and some of the examples, to start from. */
   function showStart(on) {
     const box = $('rtmStart');
     box.hidden = !on;
     if (!on || box.querySelector('.rtm-card')) return;
-    $('rtmStartCards').replaceChildren(...FIRST.map((id) => EXAMPLES.find((e) => e.id === id)).filter(Boolean).map(exampleCard));
+    $('rtmStartCards').replaceChildren(newCard(), ...FIRST.map((id) => EXAMPLES.find((e) => e.id === id)).filter(Boolean).map(exampleCard));
     startWords();
   }
 
@@ -662,6 +696,6 @@
 
   // What the files after this one use of it, and those before it by ui.name.
   Object.assign(ui, {
-    galleryOpen, keepFiles, openMine, isMine, mineDrawn, showStart, initGallery,
+    examplePictures, openGallery, galleryOpen, gallerySay, openExample, toTab, keepFiles, openMine, isMine, mineDrawn, showStart, initGallery,
   });
 }(RtmUI));

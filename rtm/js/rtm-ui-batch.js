@@ -11,17 +11,20 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, listOf, howMany, quantile, redraw, state, TABS, CHARTS, loadScript, fileStem, infoRefresh, setStatus,
+    $, Plotly, esc, listOf, howMany, quantile, redraw, state, TABS, CHARTS, fileName, infoRefresh, setStatus,
     setProgress, fit4,
+    // rtm-ui-libs.js
+    partMissing, asSentence, loadPart, need, newWorkbook,
     // rtm-ui-pq.js
-    PHREEQC_DAT_SRC, pq, pqSave, pqRenderDatabases, pqDatabase, pqFileText, pqStart, pqWorkerFailed, pqLanes, pqExtraWorker,
-    pqRequestOn, pqRequest, pqBusy,
+    PHREEQC_DAT_SRC, pq, pqSave, pqRenderDatabases, pqDatabase, pqRequest, pqThrough, pqBusy,
+    // rtm-ui-pqcheck.js
+    pqHold, pqHoldOther, pqPut, pqKnown, pqLook, pqLookSoon, pqTold,
     // rtm-ui-charts.js
-    PLOT_CONFIG, themeColors, baseLayout,
-    // rtm-ui-diagrams.js
-    DG_PALETTE,
+    PLOT_CONFIG, PAGE_CONFIG, chartTheme, themeColors, hue, barFill, colourBar, baseLayout,
     // rtm-ui-export.js
     csvOf, plotlyForPage, scriptJson, saveBlob, saidSaved,
+    // rtm-ui-panel.js
+    showTab,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -37,18 +40,20 @@
     the tab has chosen, and of the selected output the input defines the
     last row it gives is kept; a row PHREEQC refuses keeps what it said and
     the rest go on. The rows are sent in parts, run by as many PHREEQCs at
-    once as the cores allow and put back in their order, so that the progress
-    is the runs done and Stop keeps every part done. What it found is a table, the
+    once as the cores allow and put back in their order (pqThrough), so that
+    Stop keeps every row done, and a PHREEQC that breaks down costs only the
+    rows it breaks down on twice. What it found is a table, the
     first rows shown and every row saved as CSV or Excel. With solids listed,
     each row runs once for each, {solid} the solid, a row's runs in one part,
     and what is shown is each row's run with the lowest value in a column of
     the selected output, the solid that gave it, and how each solid fared.
-    The input, the rows asked for, the solids and the column are kept; the
-    table and what it found are the visit's.
+    The input, the rows asked for, the solids and the column are kept from
+    one visit to the next; the table and what it found are kept too, and
+    offered back (rtm-ui-kept.js).
   */
-  const PQ_XLSX_SRC = 'vendors/js/xlsx-0.20.3.full.min.js';
-  const PQ_BATCH_PART = 200;
   const PQ_BATCH_SHOWN = 100;
+  /** The most waters that have their names written beside them on the map. */
+  const PQ_BATCH_NAMED = 30;
   /** A table's rows from CSV or tab-separated text: the delimiter its first line has most of; quoted fields; decimal commas where the delimiter is not a comma. */
   function batchCsvRows(text) {
     const first = String(text).split(/\r?\n/).find((l) => l.trim()) || '';
@@ -96,24 +101,52 @@
   function batchSheetRows(book, sheet) {
     return XLSX.utils.sheet_to_json(book.Sheets[sheet], { header: 1, raw: true, defval: null, blankrows: false });
   }
+  /** The most a table is, in bytes: more is too much for one text in a browser. */
+  const TABLE_MAX = 250e6;
   let tablesChosen = 0;          // how many times a table has been chosen for the batch: a file read late is put in only where it was the last
-  async function pqBatchFileChosen(ev) {
+  /**
+    A table's file read: { book } of a workbook, or { rows } of a text, CSV or by tabs, with `older` where it is not UTF-8.
+    What is called .xls is often no workbook: a text with tabs is read as one, a web page's table as SheetJS reads it.
+  */
+  async function readTable(file) {
+    const isBook = async () => {
+      if (!/\.xlsx?$/i.test(file.name)) return false;
+      const b = new Uint8Array(await file.slice(0, 512).arrayBuffer());
+      const start = [[0x50, 0x4b], [0xd0, 0xcf], [0x09, 0x00], [0x09, 0x02], [0x09, 0x04], [0x09, 0x08]];
+      return start.some(([x, y]) => b[0] === x && b[1] === y) || /^[\s\ufeff]*</.test(new TextDecoder().decode(b));
+    };
+    if (file.size > TABLE_MAX) throw new Error(RtmFiles.tooLarge(file.name, file.size, TABLE_MAX, 'a table'));
+    if (await isBook()) {
+      try { await need('xlsx'); } catch (e) { throw new Error(`${file.name} could not be read: ${e.message} Saved as CSV, a sheet of it can be opened as it is.`); }
+      const bytes = await file.arrayBuffer();
+      try {
+        return { book: XLSX.read(bytes, { type: 'array' }) };
+      } catch (e) {
+        throw new Error(`${file.name} could not be read as a workbook: ${e.message}`);
+      }
+    }
+    const { text, older } = await RtmFiles.read(file, { max: TABLE_MAX, what: 'a table' });
+    return { rows: batchCsvRows(text), older };
+  }
+  function pqBatchFileChosen(ev) {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = '';
-    if (!file) return;
+    if (file) pqBatchTakeTable(file);
+  }
+  /** A table's file, chosen or dropped, as the batch's. */
+  async function pqBatchTakeTable(file) {
     const mine = ++tablesChosen;
     let read;
+    let older = false;
     try {
-      if (/\.xlsx?$/i.test(file.name)) {
-        if (typeof XLSX === 'undefined') await loadScript(PQ_XLSX_SRC);
-        const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-        const sheet = book.SheetNames[0];
-        read = batchTableOf(batchSheetRows(book, sheet), file.name, { book, sheets: book.SheetNames, sheet });
-      } else {
-        read = batchTableOf(batchCsvRows(await pqFileText(file)), file.name);
-      }
+      const got = await readTable(file);
+      older = got.older;
+      if (got.book) {
+        const sheet = got.book.SheetNames[0];
+        read = batchTableOf(batchSheetRows(got.book, sheet), file.name, { book: got.book, sheets: got.book.SheetNames, sheet });
+      } else read = batchTableOf(got.rows, file.name);
     } catch (e) {
-      setStatus(`${file.name} could not be read as a table: ${e.message}`, 'error');
+      setStatus(e.message, 'error');
       return;
     }
     if (mine !== tablesChosen) return;
@@ -122,10 +155,32 @@
     mixReport(null);
     const t = pq.batchTable;
     // A start for the input where there is none: a SOLUTION with pH where the table has it, every column below it to take or leave.
-    if (!pq.batch.text.trim() && t.columns.length) { pq.batch.text = batchStarter(t.columns); pq.batchStarter = pq.batch.text; pqSave(); }
+    if (!pq.batch.text.trim() && t.columns.length) startBatch(t.columns);
     pqBatchRender();
-    setStatus(t.rows.length ? `${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}: ${t.rows.length.toLocaleString()} row${t.rows.length === 1 ? '' : 's'} and `
-      + `${t.columns.length} column${t.columns.length === 1 ? '' : 's'}, for this visit.` : `${t.name} has no rows under its first.`, t.rows.length ? 'ok' : 'warn');
+    setStatus(t.rows.length ? `${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}: ${t.rows.length.toLocaleString('en')} row${t.rows.length === 1 ? '' : 's'} and `
+      + `${t.columns.length} column${t.columns.length === 1 ? '' : 's'}.${older ? ` ${RtmFiles.olderSaid([t.name])}` : ''}`
+      : t.columns.length ? `${t.name} has no rows under its first.` : `${t.name} is empty.`, t.rows.length ? 'ok' : 'warn');
+  }
+  /**
+    The Help's own example, as if a reader had opened its table and written its input: both are read where the Help shows
+    them. The input that was in the box, with its settings, is behind the box's button.
+  */
+  function batchExample() {
+    const written = (what) => document.querySelector(`[data-${what}="wells"]`).textContent.trim();
+    tablesChosen++;
+    pq.batchTable = batchTableOf(batchCsvRows(written('table')), 'twelve made-up wells');
+    pq.batchRebuilt = null;
+    pq.batchResult = null;
+    mixReport(null);
+    pqHold('batch', pq.batchMade);
+    Object.assign(pq.batch, { text: written('batch'), rows: '', waters: 'each', solids: '', uncertain: '' });
+    pq.batchMade = pq.batch.text;
+    pq.batchStarter = null;
+    pqSave();
+    pqBatchRender();
+    infoRefresh();
+    setStatus('An example: twelve made-up wells, and an input that asks how near each is to being saturated with calcite, gypsum '
+      + 'and CO2. Press Run every row.', 'ok');
   }
   /** A first input for a table: a SOLUTION, pH where it has a column so named, and each other column, commented, to put in or not. */
   function batchStarter(columns) {
@@ -142,6 +197,13 @@
       ...(ph ? [` pH {${ph}}`] : []), ...others.map((c) => `# ${guess(c) || ' '} {${c}}`),
       'SELECTED_OUTPUT 1', ' -reset false', ' -pH true', ' -ionic_strength true', 'END'].join('\n');
   }
+  /** That input put in, and known for the page's own: another sheet's columns make another, and nothing of it is kept to be brought back. */
+  function startBatch(columns) {
+    pq.batch.text = batchStarter(columns);
+    pq.batchStarter = pq.batch.text;
+    pq.batchMade = pq.batch.text;
+    pqSave();
+  }
   /** The rows asked for, 0-based: every one, or a list such as 1-100, 205 of the table's rows counted from 1; a string saying what is wrong. */
   function batchRowsAsked(spec, n) {
     const t = String(spec || '').trim();
@@ -152,7 +214,7 @@
       if (!m) return `"${part}" is no row nor range of rows: write them as 1-100, 205`;
       const a = Number(m[1]);
       const b = m[2] ? Number(m[2]) : a;
-      if (a < 1 || b < a || b > n) return `the table has rows 1 to ${n.toLocaleString()}: ${part} is not among them`;
+      if (a < 1 || b < a || b > n) return `the table has rows 1 to ${n.toLocaleString('en')}: ${part} is not among them`;
       for (let i = a; i <= b; i++) out.push(i - 1);
     }
     return [...new Set(out)];
@@ -176,6 +238,32 @@
     const n = all[all.length - 1][1];
     return n ? Number(n) : 1;
   }
+  /*
+    PHREEQC'S MARKS. Where a water has none of what a column is of -- no
+    sulphate, so no saturation index of gypsum -- PHREEQC writes a number of
+    its own that stands for "none", -999.999 or -99.99 (rtm-pqmarks.js). What
+    came back is kept as it came, and saved so; whatever reads a number out of
+    it -- the lowest of the solids, the spread, the charts, the correlations,
+    the map -- reads it here, and a mark is no number.
+  */
+  /** A run's number in the column at k; null where it has none: refused, a text, or PHREEQC's mark for what is not there. */
+  const batchValue = (v, run, k) => (run && run.values && k >= 0 ? RtmPqMarks.given(v.head[k], run.values[k], v.lacks) : null);
+  /** A number of a table the reader opened, by its column's name: a batch saved and opened again has PHREEQC's marks. NaN for none. */
+  const batchTableNumber = (name, x) => (x === '' || x === null || x === undefined ? NaN : RtmPqMarks.given(name, Number(x)) ?? NaN);
+  /** The columns with marks in them over the units a table shows, for the note: { name, none, of } each. */
+  function batchMarked(v, units) {
+    const none = new Array(v.head.length).fill(0);
+    let of = 0;
+    for (const u of units) {
+      if (!u.best) continue;
+      of++;
+      for (let k = 0; k < none.length; k++) if (RtmPqMarks.isMark(v.head[k], u.best.values[k], v.lacks)) none[k]++;
+    }
+    return v.head.map((name, k) => ({ name, none: none[k], of })).filter((c) => c.none);
+  }
+  /** What a batch's rows are counted as in a sentence. */
+  const batchWord = (v) => (v.random ? 'realisations' : v.draws ? 'draws' : 'waters');
+
   /**
     A batch's runs as units -- a water under one draw, or a row where nothing is drawn -- its runs together, one a
     solid; the run kept, with solids the one lowest in column col (the first where two are level) and without the one
@@ -197,9 +285,10 @@
     const lowest = (runs, c) => {
       const k = v.head.indexOf(c);
       let best = null;
+      let least = Infinity;
       for (const r of runs) {
-        const x = r.values && k >= 0 ? r.values[k] : undefined;
-        if (typeof x === 'number' && Number.isFinite(x) && (!best || x < best.values[k])) best = r;
+        const x = batchValue(v, r, k);
+        if (x !== null && (!best || x < least)) { best = r; least = x; }
       }
       return best;
     };
@@ -230,8 +319,8 @@
     const got = [];
     let none = 0;
     for (const u of batchUnits(v, col)) {
-      const x = u.best && k >= 0 ? u.best.values[k] : undefined;
-      if (typeof x === 'number' && Number.isFinite(x)) got.push({ x, row: u.row, draw: u.draw, solid: u.best.solid }); else none++;
+      const x = batchValue(v, u.best, k);
+      if (x !== null) got.push({ x, row: u.row, draw: u.draw, solid: u.best.solid }); else none++;
     }
     if (!got.length) return null;
     got.sort((a, b) => a.x - b.x);
@@ -243,17 +332,33 @@
   /** The spread's numbers as rows of words and values, for the page and the workbook. */
   const batchSpreadRows = (sp) => [[sp.over, sp.n], ['smallest', sp.min], ['5th percentile', sp.p5], ['median', sp.p50],
     ['95th percentile', sp.p95], ['largest', sp.max], ...(sp.none ? [['left out, refused or with no number', sp.none]] : [])];
+  /** A batch's runs that gave nothing: how many PHREEQC refused, and how many it broke down on. */
+  function batchBad(v) {
+    const bad = v.runs.filter((r) => !r.values);
+    const lost = bad.filter((r) => r.lost).length;
+    return [bad.length - lost, lost];
+  }
+  /**
+    Those two in words, each with a semicolon before it: `word`, what is counted, where it is not plain; `after`, what is
+    to be said behind "refused". '' where there are none.
+  */
+  function batchBadWords([refused, lost], word = '', after = '') {
+    const count = (n) => (word ? howMany(n, word) : n.toLocaleString('en'));
+    return `${refused ? `; ${count(refused)} refused${after}` : ''}`
+      + `${lost ? `; ${count(lost)} lost, as PHREEQC broke down on ${lost === 1 ? 'it' : 'them'} twice` : ''}`;
+  }
   /** What a batch ran, for the (i): its rows, with draws or solids its runs, and how many PHREEQC refused. */
   function batchFact(v) {
-    const bad = v.runs.filter((r) => !r.values).length;
+    const [refused, lost] = batchBad(v);
+    const bad = `${refused.toLocaleString('en')} refused${lost ? `, ${lost.toLocaleString('en')} lost` : ''}`;
     const rows = new Set(v.runs.map((r) => r.row)).size;
-    if (!v.solids && !v.draws) return `${howMany(rows, 'row')}, ${bad.toLocaleString()} refused`;
+    if (!v.solids && !v.draws) return `${howMany(rows, 'row')}, ${bad}`;
     if (v.random) {
       return `${howMany(v.draws, 'realisation')} from ${howMany(v.asked, 'row')}${v.solids ? `, each with ${howMany(v.solids.length, 'solid')}` : ''}`
-        + `: ${howMany(v.runs.length, 'run')}, ${bad.toLocaleString()} refused`;
+        + `: ${howMany(v.runs.length, 'run')}, ${bad}`;
     }
     return `${howMany(rows, 'row')}${v.draws ? `, ${v.draws} draws each` : ''}${v.solids ? `, each ${v.draws ? 'draw ' : ''}with ${howMany(v.solids.length, 'solid')}` : ''}`
-      + `: ${howMany(v.runs.length, 'run')}, ${bad.toLocaleString()} refused`;
+      + `: ${howMany(v.runs.length, 'run')}, ${bad}`;
   }
   /**
     The solids a batch tries in turn as {solid}: a list, names apart by commas, semicolons or spaces; or a list for
@@ -425,30 +530,77 @@
   const batchWaterOf = (seed, r, n, m) => Math.min(m - 1, Math.floor(batchStratum(seed, BATCH_WATER_STREAM, r, n) * m));
   /** What a unit with draws is: a draw of a row, or a realisation, a water drawn at random with its values. */
   const batchDrawWord = (v) => (v && v.random ? 'realisation' : 'draw');
-  /** A unit by name: row 5; row 5, draw 3; realisation 3, row 5. */
-  const batchUnitName = (v, row, draw) => (draw === null || draw === undefined ? `row ${row + 1}`
-    : v && v.random ? `realisation ${draw + 1}, row ${row + 1}` : `row ${row + 1}, draw ${draw + 1}`);
-  /** The column whose lowest a batch with solids keeps: the one chosen, else the first total of an element, else the first in mol/kgw, else the last. */
+
+  /*
+    A WATER HAS ITS NAME. The column of the table that says which water a row
+    is (RtmPqWaters: one called name, sample, well, else the first of words)
+    stands beside the row's number wherever a water is spoken of: in the
+    rows' table, under the pointer in every chart, over PHREEQC's output for
+    one water, in what PHREEQC warned of, in the report and in the files.
+    Named by has another column in its place, or the row's number alone.
+  */
+  const namesFound = new WeakMap();
+  /** How the waters of a table are named, found once for each: the column, -1 for none, and the columns it could be. */
+  function batchNaming(t) {
+    if (!t) return { k: -1, could: [] };
+    let found = namesFound.get(t);
+    if (!found) namesFound.set(t, found = { could: RtmPqWaters.candidates(t.columns, t.rows), chosen: null, k: -1 });
+    const chosen = pq.batch.named || '';
+    if (found.chosen !== chosen) Object.assign(found, { chosen, k: RtmPqWaters.columnOf(t.columns, t.rows, chosen) });
+    return found;
+  }
+  /** A water of a batch by name, always with its row: "Hill 2, row 2"; "row 2" where the table has no names. */
+  const batchRowName = (v, row) => {
+    const t = v && v.source;
+    const name = t ? RtmPqWaters.nameOf(t.columns, batchNaming(t).k, t.rows[row]) : '';
+    return `${name ? `${name}, ` : ''}row ${row + 1}`;
+  };
+  /** A unit by name: row 5; Hill 2, row 5; row 5, draw 3; realisation 3, row 5. */
+  const batchUnitName = (v, row, draw) => (draw === null || draw === undefined ? batchRowName(v, row)
+    : v && v.random ? `realisation ${draw + 1}, ${batchRowName(v, row)}` : `${batchRowName(v, row)}, draw ${draw + 1}`);
+  /** The same for a chart's hover, which reads marks of HTML in it, and knows no &quot;. */
+  const batchHoverName = (...of) => esc(batchUnitName(...of)).replace(/&quot;/g, '"');
+  /**
+    The column whose lowest a batch with solids keeps, and whose spread is drawn: the one chosen, else the first total of
+    an element, else the first in mol/kgw; else, of a batch without solids, the first saturation index of a mineral; else
+    the last.
+  */
   function batchLowestColumn(v) {
     // Solids for each element: one of their totals, the first unless another is chosen.
     if (v.groups) return v.groups.some((g) => g.col === pq.batch.lowest) ? pq.batch.lowest : v.groups[0].col;
     if (v.head.includes(pq.batch.lowest)) return pq.batch.lowest;
     return v.head.find((h) => /^[A-Z][a-z]?(\([+-]?\d+\))?\(mol\/kgw\)$/.test(h)) || v.head.find((h) => /\(mol\/kgw\)$/.test(h))
-      || v.head[v.head.length - 1] || '';
+      || (!v.solids && v.head.find((h) => /^si_/i.test(h) && !/\(g\)$/.test(h))) || v.head[v.head.length - 1] || '';
   }
 
+  /**
+    A field given its value, but for one that is being typed in: what stands there is not read yet, and a batch that ends
+    meanwhile draws all of this again. `fieldHad` is what each field had when the page last wrote it or read it.
+  */
+  const fieldHad = new Map();
+  function putField(id, value) {
+    const f = $(id);
+    if (f === document.activeElement && fieldHad.has(id) && f.value !== fieldHad.get(id)) return;
+    if (f.value !== value) f.value = value;
+    fieldHad.set(id, value);
+  }
+  /** What a field holds, as it is read. */
+  function takeField(id) {
+    const { value } = $(id);
+    fieldHad.set(id, value);
+    return value;
+  }
   function pqBatchRender() {
     const t = pq.batchTable;
-    const ta = $('rtmPqBatchText');
-    if (ta.value !== pq.batch.text) ta.value = pq.batch.text;
-    $('rtmPqBatchRows').value = pq.batch.rows;
-    $('rtmPqBatchSolids').value = pq.batch.solids;
-    $('rtmPqBatchUncertain').value = pq.batch.uncertain;
-    $('rtmPqBatchDraws').value = pq.batch.draws;
-    $('rtmPqBatchSeed').value = pq.batch.seed;
+    putField('rtmPqBatchText', pq.batch.text);
+    putField('rtmPqBatchRows', pq.batch.rows);
+    putField('rtmPqBatchSolids', pq.batch.solids);
+    putField('rtmPqBatchUncertain', pq.batch.uncertain);
+    putField('rtmPqBatchDraws', pq.batch.draws);
+    putField('rtmPqBatchSeed', pq.batch.seed);
     const random = pq.batch.waters === 'random';
     $('rtmPqBatchWaters').value = random ? 'random' : 'each';
-    $('rtmPqBatchRealisations').value = pq.batch.realisations;
+    putField('rtmPqBatchRealisations', pq.batch.realisations);
     $('rtmPqBatchRealisationsWrap').hidden = !random;
     // How many draws mean something only once there is something to draw and the waters are each run in turn; the seed
     // once anything is drawn, values or waters.
@@ -465,23 +617,24 @@
     const s = (n) => (n === 1 ? '' : 's');
     let runs = '';
     if (Array.isArray(asked) && asked.length) {
-      const rows = `${asked.length.toLocaleString()} row${s(asked.length)} to run`;
+      const rows = `${asked.length.toLocaleString('en')} row${s(asked.length)} to run`;
       const k = solids.length;
       if (random) {
         const n = batchWhole(pq.batch.realisations, 1, asked.length);
         if (n !== null && n <= PQ_BATCH_REALISATIONS) {
-          runs = ` ${n.toLocaleString()} realisation${s(n)}, each a water drawn at random from ${asked.length.toLocaleString()} row${s(asked.length)}`
-            + `${k ? `, each with ${k} solid${s(k)}` : ''}: ${(n * (k || 1)).toLocaleString()} runs.`;
+          runs = ` ${n.toLocaleString('en')} realisation${s(n)}, each a water drawn at random from ${asked.length.toLocaleString('en')} row${s(asked.length)}`
+            + `${k ? `, each with ${k} solid${s(k)}` : ''}: ${(n * (k || 1)).toLocaleString('en')} runs.`;
         }
       } else if (draws) {
-        runs = ` ${rows}, ${draws} draws each${k ? `, each draw with ${k} solid${s(k)}` : ''}: ${(asked.length * draws * (k || 1)).toLocaleString()} runs.`;
-      } else runs = ` ${rows}, each with ${k} solid${s(k)}: ${(asked.length * k).toLocaleString()} runs.`;
+        runs = ` ${rows}, ${draws} draws each${k ? `, each draw with ${k} solid${s(k)}` : ''}: ${(asked.length * draws * (k || 1)).toLocaleString('en')} runs.`;
+      } else runs = ` ${rows}, each with ${k} solid${s(k)}: ${(asked.length * k).toLocaleString('en')} runs.`;
     }
     const rb = pq.batchRebuilt;
     const onRebuilt = !!(rb && t === rb.rebuilt);
     redraw($('rtmPqBatchTable'), !t
-      ? 'No table yet: CSV, or a sheet of an Excel workbook, a water a row and the columns\' names in the first.'
-      : esc(`${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}: ${t.rows.length.toLocaleString()} row${s(t.rows.length)}; `
+      ? 'No table yet: CSV, or a sheet of an Excel workbook, a water a row and the columns\' names in the first. '
+        + '<button type="button" class="rtm-more" data-on-click="rtm:batchExample">Take an example</button>'
+      : esc(`${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}: ${t.rows.length.toLocaleString('en')} row${s(t.rows.length)}; `
         + `columns ${t.columns.slice(0, shown).join(', ')}${t.columns.length > shown ? ` and ${t.columns.length - shown} more` : ''}.${runs}`)
         + (onRebuilt ? ` Rebuilt from ${rb.refs.length} reference waters. <button type="button" class="rtm-more" data-on-click="rtm:mixUse" `
           + 'data-use="original">Use the table as opened</button>'
@@ -490,19 +643,61 @@
     if (t && t.sheets) {
       $('rtmPqBatchSheet').innerHTML = t.sheets.map((nm) => `<option value="${esc(nm)}"${nm === t.sheet ? ' selected' : ''}>${esc(nm)}</option>`).join('');
     }
-    const go = $('rtmPqBatchGo');
-    redraw(go, [pq.batchRunning ? 'Stop' : random ? 'Run the realisations' : pq.batch.rows.trim() ? 'Run the rows asked for' : 'Run every row']);
-    go.disabled = pq.busy && !pq.batchRunning;
+    batchGo();
     pqSfMenuRender();
     pqBatchDraw();
     mixRender();
+    pqLookSoon('batch', 0);
+    ui.batchChanged();
+  }
+  /** What the button that runs the batch does next: while it runs, what a press on it does to it. */
+  function batchGo() {
+    const go = $('rtmPqBatchGo');
+    redraw(go, [pq.batchRunning ? (pq.rows ? pq.rows.stop : 'Stop') : pq.batch.waters === 'random' ? 'Run the realisations'
+      : pq.batch.rows.trim() ? 'Run the rows asked for' : 'Run every row']);
+    go.disabled = pq.busy && !pq.batchRunning;
+  }
+  /** The button of rows that are going through PHREEQC, pressed: the second click of a double one is no Stop. */
+  function rowsPress(ev) {
+    if (pq.rows && !(ev && ev.detail > 1)) pq.rows.press();
   }
 
-  async function pqBatchRun() {
-    if (pq.batchRunning) { pq.batchStop = true; setStatus('Stopping once the parts running now are done…'); return; }
+  /** What a batch is run by, beside the table and the database: the input, and the settings over it. */
+  const BATCH_GIVEN = ['text', 'rows', 'waters', 'realisations', 'solids', 'uncertain', 'draws', 'seed'];
+  const batchGiven = () => Object.fromEntries(BATCH_GIVEN.map((k) => [k, pq.batch[k]]));
+  /**
+    A batch of an earlier visit, or the table that was open, in its place again: `read` gives the two, { table, result }.
+    What stands in the input's box stays, as the later of the two where the batch had another, and the batch's own is then
+    behind the box's button; an empty box gets it. Answers how that is: 'same', 'other', or null where a table was chosen
+    while it was read, which is the later choice.
+  */
+  async function pqBatchBring(read) {
+    const mine = ++tablesChosen;
+    const { table, result } = await read();
+    if (mine !== tablesChosen) return null;
+    pq.batchTable = table;
+    pq.batchResult = result;
+    pq.batchRebuilt = null;
+    pq.batchLook = null;
+    mixReport(null);
+    const own = result && result.settings;
+    const empty = !pq.batch.text.trim();
+    let how = 'same';
+    if (own && empty) pq.batch = { ...pq.batch, ...own };
+    else if (own && BATCH_GIVEN.some((k) => own[k] !== pq.batch[k])) { how = 'other'; pqHoldOther('batch', own); }
+    else if (empty && table && table.columns.length) startBatch(table.columns);
+    pqSave();
+    pqBatchRender();
+    infoRefresh();
+    return how;
+  }
+
+  async function pqBatchRun(ev) {
+    if (pq.batchRunning) { rowsPress(ev); return; }
     if (pq.busy) return;
     const t = pq.batchTable;
     const text = pq.batch.text;
+    const settings = batchGiven();
     const fail = (msg) => setStatus(msg, 'error');
     if (!t) { fail('Open a table of waters first: CSV, or an Excel workbook.'); return; }
     if (!text.trim()) { fail('Write the PHREEQC input to run for each row, {name} for its value in the column of that name.'); return; }
@@ -546,114 +741,65 @@
     if (random) {
       draws = batchWhole(pq.batch.realisations, 1, asked.length);
       if (draws === null || draws > PQ_BATCH_REALISATIONS) {
-        fail(`Realisations: a whole number from 1 to ${PQ_BATCH_REALISATIONS.toLocaleString()}; as many as the rows asked for, ${asked.length.toLocaleString()}, unless said.`);
+        fail(`Realisations: a whole number from 1 to ${PQ_BATCH_REALISATIONS.toLocaleString('en')}; as many as the rows asked for, ${asked.length.toLocaleString('en')}, unless said.`);
         return;
       }
     }
     // A unit is a water under one draw, a row where nothing is drawn; it runs once for each solid, {solid} the solid,
-    // its values drawn once for all of them. The values drawn and the solid are columns more; a part is whole units.
+    // its values drawn once for all of them. The values drawn and the solid are columns more; run i is of unit i / each.
     const each = solids.length ? solids : [null];
     const columns = [...t.columns, ...drawn, ...(solids.length ? ['solid'] : [])];
     const units = [];
     if (random) for (let r = 0; r < draws; r++) units.push({ row: asked[batchWaterOf(seed, r, draws, asked.length)], draw: r });
     else for (const row of asked) for (let d = 0; d < (draws || 1); d++) units.push({ row, draw: draws ? d : null });
-    const perPart = Math.max(1, Math.floor(PQ_BATCH_PART / each.length));
+    const valuesOf = (un) => {
+      if (random) return uncertain.map((u, k) => batchDrawAt(u, batchStratum(seed, k, un.draw, draws)));
+      if (!draws) return null;
+      const rand = batchRandom(seed, un.row, un.draw);
+      return uncertain.map((u) => batchDrawOne(u, rand));
+    };
+    const jobAt = (i) => {
+      const un = units[Math.floor(i / each.length)];
+      if (un.drawn === undefined) un.drawn = valuesOf(un);
+      return { ...un, solid: each[i % each.length] };
+    };
+    const rowsOf = (from, to) => Array.from({ length: to - from }, (_, i) => {
+      const j = jobAt(from + i);
+      return [...t.rows[j.row], ...(j.drawn ? j.drawn.map(String) : []), ...(j.solid === null ? [] : [j.solid])];
+    });
     const total = units.length * each.length;
     const several = solids.length || draws;
-    const doing = (n) => (several ? `Running ${n.toLocaleString()} of ${total.toLocaleString()} runs`
-      : `Running row ${n.toLocaleString()} of ${total.toLocaleString()}`);
-    // Asked for as it stands now: the database and the rows can be chosen anew while the parts run, for the batch after this.
-    const chosen = pqDatabase();
+    const doing = (n) => `${several ? `Running ${n.toLocaleString('en')} of ${total.toLocaleString('en')} runs`
+      : `Running row ${n.toLocaleString('en')} of ${total.toLocaleString('en')}`} through PHREEQC`;
     const rowsSpec = pq.batch.rows;
+    const slips = pqLook('batch').length;
+    const known = pqKnown();
     pq.batchRunning = true;
-    pq.batchStop = false;
-    pqBusy(true, several ? `Running ${total.toLocaleString()} runs through PHREEQC…`
-      : `Running ${asked.length.toLocaleString()} row${asked.length === 1 ? '' : 's'} through PHREEQC…`);
+    statsAgain();
+    pqBusy(true, several ? `Running ${total.toLocaleString('en')} runs through PHREEQC…`
+      : `Running ${asked.length.toLocaleString('en')} row${asked.length === 1 ? '' : 's'} through PHREEQC…`);
     pqBatchRender();
     const started = Date.now();
-    const head = [];
-    const at = new Map();
-    const runs = [];
-    let version = '';
-    let database = '';
-    let stopped = false;
-    // The parts, run by as many PHREEQCs at once as pqLanes allows -- PHREEQC's own worker and copies of it started for
-    // the batch -- or one after another on the page where there are no workers; put back in their order however they end.
-    const parts = [];
-    for (let p = 0; p < units.length; p += perPart) parts.push(units.slice(p, p + perPart));
-    pqStart();
-    const lanes = pq.worker ? [pq.worker] : [null];
-    const extra = [];
-    if (pq.worker) {
-      for (let i = 1; i < Math.min(pqLanes(), parts.length); i++) {
-        const w = pqExtraWorker();
-        if (!w) break;
-        extra.push(w);
-        lanes.push(w);
-      }
-    }
-    const together = lanes.length > 1 ? `, ${lanes.length} at a time` : '';
     try {
-      const results = new Array(parts.length);
-      const doneIn = new Array(parts.length).fill(0);
-      let next = 0;
-      let failure = null;
-      const progress = () => {
-        const n = doneIn.reduce((a, x) => a + x, 0);
-        setProgress(Math.min(1, n / total));
-        setStatus(`${doing(n)} through PHREEQC${together}…`);
-      };
-      const runPart = async (i, worker) => {
-        const jobs = [];
-        for (const un of parts[i]) {
-          let values = null;
-          if (random) values = uncertain.map((u, k) => batchDrawAt(u, batchStratum(seed, k, un.draw, draws)));
-          else if (draws) {
-            const rand = batchRandom(seed, un.row, un.draw);
-            values = uncertain.map((u) => batchDrawOne(u, rand));
-          }
-          for (const solid of each) jobs.push({ ...un, drawn: values, solid });
-        }
-        const message = { type: 'batch', database: chosen, template: text, columns, user,
-          rows: jobs.map((j) => [...t.rows[j.row], ...(j.drawn ? j.drawn.map(String) : []), ...(j.solid === null ? [] : [j.solid])]) };
-        const onProgress = (msg) => { doneIn[i] = msg.done; progress(); };
-        const reply = worker ? await pqRequestOn(worker, message, onProgress) : await pqRequest(message, onProgress);
-        doneIn[i] = jobs.length;
-        progress();
-        results[i] = { jobs, reply };
-      };
-      // Each lane takes the next part when it is done with one; Stop, or a part that fails, ends them all once their parts are in.
-      const lane = async (worker) => {
-        while (!failure && !pq.batchStop && next < parts.length) {
-          const i = next++;
-          try { await runPart(i, worker); } catch (e) { failure = failure || e; }
-        }
-      };
-      await Promise.all(lanes.map(lane));
-      if (failure) throw failure;
-      stopped = next < parts.length;
-      for (let i = 0; i < next; i++) {
-        const { jobs, reply } = results[i];
-        version = reply.version;
-        database = reply.database;
-        const map = reply.head.map((h) => {
-          if (!at.has(h)) { at.set(h, head.length); head.push(h); }
-          return at.get(h);
-        });
-        const said = new Map(reply.errors);
-        reply.rows.forEach((r, k) => {
-          const values = r ? [] : null;
-          if (r) r.forEach((x, j) => { values[map[j]] = x; });
-          const j = jobs[k];
-          runs.push({ row: j.row, draw: j.draw, drawn: j.drawn, solid: j.solid, values, said: r ? null : (said.get(k) || 'refused') });
-        });
+      const got = await pqThrough({ template: text, columns, user, total, each: each.length, rows: rowsOf, doing, button: batchGo });
+      const { head, version, database, sum, stopped, together } = got;
+      if (!got.finished) {
+        setStatus(`Stopped before a row was finished${pq.batchResult ? ': what is shown is the batch before' : ''}.`);
+        return;
       }
+      const runs = [];
+      got.rows.forEach((values, i) => {
+        if (values === undefined) return;
+        runs.push({ ...jobAt(i), values, said: values ? null : (got.said.get(i) || 'refused'), ...(got.lost.has(i) ? { lost: true } : {}) });
+      });
       const seconds = (Date.now() - started) / 1000;
       pq.batchResult = { head, runs, names, table: t.name, sheet: t.sheet || null, asked: asked.length,
-        solids: solids.length ? solids : null, groups, uncertain: draws ? uncertain : null, draws, seed, stopped, seconds, version, database, text,
-        source: t, rowsSpec, random };
+        solids: solids.length ? solids : null, groups, uncertain: draws ? uncertain : null, draws, seed, stopped, seconds, version, database, sum, text,
+        source: t, rowsSpec, random, settings, at: Date.now(), lacks: RtmPqCheck.lacks(got.warned),
+        // What PHREEQC warned of, the first run of each by its row in the table.
+        told: RtmPqCheck.told(got.warned.map((w) => ({ ...w, first: jobAt(w.first).row })), known) };
       pq.batchLook = null;
-      const bad = runs.filter((r) => !r.values).length;
+      const bad = batchBadWords(batchBad(pq.batchResult), several ? 'run' : '', ' by PHREEQC, each with what it said');
       const done = new Set(runs.map((r) => r.row)).size;
       const realised = random ? new Set(runs.map((r) => r.draw)).size : 0;
       const per = [!random && draws ? `${draws} draws each` : '',
@@ -661,22 +807,28 @@
           + `${groups ? ` for ${listOf(groups.map((g) => g.el))}` : ''}` : ''].filter(Boolean);
       // An element whose total the selected output does not give has no lowest: said, with what to add.
       const missing = groups && runs.length ? groups.filter((g) => !head.includes(g.col)) : [];
+      const warned = pq.batchResult.told.list.length;
+      // PHREEQC broke down on every one of them: no version of it did them, and they went through nothing.
+      if (runs.length && runs.every((r) => r.lost)) {
+        setStatus(`None of the ${howMany(runs.length, 'run')} could be made: ${runs[0].said.replace(' on it twice', ' on each of them twice')}. Load the page again, and try with fewer rows.`, 'error');
+        return;
+      }
       const what = random
-        ? `${realised.toLocaleString()} of ${draws.toLocaleString()} realisation${draws === 1 ? '' : 's'}, each a water drawn at random from `
-          + `${asked.length.toLocaleString()} row${asked.length === 1 ? '' : 's'} (${done.toLocaleString()} drawn)`
-        : `${done.toLocaleString()} of ${asked.length.toLocaleString()} row${asked.length === 1 ? '' : 's'}`;
-      setStatus(`${what}`
+        ? `${realised.toLocaleString('en')} of ${draws.toLocaleString('en')} realisation${draws === 1 ? '' : 's'}, each a water drawn at random from `
+          + `${asked.length.toLocaleString('en')} row${asked.length === 1 ? '' : 's'} (${done.toLocaleString('en')} drawn)`
+        : `${done.toLocaleString('en')} of ${asked.length.toLocaleString('en')} row${asked.length === 1 ? '' : 's'}`;
+      setStatus(`${stopped && !got.why ? 'Stopped: ' : ''}${what}`
         + `${per.map((x) => `, ${x}`).join('')}${per.length || random ? ',' : ''} run through PHREEQC `
-        + `${version} with ${database}${together ? `${together},` : ''} in ${seconds.toFixed(1)} s${stopped ? ', then stopped' : ''}`
-        + `${bad ? `; ${bad.toLocaleString()}${several ? ` run${bad === 1 ? '' : 's'}` : ''} refused by PHREEQC, each with what it said` : ''}`
-        + `${missing.length ? `; the selected output has no ${listOf(missing.map((g) => g.col))}: add ${listOf(missing.map((g) => g.el))} to its -totals` : ''}.`,
-      bad || stopped || missing.length ? 'warn' : 'ok');
+        + `${version} with ${database}${together ? `${together},` : ''} in ${seconds.toFixed(1)} s${bad}`
+        + `${missing.length ? `; the selected output has no ${listOf(missing.map((g) => g.col))}: add ${listOf(missing.map((g) => g.el))} to its -totals` : ''}.`
+        + `${warned ? ` PHREEQC warned of ${howMany(warned, 'thing')}, said above the table.`
+          : slips ? ` The input has ${howMany(slips, 'thing')} to look at, listed under it.` : ''}`
+        + `${got.why ? ` The rest could not be run: ${got.why}.` : ''}`,
+      bad || stopped || missing.length || warned || slips ? 'warn' : 'ok');
     } catch (e) {
       setStatus(`The batch could not be run: ${e.message}`, 'error');
     } finally {
-      for (const w of extra) { pqWorkerFailed(w, 'the batch ended'); w.terminate(); }
       pq.batchRunning = false;
-      pq.batchStop = false;
       setProgress(null);
       pqBusy(false);
       pqBatchRender();
@@ -692,8 +844,7 @@
   */
   const MIX_SRC = 'rtm/js/rtm-mix.js?v=20261115a';
   async function mixReady() {
-    if (!self.RtmMix) await loadScript(MIX_SRC);
-    return self.RtmMix;
+    return loadPart(MIX_SRC, 'what rebuilds waters from reference waters', () => self.RtmMix);
   }
   /** The reference waters as written: CSV or tab-separated, as the batch reads a table. */
   function mixReferenceTable(text) {
@@ -714,11 +865,10 @@
       pq.mixLoading = mixReady().then(() => mixRender(), () => { /* said when it is used */ });
     }
     $('rtmMixOpener').setAttribute('aria-expanded', String(pq.mixOpen));
-    const ta = $('rtmMixRefs');
-    if (ta.value !== pq.mix.refs) ta.value = pq.mix.refs;
-    $('rtmMixFit').value = pq.mix.fit;
-    $('rtmMixPhases').value = pq.mix.phases;
-    $('rtmMixTemp').value = pq.mix.temp;
+    putField('rtmMixRefs', pq.mix.refs);
+    putField('rtmMixFit', pq.mix.fit);
+    putField('rtmMixPhases', pq.mix.phases);
+    putField('rtmMixTemp', pq.mix.temp);
     // What the shares are fitted on unless said: what both tables have, worked out once the reference waters read.
     const X = self.RtmMix;
     const t = mixSource();
@@ -729,9 +879,13 @@
     }
     $('rtmMixFit').placeholder = fitDefault;
     $('rtmMixDb').textContent = `With the batch's database, ${pqDatabaseLabel()}; the batch's table ${t ? `${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}, `
-      + `${t.rows.length.toLocaleString()} row${t.rows.length === 1 ? '' : 's'}` : 'not yet opened'}.`;
+      + `${t.rows.length.toLocaleString('en')} row${t.rows.length === 1 ? '' : 's'}` : 'not yet opened'}.`;
+    mixGo();
+  }
+  /** What the button that rebuilds the waters does next. */
+  function mixGo() {
     const go = $('rtmMixGo');
-    redraw(go, [pq.mixRunning ? 'Stop' : 'Rebuild the waters']);
+    redraw(go, [pq.mixRunning ? (pq.rows ? pq.rows.stop : 'Stop') : 'Rebuild the waters']);
     go.disabled = pq.busy && !pq.mixRunning;
   }
   /** The database the batch runs with, as its select names it. */
@@ -743,15 +897,15 @@
   async function mixPanel() {
     pq.mixOpen = !pq.mixOpen;
     pqSave();
-    if (pq.mixOpen) { try { await mixReady(); } catch (e) { setStatus(`The page could not load what rebuilds waters: ${e.message}`, 'error'); } }
+    if (pq.mixOpen) { try { await mixReady(); } catch (e) { setStatus(asSentence(e.message), 'error'); } }
     mixRender();
     if (pq.mixOpen) $('rtmMixRefs').focus();
   }
   function mixSettings() {
-    pq.mix.refs = $('rtmMixRefs').value;
-    pq.mix.fit = $('rtmMixFit').value.trim();
-    pq.mix.phases = $('rtmMixPhases').value.trim();
-    pq.mix.temp = $('rtmMixTemp').value.trim();
+    pq.mix.refs = takeField('rtmMixRefs');
+    pq.mix.fit = takeField('rtmMixFit').trim();
+    pq.mix.phases = takeField('rtmMixPhases').trim();
+    pq.mix.temp = takeField('rtmMixTemp').trim();
     pqSave();
     mixRender();
   }
@@ -760,25 +914,22 @@
     ev.target.value = '';
     if (!file) return;
     try {
-      let rows;
-      if (/\.xlsx?$/i.test(file.name)) {
-        if (typeof XLSX === 'undefined') await loadScript(PQ_XLSX_SRC);
-        const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-        rows = batchSheetRows(book, book.SheetNames[0]);
-      } else rows = batchCsvRows(await pqFileText(file));
+      const got = await readTable(file);
+      const rows = got.book ? batchSheetRows(got.book, got.book.SheetNames[0]) : got.rows;
       // As text in the box, a row a line, tab between: to read, and to change.
       pq.mix.refs = rows.filter((r) => r.some((v) => v !== null && String(v).trim() !== ''))
         .map((r) => r.map((v) => (v === null || v === undefined ? '' : String(v).trim())).join('\t')).join('\n');
       pqSave();
       mixRender();
-      setStatus(`${file.name}: the reference waters, in the panel to read and change.`, 'ok');
+      setStatus(`${file.name}: the reference waters, in the panel to read and change.${got.older ? ` ${RtmFiles.olderSaid([file.name])}` : ''}`, 'ok');
     } catch (e) {
-      setStatus(`${file.name} could not be read as a table: ${e.message}`, 'error');
+      setStatus(e.message, 'error');
     }
   }
   /** The example: three made-up reference waters, and twelve waters mixed from them as the batch's table. */
   async function mixExample() {
-    const X = await mixReady();
+    let X;
+    try { X = await mixReady(); } catch (e) { setStatus(asSentence(e.message), 'error'); return; }
     pq.mix.refs = X.EXAMPLE_REFERENCE;
     pq.mix.fit = '';
     pq.mix.phases = 'Calcite';
@@ -788,7 +939,7 @@
     pq.batchTable = { name: 'twelve made-up waters', columns: ex.columns, rows: ex.rows };
     pq.batchRebuilt = null;
     pq.batchResult = null;
-    if (!pq.batch.text.trim()) { pq.batch.text = batchStarter(ex.columns); pq.batchStarter = pq.batch.text; }
+    if (!pq.batch.text.trim()) startBatch(ex.columns);
     pqSave();
     pqBatchRender();
     mixRender();
@@ -796,87 +947,11 @@
       + 'Rebuild the waters, and the shares come back.', 'ok');
   }
 
-  /**
-    Rows through PHREEQC on as many lanes as the batch uses: the input filled from each row on a clean slate
-    (RtmPhreeqcEngine's batch), parts of PQ_BATCH_PART, put back in their order; Stop keeps the parts done.
-    -> { head, rows: [values or null], errors: [[row, said]], version, database, seconds, stopped }
-  */
-  async function pqRunRows(template, columns, rows, user, doing, stopped) {
-    const parts = [];
-    for (let p = 0; p < rows.length; p += PQ_BATCH_PART) parts.push([p, rows.slice(p, p + PQ_BATCH_PART)]);
-    pqStart();
-    const lanes = pq.worker ? [pq.worker] : [null];
-    const extra = [];
-    if (pq.worker) {
-      for (let i = 1; i < Math.min(pqLanes(), parts.length); i++) {
-        const w = pqExtraWorker();
-        if (!w) break;
-        extra.push(w);
-        lanes.push(w);
-      }
-    }
-    const together = lanes.length > 1 ? `, ${lanes.length} at a time` : '';
-    // Every part with the database chosen as they were asked for.
-    const chosen = pqDatabase();
-    const started = Date.now();
-    const results = new Array(parts.length);
-    const doneIn = new Array(parts.length).fill(0);
-    let next = 0;
-    let failure = null;
-    const progress = () => {
-      const n = doneIn.reduce((a, x) => a + x, 0);
-      setProgress(Math.min(1, n / rows.length));
-      setStatus(`${doing} ${n.toLocaleString()} of ${rows.length.toLocaleString()} through PHREEQC${together}…`);
-    };
-    try {
-      const lane = async (worker) => {
-        while (!failure && !stopped() && next < parts.length) {
-          const i = next++;
-          const message = { type: 'batch', database: chosen, template, columns, user, rows: parts[i][1] };
-          const onProgress = (msg) => { doneIn[i] = msg.done; progress(); };
-          try {
-            results[i] = worker ? await pqRequestOn(worker, message, onProgress) : await pqRequest(message, onProgress);
-            doneIn[i] = parts[i][1].length;
-            progress();
-          } catch (e) { failure = failure || e; }
-        }
-      };
-      await Promise.all(lanes.map(lane));
-      if (failure) throw failure;
-    } finally {
-      for (const w of extra) { pqWorkerFailed(w, 'the rows were run'); w.terminate(); }
-    }
-    const head = [];
-    const at = new Map();
-    const out = new Array(rows.length).fill(null);
-    const errors = [];
-    let version = '';
-    let database = '';
-    results.forEach((reply, i) => {
-      if (!reply) return;
-      version = reply.version;
-      database = reply.database;
-      const map = reply.head.map((h) => {
-        if (!at.has(h)) { at.set(h, head.length); head.push(h); }
-        return at.get(h);
-      });
-      reply.rows.forEach((r, k) => {
-        if (!r) return;
-        const v = [];
-        r.forEach((x, j) => { v[map[j]] = x; });
-        out[parts[i][0] + k] = v;
-      });
-      for (const [k, said] of reply.errors) errors.push([parts[i][0] + k, said]);
-    });
-    return { head, rows: out.map((r) => (r ? head.map((_, k) => (r[k] === undefined ? null : r[k])) : null)), errors, version, database,
-      seconds: (Date.now() - started) / 1000, stopped: next < parts.length, together };
-  }
-
-  async function mixRun() {
-    if (pq.mixRunning) { pq.mixStop = true; setStatus('Stopping once the parts running now are done…'); return; }
+  async function mixRun(ev) {
+    if (pq.mixRunning) { rowsPress(ev); return; }
     if (pq.busy) return;
     let X;
-    try { X = await mixReady(); } catch (e) { setStatus(`The page could not load what rebuilds waters: ${e.message}`, 'error'); return; }
+    try { X = await mixReady(); } catch (e) { setStatus(asSentence(e.message), 'error'); return; }
     if (pq.busy) return;
     const t = mixSource();
     // What the batch was on as they were asked for: another table chosen while they are made stays the batch's.
@@ -901,38 +976,42 @@
     const columns = [...t.columns, ...tm.shareColumns];
     const rows = ok.map((k) => [...t.rows[k], ...fits[k].f.map(String)]);
     pq.mixRunning = true;
-    pq.mixStop = false;
-    pqBusy(true, `Rebuilding ${rows.length.toLocaleString()} waters through PHREEQC…`);
+    pqBusy(true, `Rebuilding ${rows.length.toLocaleString('en')} waters through PHREEQC…`);
     mixRender();
+    const started = Date.now();
     try {
-      const run = await pqRunRows(tm.text, columns, rows, 1, 'Rebuilding water', () => pq.mixStop);
+      const run = await pqThrough({ template: tm.text, columns, user: 1, total: rows.length, rows: (from, to) => rows.slice(from, to),
+        doing: (n) => `Rebuilding water ${n.toLocaleString('en')} of ${rows.length.toLocaleString('en')} through PHREEQC`, button: mixGo });
+      if (!run.rows.some(Boolean) && run.stopped) {
+        setStatus('Stopped before a water was rebuilt: the batch\'s table is as it was.');
+        return;
+      }
       const full = { head: run.head, rows: t.rows.map(() => null) };
-      ok.forEach((k, j) => { full.rows[k] = run.rows[j]; });
+      ok.forEach((k, j) => { full.rows[k] = run.rows[j] || null; });
       const out = X.rebuiltTable(t, ref.waters, ref.labels, fits, tm, full, ph.phases);
       const rebuilt = { name: `${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}, rebuilt`, columns: out.columns,
         rows: out.rows.map((r) => r.map((v) => (v === null || v === undefined ? '' : v))) };
-      const refused = run.errors.map(([j, said]) => [ok[j], said]);
+      const refused = [...run.said].filter(([j]) => !run.lost.has(j)).sort((a, b) => a[0] - b[0]).map(([j, said]) => [ok[j], said]);
       pq.batchRebuilt = { original: t, rebuilt, refs: ref.waters.map((w) => w.name), terms: fit.terms, spec, phases: ph.phases, temp,
-        database: run.database, version: run.version, seconds: run.seconds, refused, unfit: t.rows.length - ok.length,
-        made: full.rows.filter(Boolean).length, stopped: run.stopped, together: run.together, fits, out, unread: ref.unread };
+        database: run.database, sum: run.sum, version: run.version, seconds: (Date.now() - started) / 1000, refused, lost: run.lost.size,
+        unfit: t.rows.length - ok.length, made: full.rows.filter(Boolean).length, stopped: run.stopped, why: run.why, fits, out, unread: ref.unread };
       const stays = pq.batchTable !== was && !(before && pq.batchTable === before.rebuilt);
       if (!stays) {
         pq.batchTable = rebuilt;
         pq.batchResult = null;
       }
       const b = pq.batchRebuilt;
-      setStatus(`${b.made.toLocaleString()} of ${t.rows.length.toLocaleString()} water${t.rows.length === 1 ? '' : 's'} rebuilt from `
-        + `${ref.waters.length} reference waters through PHREEQC ${run.version} with ${run.database}${run.together} in ${run.seconds.toFixed(1)} s`
-        + `${run.stopped ? ', then stopped' : ''}${refused.length ? `; ${refused.length.toLocaleString()} refused by PHREEQC` : ''}`
-        + `${b.unfit ? `; ${b.unfit.toLocaleString()} with nothing to fit on` : ''}. ${stays
+      setStatus(`${run.stopped && !run.why ? 'Stopped: ' : ''}${b.made.toLocaleString('en')} of ${t.rows.length.toLocaleString('en')} `
+        + `water${t.rows.length === 1 ? '' : 's'} rebuilt from ${ref.waters.length} reference waters through PHREEQC ${run.version} with `
+        + `${run.database}${run.together} in ${b.seconds.toFixed(1)} s${batchBadWords([refused.length, b.lost], '', ' by PHREEQC')}`
+        + `${b.unfit ? `; ${b.unfit.toLocaleString('en')} with nothing to fit on` : ''}.${run.why ? ` The rest could not be rebuilt: ${run.why}.` : ''} ${stays
           ? `The batch stays on ${batchTableName(pq.batchTable)}, as you chose it meanwhile: “Use the rebuilt waters” puts it on them.`
           : 'The batch now runs on the rebuilt waters.'}`,
-      refused.length || b.unfit || run.stopped ? 'warn' : 'ok');
+      refused.length || b.lost || b.unfit || run.stopped ? 'warn' : 'ok');
     } catch (e) {
       fail(`The waters could not be rebuilt: ${e.message}`);
     } finally {
       pq.mixRunning = false;
-      pq.mixStop = false;
       setProgress(null);
       pqBusy(false);
       pqBatchRender();
@@ -957,10 +1036,10 @@
     };
     const f2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '—');
     const out = [];
-    out.push(`<p>${b.made.toLocaleString()} of ${t.rows.length.toLocaleString()} rebuilt from ${b.refs.map((n) => `<strong>${esc(n)}</strong>`).join(', ')}: `
+    out.push(`<p>${b.made.toLocaleString('en')} of ${t.rows.length.toLocaleString('en')} rebuilt from ${b.refs.map((n) => `<strong>${esc(n)}</strong>`).join(', ')}: `
       + `each a mixture of them, its shares fitted on ${esc(b.terms.map((x) => (x.weight === 1 ? x.name : `${x.name} ${x.weight}`)).join(', '))}, `
       + `then ${b.phases.length ? esc(b.phases.map((p) => (p.si ? `${p.name} at SI ${p.si}` : p.name)).join(', ')) : 'nothing more'}`
-      + `${b.temp !== null ? ` at ${b.temp} °C` : ''}; PHREEQC ${esc(b.version)}, ${esc(b.database)}, ${b.seconds.toFixed(1)} s${b.stopped ? ', stopped' : ''}.`
+      + `${b.temp !== null ? ` at ${b.temp} °C` : ''}; PHREEQC ${esc(b.version)}, ${esc(batchDatabaseSaid(b))}, ${b.seconds.toFixed(1)} s${b.stopped ? ', stopped before every water was made' : ''}.`
       + `${b.unread.length ? ` Not read of the reference waters: ${esc(b.unread.join(', '))}.` : ''}</p>`);
     const fits = b.fits.filter(Boolean);
     out.push(`<p>How well each water is a mixture of them: the misfit, the root mean square of log10 of the mixture over the water on what it is `
@@ -989,8 +1068,11 @@
     const eh = b.rebuilt.rows.map((r) => Number(r[iEh])).filter((x) => Number.isFinite(x) && x !== 0);
     const mv = (x) => { const r = Math.round(x); return `${r < 0 ? '−' : ''}${Math.abs(r)} mV`; };
     if (eh.length) out.push(`<p>Their own Eh, of the couples the reference waters give: ${spread(eh, mv)}.</p>`);
+    if (b.lost) {
+      out.push(`<p class="warn">PHREEQC broke down twice on ${b.lost.toLocaleString('en')} of the waters, and ${b.lost === 1 ? 'it is' : 'they are'} not rebuilt.</p>`);
+    }
     if (b.refused.length) {
-      out.push(`<p class="warn">PHREEQC refused ${b.refused.length.toLocaleString()}: row ${b.refused[0][0] + 1} first, `
+      out.push(`<p class="warn">PHREEQC refused ${b.refused.length.toLocaleString('en')}: ${esc(batchRowName({ source: t }, b.refused[0][0]))} first, `
         + `${esc(b.refused[0][1])}. A constituent PHREEQC does not know is named as the database names it: C(+4) in some, C(4) in others.</p>`);
     }
     const on = mixOnRebuilt();
@@ -1019,7 +1101,7 @@
   async function mixSave() {
     const b = pq.batchRebuilt;
     if (!b) return;
-    const name = `${String(b.original.name).replace(/\.[^.]*$/, '')}_rebuilt.csv`;
+    const name = `${fileName(['rebuilt'], RtmNames.stem(b.original.name))}.csv`;
     saidSaved(await saveBlob(new Blob([`${csvOf({ head: b.rebuilt.columns, rows: b.rebuilt.rows })}\n`], { type: 'text/csv' }), name));
   }
 
@@ -1040,10 +1122,15 @@
     pqBatchMap();
     pqBatchLookDraw(false);
     pqBatchKeptDraw();
-    if (!v) { box.innerHTML = ''; return; }
+    const warned = v ? pqTold(v.told, { of: v.runs.length, word: v.solids || v.draws ? 'run' : 'row', name: (row) => batchRowName(v, row) }) : '';
+    redraw($('rtmPqBatchWarned'), warned);
+    $('rtmPqBatchWarned').hidden = !warned;
+    if (!v) { box.innerHTML = ''; $('rtmPqBatchNone').hidden = true; return; }
     const num = (x) => (x === null || x === undefined ? '' : typeof x === 'number' ? (x === 0 ? '0' : fit4(x)) : String(x));
-    const cell = (x) => `<td${typeof x === 'number' ? ` data-v="${x}"` : ''}>${esc(num(x))}</td>`;
-    const cells = (values) => v.head.map((_, k) => cell(values[k])).join('');
+    // A value under its heading; a dash where PHREEQC wrote its mark for what is not there.
+    const cell = (x, name) => (name !== undefined && RtmPqMarks.isMark(name, x, v.lacks) ? '<td class="rtm-pq-none" aria-label="none">–</td>'
+      : `<td${typeof x === 'number' ? ` data-v="${x}"` : ''}>${esc(num(x))}</td>`);
+    const cells = (values) => v.head.map((h, k) => cell(values[k], h)).join('');
     const bad = v.runs.filter((r) => !r.values).length;
     const where = `${v.table}${v.sheet ? `, sheet ${v.sheet}` : ''}`;
     // The column chosen: with solids, the one each unit's lowest run is lowest in; the one whose spread is drawn either way.
@@ -1057,39 +1144,79 @@
     for (const el of document.querySelectorAll('[data-batch-csol]')) el.hidden = !v.groups;
     $('rtmPqBatchCsvItem').dataset.hint = v.solids ? `the lowest for each ${v.draws ? batchDrawWord(v) : 'row'}` : `every ${v.draws ? batchDrawWord(v) : 'row'}`;
     const units = batchUnits(v, col);
+    // A hundred waters or fewer are looked at one by one, and their rows come before the charts; of more, how they spread.
+    const first = units.length <= PQ_BATCH_SHOWN;
+    const place = $('rtmPqBatchEach');
+    if (first !== !!place.nextElementSibling) place.parentElement.insertBefore(place, first ? $('rtmPqBatchAll') : null);
     const rows = new Set(units.map((u) => u.row)).size;
-    const drawHead = v.draws ? [batchDrawWord(v), ...v.uncertain.map((u) => u.name)].map((h) => `<th>${esc(h)}</th>`).join('') : '';
-    const drawCells = (u) => (v.draws ? `<td>${u.draw + 1}</td>${u.drawn.map(cell).join('')}` : '');
+    // The headings, each a button that puts the rows in order by what is under it: the least first, then the greatest,
+    // then as the table has them. `ordered` is asked once every heading is written.
+    const under = new Map();
+    const heading = (key, label, of, cls = '') => {
+      under.set(key, of);
+      const by = pq.batchOrder && pq.batchOrder.key === key ? ` aria-sort="${pq.batchOrder.down ? 'descending' : 'ascending'}"` : '';
+      return `<th${cls ? ` class="${cls}"` : ''}${by}><button type="button" class="rtm-cell-btn" data-on-click="rtm:pqBatchOrder" data-key="${esc(key)}">${esc(label)}</button></th>`;
+    };
+    const inOrder = () => !!(pq.batchOrder && under.has(pq.batchOrder.key));
+    const ordered = () => (inOrder() ? RtmPqWaters.inOrder(units, under.get(pq.batchOrder.key), pq.batchOrder.down) : units).slice(0, PQ_BATCH_SHOWN);
+    // What each row begins with, whatever was run: its number, its name where the table has one, the draw and what was
+    // drawn. What says which water it is stays in sight as the table is moved sideways, and is a button to its output.
+    const t = v.source;
+    const { k: named, could } = batchNaming(t);
+    const which = (text) => `<button type="button" class="rtm-cell-btn" aria-describedby="rtmPqBatchLookHint">${esc(text)}</button>`;
+    const leadHead = [heading('row', 'row', (u) => u.row, named < 0 ? 'rtm-pq-batch-who' : ''),
+      ...(named >= 0 ? [heading('name', t.columns[named], (u) => t.rows[u.row][named], 'rtm-pq-batch-who')] : []),
+      ...(v.draws ? [heading('draw', batchDrawWord(v), (u) => u.draw), ...v.uncertain.map((d, i) => heading(`drawn:${d.name}`, d.name, (u) => u.drawn[i]))] : []),
+    ].join('');
+    const leadCells = (u) => {
+      const name = named < 0 ? '' : String(t.rows[u.row][named]);
+      return (named < 0 ? `<td class="rtm-pq-batch-who">${which(u.row + 1)}</td>`
+        : `<td>${name ? u.row + 1 : which(u.row + 1)}</td><td class="rtm-pq-batch-who">${name ? which(name) : ''}</td>`)
+        + (v.draws ? `<td>${u.draw + 1}</td>${u.drawn.map((x) => cell(x)).join('')}` : '');
+    };
+    const outHead = (h, cls = '') => heading(`out:${h}`, h, (u) => batchValue(v, u.best, v.head.indexOf(h)), cls);
+    const refusedHead = () => heading('refused', 'refused', (u) => u.refused.length || null);
+    $('rtmPqBatchNamedWrap').hidden = !could.length && !(pq.batch.named && named >= 0);
+    if (t) {
+      $('rtmPqBatchNamed').innerHTML = `<option value="${RtmPqWaters.NONE}">the row's number</option>`
+        + t.columns.map((c, k) => `<option value="${esc(c)}"${k === named ? ' selected' : ''}>${esc(c)}</option>`).join('');
+    }
     const shown = units.length > PQ_BATCH_SHOWN;
+    const firstOnes = `the first ${PQ_BATCH_SHOWN}${shown && pq.batchOrder ? ' in this order' : ''}`;
     const forEls = v.groups ? ` for ${listOf(v.groups.map((g) => g.el))}` : '';
     if (!v.solids && !v.draws) {
       const n = units.length;
-      $('rtmPqBatchNote').textContent = `${howMany(n, 'row')} of ${where}${v.stopped ? `, stopped after ${n.toLocaleString()} of ${v.asked.toLocaleString()}` : ''}; `
-        + `${howMany(v.head.length, 'column')} of selected output${bad ? `; ${bad.toLocaleString()} refused` : ''}`
-        + `${shown ? `; the first ${PQ_BATCH_SHOWN} shown, Export has every row` : ''}.`;
+      $('rtmPqBatchNote').textContent = `${howMany(n, 'row')} of ${where}${v.stopped ? `, stopped after ${n.toLocaleString('en')} of ${v.asked.toLocaleString('en')}` : ''}; `
+        + `${howMany(v.head.length, 'column')} of selected output${batchBadWords(batchBad(v))}`
+        + `${shown ? `; ${firstOnes} shown, Export has every row` : ''}.`;
     } else if (!v.draws) {
       $('rtmPqBatchNote').textContent = `${howMany(rows, 'row')} of ${where}, each with ${howMany(v.solids.length, 'solid')}${forEls}: ${howMany(v.runs.length, 'run')}`
-        + `${v.stopped ? `, stopped after ${rows.toLocaleString()} of ${v.asked.toLocaleString()} rows` : ''}${bad ? `; ${howMany(bad, 'run')} refused` : ''}`
-        + `${shown ? `; the first ${PQ_BATCH_SHOWN} rows shown, Export has every row and run` : ''}.`;
+        + `${v.stopped ? `, stopped after ${rows.toLocaleString('en')} of ${v.asked.toLocaleString('en')} rows` : ''}${batchBadWords(batchBad(v), 'run')}`
+        + `${shown ? `; ${firstOnes} shown, Export has every row and run` : ''}.`;
     } else if (v.random) {
       const realised = units.length;
       $('rtmPqBatchNote').textContent = `${howMany(realised, 'realisation')}, each a water drawn at random from ${howMany(v.asked, 'row')} of ${where}`
-        + ` (${rows.toLocaleString()} drawn)${v.solids ? `, each with ${howMany(v.solids.length, 'solid')}${forEls}` : ''}: ${howMany(v.runs.length, 'run')}, seed ${v.seed}`
-        + `${v.stopped ? `, stopped after ${realised.toLocaleString()} of ${v.draws.toLocaleString()}` : ''}${bad ? `; ${howMany(bad, 'run')} refused` : ''}`
-        + `${shown ? `; the first ${PQ_BATCH_SHOWN} shown, Export has every one${v.solids ? ' and every run' : ''}` : ''}.`;
+        + ` (${rows.toLocaleString('en')} drawn)${v.solids ? `, each with ${howMany(v.solids.length, 'solid')}${forEls}` : ''}: ${howMany(v.runs.length, 'run')}, seed ${v.seed}`
+        + `${v.stopped ? `, stopped after ${realised.toLocaleString('en')} of ${v.draws.toLocaleString('en')}` : ''}${batchBadWords(batchBad(v), 'run')}`
+        + `${shown ? `; ${firstOnes} shown, Export has every one${v.solids ? ' and every run' : ''}` : ''}.`;
     } else {
       $('rtmPqBatchNote').textContent = `${howMany(rows, 'row')} of ${where}, ${v.draws} draws each`
         + `${v.solids ? `, each draw with ${howMany(v.solids.length, 'solid')}${forEls}` : ''}: ${howMany(v.runs.length, 'run')}, seed ${v.seed}`
-        + `${v.stopped ? `, stopped after ${rows.toLocaleString()} of ${v.asked.toLocaleString()} rows` : ''}${bad ? `; ${howMany(bad, 'run')} refused` : ''}`
-        + `${shown ? `; the first ${PQ_BATCH_SHOWN} draws shown, Export has every one${v.solids ? ' and every run' : ''}` : ''}.`;
+        + `${v.stopped ? `, stopped after ${rows.toLocaleString('en')} of ${v.asked.toLocaleString('en')} rows` : ''}${batchBadWords(batchBad(v), 'run')}`
+        + `${shown ? `; ${firstOnes} draws shown, Export has every one${v.solids ? ' and every run' : ''}` : ''}.`;
     }
+    // The waters with none of what a column is of; with solids for each element the table has no such column.
+    const none = v.groups ? '' : RtmPqMarks.said(batchMarked(v, units), batchWord(v));
+    $('rtmPqBatchNone').textContent = none;
+    $('rtmPqBatchNone').hidden = !none;
     if (!v.solids) {
-      const body = units.slice(0, PQ_BATCH_SHOWN).map((u) => `<tr${batchPick(u)}><td>${u.row + 1}</td>${drawCells(u)}${u.best ? cells(u.best.values)
+      const head = leadHead + v.head.map((h) => outHead(h)).join('');
+      const body = ordered().map((u) => `<tr${batchPick(u)}>${leadCells(u)}${u.best ? cells(u.best.values)
         : `<td class="rtm-pq-batch-error" colspan="${Math.max(1, v.head.length)}">${esc(u.refused[0].said)}</td>`}</tr>`).join('');
-      redraw(box, `<table><thead><tr><th>row</th>${drawHead}${v.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`);
+      redraw(box, `<div class="rtm-pq-batch-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`);
       return;
     }
-    if (v.groups) { redraw(box, batchGroupsHtml(v, units, { cell, drawHead, drawCells, bad })); return; }
+    if (v.groups) { redraw(box, batchGroupsHtml(v, units, { cell, heading, ordered, leadHead, leadCells, refusedHead, bad })); return; }
     // Each solid: in how many units it held the column lowest, how many of its runs PHREEQC refused, and what it said first.
     const per = new Map(v.solids.map((sd) => [sd, { lowest: 0, refused: 0, runs: 0, said: '' }]));
     for (const r of v.runs) {
@@ -1102,20 +1229,19 @@
     const summary = `<table class="rtm-pq-batch-solids"><thead><tr><th>solid</th><th>lowest in</th><th>refused</th>${bad ? '<th>what PHREEQC said first</th>' : ''}`
       + '</tr></thead><tbody>' + v.solids.map((sd) => {
         const p = per.get(sd);
-        return `<tr><td>${esc(sd)}</td><td>${p.lowest.toLocaleString()} of ${howMany(units.length, v.draws ? batchDrawWord(v) : 'row')}</td>`
-          + `<td>${p.refused.toLocaleString()} of ${howMany(p.runs, 'run')}</td>${bad ? `<td class="rtm-pq-said">${esc(p.said)}</td>` : ''}</tr>`;
+        return `<tr><td>${esc(sd)}</td><td>${p.lowest.toLocaleString('en')} of ${howMany(units.length, v.draws ? batchDrawWord(v) : 'row')}</td>`
+          + `<td>${p.refused.toLocaleString('en')} of ${howMany(p.runs, 'run')}</td>${bad ? `<td class="rtm-pq-said">${esc(p.said)}</td>` : ''}</tr>`;
       }).join('') + '</tbody></table>';
     const anyRefused = units.some((u) => u.refused.length);
-    const key = v.head.indexOf(col);
-    const body = units.slice(0, PQ_BATCH_SHOWN).map((u) => {
+    const head = `${leadHead}${heading('solid', 'solid', (u) => u.best && u.best.solid)}`
+      + `${v.head.map((h) => outHead(h, h === col ? 'rtm-pq-batch-key' : '')).join('')}${anyRefused ? refusedHead() : ''}`;
+    const body = ordered().map((u) => {
       const refused = anyRefused ? `<td>${esc(u.refused.map((r) => r.solid).join(', '))}</td>` : '';
-      if (u.best) return `<tr${batchPick(u)}><td>${u.row + 1}</td>${drawCells(u)}<td>${esc(u.best.solid)}</td>${cells(u.best.values)}${refused}</tr>`;
+      if (u.best) return `<tr${batchPick(u)}>${leadCells(u)}<td>${esc(u.best.solid)}</td>${cells(u.best.values)}${refused}</tr>`;
       const why = u.refused.length === u.tried ? `every solid refused: ${u.refused[0].said}` : `no run gave ${col}`;
-      return `<tr${batchPick(u)}><td>${u.row + 1}</td>${drawCells(u)}<td class="rtm-pq-batch-error" colspan="${v.head.length + 1}">${esc(why)}</td>${refused}</tr>`;
+      return `<tr${batchPick(u)}>${leadCells(u)}<td class="rtm-pq-batch-error" colspan="${v.head.length + 1}">${esc(why)}</td>${refused}</tr>`;
     }).join('');
-    redraw(box, `${summary}<table><thead><tr><th>row</th>${drawHead}<th>solid</th>`
-      + `${v.head.map((h, k) => `<th${k === key ? ' class="rtm-pq-batch-key"' : ''}>${esc(h)}</th>`).join('')}`
-      + `${anyRefused ? '<th>refused</th>' : ''}</tr></thead><tbody>${body}</tbody></table>`);
+    redraw(box, `${summary}<div class="rtm-pq-batch-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`);
   }
 
   /**
@@ -1123,7 +1249,7 @@
     was the lowest, how many of its runs PHREEQC refused and what it said first; below, each unit with every element's
     lowest and the solid that gave it, and the solids refused in it.
   */
-  function batchGroupsHtml(v, units, { cell, drawHead, drawCells, bad }) {
+  function batchGroupsHtml(v, units, { cell, heading, ordered, leadHead, leadCells, refusedHead, bad }) {
     const per = new Map(v.solids.map((sd) => [sd, { refused: 0, runs: 0, said: '' }]));
     for (const r of v.runs) {
       const p = per.get(r.solid);
@@ -1136,22 +1262,24 @@
       + v.groups.flatMap((g, gi) => g.solids.map((sd) => {
         const p = per.get(sd);
         const lowest = units.filter((u) => u.bests[gi] && u.bests[gi].solid === sd).length;
-        return `<tr><td>${esc(g.el)}</td><td>${esc(sd)}</td><td>${lowest.toLocaleString()} of ${howMany(units.length, unitWord)}</td>`
-          + `<td>${p.refused.toLocaleString()} of ${howMany(p.runs, 'run')}</td>${bad ? `<td class="rtm-pq-said">${esc(p.said)}</td>` : ''}</tr>`;
+        return `<tr><td>${esc(g.el)}</td><td>${esc(sd)}</td><td>${lowest.toLocaleString('en')} of ${howMany(units.length, unitWord)}</td>`
+          + `<td>${p.refused.toLocaleString('en')} of ${howMany(p.runs, 'run')}</td>${bad ? `<td class="rtm-pq-said">${esc(p.said)}</td>` : ''}</tr>`;
       })).join('') + '</tbody></table>';
     const anyRefused = units.some((u) => u.refused.length);
-    const head = v.groups.map((g) => `<th>${esc(g.el)}: solid</th><th class="rtm-pq-batch-key">${esc(g.col)}</th>`).join('');
-    const body = units.slice(0, PQ_BATCH_SHOWN).map((u) => {
+    const head = leadHead + v.groups.map((g, gi) => heading(`solid:${g.el}`, `${g.el}: solid`, (u) => u.bests[gi] && u.bests[gi].solid)
+      + heading(`out:${g.col}`, g.col, (u) => batchValue(v, u.bests[gi], v.head.indexOf(g.col)), 'rtm-pq-batch-key')).join('')
+      + (anyRefused ? refusedHead() : '');
+    const body = ordered().map((u) => {
       const each = v.groups.map((g, gi) => {
         const b = u.bests[gi];
-        if (b) return `<td>${esc(b.solid)}</td>${cell(b.values[v.head.indexOf(g.col)])}`;
+        if (b) return `<td>${esc(b.solid)}</td>${cell(b.values[v.head.indexOf(g.col)], g.col)}`;
         const mine = u.runs.filter((r) => g.solids.includes(r.solid));
         const why = mine.length && mine.every((r) => !r.values) ? `every solid refused: ${mine[0].said}` : `no run gave ${g.col}`;
         return `<td class="rtm-pq-batch-error" colspan="2">${esc(why)}</td>`;
       }).join('');
-      return `<tr${batchPick(u)}><td>${u.row + 1}</td>${drawCells(u)}${each}${anyRefused ? `<td>${esc(u.refused.map((r) => r.solid).join(', '))}</td>` : ''}</tr>`;
+      return `<tr${batchPick(u)}>${leadCells(u)}${each}${anyRefused ? `<td>${esc(u.refused.map((r) => r.solid).join(', '))}</td>` : ''}</tr>`;
     }).join('');
-    return `${summary}<table><thead><tr><th>row</th>${drawHead}${head}${anyRefused ? '<th>refused</th>' : ''}</tr></thead><tbody>${body}</tbody></table>`;
+    return `${summary}<div class="rtm-pq-batch-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
   /**
@@ -1174,14 +1302,29 @@
     p-value. The statistics are SimpleFunctions.html's own (sf-model.js),
     read the first time they are needed.
   */
-  /** SimpleFunctions' statistics: loaded the first time they are needed, the batch drawn again then; null until then. */
+  /**
+    SimpleFunctions' statistics: loaded the first time they are needed, the batch drawn again then; null until then. Where
+    they do not come the batch says so under its spread, and they are asked for again with the next batch, at a press on
+    Fitted, or when there is a connection.
+  */
+  let statsGone = '';
   function batchStats() {
     if (self.SFModel) return self.SFModel;
     if (!pq.statsLoading) {
       const src = SF_SCRIPTS.find(([name]) => name === 'SFModel')[1];
-      pq.statsLoading = loadScript(src).then(() => { if (pq.batchResult) pqBatchDraw(); }, () => { /* without them, no fits nor distances */ });
+      pq.statsLoading = loadPart(src, 'the statistics of the Simple Functions', () => self.SFModel)
+        .then(() => { statsGone = ''; }, (e) => { statsGone = e.message; }).then(() => { if (pq.batchResult) pqBatchDraw(); });
     }
     return null;
+  }
+  function statsAgain() { if (statsGone) { statsGone = ''; pq.statsLoading = null; } }
+  window.addEventListener('online', () => { if (statsGone) { statsAgain(); if (pq.batchResult) pqBatchDraw(); } });
+  /** The least and the greatest of some numbers, however many there are. */
+  function lowHigh(xs) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const x of xs) { if (x < lo) lo = x; if (x > hi) hi = x; }
+    return [lo, hi];
   }
   /** A reference's values for a column of the batch: under the column's own name, or its element's, U for U(mol/kgw). */
   function batchRefValues(ref, col) {
@@ -1245,16 +1388,23 @@
     ['the better fit, by Akaike', (x) => x.best],
   ];
 
+  /** The name of a file of batch v, but for what it ends in: it is of its table, not of the model; `parts`, what of it. */
+  const batchFile = (v, ...parts) => fileName(['batch', ...parts], RtmNames.stem(v.table));
   // The Batch tab: a batch over a table of waters, and each chart of it.
   TABS.batch = { show: () => { pqBatchAll(); pqBatchSpread(); pqBatchSens(); pqBatchAgainst(); pqBatchMap(); } };
-  CHARTS.batch = { plot: 'rtmChartPqBatch', note: 'rtmPqBatchNote', name: 'a batch over a table of waters, its spread', ofBatch: true };
-  CHARTS.batchx = { plot: 'rtmChartPqBatchX', note: 'rtmPqBatchNote', name: 'a batch over a table of waters, against a column',
-    ofBatch: true };
-  CHARTS.batchmap = { plot: 'rtmChartPqBatchMap', note: 'rtmPqBatchNote', name: 'a batch over a table of waters, its map', ofBatch: true };
-  CHARTS.batchall = { plot: 'rtmChartPqBatchAll', note: 'rtmPqBatchNote', name: 'a batch over a table of waters, every element',
-    ofBatch: true };
-  CHARTS.batchsens = { plot: 'rtmChartPqBatchSens', note: 'rtmPqBatchSensNote',
-    name: 'a batch over a table of waters, what carries the spread', ofBatch: true };
+  // Each is of the batch's table, and most of the one column chosen of its results.
+  const ofBatch = { ofBatch: true, of: () => RtmNames.stem(pq.batchResult.table) };
+  const ofColumn = () => batchLowestColumn(pq.batchResult).replace(/\(mol\/kgw\)$/, '');
+  CHARTS.batch = { plot: 'rtmChartPqBatch', draw: () => pqBatchSpread(), note: 'rtmPqBatchNote', name: 'a batch over a table of waters, its spread',
+    file: () => ['batch', 'spread', ofColumn()], ...ofBatch };
+  CHARTS.batchx = { plot: 'rtmChartPqBatchX', draw: () => pqBatchAgainst(), note: 'rtmPqBatchNote', name: 'a batch over a table of waters, against a column',
+    file: () => ['batch', ofColumn(), 'against', $('rtmPqBatchX').selectedOptions[0].textContent], ...ofBatch };
+  CHARTS.batchmap = { plot: 'rtmChartPqBatchMap', draw: () => pqBatchMap(), note: 'rtmPqBatchNote', name: 'a batch over a table of waters, its map',
+    file: () => ['batch', 'map', ofColumn()], ...ofBatch };
+  CHARTS.batchall = { plot: 'rtmChartPqBatchAll', draw: () => pqBatchAll(), note: 'rtmPqBatchNote', name: 'a batch over a table of waters, every element',
+    file: () => ['batch', 'every element'], ...ofBatch };
+  CHARTS.batchsens = { plot: 'rtmChartPqBatchSens', draw: () => pqBatchSens(), note: 'rtmPqBatchSensNote',
+    name: 'a batch over a table of waters, what carries the spread', file: () => ['batch', 'what carries the spread'], ...ofBatch };
 
   function pqBatchSpread() {
     const v = pq.batchResult;
@@ -1263,8 +1413,11 @@
     const sp = v ? batchSpread(v, batchLowestColumn(v)) : null;
     box.hidden = !sp;
     $('rtmPqBatchSpreadBar').hidden = !sp;
+    $('rtmPqBatchStatsGone').hidden = !sp || !statsGone;
+    $('rtmPqBatchStatsGone').textContent = statsGone
+      ? `The fits, the distance to a batch beside and what carries the spread are not worked out: ${statsGone}` : '';
     if (!sp) {
-      if (typeof Plotly !== 'undefined') Plotly.purge(plot);
+      if (Plotly.there) Plotly.purge(plot);
       $('rtmPqBatchStats').innerHTML = '';
       return;
     }
@@ -1278,7 +1431,7 @@
     const ks = ksp ? batchKs(sp, ksp) : null;
     const fits = pq.batch.fit === 'yes' ? batchFits(sp) : null;
     const kfits = fits && ksp ? batchFits(ksp) : null;
-    const shown = (x, i) => (i === 0 || i === 6 ? x.toLocaleString() : esc(f(x)));
+    const shown = (x, i) => (i === 0 || i === 6 ? RtmLook.count(x) : esc(f(x)));
     const names = batchSpreadRows({ ...sp, none: Math.max(sp.none, ksp ? ksp.none : 0) }).map(([what]) => what);
     $('rtmPqBatchStats').innerHTML = `<caption>${esc(sp.col)}${batchLowestOf(v)}</caption>`
       + `${ksp ? `<thead><tr><th></th><td>this batch</td><td>${beside.kind === 'kept' ? 'kept' : 'reference'}</td></tr></thead>` : ''}<tbody>`
@@ -1288,9 +1441,9 @@
         + `${ksp ? `<td>${kfits ? esc(val(kfits)) : ''}</td>` : ''}</tr>`).join('') : '')
       + (ks ? `<tr><th scope="row">Kolmogorov–Smirnov D, p</th><td colspan="2">${ks.D.toFixed(4)}, p ${ks.p < 0.001 ? '< 0.001' : ks.p.toFixed(3)}</td></tr>` : '')
       + '</tbody>';
-    if (typeof Plotly === 'undefined' || state.tab !== 'batch') return;
+    if (!Plotly.there || state.tab !== 'batch') return;
     const c = themeColors();
-    const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || c.grid;
+    const { muted } = c;
     // The axis holds this batch and the one beside: logarithmic where all of both are above nought and span a factor of ten.
     const lo = ksp ? Math.min(sp.min, ksp.min) : sp.min;
     const hi = ksp ? Math.max(sp.max, ksp.max) : sp.max;
@@ -1299,6 +1452,7 @@
     const layout = baseLayout();
     layout.hovermode = 'closest';
     const margin = { l: 70, r: 30, t: 30, b: 48 };
+    const says = { says: `The spread of ${sp.col}${batchLowestOf(v)}, over ${RtmLook.count(sp.n)} ${sp.over}` };
     const traces = [];
     if (view === 'hist') {
       // Bars a tenth of a decade wide on the logarithm; thirty across the range on a linear axis.
@@ -1318,7 +1472,7 @@
         for (const u of sp.got) if (sd === null || u.solid === sd) counts[binOf(u.x)]++;
         if (!counts.some(Boolean)) return;
         traces.push({ type: 'bar', x: mids, y: counts.map((n) => (100 * n) / sp.n), width: width * 0.98, name: sd || 'this batch',
-          marker: { color: DG_PALETTE[k % DG_PALETTE.length] }, hovertemplate: `${sd ? `${sd}: ` : ''}%{y:.2f} % of the ${sp.over}<extra></extra>` });
+          marker: { color: barFill(k) }, hovertemplate: `${sd ? `${sd}: ` : ''}%{y:.2f} % of the ${sp.over}<extra></extra>` });
       });
       if (ksp) {
         // Beside: its bars' outline, grey, as a share of its own values.
@@ -1344,10 +1498,11 @@
       layout.showlegend = traces.length > 1;
       // The legend under the axis's title, clear of it.
       if (layout.showlegend) { margin.b = 86; layout.legend = { ...layout.legend, y: -0.32 }; }
-      layout.xaxis.title = { text: `${log ? 'log10 of ' : ''}${sp.col}${batchLowestOf(v)}`, font: { size: 11 } };
+      layout.xaxis.title = { text: `${log ? 'log₁₀ of ' : ''}${sp.col}${batchLowestOf(v)}`, font: { size: 11 } };
       layout.yaxis.title = { text: `${sp.over} in each bar (%)`, font: { size: 11 } };
       layout.yaxis.uirevision = sp.col;
       layout.margin = margin;
+      layout.meta = says;
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
       Plotly.Plots.resize(plot);
       return;
@@ -1357,13 +1512,13 @@
     const share = (i, n) => (above ? 100 - ((i + 1) / n) * 100 : ((i + 1) / n) * 100);
     const xs = [sp.got[0].x, ...sp.got.map((g) => g.x)];
     const ys = [above ? 100 : 0, ...sp.got.map((_, i) => share(i, sp.n))];
-    const of = [sp.got[0], ...sp.got].map((g) => [`${batchUnitName(v, g.row, g.draw)}${g.solid ? `, ${g.solid}` : ''}`, g.row, g.draw]);
+    const of = [sp.got[0], ...sp.got].map((g) => [`${batchHoverName(v, g.row, g.draw)}${g.solid ? `, ${g.solid}` : ''}`, g.row, g.draw]);
     const line = (x) => ({ type: 'scatter', mode: 'lines', x: [x, x], y: [0, 100], line: { color: muted, width: 1, dash: 'dot' },
       hoverinfo: 'skip', showlegend: false });
     const word = above ? 'above' : 'at or below';
     traces.push(
-      { type: 'scatter', mode: 'lines', x: xs, y: ys, line: { shape: 'hv', width: 2, color: DG_PALETTE[0] }, customdata: of,
-        hovertemplate: `%{x:.4g}: %{y:.1f} % of the ${sp.over} ${word}<br>%{customdata[0]}<extra></extra>`, showlegend: false },
+      { type: 'scatter', mode: 'lines', x: xs, y: ys, line: { shape: 'hv', width: 2, color: hue(0) }, customdata: of,
+        hovertemplate: `%{x:${RtmLook.FIGURES.amount}}: %{y:.1f} % of the ${sp.over} ${word}<br>%{customdata[0]}<extra></extra>`, showlegend: false },
       line(sp.p50), line(sp.p95),
     );
     if (ksp) {
@@ -1372,7 +1527,7 @@
       traces[0].showlegend = true;
       traces.unshift({ type: 'scatter', mode: 'lines', name: besideName, x: [ksp.got[0].x, ...ksp.got.map((g) => g.x)],
         y: [above ? 100 : 0, ...ksp.got.map((_, i) => share(i, ksp.n))], line: { shape: 'hv', width: 2, color: muted },
-        hovertemplate: `%{x:.4g}: %{y:.1f} % of the ${besideName === 'kept' ? 'kept batch\'s' : 'reference\'s'} ${ksp.over} ${word}<extra></extra>` });
+        hovertemplate: `%{x:${RtmLook.FIGURES.amount}}: %{y:.1f} % of the ${besideName === 'kept' ? 'kept batch\'s' : 'reference\'s'} ${ksp.over} ${word}<extra></extra>` });
     }
     if (fits) {
       // Each fit's share, on the logarithm, across the values.
@@ -1418,6 +1573,7 @@
     layout.yaxis.range = [0, 100];
     layout.yaxis.title = { text: `${sp.over} ${word} (%)`, font: { size: 11 } };
     layout.yaxis.uirevision = `${sp.col}, ${word}`;
+    layout.meta = says;
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     // The numbers beside it, a column more with a batch beside, narrow its box: the chart is fitted to it again.
     Plotly.Plots.resize(plot);
@@ -1455,8 +1611,8 @@
       let none = 0;
       for (const u of units) {
         const b = u.bests[gi];
-        const x = b && k >= 0 ? b.values[k] : undefined;
-        if (typeof x === 'number' && Number.isFinite(x)) { xs.push(x); held.set(b.solid, held.get(b.solid) + 1); } else none++;
+        const x = batchValue(v, b, k);
+        if (x !== null) { xs.push(x); held.set(b.solid, held.get(b.solid) + 1); } else none++;
       }
       xs.sort((a, b) => a - b);
       const at = (q) => (xs.length ? quantile(xs, q) : NaN);
@@ -1480,7 +1636,7 @@
     const S = twin && twin.length ? batchStats() : null;
     const head = ['element', 'held lowest by', 'smallest', '5th', '25th', 'median', '75th', '95th', 'largest', `above ${lim} mol/kgw`, 'left out',
       ...(S ? ['KS D', 'p'] : [])];
-    const share = (k, n) => (n ? `${(Math.round((1000 * k) / n) / 10).toLocaleString()} %` : '');
+    const share = (k, n) => (n ? `${Math.round((1000 * k) / n) / 10} %` : '');
     const rows = all.map((e) => {
       const b = S ? twin.find((x) => x.el === e.el) : null;
       const ks = b && e.n ? S.ks2(e.xs, b.xs) : null;
@@ -1499,7 +1655,7 @@
     box.hidden = !all;
     for (const el of document.querySelectorAll('[data-batch-all]')) el.hidden = !all;
     if (!all) {
-      if (typeof Plotly !== 'undefined') Plotly.purge(plot);
+      if (Plotly.there) Plotly.purge(plot);
       $('rtmPqBatchAllTable').innerHTML = '';
       return;
     }
@@ -1508,7 +1664,7 @@
     const f = (x) => (x === null || x === undefined || Number.isNaN(x) ? '' : x === 0 ? '0' : fit4(x));
     const units = all[0].n + all[0].none;
     const word = v.draws ? batchDrawWord(v) : 'row';
-    $('rtmPqBatchAllNote').textContent = `${all.length} elements, each its lowest of each ${word}, over ${units.toLocaleString()} ${word}s.`;
+    $('rtmPqBatchAllNote').textContent = `${all.length} elements, each its lowest of each ${word}, over ${RtmLook.count(units)} ${word}s.`;
     // The batch kept or the reference opened, grey beside, for the elements it has.
     const beside = batchBeside();
     const twin = beside ? batchAllBeside(all, beside) : [];
@@ -1519,9 +1675,9 @@
       + rows.map((r, i) => `<tr class="rtm-pq-batch-pick" data-on-click="rtm:pqBatchAllPick" data-col="${esc(all[i].col)}">`
         + cols.map((k) => `<td${k === 1 ? ' class="rtm-pq-held"' : ''}>${esc(k >= 2 && k <= 8 ? f(r[k]) : r[k] === null ? '' : String(r[k]))}</td>`).join('')
         + '</tr>').join('') + '</tbody>');
-    if (typeof Plotly === 'undefined' || state.tab !== 'batch') return;
+    if (!Plotly.there || state.tab !== 'batch') return;
     const c = themeColors();
-    const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || c.grid;
+    const { muted } = c;
     const shown = all.filter((e) => e.n);
     const els = shown.map((e) => e.el);
     const pick = (list, k) => list.map((e) => e[k]);
@@ -1530,19 +1686,19 @@
       lowerfence: pick(list, 'p5'), upperfence: pick(list, 'p95'), marker: { color }, line: { color, width: 1.2 }, fillcolor: fill,
       offsetgroup: group, hoverinfo: 'x+y',
     });
-    const traces = [boxOf(shown, '5th, 25th, 50th, 75th and 95th percentiles', DG_PALETTE[0], 'rgba(31,119,180,0.18)', 'this')];
+    const traces = [boxOf(shown, '5th, 25th, 50th, 75th and 95th percentiles', hue(0), RtmLook.tint(hue(0), 0.18), 'this')];
     const ends = { type: 'scatter', mode: 'markers', name: 'smallest and largest', x: [...els, ...els], y: [...pick(shown, 'min'), ...pick(shown, 'max')],
-      marker: { symbol: 'line-ew-open', size: 12, color: muted }, offsetgroup: 'this', hovertemplate: '%{x}: %{y:.4g}<extra></extra>' };
+      marker: { symbol: 'line-ew-open', size: 12, color: muted }, offsetgroup: 'this', hovertemplate: `%{x}: %{y:${RtmLook.FIGURES.amount}}<extra></extra>` };
     traces.push(ends);
     const greys = twin.filter((e) => els.includes(e.el));
     if (greys.length) {
       traces[0].name = 'this batch';
-      traces.unshift(boxOf(greys, beside.kind === 'kept' ? 'kept' : beside.name, muted, 'rgba(128,128,128,0.15)', 'kept'));
+      traces.unshift(boxOf(greys, beside.kind === 'kept' ? 'kept' : beside.name, muted, RtmLook.tint(muted, 0.15), 'kept'));
       ends.showlegend = false;
     }
     // The line the share above counts from, across every element.
     traces.push({ type: 'scatter', mode: 'lines', name: `${lim} mol/kgw`, x: els, y: els.map(() => lim),
-      line: { color: '#d62728', width: 1, dash: 'dot' }, hovertemplate: `${lim} mol/kgw<extra></extra>` });
+      line: { color: hue(RtmLook.ROLES.bad), width: 1, dash: 'dot' }, hovertemplate: `${lim} mol/kgw<extra></extra>` });
     const layout = baseLayout();
     layout.hovermode = 'closest';
     layout.showlegend = true;
@@ -1554,6 +1710,7 @@
     layout.xaxis.type = 'category';
     layout.xaxis.categoryorder = 'array';
     layout.xaxis.categoryarray = els;
+    layout.meta = { says: `The spread of every element, the lowest of each ${word}` };
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     // A box clicked: that element's spread, below.
     if (typeof plot.removeAllListeners === 'function') plot.removeAllListeners('plotly_click');
@@ -1587,7 +1744,7 @@
     if (!byCol) { byCol = new Map(); batchSensCache.set(v, byCol); }
     if (byCol.has(col)) return byCol.get(col);
     const k = v.head.indexOf(col);
-    const units = batchUnits(v, col).filter((u) => u.best && k >= 0 && typeof u.best.values[k] === 'number' && Number.isFinite(u.best.values[k]));
+    const units = batchUnits(v, col).filter((u) => batchValue(v, u.best, k) !== null);
     let out = null;
     if (units.length >= 10) {
       const inputs = [];
@@ -1597,13 +1754,13 @@
       const t = v.source;
       if (t) {
         t.columns.forEach((c, j) => {
-          const xs = units.map((u) => (t.rows[u.row][j] === '' ? NaN : Number(t.rows[u.row][j])));
-          if (xs.every(Number.isFinite) && Math.min(...xs) < Math.max(...xs)) inputs.push({ name: c, kind: 'table', values: xs });
+          const xs = units.map((u) => batchTableNumber(c, t.rows[u.row][j]));
+          if (xs.every(Number.isFinite)) inputs.push({ name: c, kind: 'table', values: xs });
         });
       }
-      const varied = inputs.filter((x) => Math.min(...x.values) < Math.max(...x.values));
+      const varied = inputs.filter((x) => { const [lo, hi] = lowHigh(x.values); return lo < hi; });
       if (varied.length) {
-        const rho = S.spearman(varied.map((x) => x.values), units.map((u) => u.best.values[k]));
+        const rho = S.spearman(varied.map((x) => x.values), units.map((u) => batchValue(v, u.best, k)));
         out = { col, n: units.length, rows: varied.map((x, i) => ({ name: x.name, kind: x.kind, rho: rho[i] }))
           .filter((x) => Number.isFinite(x.rho)).sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho)) };
       }
@@ -1620,7 +1777,7 @@
     box.hidden = !sens;
     for (const el of document.querySelectorAll('[data-batch-sens]')) el.hidden = !sens;
     if (!sens) {
-      if (typeof Plotly !== 'undefined') Plotly.purge(plot);
+      if (Plotly.there) Plotly.purge(plot);
       return;
     }
     const top = pq.batch.sensTop === 'all' ? sens.rows.length : Math.max(1, Number(pq.batch.sensTop) || 15);
@@ -1629,14 +1786,14 @@
     const band = 2 / Math.sqrt(sens.n);
     const word = v.draws ? `${batchDrawWord(v)}s` : 'rows';
     $('rtmPqBatchSensTitle').textContent = `What carries the spread of ${col}`;
-    $('rtmPqBatchSensNote').textContent = `Spearman's rank correlation with it over ${sens.n.toLocaleString()} ${word}, `
+    $('rtmPqBatchSensNote').textContent = `Spearman's rank correlation with it over ${RtmLook.count(sens.n)} ${word}, `
       + `${rows.length < sens.rows.length ? `the ${rows.length} largest in size of ${sens.rows.length}` : `all ${sens.rows.length}`}; `
       + `within ±${band.toFixed(3)}, dotted, is what chance alone gives.`;
-    if (typeof Plotly === 'undefined' || state.tab !== 'batch') return;
+    if (!Plotly.there || state.tab !== 'batch') return;
     const c = themeColors();
-    const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || c.grid;
+    const { muted } = c;
     const shown = rows.slice().reverse();
-    const traces = [['drawn', 'a value drawn', DG_PALETTE[1]], ['table', 'a column of the table', DG_PALETTE[0]]].map(([kind, name, color]) => {
+    const traces = [['drawn', 'a value drawn', hue(1)], ['table', 'a column of the table', hue(0)]].map(([kind, name, color]) => {
       const mine = shown.filter((r) => r.kind === kind);
       return { type: 'bar', orientation: 'h', name, y: mine.map((r) => r.name), x: mine.map((r) => r.rho), marker: { color },
         hovertemplate: '%{y}: ρ %{x:.3f}<extra></extra>' };
@@ -1657,6 +1814,7 @@
     layout.yaxis.categoryarray = names;
     layout.yaxis.automargin = true;
     layout.barmode = 'overlay';
+    layout.meta = { says: `What carries the spread of ${col}` };
     plot.style.height = `${Math.max(220, 22 * names.length + 90)}px`;
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     Plotly.Plots.resize(plot);
@@ -1671,20 +1829,21 @@
     const out = [];
     const t = v.source;
     if (t) {
-      const num = (x) => (x === '' || x === null || x === undefined ? NaN : Number(x));
       t.columns.forEach((c, k) => {
-        if (t.rows.some((r) => Number.isFinite(num(r[k])))) out.push({ key: `table:${c}`, label: c, group: 'the table', of: (u) => num(t.rows[u.row][k]) });
+        if (t.rows.some((r) => Number.isFinite(batchTableNumber(c, r[k])))) {
+          out.push({ key: `table:${c}`, label: c, group: 'the table', names: k === batchNaming(t).k, of: (u) => batchTableNumber(c, t.rows[u.row][k]) });
+        }
       });
     }
     if (v.draws) v.uncertain.forEach((d, i) => out.push({ key: `drawn:${d.name}`, label: d.name, group: 'drawn', of: (u) => u.drawn[i] }));
-    v.head.forEach((h, k) => out.push({ key: `out:${h}`, label: h, group: 'PHREEQC', of: (u) => (u.best ? u.best.values[k] : undefined) }));
+    v.head.forEach((h, k) => out.push({ key: `out:${h}`, label: h, group: 'PHREEQC', of: (u) => batchValue(v, u.best, k) }));
     return out;
   }
-  /** The one to draw against: the one chosen, else the first value drawn, else the table's pH, else its first column, else PHREEQC's first other than the result. */
+  /** The one to draw against: the one chosen, else the first value drawn, else the table's pH, else its first column but the one the waters are named by, else PHREEQC's first other than the result. */
   function batchAgainstPick(options, col) {
     const chosen = options.find((o) => o.key === pq.batch.against || o.label === pq.batch.against);
     return chosen || options.find((o) => o.group === 'drawn') || options.find((o) => o.key === 'table:pH')
-      || options.find((o) => o.group === 'the table') || options.find((o) => o.label !== col) || options[0] || null;
+      || options.find((o) => o.group === 'the table' && !o.names) || options.find((o) => o.label !== col && !o.names) || options[0] || null;
   }
 
   /**
@@ -1712,31 +1871,32 @@
     const k = v ? v.head.indexOf(col) : -1;
     const points = [];
     for (const u of units) {
-      const y = u.best && k >= 0 ? u.best.values[k] : undefined;
+      const y = batchValue(v, u.best, k);
       const x = pick.of(u);
-      if (typeof y === 'number' && Number.isFinite(y) && typeof x === 'number' && Number.isFinite(x)) points.push({ x, y, u });
+      if (y !== null && typeof x === 'number' && Number.isFinite(x)) points.push({ x, y, u });
     }
     box.hidden = !points.length;
     if (!points.length) {
-      if (typeof Plotly !== 'undefined') Plotly.purge(plot);
+      if (Plotly.there) Plotly.purge(plot);
       return;
     }
     const left = units.length - points.length;
     const note = $('rtmPqBatchAgainstNote');
     note.hidden = !left;
-    note.textContent = left ? `${left.toLocaleString()} of ${units.length.toLocaleString()} ${v.draws ? `${batchDrawWord(v)}s` : 'rows'} left out: `
+    note.textContent = left ? `${RtmLook.count(left)} of ${RtmLook.count(units.length)} ${v.draws ? `${batchDrawWord(v)}s` : 'rows'} left out: `
       + `no number for ${pick.label} or ${col}.` : '';
-    if (typeof Plotly === 'undefined' || state.tab !== 'batch') return;
-    const logOf = (xs) => { const lo = Math.min(...xs); return lo > 0 && Math.max(...xs) / lo >= 10; };
+    if (!Plotly.there || state.tab !== 'batch') return;
+    const logOf = (xs) => { const [lo, hi] = lowHigh(xs); return lo > 0 && hi / lo >= 10; };
     const many = points.length > 2000;
-    const named = (p) => [batchUnitName(v, p.u.row, p.u.draw), p.u.row, p.u.draw];
+    const named = (p) => [batchHoverName(v, p.u.row, p.u.draw), p.u.row, p.u.draw];
+    const { amount } = RtmLook.FIGURES;
     // A series a solid, in the order the solids are listed, so that a colour is always the same solid.
     const order = v.solids ? (v.groups ? v.groups[Math.max(0, v.groups.findIndex((g) => g.col === col))].solids : v.solids) : [null];
     const traces = order.map((sd, i) => {
       const mine = points.filter((p) => (sd === null ? true : p.u.best.solid === sd));
       return { type: many ? 'scattergl' : 'scatter', mode: 'markers', name: sd || col, x: mine.map((p) => p.x), y: mine.map((p) => p.y),
-        customdata: mine.map(named), marker: { size: many ? 4 : 7, opacity: many ? 0.6 : 0.85, color: DG_PALETTE[i % DG_PALETTE.length] },
-        hovertemplate: `${esc(pick.label)} %{x:.4g}<br>${esc(col)} %{y:.4g}<br>%{customdata[0]}${sd ? `, ${esc(sd)}` : ''}<extra></extra>` };
+        customdata: mine.map(named), marker: { size: many ? 4 : 7, opacity: many ? 0.6 : 0.85, color: hue(i) },
+        hovertemplate: `${esc(pick.label)} %{x:${amount}}<br>${esc(col)} %{y:${amount}}<br>%{customdata[0]}${sd ? `, ${esc(sd)}` : ''}<extra></extra>` };
     }).filter((tr) => tr.x.length);
     // The batch kept, beside it: its points grey and faint behind, where it has the result and the same thing to draw it against.
     const kept = batchKeptBeside();
@@ -1745,18 +1905,18 @@
     if (kPick) {
       const kk = kept.head.indexOf(col);
       for (const u of batchUnits(kept, col)) {
-        const y = u.best && kk >= 0 ? u.best.values[kk] : undefined;
+        const y = batchValue(kept, u.best, kk);
         const x = kPick.of(u);
-        if (typeof y === 'number' && Number.isFinite(y) && typeof x === 'number' && Number.isFinite(x)) keptPoints.push({ x, y });
+        if (y !== null && typeof x === 'number' && Number.isFinite(x)) keptPoints.push({ x, y });
       }
     }
     if (keptPoints.length) {
-      const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim() || themeColors().grid;
+      const { muted } = themeColors();
       if (traces.length === 1 && !v.solids) traces[0].name = 'this batch';
       traces.unshift({ type: keptPoints.length > 2000 ? 'scattergl' : 'scatter', mode: 'markers', name: 'kept',
         x: keptPoints.map((p) => p.x), y: keptPoints.map((p) => p.y),
         marker: { size: keptPoints.length > 2000 ? 3 : 6, opacity: 0.45, color: muted },
-        hovertemplate: `the batch kept: ${esc(pick.label)} %{x:.4g}<br>${esc(col)} %{y:.4g}<extra></extra>` });
+        hovertemplate: `the batch kept: ${esc(pick.label)} %{x:${amount}}<br>${esc(col)} %{y:${amount}}<extra></extra>` });
     }
     const all = [...points, ...keptPoints];
     const layout = baseLayout();
@@ -1768,6 +1928,7 @@
     layout.xaxis.title = { text: `${pick.label}${pick.group === 'drawn' ? ', drawn' : ''}`, font: { size: 11 } };
     layout.yaxis.type = logOf(all.map((p) => p.y)) ? 'log' : 'linear';
     layout.yaxis.title = { text: `${col}${batchLowestOf(v)}`, font: { size: 11 } };
+    layout.meta = { says: `${col}${batchLowestOf(v)}, against ${pick.label}` };
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
     batchClickable(plot);
   }
@@ -1785,8 +1946,7 @@
   function batchMapColumns(v) {
     const t = v && v.source;
     if (!t) return [];
-    const num = (x) => (x === '' || x === null || x === undefined ? NaN : Number(x));
-    return t.columns.map((c, k) => ({ c, k })).filter(({ k }) => t.rows.some((r) => Number.isFinite(num(r[k]))));
+    return t.columns.map((c, k) => ({ c, k })).filter(({ c, k }) => t.rows.some((r) => Number.isFinite(batchTableNumber(c, r[k]))));
   }
 
   function pqBatchMap() {
@@ -1797,7 +1957,7 @@
     box.hidden = cols.length < 2;
     // The map's formats in the Export menu, with the map.
     const offer = (on) => { for (const el of document.querySelectorAll('[data-batch-map]')) el.hidden = !on; };
-    const off = () => { plot.hidden = true; offer(false); if (typeof Plotly !== 'undefined') Plotly.purge(plot); };
+    const off = () => { plot.hidden = true; offer(false); if (Plotly.there) Plotly.purge(plot); };
     if (box.hidden) { off(); return; }
     const place = /^[xy](\s|\(|_|$)/i;
     const pick = (saved, letter) => (saved === '-' ? '' : cols.some((o) => o.c === saved) ? saved
@@ -1818,16 +1978,16 @@
     // Each water's value: its one run's, or with draws the median of its draws and the draw nearest it.
     const byRow = new Map();
     for (const u of batchUnits(v, col)) {
-      const y = u.best && k >= 0 ? u.best.values[k] : undefined;
-      if (typeof y !== 'number' || !Number.isFinite(y)) continue;
+      const y = batchValue(v, u.best, k);
+      if (y === null) continue;
       if (!byRow.has(u.row)) byRow.set(u.row, []);
       byRow.get(u.row).push({ y, draw: u.draw });
     }
     const points = [];
     for (const [row, list] of byRow) {
-      const x = Number(v.source.rows[row][kx]);
-      const yy = Number(v.source.rows[row][ky]);
-      if (!Number.isFinite(x) || !Number.isFinite(yy) || v.source.rows[row][kx] === '' || v.source.rows[row][ky] === '') continue;
+      const x = batchTableNumber(cx, v.source.rows[row][kx]);
+      const yy = batchTableNumber(cy, v.source.rows[row][ky]);
+      if (!Number.isFinite(x) || !Number.isFinite(yy)) continue;
       const s = list.map((d) => d.y).sort((a, b) => a - b);
       const h = (s.length - 1) / 2;
       const value = s.length % 2 ? s[h] : (s[Math.floor(h)] + s[Math.ceil(h)]) / 2;
@@ -1837,35 +1997,37 @@
     plot.hidden = !points.length;
     if (!points.length) { off(); return; }
     offer(true);
-    if (typeof Plotly === 'undefined' || state.tab !== 'batch') return;
-    const lo = Math.min(...points.map((p) => p.value));
-    const hi = Math.max(...points.map((p) => p.value));
+    if (!Plotly.there || state.tab !== 'batch') return;
+    const [lo, hi] = lowHigh(points.map((p) => p.value));
     const log = lo > 0 && hi / lo >= 10;
-    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
     // One hue, light to dark; on the dark page dark to light: the high values the ones that stand out.
-    const ramp = ['#c6dbef', '#6baed6', '#2171b5', '#08306b'];
-    const scale = (dark ? [...ramp].reverse() : ramp).map((c, i, a) => [i / (a.length - 1), c]);
+    const scale = RtmLook.shades(hue(0), 6, chartTheme()).map((c, i, a) => [i / (a.length - 1), c]);
     // The key's decades: a value a hair off one (1.0000000000003e-3) still ticked there, the key's range reaching it.
     const ticks = [];
     if (log) for (let e = Math.ceil(Math.log10(lo) - 1e-6); e <= Math.floor(Math.log10(hi) + 1e-6); e++) ticks.push(e);
     const range = log && ticks.length ? { cmin: Math.min(Math.log10(lo), ticks[0]), cmax: Math.max(Math.log10(hi), ticks[ticks.length - 1]) } : {};
     const many = points.length > 2000;
     const what = `${col}${batchLowestOf(v)}${v.draws ? `, the median of its ${batchDrawWord(v)}s` : ''}`;
-    const trace = { type: many ? 'scattergl' : 'scatter', mode: 'markers', x: points.map((p) => p.x), y: points.map((p) => p.y),
-      customdata: points.map((p) => [`${batchUnitName(v, p.row, p.draw)}${p.draw !== null ? ' nearest its median' : ''}`, p.row, p.draw, p.value]),
+    // A few waters have their names beside them.
+    const { columns, rows } = v.source;
+    const { k: by } = batchNaming(v.source);
+    const names = by >= 0 && points.length <= PQ_BATCH_NAMED ? points.map((p) => esc(RtmPqWaters.nameOf(columns, by, rows[p.row])).replace(/&quot;/g, '"')) : null;
+    const trace = { type: many ? 'scattergl' : 'scatter', mode: names ? 'markers+text' : 'markers', x: points.map((p) => p.x), y: points.map((p) => p.y),
+      ...(names ? { text: names, textposition: 'top center', textfont: { size: 10 }, cliponaxis: false } : {}),
+      customdata: points.map((p) => [`${batchHoverName(v, p.row, p.draw)}${p.draw !== null ? ' nearest its median' : ''}`, p.row, p.draw, p.value]),
       marker: { size: many ? 5 : 8, color: points.map((p) => (log ? Math.log10(p.value) : p.value)), colorscale: scale, ...range,
-        colorbar: { title: { text: what, side: 'right', font: { size: 11 } }, thickness: 12, outlinewidth: 0,
-          ...(log ? { tickvals: ticks, ticktext: ticks.map((e) => `10<sup>${e}</sup>`) } : { exponentformat: 'power' }) } },
-      hovertemplate: `${esc(cx)} %{x:.4g}, ${esc(cy)} %{y:.4g}<br>${esc(col)} %{customdata[3]:.4g}<br>%{customdata[0]}<extra></extra>` };
+        colorbar: colourBar(what, log ? { tickvals: ticks, ticktext: ticks.map((e) => `10<sup>${String(e).replace('-', '\u2212')}</sup>`) } : {}) },
+      // (A place in metres of a national grid has seven figures or more.)
+      hovertemplate: `${esc(cx)} %{x:.9~g}, ${esc(cy)} %{y:.9~g}<br>${esc(col)} %{customdata[3]:${RtmLook.FIGURES.amount}}<br>%{customdata[0]}<extra></extra>` };
     const layout = baseLayout();
     layout.hovermode = 'closest';
     layout.margin = { l: 70, r: 20, t: 14, b: 48 };
     layout.xaxis.title = { text: cx, font: { size: 11 } };
     layout.yaxis.title = { text: cy, font: { size: 11 } };
-    layout.xaxis.exponentformat = 'none';
-    layout.yaxis.exponentformat = 'none';
+    for (const ax of [layout.xaxis, layout.yaxis]) Object.assign(ax, { exponentformat: 'none', separatethousands: false });
     // Two columns named as places: the same scale both ways.
     if (place.test(cx) && place.test(cy)) { layout.yaxis.scaleanchor = 'x'; layout.yaxis.scaleratio = 1; }
+    layout.meta = { says: `${what}, by ${cx} and ${cy}` };
     Plotly.react(plot, [trace], layout, PLOT_CONFIG);
     Plotly.Plots.resize(plot);
     batchClickable(plot);
@@ -1888,14 +2050,14 @@
     if (ref && !kept) {
       const has = batchRefValues(ref, col);
       $('rtmPqBatchKeptText').textContent = `Beside it, the reference ${ref.name}, ${ref.format}: ${howMany(Object.keys(ref.data).length, 'column')} of `
-        + `values${has ? `, ${has.length.toLocaleString()} for ${col}` : `; it has none for ${col}, so it is not drawn`}.`;
+        + `values${has ? `, ${has.length.toLocaleString('en')} for ${col}` : `; it has none for ${col}, so it is not drawn`}.`;
       return;
     }
     if (!kept) return;
     $('rtmPqBatchKeptText').textContent = kept === v ? 'This batch is kept: the next one you run is drawn beside it.'
       : `Beside it, the batch kept: ${howMany(new Set(kept.runs.map((r) => r.row)).size, 'row')} of ${kept.table}`
-        + `${kept.sheet ? `, sheet ${kept.sheet}` : ''}${kept.random ? `, ${kept.draws.toLocaleString()} realisations` : kept.draws ? `, ${kept.draws} draws each` : ''}`
-        + `${kept.solids ? `, ${howMany(kept.solids.length, 'solid')}` : ''}, with ${kept.database}`
+        + `${kept.sheet ? `, sheet ${kept.sheet}` : ''}${kept.random ? `, ${kept.draws.toLocaleString('en')} realisations` : kept.draws ? `, ${kept.draws} draws each` : ''}`
+        + `${kept.solids ? `, ${howMany(kept.solids.length, 'solid')}` : ''}, with ${batchDatabaseSaid(kept)}`
         + `${batchHas(kept, col) ? '' : `; it has no ${col}, so it is not drawn`}.`;
   }
 
@@ -1922,8 +2084,8 @@
     const v = pq.batchResult;
     if (!v) return;
     if (pq.busy) { setStatus('PHREEQC is busy: look at the water once it is done.', 'warn'); return; }
-    if (v.database !== batchDatabaseName()) {
-      setStatus(`The batch ran with ${v.database}: choose it again to look at one of its waters.`, 'warn');
+    if (v.database !== batchDatabaseName() || (v.sum || '') !== batchDatabaseSum()) {
+      setStatus(`The batch ran with ${batchDatabaseSaid(v)}: choose it again to look at one of its waters.`, 'warn');
       return;
     }
     const u = batchUnits(v, batchLowestColumn(v)).find((x) => x.row === row && x.draw === draw);
@@ -1937,11 +2099,12 @@
     try {
       const reply = await pqRequest({ type: 'batchOne', database: pqDatabase(), template: v.text, columns, row: values,
         user: batchOutputOf(v.text) });
-      pq.batchLook = { row, draw, what, refused: !!reply.refused,
+      pq.batchLook = { row, draw, solid: run.solid, refused: !!reply.refused,
         text: reply.refused ? `PHREEQC refused this run, and said:\n\n${reply.refused}\n\nThe input, as the batch filled it:\n\n${reply.input}\n` : reply.text };
       setStatus(`PHREEQC's output for ${what}${reply.refused ? ': it refused the run, and said why.' : '.'}`, reply.refused ? 'warn' : 'ok');
     } catch (e) {
-      setStatus(`The water could not be run again: ${e.message}`, 'error');
+      if (e.stopped) setStatus(`Stopped before PHREEQC had run ${what} again.`);
+      else setStatus(`The water could not be run again: ${e.message}`, 'error');
     } finally {
       pqBusy(false);
     }
@@ -1954,7 +2117,7 @@
     box.hidden = !look;
     $('rtmPqBatchLookHint').hidden = !pq.batchResult || !!look;
     if (!look) return;
-    $('rtmPqBatchLookTitle').textContent = `PHREEQC's output for ${look.what}`;
+    $('rtmPqBatchLookTitle').textContent = `PHREEQC's output for ${batchUnitName(pq.batchResult, look.row, look.draw)}${look.solid ? `, ${look.solid}` : ''}`;
     $('rtmPqBatchLookText').textContent = look.text;
     if (scroll) box.scrollIntoView({ block: 'nearest' });
   }
@@ -1962,7 +2125,7 @@
   async function pqBatchLookSave() {
     const look = pq.batchLook;
     if (!look) return;
-    const name = `${fileStem()}_batch_row${look.row + 1}${look.draw !== null ? `_draw${look.draw + 1}` : ''}.txt`;
+    const name = `${batchFile(pq.batchResult, `row${look.row + 1}`, look.draw !== null ? `draw${look.draw + 1}` : '')}.txt`;
     saidSaved(await saveBlob(new Blob([look.text], { type: 'text/plain' }), name));
   }
 
@@ -1973,7 +2136,8 @@
   */
   /**
     A batch's tables as Export saves them, its table's values from its own table: 'main' -- every row, or with solids
-    each unit's lowest -- 'runs' with solids, every run; and what its input sheet says of it.
+    each unit's lowest -- 'runs' with solids, every run; what its input sheet says of it; and 'lost', the headings of
+    PHREEQC's numbers where one was asked of a mineral that the database lacks (RtmPqMarks.listed).
   */
   function batchTables(v) {
     const t = v.source;
@@ -1981,8 +2145,13 @@
     const asked = v.names.filter((n) => !(v.solids && n === 'solid') && !drawnNames.includes(n));
     const cols = t ? asked.map((n) => t.columns.indexOf(n)) : [];
     const given = cols.length ? asked : [];
+    // The water's name after its row, where the table has one that the input did not ask for: as the table writes it, 0041.
+    const by = t ? batchNaming(t).k : -1;
+    const names = by >= 0 && !given.includes(t.columns[by]) ? [t.columns[by]] : [];
+    const nameOf = (row) => names.map(() => { const x = t.rows[row][by]; return String(Number(x)) === x ? Number(x) : x; });
     // A heading of PHREEQC's that a column of the table or a value drawn has too, pH say, said as PHREEQC's.
-    const outHead = v.head.map((h) => (given.includes(h) || drawnNames.includes(h) ? `${h}, PHREEQC` : h));
+    const outHead = v.head.map((h) => ([...given, ...names, ...drawnNames].includes(h) ? `${h}, PHREEQC` : h));
+    const lost = v.lacks ? outHead : [];
     const fromTable = (row) => cols.map((k) => {
       const x = t.rows[row][k];
       return x !== '' && Number.isFinite(Number(x)) ? Number(x) : x;
@@ -1991,27 +2160,27 @@
     const drawValues = (u) => (v.draws ? [u.draw + 1, ...u.drawn] : []);
     const out = (values) => v.head.map((_, k) => (values && values[k] !== undefined ? values[k] : null));
     const col = batchLowestColumn(v);
-    let about = `the PHREEQC input each row of ${v.table} was run with, with ${v.database}`;
+    let about = `the PHREEQC input each row of ${v.table} was run with, with ${batchDatabaseSaid(v)}`;
     const drawnOf = v.draws && v.uncertain.length ? ` of ${v.uncertain.map((u) => `${u.name} ${u.dist} ${u.x.join(' ')}`).join('; ')}` : '';
     if (v.random) {
-      about += `, ${v.draws.toLocaleString()} realisations, each a water drawn at random from the ${v.asked.toLocaleString()} rows asked for${drawnOf ? ` and its values${drawnOf}` : ''}`
+      about += `, ${v.draws.toLocaleString('en')} realisations, each a water drawn at random from the ${v.asked.toLocaleString('en')} rows asked for${drawnOf ? ` and its values${drawnOf}` : ''}`
         + `, by Latin hypercube from seed ${v.seed}`;
     } else if (v.draws) about += `, ${v.draws} draws a row${drawnOf} from seed ${v.seed}`;
     if (!v.solids) {
-      const head = ['row', ...given, ...drawHead, ...outHead, 'refused'];
-      return { main: { head, rows: v.runs.map((r) => [r.row + 1, ...fromTable(r.row), ...drawValues(r), ...out(r.values), r.said]) }, runs: null, about };
+      const head = ['row', ...names, ...given, ...drawHead, ...outHead, 'refused'];
+      return { main: { head, rows: v.runs.map((r) => [r.row + 1, ...nameOf(r.row), ...fromTable(r.row), ...drawValues(r), ...out(r.values), r.said]) }, runs: null, about, lost };
     }
-    const head = ['row', ...given, ...drawHead, 'solid', ...outHead, 'refused'];
+    const head = ['row', ...names, ...given, ...drawHead, 'solid', ...outHead, 'refused'];
     const refusedIn = (u) => u.refused.map((r) => `${r.solid}: ${r.said}`).join('; ') || null;
     // With solids for each element, a unit's lowest of every element and the solid that gave it.
-    const lowHead = v.groups ? ['row', ...given, ...drawHead, ...v.groups.flatMap((g) => [`${g.el}: solid`, g.col]), 'refused'] : head;
-    const lowest = batchUnits(v, col).map((u) => [u.row + 1, ...fromTable(u.row), ...drawValues(u),
+    const lowHead = v.groups ? ['row', ...names, ...given, ...drawHead, ...v.groups.flatMap((g) => [`${g.el}: solid`, g.col]), 'refused'] : head;
+    const lowest = batchUnits(v, col).map((u) => [u.row + 1, ...nameOf(u.row), ...fromTable(u.row), ...drawValues(u),
       ...(v.groups ? v.groups.flatMap((g, gi) => (u.bests[gi] ? [u.bests[gi].solid, u.bests[gi].values[v.head.indexOf(g.col)]] : [null, null]))
         : [u.best ? u.best.solid : null, ...out(u.best && u.best.values)]), refusedIn(u)]);
     about += v.groups ? `, {solid} each of ${v.groups.map((g) => `${g.el}: ${g.solids.join(', ')}`).join('; ')} in turn, each element's lowest kept in its total`
       : `, {solid} each of ${v.solids.join(', ')} in turn, the lowest kept in ${col}`;
     return { main: { head: lowHead, rows: lowest },
-      runs: { head, rows: v.runs.map((r) => [r.row + 1, ...fromTable(r.row), ...drawValues(r), r.solid, ...out(r.values), r.said]) }, about };
+      runs: { head, rows: v.runs.map((r) => [r.row + 1, ...nameOf(r.row), ...fromTable(r.row), ...drawValues(r), r.solid, ...out(r.values), r.said]) }, about, lost };
   }
   /** The batch kept, where there is one and it is not the one shown. */
   const batchKeptBeside = () => (pq.batchKept && pq.batchKept !== pq.batchResult ? pq.batchKept : null);
@@ -2030,12 +2199,20 @@
     const v = pq.batchResult;
     if (!v) { setStatus('Run a batch first: there is nothing to save yet.', 'warn'); return; }
     const tables = batchTables(v);
-    const stem = `${fileStem()}_batch`;
-    const csv = async (head, rows, name) => saidSaved(await saveBlob(new Blob([`${csvOf({ head, rows })}\n`], { type: 'text/csv' }), name));
-    if (as === 'csv') { await csv(tables.main.head, tables.main.rows, v.solids ? `${stem}_lowest.csv` : `${stem}.csv`); return; }
-    if (as === 'runs') { if (tables.runs) await csv(tables.runs.head, tables.runs.rows, `${stem}_runs.csv`); return; }
+    const named = (...parts) => batchFile(v, ...parts);
+    // PHREEQC's marks for what is not there are in a file as PHREEQC wrote them, and what they are is said with it.
+    const saidFile = (saved, marks) => {
+      const said = RtmPqMarks.inFile(marks);
+      if (!said) saidSaved(saved);
+      else if (saved) setStatus(`${saved.asked ? `Saved as ${saved.name}` : `${saved.name} saved`}. ${said}`, 'ok');
+    };
+    const csv = async (head, rows, name) => saidFile(await saveBlob(new Blob([`${csvOf({ head, rows })}\n`], { type: 'text/csv' }), name),
+      RtmPqMarks.listed(head, rows, tables.lost));
+    if (as === 'csv') { await csv(tables.main.head, tables.main.rows, `${named(v.solids ? 'lowest' : '')}.csv`); return; }
+    if (as === 'runs') { if (tables.runs) await csv(tables.runs.head, tables.runs.rows, `${named('runs')}.csv`); return; }
     if (as === 'csol' || as === 'csol17') { await pqBatchCsol(v, as === 'csol17'); return; }
-    if (typeof XlsxWriter === 'undefined' || typeof JSZip === 'undefined') { setStatus('The Excel writer did not load; save as CSV instead.', 'error'); return; }
+    const xlsx = await newWorkbook(`${named()}.xlsx`);
+    if (!xlsx) return;
     const sheets = [[v.solids ? 'lowest' : 'batch', tables.main.head, tables.main.rows]];
     if (tables.runs) sheets.push(['runs', tables.runs.head, tables.runs.rows]);
     // The spread of the column chosen; with solids for each element, of every element's lowest, a column each; the kept
@@ -2084,15 +2261,25 @@
       const t = batchAllTable(all, batchLimit(), beside ? batchAllBeside(all, beside) : null);
       sheets.push(['elements', t.head, t.rows]);
     }
-    const xlsx = new XlsxWriter(`${stem}.xlsx`);
     for (const [name, head, rows] of sheets) xlsx.writeData(rows.map((r) => r.map((x) => (x === null ? '' : x))), name, { header: head });
     xlsx.writeData(v.text.split('\n').map((ln) => [ln]), 'input', { header: [tables.about] });
+    const marked = [[sheets[0][0], tables.main, tables.lost], ...(tables.runs ? [['runs', tables.runs, tables.lost]] : [])];
     if (kept) {
       const k = batchTables(kept);
       xlsx.writeData(k.main.rows.map((r) => r.map((x) => (x === null ? '' : x))), 'kept', { header: k.main.head });
       xlsx.writeData(kept.text.split('\n').map((ln) => [ln]), 'kept input', { header: [k.about] });
+      marked.push(['kept', k.main, k.lost]);
     }
-    saidSaved(await saveBlob(await xlsx.save(), `${stem}.xlsx`));
+    // Which of the numbers are PHREEQC's marks for what is not there, and what each stands for: a sheet of its own.
+    const marks = marked.flatMap(([sheet, t, lost]) => RtmPqMarks.listed(t.head, t.rows, lost).map((x) => ({ sheet, ...x })));
+    if (marks.length) {
+      xlsx.writeData(marks.map((x) => [x.sheet, x.name, x.mark, x.times, RtmPqMarks.standsFor(x.name, x.mark)]), 'no numbers',
+        { header: ['sheet', 'column', 'PHREEQC wrote', 'times', 'which is no number, but stands for'] });
+    }
+    if (v.told.list.length) {
+      xlsx.writeData(v.told.list.map((w) => [w.said, w.times, w.first + 1]), 'warnings', { header: ['PHREEQC warned of', 'in how many runs', 'first in row'] });
+    }
+    saidFile(await saveBlob(await xlsx.save(), `${named()}.xlsx`), marks);
   }
 
   /*
@@ -2127,8 +2314,10 @@
   function batchColumnValues(t) {
     const out = {};
     t.columns.forEach((c, k) => {
-      const xs = t.rows.map((r) => (r[k] === '' ? NaN : Number(r[k]))).filter(Number.isFinite);
-      if (xs.length && xs.length >= t.rows.length / 2) out[c] = Float64Array.from(xs);
+      const given = t.rows.map((r) => (r[k] === '' ? NaN : Number(r[k]))).filter(Number.isFinite);
+      // Most of its rows numbers, PHREEQC's marks for what is not there among them, which are no values of it.
+      const xs = given.filter((x) => RtmPqMarks.given(c, x) !== null);
+      if (xs.length && given.length >= t.rows.length / 2) out[c] = Float64Array.from(xs);
     });
     return out;
   }
@@ -2141,31 +2330,35 @@
     let unread = [];
     try {
       if (/\.mat$/i.test(file.name)) {
-        if (!self.SFIO) await loadScript(SF_IO_SRC);
+        await loadPart(SF_IO_SRC, 'what reads MATLAB files', () => self.SFIO);
         // A variable that cannot be read is left out, and why is kept.
         const vars = await self.SFIO.readMat(new Uint8Array(await file.arrayBuffer()));
         data = batchMatValues(vars);
         unread = vars.unread || [];
         format = 'a MATLAB file';
       } else if (/\.(h5|hdf5|hdf)$/i.test(file.name)) {
-        if (!self.SFIO) await loadScript(SF_IO_SRC);
-        data = (await self.SFIO.readReference(file)).data;
+        await loadPart(SF_IO_SRC, 'what reads HDF5 files', () => self.SFIO);
+        // (It has the HDF5 library from its makers, when it first reads one.)
+        try { data = (await self.SFIO.readReference(file)).data; } catch (e) {
+          throw /h5wasm/.test(e.message) ? new Error(partMissing('what reads HDF5 files (h5wasm)')) : e;
+        }
         format = 'an HDF5 file';
-      } else if (/\.xlsx?$/i.test(file.name)) {
-        if (typeof XLSX === 'undefined') await loadScript(PQ_XLSX_SRC);
-        const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-        // The first sheet with columns of numbers.
-        for (const sheet of book.SheetNames) {
-          const d = batchColumnValues(batchTableOf(batchSheetRows(book, sheet), file.name));
+      } else {
+        const got = await readTable(file);
+        // Of a workbook, the first sheet with columns of numbers.
+        for (const sheet of got.book ? got.book.SheetNames : []) {
+          const d = batchColumnValues(batchTableOf(batchSheetRows(got.book, sheet), file.name));
           if (Object.keys(d).length) { data = d; format = `Excel, sheet ${sheet}`; break; }
         }
-      } else {
-        data = batchColumnValues(batchTableOf(batchCsvRows(await pqFileText(file)), file.name));
-        format = 'a table';
+        if (!got.book) {
+          data = batchColumnValues(batchTableOf(got.rows, file.name));
+          format = 'a table';
+        }
       }
       if (!Object.keys(data).length) throw new Error(`it has no column or field of numbers${unread.length ? ` (${unread.slice(0, 2).join('; ')})` : ''}`);
     } catch (e) {
-      setStatus(`${file.name} could not be read as a reference: ${e.message}`, 'error');
+      // (What names the file already says by itself what is wrong with it.)
+      setStatus(e.message.startsWith(file.name) ? e.message : `${file.name} could not be read as a reference: ${e.message}`, 'error');
       return;
     }
     pq.batchRef = { name: file.name, format, data };
@@ -2194,9 +2387,9 @@
       return;
     }
     try {
-      if (!self.SFIO) await loadScript(SF_IO_SRC);
+      await loadPart(SF_IO_SRC, 'what writes a MATLAB file', () => self.SFIO);
     } catch (e) {
-      setStatus(`The MATLAB writer did not load: ${e.message}`, 'error');
+      setStatus(asSentence(e.message), 'error');
       return;
     }
     const units = batchUnits(v, v.groups[0].col);
@@ -2206,8 +2399,7 @@
     const columns = v.groups.map((g, gi) => {
       const k = v.head.indexOf(g.col);
       return Float64Array.from(units, (u) => {
-        const x = u.bests[gi] && k >= 0 ? u.bests[gi].values[k] : NaN;
-        return typeof x === 'number' && Number.isFinite(x) ? x : NaN;
+        return batchValue(v, u.bests[gi], k) ?? NaN;
       });
     });
     const gaps = v.groups.map((g, gi) => [g.el, columns[gi].filter((x) => Number.isNaN(x)).length]).filter(([, k]) => k);
@@ -2219,12 +2411,12 @@
       }
     }
     const bytes = self.SFIO.writeMatStructArray('CSOL', fields, columns, n, 'rtm.html');
-    const saved = await saveBlob(new Blob([bytes], { type: 'application/x-matlab-data' }), `${fileStem()}_batch_CSOL.mat`);
+    const saved = await saveBlob(new Blob([bytes], { type: 'application/x-matlab-data' }), `${batchFile(v, 'CSOL')}.mat`);
     if (!saved) return;
     const word = v.draws ? batchDrawWord(v) : 'row';
     setStatus(`${saved.asked ? `Saved as ${saved.name}` : `${saved.name} saved`}: CSOL(1×${n}), a ${word} each, ${fields.length} fields in mol/kgw`
       + `${rest ? `, ${CSOL_UNLIMITED.filter((el) => !v.groups.some((g) => g.el === el)).length} of them without a limit, 1e17` : ''}`
-      + `${gaps.length ? `; NaN where a ${word} has no number: ${gaps.map(([el, k]) => `${el} ${k.toLocaleString()}`).join(', ')}` : ''}.`,
+      + `${gaps.length ? `; NaN where a ${word} has no number: ${gaps.map(([el, k]) => `${el} ${k.toLocaleString('en')}`).join(', ')}` : ''}.`,
     gaps.length ? 'warn' : 'ok');
   }
 
@@ -2253,6 +2445,7 @@
         for (const a of ['data-on-click', 'data-row', 'data-draw', 'data-col']) tr.removeAttribute(a);
         tr.classList.remove('rtm-pq-batch-pick');
       }
+      for (const b of copy.querySelectorAll('button')) b.replaceWith(b.textContent);
       return copy;
     };
     const stats = $('rtmPqBatchSpread').hidden ? '' : $('rtmPqBatchStats').outerHTML;
@@ -2270,27 +2463,29 @@
       const { width, height, ...rest } = plot.layout || {};
       return { title, tall, after, data: scriptJson(plot.data), layout: scriptJson({ ...rest, autosize: true }) };
     }).filter(Boolean);
-    const bad = v.runs.filter((r) => !r.values).length;
+    const [refused, lost] = batchBad(v);
     const rowsRun = new Set(v.runs.map((r) => r.row)).size;
     const settings = [
       ['Table', `${v.table}${v.sheet ? `, sheet ${v.sheet}` : ''}, ${howMany(v.source.rows.length, 'row')}`],
       ['Rows', `${v.rowsSpec || 'all'}: ${howMany(rowsRun, 'row')} run${v.stopped ? ', then stopped' : ''}`],
-      ['Database', v.database],
+      ['Database', batchDatabaseSaid(v)],
       ['PHREEQC', v.version],
       ['Solids', v.groups ? v.groups.map((g) => `${g.el}: ${g.solids.join(', ')}`).join('; ') : v.solids ? v.solids.join(', ') : 'none'],
-      ...(v.random ? [['Waters', `drawn at random from the ${v.asked.toLocaleString()} rows asked for, by Latin hypercube`],
-        ['Realisations', `${v.draws.toLocaleString()}, from seed ${v.seed}`]] : []),
+      ...(v.random ? [['Waters', `drawn at random from the ${v.asked.toLocaleString('en')} rows asked for, by Latin hypercube`],
+        ['Realisations', `${v.draws.toLocaleString('en')}, from seed ${v.seed}`]] : []),
       ...(v.draws && v.uncertain.length ? [['Uncertain', v.uncertain.map((u) => `${u.name} ${u.dist} ${u.x.join(' ')}`).join('; ')]] : []),
       ...(v.draws && !v.random ? [['Draws', `${v.draws} a row, from seed ${v.seed}`]] : []),
       [v.solids && !v.groups ? 'Lowest in' : 'Spread of', col],
-      ['Runs', `${howMany(v.runs.length, 'run')} in ${v.seconds.toFixed(1)} s, ${bad.toLocaleString()} refused`],
+      ['Runs', `${howMany(v.runs.length, 'run')} in ${v.seconds.toFixed(1)} s, ${refused.toLocaleString('en')} refused`
+        + `${lost ? `, ${lost.toLocaleString('en')} lost, as PHREEQC broke down on ${lost === 1 ? 'it' : 'them'} twice` : ''}`],
+      ...v.told.list.map((w) => ['PHREEQC warned of', `${w.said} In ${w.times.toLocaleString('en')} of ${howMany(v.runs.length, 'run')}, ${w.times > 1 ? 'the first of them ' : ''}${batchRowName(v, w.first)}.`]),
     ];
     const out = bare($('rtmPqBatchOut'));
-    const name = `${v.table.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_')}_batch_report`;
+    const name = batchFile(v, 'report');
     const title = `A batch over ${v.table}${v.sheet ? `, sheet ${v.sheet}` : ''}`;
     const day = new Date().toISOString().slice(0, 10);
-    const version = (typeof Plotly !== 'undefined' && Plotly.version) || '';
-    const config = scriptJson({ ...PLOT_CONFIG, showTips: true, toImageButtonOptions: { filename: name } });
+    const version = Plotly.version;
+    const config = scriptJson({ ...PAGE_CONFIG, toImageButtonOptions: { filename: name } });
     const library = !charts.length ? '' : lib && lib.text ? `<script>\n${lib.text}\n</script>`
       : lib ? `<script src="${esc(lib.src)}"${lib.integrity ? ` integrity="${esc(lib.integrity)}" crossorigin="anonymous"` : ''}></script>` : '';
     const html = `<!doctype html>
@@ -2326,7 +2521,7 @@
 <body>
 <main>
 <h1>${esc(title)}</h1>
-<p class="note">${esc($('rtmPqBatchNote').textContent)}</p>
+<p class="note">${esc([$('rtmPqBatchNote').textContent, $('rtmPqBatchNone').textContent].filter(Boolean).join(' '))}</p>
 <h2>What was run</h2>
 <dl>${settings.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${esc(x)}</dd>`).join('')}</dl>
 <details><summary>The PHREEQC input each row was run with</summary><pre>${esc(v.text)}</pre></details>
@@ -2338,7 +2533,7 @@ ${charts.map((ch, i) => `<h3>${esc(ch.title)}</h3>\n<div class="chart" id="chart
 ${!charts.length ? `${allTable}${stats}` : ''}
 <h3>The rows${v.solids ? ', each with the solid that gave the lowest' : ''}</h3>
 ${out.innerHTML}
-<p class="made">Saved from rtm.html, kvotab.github.io/rtm.html, on ${day}: PHREEQC ${esc(v.version)} with ${esc(v.database)}${
+<p class="made">Saved from Reactive Transport, https://kvotab.se/rtm.html, on ${day}: PHREEQC ${esc(v.version)} with ${esc(batchDatabaseSaid(v))}${
   charts.length ? `; the charts drawn by plotly.js ${esc(version)} (MIT licence)${lib && lib.text ? ', which is in this file' : lib ? `, which this page loads from ${esc(new URL(lib.src).host)}` : ''}` : ''}.</p>
 </main>
 ${library}
@@ -2387,8 +2582,11 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     while (keep.length && !keep[0].trim()) keep.shift();
     return { settings, text: keep.join('\n') };
   }
-  /** The database the batch runs with, by name. */
+  /** The database the batch runs with, by name; and the checksum by which it is told from another of its name, '' where it is none of the reader's own. */
   const batchDatabaseName = () => (pqDatabase() || { name: 'phreeqc.dat' }).name;
+  const batchDatabaseSum = () => (pqDatabase() || { sum: '' }).sum;
+  /** The database that a batch, or a rebuild of waters, was run with, as a record names it. */
+  const batchDatabaseSaid = ({ database, sum }) => RtmDatabases.named(database, sum);
   /** The table open, as a batch input's settings name it. */
   const batchTableName = (t) => (t ? `${t.name}${t.sheet ? `, sheet ${t.sheet}` : ''}` : '');
 
@@ -2398,18 +2596,30 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     if (!file) return;
     let read;
     try {
-      read = batchSettingsOf(await pqFileText(file));
+      read = await RtmFiles.read(file, { what: 'an input for PHREEQC' });
     } catch (e) {
-      setStatus(`${file.name} could not be read: ${e.message}`, 'error');
+      setStatus(e.message, 'error');
       return;
     }
-    const { settings, text } = read;
+    if (RtmFiles.phreeqcOf(read.text) === 'database') {
+      setStatus(`${file.name} is a database of PHREEQC's, not an input for it: open it under Database.`, 'warn');
+      return;
+    }
+    pqBatchTakeInput({ name: file.name, text: read.text }, read.older ? ` ${RtmFiles.olderSaid([file.name])}` : '');
+  }
+  /** Whether an input for PHREEQC is a batch's: it has a {name} to fill in, or the settings of one above it. */
+  const isBatchInput = (text) => batchNames(text).length > 0 || Object.keys(batchSettingsOf(text).settings).length > 0;
+  /** An input as the batch's, with the settings above it, opened with its button or dropped on the page; `more`, what else is said of it. */
+  async function pqBatchTakeInput({ name, text: whole }, more = '') {
+    const { settings, text } = batchSettingsOf(whole);
+    const asked = RtmDatabases.readName(settings.Database || '');
+    if (state.tab !== 'batch') showTab('batch');
     // An input saved with the Simple Functions' database: made again, the page having all it takes.
-    if (settings.Database === SF_DB_NAME && pq.db !== SF_DB_NAME && !pq.busy) {
+    if (asked.name === SF_DB_NAME && pq.db !== SF_DB_NAME && !pq.busy) {
       pqBusy(true, "Making the Simple Functions' database for PHREEQC…");
       try { await pqSfDatabase(); } catch (e) { /* said below, the database not being the one open */ } finally { pqBusy(false); }
     }
-    pq.batch.text = text;
+    pqPut('batch', text, pq.batchMade);
     pq.batchStarter = null;
     for (const [key, field] of BATCH_KEYS) if (field) pq.batch[field] = settings[key] || '';
     pq.batch.waters = /random/i.test(pq.batch.waters) ? 'random' : 'each';
@@ -2421,9 +2631,10 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     const given = BATCH_KEYS.filter(([k, f]) => f && settings[k]).map(([k]) => said(k));
     const other = [];
     if (settings.Table && settings.Table !== batchTableName(pq.batchTable)) other.push(`the table ${settings.Table}`);
-    if (settings.Database && settings.Database !== batchDatabaseName()) other.push(`the database ${settings.Database}`);
-    setStatus(`${file.name} opened: the input${given.length ? ` and its ${given.join(', ')}` : ''}.`
-      + `${other.length ? ` It was saved for ${other.join(' and ')}; have ${other.length > 1 ? 'them' : 'it'} open before running.` : ''}`,
+    if (asked.name && asked.name !== batchDatabaseName()) other.push(`the database ${settings.Database}`);
+    else if (asked.sum && asked.sum !== RtmDatabases.short(batchDatabaseSum())) other.push(`another ${asked.name} than the one in use, that with the SHA-256 ${asked.sum}`);
+    setStatus(`${name ? `${name} opened: the input` : 'The input that was in the model text is the batch\'s'}${given.length ? ` and its ${given.join(', ')}` : ''}.`
+      + `${other.length ? ` It was saved for ${other.join(' and ')}; have ${other.length > 1 ? 'them' : 'it'} open before running.` : ''}${more}`,
     other.length ? 'warn' : 'ok');
   }
 
@@ -2431,14 +2642,14 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     const text = batchSettingsOf(pq.batch.text).text.replace(/\s+$/, '');
     if (!text.trim()) { setStatus('Write or open an input first: there is nothing to save yet.', 'warn'); return; }
     const t = pq.batchTable;
-    const values = { Table: batchTableName(t), Database: batchDatabaseName() };
+    const values = { Table: batchTableName(t), Database: batchDatabaseSaid({ database: batchDatabaseName(), sum: batchDatabaseSum() }) };
     for (const [key, field] of BATCH_KEYS) if (field) values[key] = pq.batch[field];
     values.Waters = pq.batch.waters === 'random' ? 'drawn at random' : '';
     if (pq.batch.waters !== 'random') values.Realisations = '';
     const said = (k) => (k === 'Lowest in' && !pq.batch.solids.trim() ? 'Spread of' : k);
     const head = [BATCH_HEAD, ...BATCH_KEYS.filter(([k]) => values[k]).map(([k]) => `# ${said(k)}: ${values[k]}`)];
-    const stem = t ? t.name.replace(/\.[^.]+$/, '') : 'batch';
-    saidSaved(await saveBlob(new Blob([`${head.join('\n')}\n\n${text}\n`], { type: 'text/plain' }), `${stem}_batch_input.txt`));
+    const name = fileName(['batch', 'input'], t ? RtmNames.stem(t.name) : undefined);
+    saidSaved(await saveBlob(new Blob([`${head.join('\n')}\n\n${text}\n`], { type: 'text/plain' }), `${name}.txt`));
   }
 
   /*
@@ -2469,8 +2680,8 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
 
   /** The Simple Functions' data, the converter and phreeqc.dat's text, loaded the first time; the definitions made once. */
   async function pqSfReady() {
-    if (!self.PHREEQC_DAT) await loadScript(PHREEQC_DAT_SRC);
-    for (const [name, src] of SF_SCRIPTS) if (!self[name]) await loadScript(src);
+    await loadPart(PHREEQC_DAT_SRC, 'PHREEQC\'s database phreeqc.dat', () => self.PHREEQC_DAT);
+    for (const [name, src] of SF_SCRIPTS) await loadPart(src, 'the data of the Simple Functions', () => self[name]);
     if (!pq.sfBuilt) pq.sfBuilt = self.RtmSfPhreeqc.build(self.SFData.SRSITE, self.SFModel, self.PHREEQC_DAT, RtmModel.ATOMIC_WEIGHTS);
     return pq.sfBuilt;
   }
@@ -2481,7 +2692,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     if (!pq.opened.has(SF_DB_NAME)) {
       const text = self.RtmSfPhreeqc.database(self.PHREEQC_DAT, built);
       await pqRequest({ type: 'load', database: { name: SF_DB_NAME, text } });
-      pq.opened.set(SF_DB_NAME, text);
+      pq.opened.set(SF_DB_NAME, { text });
     }
     pq.db = SF_DB_NAME;
     pq.dbPicks++;
@@ -2569,7 +2780,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     pqSave();
     pqBatchRender();
     infoRefresh();
-    setStatus(`${SF_TABLE}: ${pq.batchTable.rows.length} waters, table A-1, for this visit. Version A runs those with an Eh.`, 'ok');
+    setStatus(`${SF_TABLE}: ${pq.batchTable.rows.length} waters, table A-1. Version A runs those with an Eh.`, 'ok');
   }
 
   /**
@@ -2583,7 +2794,8 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     try {
       built = await pqSfDatabase();
     } catch (e) {
-      setStatus(`The Simple Functions could not be set up: ${e.message}`, 'error');
+      if (e.stopped) setStatus('Stopped: the batch is as it was, and so is its database.');
+      else setStatus(`The Simple Functions could not be set up: ${e.message}`, 'error');
       return;
     } finally {
       pqBusy(false);
@@ -2601,7 +2813,9 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
       return;
     }
     const as = sfChoices();
+    pqHold('batch', pq.batchMade);
     pq.batch.text = P.input(built, { version, drawn, cols, ...as });
+    pq.batchMade = pq.batch.text;
     pq.batch.sfVersion = version;
     pq.batch.sfDrawn = drawn ? 'yes' : '';
     pq.batchStarter = null;
@@ -2629,9 +2843,9 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     setStatus(`The batch is set up as the Simple Functions' Version ${version}: the database ${SF_DB_NAME}; `
       + `${nSolids} solids for the ${built.elements.length} elements, each element's lowest kept`
       + `${ways.length ? `, ${listOf(ways)}, as the Simple Functions take them` : ''}; `
-      + `${drawn ? `the ${P.uncertainSpec(built).split(';').length} constants drawn by Latin hypercube, ${units.toLocaleString()} realisations, `
+      + `${drawn ? `the ${P.uncertainSpec(built).split(';').length} constants drawn by Latin hypercube, ${units.toLocaleString('en')} realisations, `
         + 'each a water drawn at random' : 'the constants as they are'}; `
-      + `${batchTableName(t)}${fresh ? ', there being no table open' : ''}, ${runs.toLocaleString()} runs.${rowsSaid}`, 'ok');
+      + `${batchTableName(t)}${fresh ? ', there being no table open' : ''}, ${runs.toLocaleString('en')} runs.${rowsSaid}`, 'ok');
   }
 
   /* ---------------------------------------------------------------------
@@ -2645,10 +2859,11 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     'rtm:mixFileChosen': (ev) => { mixFileChosen(ev); },
     'rtm:mixExample': () => { mixExample(); },
     'rtm:mixSettings': () => mixSettings(),
-    'rtm:mixRun': () => { mixRun(); },
+    'rtm:mixRun': (ev) => { mixRun(ev); },
     'rtm:mixUse': (ev, el) => mixUse(el.dataset.use),
     'rtm:mixSave': () => { mixSave(); },
     'rtm:pqBatchFileChosen': (ev) => { pqBatchFileChosen(ev); },
+    'rtm:batchExample': () => batchExample(),
     'rtm:pqBatchSheet': (ev, el) => {
       const t = pq.batchTable;
       if (!t || !t.book) return;
@@ -2658,21 +2873,25 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
       mixReport(null);
       // The start the page wrote, not yet touched, follows the sheet.
       if (pq.batchStarter && pq.batch.text === pq.batchStarter && pq.batchTable.columns.length) {
-        pq.batch.text = batchStarter(pq.batchTable.columns);
-        pq.batchStarter = pq.batch.text;
-        pqSave();
+        startBatch(pq.batchTable.columns);
       }
       pqBatchRender();
     },
+    // As it is typed: the text is kept, whatever is drawn again meanwhile, and what there is to say of it follows.
+    'rtm:pqBatchTyped': () => {
+      pq.batch.text = takeField('rtmPqBatchText');
+      pqSave();
+      pqLookSoon('batch');
+    },
     'rtm:pqBatchSettings': () => {
-      pq.batch.text = $('rtmPqBatchText').value;
-      pq.batch.rows = $('rtmPqBatchRows').value.trim();
+      pq.batch.text = takeField('rtmPqBatchText');
+      pq.batch.rows = takeField('rtmPqBatchRows').trim();
       pq.batch.waters = $('rtmPqBatchWaters').value === 'random' ? 'random' : 'each';
-      pq.batch.realisations = $('rtmPqBatchRealisations').value.trim();
-      pq.batch.solids = $('rtmPqBatchSolids').value.trim();
-      pq.batch.uncertain = $('rtmPqBatchUncertain').value.trim();
-      pq.batch.draws = $('rtmPqBatchDraws').value.trim();
-      pq.batch.seed = $('rtmPqBatchSeed').value.trim();
+      pq.batch.realisations = takeField('rtmPqBatchRealisations').trim();
+      pq.batch.solids = takeField('rtmPqBatchSolids').trim();
+      pq.batch.uncertain = takeField('rtmPqBatchUncertain').trim();
+      pq.batch.draws = takeField('rtmPqBatchDraws').trim();
+      pq.batch.seed = takeField('rtmPqBatchSeed').trim();
       pqSave();
       pqBatchRender();
       infoRefresh();
@@ -2691,7 +2910,7 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     'rtm:pqBatchRefOpen': () => $('rtmPqBatchRefFile').click(),
     'rtm:pqBatchRefChosen': (ev) => { pqBatchRefChosen(ev); },
     'rtm:pqBatchView': (ev, el) => { pq.batch.view = el.value; pqSave(); pqBatchSpread(); },
-    'rtm:pqBatchFit': (ev, el) => { pq.batch.fit = el.checked ? 'yes' : ''; pqSave(); pqBatchSpread(); },
+    'rtm:pqBatchFit': (ev, el) => { pq.batch.fit = el.checked ? 'yes' : ''; statsAgain(); pqSave(); pqBatchSpread(); },
     'rtm:pqBatchSensTop': (ev, el) => { pq.batch.sensTop = el.value; pqSave(); pqBatchSens(); },
     // One water of the batch in full, from a row of its table; saved; put away.
     'rtm:pqBatchLook': (ev, el) => { pqBatchLook(Number(el.dataset.row), el.dataset.draw === '' ? null : Number(el.dataset.draw)); },
@@ -2709,6 +2928,19 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
       pq.batch.against = el.value;
       pqSave();
       pqBatchAgainst();
+    },
+    // What the waters are named by: a column of the table, or the row's number alone.
+    'rtm:pqBatchNamed': (ev, el) => {
+      pq.batch.named = el.value;
+      pqSave();
+      pqBatchDraw();
+    },
+    // The rows in order by a heading: the least first, pressed again the greatest, and then as the table has them.
+    'rtm:pqBatchOrder': (ev, el) => {
+      const { key } = el.dataset;
+      const was = pq.batchOrder && pq.batchOrder.key === key ? pq.batchOrder : null;
+      pq.batchOrder = !was ? { key, down: false } : was.down ? null : { key, down: true };
+      pqBatchDraw();
     },
     // The column whose lowest each row of a batch with solids shows.
     'rtm:pqBatchLowest': (ev, el) => {
@@ -2730,12 +2962,12 @@ ${charts.length ? `<script>\n${charts.map((ch, i) => `Plotly.newPlot('chart${i}'
     'rtm:pqBatchOpenInput': () => $('rtmPqBatchInputFile').click(),
     'rtm:pqBatchInputChosen': (ev) => { pqBatchInputChosen(ev); },
     'rtm:pqBatchSaveInput': () => { pqBatchSaveInput(); },
-    'rtm:pqBatchRun': () => { pqBatchRun(); },
+    'rtm:pqBatchRun': (ev) => { pqBatchRun(ev); },
     'rtm:pqBatchSave': (ev, el) => { pqBatchSave(el.dataset.as); },
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    batchFact, pqBatchRender, mixReferenceTable, SF_DB_NAME, pqSfDatabase, sfChoices,
+    batchFact, batchNames, pqBatchRender, pqBatchBring, pqBatchTakeTable, isBatchInput, pqBatchTakeInput, mixReferenceTable, SF_DB_NAME, pqSfDatabase, sfChoices,
   });
 }(RtmUI));

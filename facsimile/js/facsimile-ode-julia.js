@@ -267,8 +267,9 @@
   /**
    * The model's output times inside a segment, read off the method's own
    * interpolant and handed to the driver as they are passed: what an explicit
-   * method of high order does with them, its steps being long. True when the
-   * driver took the offer.
+   * method of high order does with them, its steps being long, and what every
+   * method does where the caller asks for it (`ownRows`). True when the driver
+   * took the offer.
    */
   function ownGridOf(settings, opts, t0, tfinal) {
     if (!opts.gridTimes || !opts.ownGrid) return false;
@@ -347,7 +348,7 @@
 
       const state = { aborted: false };
       const settings = settingsOf(opts, state);
-      const saved = !!method.ownGrid && ownGridOf(settings, opts, t0, tfinal);
+      const saved = (!!method.ownGrid || !!opts.ownRows) && ownGridOf(settings, opts, t0, tfinal);
       const sol = OJ.solve(problemOf(f, t0, tfinal, y0, opts), entry.make({
         maxOrder: opts.maxOrder,
         minOrder: opts.minOrder,

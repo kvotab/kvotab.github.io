@@ -10,13 +10,13 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, redraw, ownNumber, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress, fmtTime, fmtNumber,
+    $, Plotly, esc, listOf, howMany, redraw, ownNumber, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress, timesOf, dataNow, fmtTime, fmtNumber,
     fit4, typedNumber, timeTitle, showT,
     // rtm-ui-solver.js
     solverPayload,
     // rtm-ui-charts.js
-    labelOf, axisLabelOf, axisOf, quantityPending, quantitySeries, fetchQuantities, besideRun, runHas, runQuantity,
-    PLOT_CONFIG, themeColors, baseLayout, stretchOf, unheldNote,
+    labelOf, axisOf, withUnit, underPointer, placeOf, waterOf, unitOf, ownUnit, axisTitle, rightAxis, asCompiled, quantityPending, quantitySeries, fetchQuantities, besideRun, runHas, runQuantity,
+    PLOT_CONFIG, themeColors, hue, curveLine, measuredMark, hueNumbers, baseLayout, stretchOf, inLength, unheldNote,
     // rtm-ui-diagrams.js
     dgLabel,
     // rtm-ui-sweeps.js
@@ -33,11 +33,22 @@
      point's residual and the best run where it was measured.
      --------------------------------------------------------------------- */
   state.fitResult = null;
+  // What is drawn as a table, and as `file` what a file of it is of.
   let fitTableNow = null;
   TABS.fit = { show: () => { renderFit(); renderFitResult(); drawFit(); } };
-  CHARTS.fit = { plot: 'rtmChartFit', note: 'rtmFitNote', name: 'fit', table: () => fitTableNow };
+  CHARTS.fit = { plot: 'rtmChartFit', draw: () => drawFit(), note: 'rtmFitNote', name: 'fit', table: () => fitTableNow,
+    file: () => ['fit', ...(fitTableNow ? fitTableNow.file : [])],
+    // The run against what was measured is the run on show, with the fitted one beside it.
+    get ofRun() { return ofMatch(); },
+    asked: () => (state.fitResult && !ofMatch() ? { asked: state.fitResult.asked, said: 'This fit was made', again: ['Fit again', 'rtm:fitGo'],
+      textIs: 'the model text the fit started from', about: 'about the fit', rows: () => fitRecord(state.fitResult) } : null) };
   state.fitBusy = false;
   const FIT_MAX = 4;
+  // The fits of this visit, the last of them last: to set one kind of reaction beside another, and to go back to the better.
+  const FITS_KEPT = 6;
+  state.fitsMade = [];
+  /** Whether what the tab shows, or would, is the run on show against what was measured. */
+  const ofMatch = () => !$('rtmFitShowBar').hidden && $('rtmFitShow').value === 'match';
 
   /** The columns <DATA> measures, in the order its tables give them. */
   function fitColumns() {
@@ -111,28 +122,33 @@
     $('rtmFitGo').disabled = true;
     setProgress(0);
     setStatus('Fitting…');
+    const { text } = state;
+    const asked = ui.askedNow(text, { solver, m: state.compiled, columns });
     try {
-      const reply = await request({ type: 'fit', text: state.text, solver, params, columns }, (p) => {
+      const reply = await request({ type: 'fit', text, solver, params, columns }, (p) => {
         setProgress(p.frac);
-        setStatus(`Fitting: ${p.runs.toLocaleString()} runs, the misfit ${p.ssr.toPrecision(4)} after ${p.iteration} `
+        setStatus(`Fitting: ${RtmLook.count(p.runs)} runs, the misfit ${p.ssr.toPrecision(4)} after ${p.iteration} `
           + `step${p.iteration === 1 ? '' : 's'}…`);
       });
       // After the first fit the run at the fitted numbers, the run against what was measured, before and after, a choice
       // away; after another whatever was being looked at.
       const first = !state.fitResult;
-      state.fitResult = reply;
+      state.fitResult = { ...reply, asked };
+      state.fitsMade = [...state.fitsMade, state.fitResult].slice(-FITS_KEPT);
       renderFitShow();
       if (first) $('rtmFitShow').value = 'data';
       setProgress(null);
       // The fit's runs whose amounts part from what is shown: the one furthest by the numbers it was run at.
       const uh = reply.unheld;
       const unheld = uh ? unheldNote(uh.worst, { off: uh.off, of: uh.of, among: uh.fitted ? ', the fitted run among them' : '',
-        lead: uh.off === uh.of ? `In all ${uh.of.toLocaleString()} runs the fit made`
-          : `In ${uh.off.toLocaleString()} of the ${uh.of.toLocaleString()} runs the fit made`,
+        lead: uh.off === uh.of ? `In all ${RtmLook.count(uh.of)} runs the fit made`
+          : `In ${RtmLook.count(uh.off)} of the ${RtmLook.count(uh.of)} runs the fit made`,
         runName: `the run at ${reply.params.map((p, i) => `${swVaryLabel(p)} = ${fmtNumber(uh.worst.values[i])}`).join(', ')}` })
         : '';
-      setStatus(`Fitted in ${reply.seconds.toFixed(2)} s, ${reply.runs} runs: ${reply.why}. The misfit went from `
-        + `${reply.ssr0.toPrecision(4)} to ${reply.ssr.toPrecision(4)}.${unheld}`, unheld ? 'warn' : 'ok');
+      // How near it came, and the gravest thing to know of it; the rest stands under the numbers.
+      const [doubt] = doubtsOf(state.fitResult).filter((d) => d.kind !== 'sought');
+      setStatus(`Fitted in ${reply.seconds.toFixed(2)} s, ${howMany(reply.runs, 'run')}. ${nearWords(state.fitResult, { brief: true })}${doubt ? ` ${doubt.says}` : ''}${unheld}`,
+        doubt || unheld ? 'warn' : 'ok');
       renderFitResult();
       drawFit();
       ui.renderUn();
@@ -145,7 +161,42 @@
       $('rtmRun').disabled = false;
       $('rtmStop').disabled = true;
       $('rtmFitGo').disabled = false;
+      ui.tellRun();
     }
+  }
+
+  /** How sure a fitted number is: { err, lo, hi }, its standard error in words -- a factor where it was fitted in its logarithm -- and the range of about 95 %. */
+  function fittedTo({ se, value, logged }) {
+    // A factor of a thousand and more, one standard error of it, is not to know it.
+    if (se === null || !Number.isFinite(se) || (logged && se > 3)) return { err: 'not determined', lo: null, hi: null };
+    return logged ? { err: `× or ÷ ${(10 ** se).toPrecision(4)}`, lo: value / 10 ** (1.96 * se), hi: value * 10 ** (1.96 * se) }
+      : { err: `± ${fit4(se)}`, lo: value - 1.96 * se, hi: value + 1.96 * se };
+  }
+  /** The numbers fitted, as a sheet of the workbook. */
+  const fittedSheet = (r) => ({ name: 'fitted', head: ['number', 'from', 'to', 'standard error', 'about 95 % from', 'about 95 % to'],
+    rows: r.params.map((p) => { const { err, lo, hi } = fittedTo(p); return [swVaryLabel(p), p.start, p.value, err, lo, hi]; }) });
+  /** The model a fit started from, as the charts take a run. */
+  const fitted = (r) => (r.asked.model ? { model: r.asked.model } : asCompiled());
+  /** How rtm-near.js is to name what fit r measured: a column, its unit, and where and when a point of it is. */
+  const nearTo = (r) => ({ name: (key) => labelOf(key), unit: (key) => unitOf(fitted(r), key, ownUnit(fitted(r))),
+    place: (q) => timesOf(r.asked.model, () => [q.kind === 'time' || q.kind === 'speciation' ? fitAlong(q, r.column) : `${fitAlong(q, r.column)} at ${fmtTime(q.t)}`,
+      q.kind === 'time' ? fitWhere(q, r) : ''].filter(Boolean).join(', ')) });
+  const nearWords = (r, how) => RtmNear.nearSays(RtmNear.nearness(r.points), nearTo(r), how);
+  const doubtsOf = (r) => RtmNear.doubts(r, swVaryLabel, (key) => labelOf(key));
+  /** How the misfit went, and why the fit ended where it did. */
+  const endedWords = (r) => `in ${howMany(r.runs, 'run')}, ${r.why}${r.skipped ? `; ${howMany(r.skipped, 'amount')} at or below zero left out` : ''}`;
+
+  /** What was fitted and how it went, as the files saved of it have it: [[what, value]]. */
+  function fitRecord(r) {
+    return [
+      ['What was fitted', r.params.map((p) => `${swVaryLabel(p)}, from ${fit4(p.start)} to ${fit4(p.value)} (${fittedTo(p).err})`).join('; ')],
+      ['Fitted to', `${howMany(r.n, 'point')} of ${listOf(r.asked.columns.map((c) => labelOf(c)))}${r.skipped ? `; ${howMany(r.skipped, 'amount')} at or below zero left out` : ''}`],
+      ['How near', nearWords(r)],
+      ...doubtsOf(r).map((d) => ['To know of it', d.says]),
+      ['The misfit', r.weighted ? `χ² from ${r.ssr0.toPrecision(4)} to ${r.chi2.toPrecision(4)}, on ${howMany(r.dof, 'degree')} of freedom, by the standard deviations of <DATA>`
+        : `the sum of the squares of the residuals from ${r.ssr0.toPrecision(4)} to ${r.ssr.toPrecision(4)}`],
+      ['Runs', `${r.runs}, in ${r.seconds.toFixed(2)} s: ${r.why}`],
+    ];
   }
 
   /**
@@ -162,26 +213,12 @@
     renderFitShow();
     if (!r) return;
     const rows = r.params.map((p) => {
-      const se = p.se;
-      let err = 'not determined';
-      let range = '';
-      if (se !== null && Number.isFinite(se)) {
-        if (p.logged) {
-          const fac = 10 ** se;
-          err = `× or ÷ ${fac.toPrecision(4)}`;
-          range = `${fit4(p.value / 10 ** (1.96 * se))} to ${fit4(p.value * 10 ** (1.96 * se))}`;
-        } else {
-          err = `± ${fit4(se)}`;
-          range = `${fit4(p.value - 1.96 * se)} to ${fit4(p.value + 1.96 * se)}`;
-        }
-      }
+      const { err, lo, hi } = fittedTo(p);
       return `<tr><td>${esc(swVaryLabel(p))}</td><td>${esc(fit4(p.start))}</td><td><strong>${esc(fit4(p.value))}</strong></td>`
-        + `<td>${esc(err)}</td><td>${esc(range)}</td></tr>`;
+        + `<td>${esc(err)}</td><td>${lo === null ? '' : esc(`${fit4(lo)} to ${fit4(hi)}`)}</td></tr>`;
     }).join('');
-    const corr = r.corr && r.params.length > 1
-      ? `<p>Correlations: ${r.params.flatMap((p, a) => r.params.slice(a + 1).map((q, b) => `${esc(swVaryLabel(p))} with `
-        + `${esc(swVaryLabel(q))} ${r.corr[a][a + 1 + b].toFixed(3)}`)).join('; ')}.</p>` : '';
-    const runs = `in ${r.runs} runs, ${esc(r.why)}${r.skipped ? `; ${r.skipped} amount${r.skipped === 1 ? '' : 's'} at or below zero left out` : ''}`;
+    const pairs = !r.corr ? [] : r.params.flatMap((p, a) => r.params.slice(a + 1).map((q, b) => [p, q, r.corr[a][a + 1 + b]])).filter(([, , c]) => c !== null);
+    const corr = pairs.length ? ` Correlations: ${pairs.map(([p, q, c]) => `${swVaryLabel(p)} with ${swVaryLabel(q)} ${c.toFixed(3).replace('-', '−')}`).join('; ')}.` : '';
     /*
       Weighted, each residual over the standard deviation <DATA> gives it: the
       misfit is chi-square on n - np degrees of freedom, near 1 a degree where
@@ -189,36 +226,73 @@
       deviations' own. Unweighted, the residuals' scatter stands in for them.
     */
     const misfit = r.weighted
-      ? `<p>The misfit, each residual over its standard deviation: χ² ${r.chi2.toPrecision(4)} on ${r.dof} degree${r.dof === 1 ? '' : 's'} `
-        + `of freedom (${r.n} point${r.n === 1 ? '' : 's'}, ${r.np} number${r.np === 1 ? '' : 's'})`
+      ? `The misfit, each residual over its standard deviation: χ² ${r.chi2.toPrecision(4)} on ${howMany(r.dof, 'degree')} `
+        + `of freedom (${howMany(r.n, 'point')}, ${howMany(r.np, 'number')})`
         + `${r.dof > 0 ? `, ${(r.chi2 / r.dof).toPrecision(3)} a degree; a χ² this large or larger by the deviations alone has a chance of `
           + `${r.pChi2 < 1e-4 ? r.pChi2.toExponential(1) : r.pChi2.toFixed(3)}` : ''}. From ${r.ssr0.toPrecision(4)} to `
-        + `${r.chi2.toPrecision(4)} ${runs}. The standard errors are the standard deviations' own, not the residuals' scatter.</p>`
-      : `<p>The misfit: the residuals' standard deviation ${r.sd !== null ? r.sd.toPrecision(3) : 'not known (as many numbers as points)'}`
-        + ` over ${r.n} point${r.n === 1 ? '' : 's'} and ${r.np} number${r.np === 1 ? '' : 's'}; the sum of their squares from `
-        + `${r.ssr0.toPrecision(4)} to ${r.ssr.toPrecision(4)} ${runs}.</p>`;
-    box.innerHTML = '<table><thead><tr><th>Fitted</th><th>from</th><th>to</th><th>standard error</th><th>about 95 %</th></tr></thead>'
-      + `<tbody>${rows}</tbody></table>${misfit}${corr}`;
+        + `${r.chi2.toPrecision(4)} ${endedWords(r)}. The standard errors are the standard deviations' own, not the residuals' scatter.`
+      : `The misfit: the residuals' standard deviation ${r.sd !== null ? r.sd.toPrecision(3) : 'not known (as many numbers as points)'}`
+        + ` over ${howMany(r.n, 'point')} and ${howMany(r.np, 'number')}; the sum of their squares from `
+        + `${r.ssr0.toPrecision(4)} to ${r.ssr.toPrecision(4)} ${endedWords(r)}.`;
+    redraw(box, `<table><thead><tr><th>Fitted</th><th>from</th><th>to</th><th>standard error</th><th>about 95 %</th></tr></thead><tbody>${rows}</tbody></table>`
+      + `${nearHtml(r)}${doubtsOf(r).map((d) => `<p class="rtm-notice${d.kind === 'sought' ? '' : ' warn'}">${esc(d.says)}</p>`).join('')}`
+      + `<p class="rtm-muted">${esc(misfit)}${esc(corr)}</p>${fitsHtml(r)}`);
   }
 
-  /** A fitted point's place, for a legend or a hover: the column, and its cell and time or its distance and time. */
-  const fitWhere = (p) => {
-    const stride = (state.compiled && state.compiled.stride) || 1;
+  /** How near the fitted run is to each column measured: a sentence where there is one, a table where there are several. */
+  function nearHtml(r) {
+    const cols = RtmNear.nearness(r.points);
+    if (cols.length === 1) return `<p>${esc(nearWords(r))}</p>`;
+    const { name, unit, place } = nearTo(r);
+    const off = (c, res) => esc(RtmNear.offBy(res, c.index, unit(c.key)));
+    return '<table><thead><tr><th>Measured</th><th>points</th><th>typically off the fitted run</th><th>before the fit</th><th>furthest off, the run being</th></tr></thead><tbody>'
+      + `${cols.map((c) => `<tr><td>${esc(name(c.key))}</td><td>${c.n}</td><td><strong>${off(c, c.off)}</strong></td><td>${Number.isFinite(c.before) ? off(c, c.before) : ''}</td>`
+        + `<td>${esc(`${RtmNear.sideOf(c.worst.residual, c.index, unit(c.key))} (${place(c.worst)})`)}</td></tr>`).join('')}</tbody></table>`;
+  }
+
+  /** What the text of another fit has that the text of the one shown has not: its first line that differs, and how many more do. */
+  function textDiffers(other, shown) {
+    // Comments and blanks are nothing to a fit.
+    const bare = (r) => r.asked.text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
+    const lines = RtmModel.lineChanges(bare(shown), bare(other)).flatMap((h) => (h.now.length ? h.now : h.was.map((l) => `without ${l}`)));
+    if (!lines.length) return 'the same text';
+    const [first] = lines;
+    return `${first.length > 60 ? `${first.slice(0, 59)}…` : first}${lines.length > 1 ? `, and ${howMany(lines.length - 1, 'line')} more` : ''}`;
+  }
+
+  /** The fits of this visit side by side, once there are two: how near each came, its numbers, and what its text had that this one's has not. */
+  function fitsHtml(r) {
+    if (state.fitsMade.length < 2) return '';
+    const unit = (key) => nearTo(r).unit(key);
+    return '<h4>The fits of this visit</h4><table class="rtm-fit-visit"><thead><tr><th>Fitted at</th><th>typically off</th><th>numbers</th><th>its text has</th><th></th></tr></thead><tbody>'
+      + `${state.fitsMade.map((f, i) => [f, i]).reverse().map(([f, i]) => `<tr${f === r ? ' aria-current="true"' : ''}><td>${esc(ui.asideWhen(f.asked.at))}</td>`
+        + `<td>${RtmNear.nearness(f.points).map((c) => `${esc(labelOf(c.key))} ${esc(RtmNear.offBy(c.off, c.index, unit(c.key)))}`).join('<br>')}</td>`
+        + `<td>${f.params.map((p) => `${esc(swVaryLabel(p))}: ${esc(fit4(p.value))}`).join('<br>')}</td><td>${f === r ? '' : esc(textDiffers(f, r))}</td>`
+        + `<td>${f === r ? 'shown' : `<button type="button" class="rtm-btn secondary small" data-i="${i}" data-on-click="rtm:fitShow">Show</button>`}</td></tr>`).join('')}</tbody></table>`;
+  }
+
+  /** A fitted point's place, for a legend or a hover: the column, and its cell and time or its distance and time; '' in a batch. */
+  const fitWhere = (p, r = state.fitResult) => {
+    const { model } = fitted(r);
+    const stride = model.stride || 1;
     // A table's own water, Zn+2 = 1e-4: the species it starts as the table says; and the pH it holds, pH = 6.5.
     if (p.kind === 'speciation') {
       const own = [...(p.water || []).map(([nm, v]) => `${nm} = ${fmtNumber(v)}`),
         ...(p.pH !== null && p.pH !== undefined ? [`pH = ${fmtNumber(p.pH)}`] : [])];
-      return `the water of cell ${Math.floor(p.cell / stride)}${own.length ? `, ${own.join(', ')}` : ''}`;
+      return `${waterOf(model, Math.floor(p.cell / stride))}${own.length ? `, ${own.join(', ')}` : ''}`;
     }
     if (p.kind === 'depth') return `the rock behind cell ${Math.floor(p.cell / stride)} at ${fmtTime(p.t)}`;
-    return p.kind === 'time' ? `cell ${Math.floor(p.cell / stride)}${p.cell % stride ? `, rock layer ${p.cell % stride}` : ''}`
-      : `at ${fmtTime(p.t)}`;
+    return p.kind === 'time' ? placeOf(model, Math.floor(p.cell / stride), p.cell % stride) : `at ${fmtTime(p.t)}`;
   };
   // What a table of a water is against, as its first column names it: pH, pe, Eh, or an element in the system, sys(Zn).
   const fitHeldName = (p) => (p.axis === 'tot' ? `sys(${p.species})` : p.axis);
+  // A place along column m -- the one of the text, or the one that was fitted --, as the charts' axis has it: a distance, or a
+  // radius in a cylinder and a sphere; a depth into the rock as it is.
+  const pointAt = (p, m = state.compiled) => (p.kind === 'distance' ? RtmColumn.at(m, p.x) : p.x);
+  const placeWords = (p, m = state.compiled) => RtmColumn.place(m, pointAt(p, m));
   // Where along its table a point is: a time, a distance, or the pH, pe, Eh or total its water is held at.
-  const fitAlong = (p) => (p.kind === 'time' ? fmtTime(p.t) : p.kind === 'speciation' ? `${fitHeldName(p)} ${fmtNumber(p.x)}`
-    : p.kind === 'depth' ? `${fmtNumber(p.x)} m into the rock` : `${fmtNumber(p.x)} m`);
+  const fitAlong = (p, m) => (p.kind === 'time' ? fmtTime(p.t) : p.kind === 'speciation' ? `${fitHeldName(p)} ${fmtNumber(p.x)}`
+    : p.kind === 'depth' ? `${RtmColumn.written(p.x)} into the rock` : placeWords(p, m));
 
   /*
     The Show bar: after a fit, all four; before one, the run against what
@@ -243,7 +317,7 @@
   */
   let squares = false;
   function drawFit() {
-    if (typeof Plotly === 'undefined') return;
+    if (!Plotly.there) return;
     const plot = $('rtmChartFit');
     const empty = $('rtmFitEmpty');
     const note = $('rtmFitNote');
@@ -253,7 +327,7 @@
     const show = $('rtmFitShow').value;
     $('rtmFitAgainstWrap').hidden = true;
     $('rtmFitMatch').hidden = true;
-    if (show === 'match' && !$('rtmFitShowBar').hidden) { drawMatch(plot, empty, note); return; }
+    if (ofMatch()) { drawMatch(plot, empty, note); return; }
     if (!state.fitResult) {
       Plotly.purge(plot);
       plot.hidden = true;
@@ -265,7 +339,15 @@
     empty.hidden = true;
     plot.hidden = false;
     if (squares) { Plotly.purge(plot); squares = false; }
+    timesOf(state.fitResult.asked.model, () => drawFitted(plot, note, show));
+  }
+
+  /** A fit, as the bar over the chart asks for it: its curves, its residuals, or how the misfit went. */
+  function drawFitted(plot, note, show) {
     const r = state.fitResult;
+    // The column that was fitted, whatever the text has become since.
+    const { column } = r;
+    const place = (p) => pointAt(p, column);
     /*
       What the run and the measurements are drawn against: time, distance,
       or what a water was held at -- pH, pe, Eh, an element in the system --
@@ -277,13 +359,17 @@
     const groups = [...new Set(r.curves.map(groupOf))].sort((a, b) => groupRank(a) - groupRank(b));
     const againstSel = $('rtmFitAgainst');
     const against = groups.includes(againstSel.value) ? againstSel.value : groups[0];
-    if ([...againstSel.options].map((o) => o.value).join() !== groups.join()) {
-      againstSel.replaceChildren(...groups.map((g) => {
+    const groupWords = (g) => {
+      const c = r.curves.find((cv) => groupOf(cv) === g);
+      return g === 'time' ? 'time' : g === 'distance' ? (RtmColumn.round(column) ? 'the radius' : 'distance along the column')
+        : g === 'depth' ? 'depth into the rock' : c.axis === 'tot' ? `the ${c.species} in the cell, ${fitHeldName(c)}` : c.axis;
+    };
+    const menu = groups.map((g) => [g, groupWords(g)]);
+    if ([...againstSel.options].map((o) => `${o.value} ${o.textContent}`).join() !== menu.map((x) => x.join(' ')).join()) {
+      againstSel.replaceChildren(...menu.map(([g, words]) => {
         const o = document.createElement('option');
         o.value = g;
-        const c = r.curves.find((cv) => groupOf(cv) === g);
-        o.textContent = g === 'time' ? 'time' : g === 'distance' ? 'distance along the column' : g === 'depth' ? 'depth into the rock'
-          : c.axis === 'tot' ? `the ${c.species} in the cell, ${fitHeldName(c)}` : c.axis;
+        o.textContent = words;
         return o;
       }));
     }
@@ -293,7 +379,10 @@
     $('rtmFitLogYWrap').hidden = show !== 'data';
     const layout = baseLayout();
     layout.hovermode = 'closest';
-    const palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
+    // The columns are in the model's own units, whatever the other tabs show theirs in.
+    const model = asCompiled();
+    const own = ownUnit(model);
+    const inCell = (text) => withUnit(text, own.text);
     // A column for each thing a water was held at, where a table is against one -- its pH, pe, Eh or total of an element,
     // sys(Zn) -- and the pH one is held at, pH = 6.5 on its table's line, in the pH's column.
     const held = r.points.filter((p) => p.kind === 'speciation');
@@ -306,54 +395,57 @@
     const bandAt = r.points.some((p) => p.band);
     const curveWhere = (c) => fitWhere(c.kind === 'speciation' ? c : c.kind === 'time' ? { kind: 'time', cell: c.cell }
       : c.kind === 'depth' ? { kind: 'depth', cell: c.cell, t: c.t } : { kind: 'distance', t: c.t });
-    const curveAlong = (c) => (c.kind === 'time' ? timeTitle() : c.kind === 'distance' ? 'distance (m)'
-      : c.kind === 'depth' ? 'depth into the rock (m)' : c.axis === 'tot' ? `${fitHeldName(c)} (mol/kgw)` : fitHeldName(c));
+    const curveAlong = (c) => (c.kind === 'time' ? timeTitle() : c.kind === 'distance' ? RtmColumn.head(column)
+      : c.kind === 'depth' ? 'depth into the rock (m)' : c.axis === 'tot' ? inCell(fitHeldName(c)) : fitHeldName(c));
     const anyDepth = r.points.some((p) => p.kind === 'depth');
-    const pointsTable = () => ({ head: ['column', 'where', timeTitle(), anyDepth ? 'distance, or depth into the rock (m)' : 'distance (m)',
-      ...heldAxes.map((name) => (/^sys\(/.test(name) ? `${name} (mol/kgw)` : name)), 'measured', ...(r.weighted ? ['sd'] : []),
+    const pointsTable = (file) => ({ head: ['column', 'unit', 'where', timeTitle(), anyDepth ? 'distance, or depth into the rock (m)' : RtmColumn.head(column),
+      ...heldAxes.map((name) => (/^sys\(/.test(name) ? inCell(name) : name)), 'measured', ...(r.weighted ? ['sd'] : []),
       'the run', ...(bandAt ? ['about 95 % from', 'about 95 % to'] : []), 'residual', ...(r.weighted ? ['residual over its sd'] : [])],
-    name: 'rtm_fit',
+    file, lengths: [4],
     rows: r.points.map((p) => {
       const run = p.index ? p.value + p.residual : p.value * 10 ** p.residual;
-      return [labelOf(p.key), fitWhere(p), showT(p.t), p.kind === 'speciation' ? null : p.x,
+      return [labelOf(p.key), unitOf(model, p.key, own), fitWhere(p) || 'the water', showT(p.t), p.kind === 'speciation' ? null : place(p),
         ...heldAxes.map((name) => heldValue(p, name)), p.value, ...(r.weighted ? [p.sd] : []), run,
         ...(bandAt ? (p.band || [null, null]) : []), p.residual, ...(r.weighted ? [p.normalized] : [])];
     }),
-    extra: [{ name: 'curves', head: ['column', 'where', 'against', 'at', 'the run', 'about 95 % from', 'about 95 % to'],
-      rows: r.curves.flatMap((c) => c.x.map((x, i) => [labelOf(c.key), curveWhere(c), curveAlong(c), c.kind === 'time' ? showT(x) : x, c.y[i],
+    extra: [fittedSheet(r), { name: 'curves', head: ['column', 'unit', 'where', 'against', 'at', 'the run', 'about 95 % from', 'about 95 % to'],
+      rows: r.curves.flatMap((c) => c.x.map((x, i) => [labelOf(c.key), unitOf(model, c.key, own), curveWhere(c) || 'the water', curveAlong(c), c.kind === 'time' ? showT(x) : place({ kind: c.kind, x }), c.y[i],
         c.band ? c.band.lo[i] : null, c.band ? c.band.hi[i] : null])) }] });
     if (show === 'history') {
       Plotly.react(plot, [{ type: 'scatter', mode: 'lines+markers', name: 'the misfit', x: r.history.map((h) => h.iteration),
-        y: r.history.map((h) => h.ssr), line: { color: palette[0] }, marker: { size: 6 },
-        hovertemplate: 'step %{x}: %{y:.4g}<extra></extra>' }], {
-        ...layout, xaxis: { ...layout.xaxis, title: { text: 'step of the fit', font: { size: 11 } }, dtick: 1 },
+        y: r.history.map((h) => h.ssr), line: { color: hue(0) }, marker: { size: 6 },
+        hovertemplate: `step %{x}: %{y:${RtmLook.FIGURES.amount}}<extra></extra>` }], {
+        ...layout, meta: { says: 'The misfit at each step of the fit' },
+        xaxis: { ...layout.xaxis, title: { text: 'step of the fit', font: { size: 11 } }, dtick: 1 },
         yaxis: { ...layout.yaxis, type: 'log', title: { text: 'the sum of the squared residuals', font: { size: 11 } } } }, PLOT_CONFIG);
-      fitTableNow = { head: ['step', 'misfit', 'runs'], rows: r.history.map((h) => [h.iteration, h.ssr, h.runs]), name: 'rtm_fit_misfit' };
-      note.textContent = `${r.history.length - 1} step${r.history.length === 2 ? '' : 's'} taken, ${r.runs} runs`;
+      fitTableNow = { head: ['step', 'misfit', 'runs'], rows: r.history.map((h) => [h.iteration, h.ssr, h.runs]), file: ['misfit'] };
+      note.textContent = `${howMany(r.history.length - 1, 'step')} taken, ${howMany(r.runs, 'run')}`;
       return;
     }
     if (show === 'residuals') {
       const keys = [...new Set(r.points.map((p) => p.key))];
-      const traces = keys.map((key, q) => {
+      const numberOf = hueNumbers(keys);
+      const traces = keys.map((key) => {
         const pts = r.points.map((p, i) => [p, i]).filter(([p]) => p.key === key);
         return { type: 'scatter', mode: 'markers', name: labelOf(key), x: pts.map(([, i]) => i + 1),
           y: pts.map(([p]) => (r.weighted ? p.normalized : p.residual)),
-          marker: { size: 8, color: palette[q % palette.length] },
-          text: pts.map(([p]) => `${esc(labelOf(p.key))}, ${esc(fitWhere(p))}, ${esc(fitAlong(p))}`),
-          hovertemplate: '%{text}: %{y:.4g}<extra></extra>' };
+          marker: { ...measuredMark(numberOf(key)), symbol: 'circle' },
+          text: pts.map(([p]) => [labelOf(p.key), fitWhere(p), fitAlong(p, column)].filter(Boolean).map(esc).join(', ')),
+          hovertemplate: `%{text}: %{y:${RtmLook.FIGURES.amount}}<extra></extra>` };
       });
       layout.xaxis.title = { text: 'the point measured, in the order of <DATA>', font: { size: 11 } };
       layout.yaxis.title = { text: r.weighted ? 'residual over its standard deviation'
         : 'residual: log₁₀(run / measured), or run − measured for pH, SI and the like', font: { size: 11 } };
       // Weighted, a residual within its standard deviation is inside the band of ±1.
       if (r.weighted) {
-        layout.shapes = [{ type: 'rect', xref: 'paper', x0: 0, x1: 1, y0: -1, y1: 1, line: { width: 0 }, fillcolor: 'rgba(128,128,128,0.12)' }];
+        layout.shapes = [{ type: 'rect', xref: 'paper', x0: 0, x1: 1, y0: -1, y1: 1, line: { width: 0 }, fillcolor: RtmLook.tint(hue(RtmLook.ROLES.rest), 0.12) }];
       }
       layout.shapes = [...(layout.shapes || []),
         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: themeColors().text, width: 1, dash: 'dot' } }];
+      layout.meta = { says: 'What the fit leaves of each point measured' };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
-      fitTableNow = pointsTable();
-      note.textContent = `${r.n} points${r.weighted ? ', each over its standard deviation; the band is one either way' : ''}`;
+      fitTableNow = pointsTable(['residuals']);
+      note.textContent = `${howMany(r.n, 'point')}${r.weighted ? ', each over its standard deviation; the band is one either way' : ''}`;
       return;
     }
     // The run at the fitted numbers where it was measured, and the measurements: along the run at a cell where the tables
@@ -373,13 +465,12 @@
     const traces = [];
     let right = false;
     let banded = false;
-    // A colour of the palette, see-through: a band's.
-    const tint = (hex, a) => {
-      const v = parseInt(hex.slice(1), 16);
-      return `rgba(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}, ${a})`;
-    };
+    // A column its own colour, as on every chart; one that was measured at several places, a colour for each of them.
+    const once = new Set(curves.map((c) => c.key)).size === curves.length;
+    const numberOf = once ? hueNumbers(curves.map((c) => c.key)) : null;
     curves.forEach((c, q) => {
-      const color = palette[q % palette.length];
+      const number = once ? numberOf(c.key) : q;
+      const color = hue(number);
       // A water of its own, or one held at a pH of the table's, is named by it even alone.
       const ownWater = along === 'speciation' && ((c.water && c.water.length) || (c.pH !== null && c.pH !== undefined));
       const where = several || ownWater ? `, ${fitWhere(along === 'time' ? { kind: 'time', cell: c.cell }
@@ -392,48 +483,53 @@
         && (c.index || !logY || c.y[i] > 0));
       // The band, about 95 % for the curve: its lower edge, then its upper filled down to it, under the line.
       if (c.band) {
-        const bx = c.x.filter((_, i) => keep[i]).map((x) => (along === 'time' ? showT(x) : x));
+        const bx = c.x.filter((_, i) => keep[i]).map((x) => (along === 'time' ? showT(x) : place({ kind: along, x })));
         const side = onRight ? { yaxis: 'y2' } : {};
         traces.push({ type: 'scatter', mode: 'lines', name: 'about 95 % for the curve, from', x: bx, y: c.band.lo.filter((_, i) => keep[i]),
           line: { width: 0, color }, hoverinfo: 'skip', showlegend: false, legendgroup: 'band', ...side });
         traces.push({ type: 'scatter', mode: 'lines', name: 'about 95 % for the curve', x: bx, y: c.band.hi.filter((_, i) => keep[i]),
-          line: { width: 0, color }, fill: 'tonexty', fillcolor: tint(color, 0.16), hoverinfo: 'skip', showlegend: !banded,
+          line: { width: 0, color }, fill: 'tonexty', fillcolor: RtmLook.tint(color, 0.16), hoverinfo: 'skip', showlegend: !banded,
           legendgroup: 'band', ...side });
         banded = true;
       }
-      traces.push({ type: 'scatter', mode: 'lines', name, x: c.x.filter((_, i) => keep[i]).map((x) => (along === 'time' ? showT(x) : x)),
+      traces.push({ type: 'scatter', mode: 'lines', name, x: c.x.filter((_, i) => keep[i]).map((x) => (along === 'time' ? showT(x) : place({ kind: along, x }))),
         y: c.y.filter((_, i) => keep[i]),
-        line: { color, width: 1.8 }, ...(onRight ? { yaxis: 'y2' } : {}) });
+        line: { ...curveLine(number), width: 1.8 }, ...underPointer(c.key), ...(onRight ? { yaxis: 'y2' } : {}) });
       const pts = r.points.filter((p) => p.kind === along && p.key === c.key && (along === 'time' ? p.cell === c.cell
         : along === 'speciation' ? p.table === c.table : along === 'depth' ? p.cell === c.cell && p.t === c.t : p.t === c.t));
-      traces.push({ type: 'scatter', mode: 'markers', name: `${name}, measured`, x: pts.map((p) => (along === 'time' ? showT(p.t) : p.x)),
-        y: pts.map((p) => p.value), marker: { size: 8, symbol: 'circle-open', color, line: { width: 1.6 } },
+      traces.push({ type: 'scatter', mode: 'markers', name: `${name}, measured`, x: pts.map((p) => (along === 'time' ? showT(p.t) : place(p))),
+        y: pts.map((p) => p.value), marker: measuredMark(number), ...underPointer(c.key),
         ...(r.weighted ? { error_y: { type: 'data', array: pts.map((p) => p.sd), visible: true, color, thickness: 1.2, width: 4 } } : {}),
         ...(onRight ? { yaxis: 'y2' } : {}) });
     });
     layout.xaxis.type = (along === 'time' && logT) || totAxis ? 'log' : 'linear';
-    // A total in mol/kgw in powers of ten, as the amounts are: 10⁻⁶, not 1µ.
-    if (totAxis) layout.xaxis.exponentformat = 'power';
     layout.xaxis.title = { text: along === 'time' ? timeTitle()
-      : totAxis ? `${curves[0].species} in the cell, dissolved, sorbed and as minerals (mol/kgw)`
+      : totAxis ? inCell(`${curves[0].species} in the cell, dissolved, sorbed and as minerals`)
         : along === 'speciation' ? dgLabel({ kind: curves[0].axis }) : along === 'depth' ? 'depth into the rock (m)'
-          : 'distance from the left-hand face (m)', font: { size: 11 } };
-    layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, Math.max(...curves.map((c) => c.x[c.x.length - 1])));
+          : RtmColumn.title(column), font: { size: 11 } };
+    layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, Math.max(...curves.map((c) => place({ kind: c.kind, x: c.x[c.x.length - 1] }))));
     layout.yaxis.type = logY && !allIndex ? 'log' : 'linear';
-    layout.yaxis.title = { text: allIndex ? [...new Set(curves.map((cv) => axisLabelOf(cv.key)))].join(', ')
-      : 'concentration, or an amount of <OUTPUT>', font: { size: 11 } };
+    const titled = (on) => axisTitle(model, on.map((cv) => cv.key), own);
+    layout.yaxis.title = { text: titled(allIndex ? curves : curves.filter((cv) => !cv.index)), font: { size: 11 } };
     if (right) {
-      const c = themeColors();
-      layout.yaxis2 = { overlaying: 'y', side: 'right', gridcolor: c.grid, zeroline: false, linecolor: c.grid, showgrid: false,
-        automargin: true, title: { text: [...new Set(curves.filter((cv) => cv.index).map((cv) => axisLabelOf(cv.key)))].join(', '), font: { size: 11 } } };
+      // (Its title alone says what it is of: it has nothing to do with what is ticked on Against time.)
+      layout.yaxis2 = { ...rightAxis(layout, titled(curves.filter((cv) => cv.index))), uirevision: undefined };
       layout.margin.r = 64;
     }
+    // Where the material changes along the column, a thin line.
+    const turns = along === 'distance' ? RtmColumn.changes(column) : [];
+    layout.shapes = RtmColumn.lines(turns, themeColors().text);
+    layout.meta = { says: `${listOf([...new Set(curves.map((cv) => labelOf(cv.key)))])} against ${
+      RtmFigure.unitless(layout.xaxis.title.text)}: the run at the fitted numbers, and what was measured` };
+    if (along === 'distance') inLength(traces, layout, RtmColumn.at(column, column.length));
+    if (along === 'depth') inLength(traces, layout, Math.max(...traces.flatMap((t) => t.x)));
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
-    fitTableNow = pointsTable();
+    fitTableNow = pointsTable([]);
     note.textContent = `${along !== 'speciation' ? 'the run at the fitted numbers'
       : totAxis ? `the water at the fitted numbers, with each total of ${curves[0].species} in the cell`
         : `the water at the fitted numbers, held at each ${curves[0].axis}`}`
-      + `${banded ? '; shaded, about 95 % for the curve, from the fitted numbers\' standard errors and correlations' : ''}`;
+      + `${banded ? '; shaded, about 95 % for the curve, from the fitted numbers\' standard errors and correlations' : ''}`
+      + `${turns.length ? `; ${RtmColumn.lined(turns, column)}` : ''}`;
   }
 
   /*
@@ -455,7 +551,7 @@
     const stride = (m && m.stride) || 1;
     const points = [];
     let skipped = 0;
-    ((m && m.data) || []).forEach((tab, table) => tab.kind !== 'speciation' && tab.columns.forEach((key, j) => {
+    dataNow().forEach((tab, table) => tab.kind !== 'speciation' && tab.columns.forEach((key, j) => {
       if (/^sd\(.+\)$/.test(key)) return;
       const index = axisOf(key) === 'index';
       for (const row of tab.rows) {
@@ -545,13 +641,14 @@
         }
       } else {
         // Along the fracture: between the two cells either side, as a straight line; past the ends, the end cell.
-        const xs = m.centres;
-        if (nf === 1 || p.x <= xs[0]) v = at(p.layer);
-        else if (p.x >= xs[nf - 1]) v = at((nf - 1) * stride + p.layer);
+        const xs = RtmColumn.along(m, state.compiled);
+        const x = pointAt(p);
+        if (nf === 1 || x <= xs[0]) v = at(p.layer);
+        else if (x >= xs[nf - 1]) v = at((nf - 1) * stride + p.layer);
         else {
           let c = 0;
-          while (c < nf - 2 && xs[c + 1] < p.x) c++;
-          const f = (p.x - xs[c]) / (xs[c + 1] - xs[c]);
+          while (c < nf - 2 && xs[c + 1] < x) c++;
+          const f = (x - xs[c]) / (xs[c + 1] - xs[c]);
           v = at(c * stride + p.layer) * (1 - f) + at((c + 1) * stride + p.layer) * f;
         }
       }
@@ -596,10 +693,9 @@
   }
   // A point's place for a person: its cell and time, or its distance and time.
   function matchWhere(p, r) {
-    const stride = (state.compiled && state.compiled.stride) || 1;
-    if (p.kind === 'time') return `cell ${p.cell}${p.layer && stride > 1 ? `, rock layer ${p.layer}` : ''}, ${fmtTime(p.t)}`;
-    if (p.kind === 'depth') return `${fmtNumber(p.x)} m into the rock behind cell ${p.cell} at ${fmtTime(p.t === null ? r.t[r.n - 1] : p.t)}`;
-    return `${fmtNumber(p.x)} m at ${fmtTime(p.t === null ? r.t[r.n - 1] : p.t)}`;
+    if (p.kind === 'time') return [placeOf(state.compiled, p.cell, p.layer), fmtTime(p.t)].filter(Boolean).join(', ');
+    if (p.kind === 'depth') return `${RtmColumn.written(p.x)} into the rock behind cell ${p.cell} at ${fmtTime(p.t === null ? r.t[r.n - 1] : p.t)}`;
+    return `${placeWords(p)} at ${fmtTime(p.t === null ? r.t[r.n - 1] : p.t)}`;
   }
   // A residual for a person: an amount's as the factor the run is of what was measured, pH and the like as the difference.
   const matchRes = (res, index) => (index ? `${res < 0 ? '−' : '+'}${fit4(Math.abs(res))}`
@@ -649,7 +745,7 @@
     empty.hidden = true;
     plot.hidden = false;
     const keys = [...new Set(points.map((p) => p.key))];
-    const palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
+    const numberOf = hueNumbers(keys);
     const both = points.some((p) => p.index) && points.some((p) => !p.index);
     const span = { amount: [Infinity, -Infinity], index: [Infinity, -Infinity] };
     const widen = (kind, v) => {
@@ -664,7 +760,7 @@
         if (!js.length) continue;
         const index = points[js[0]].index;
         const kind = index ? 'index' : 'amount';
-        const color = palette[keys.indexOf(key) % palette.length];
+        const color = hue(numberOf(key));
         js.forEach((j) => { widen(kind, points[j].value); widen(kind, run.rows[j].v); });
         traces.push({ type: 'scatter', mode: 'markers', name: `${labelOf(key)}${run.suffix}`,
           x: js.map((j) => points[j].value), y: js.map((j) => run.rows[j].v),
@@ -674,7 +770,13 @@
           hovertemplate: '%{text}<extra></extra>', ...(both && index ? { xaxis: 'x2', yaxis: 'y2' } : {}) });
       }
     }
-    // Each panel square on equal axes, the line of one to one through it; for amounts, twice and half as much dashed.
+    // Each panel square on equal axes, the line of one to one through it; for amounts, twice and half as much dashed. An
+    // axis says the unit where all that is on it is in one.
+    const model = asCompiled();
+    const inOne = (text, index) => {
+      const units = new Set(points.filter((p) => p.index === index).map((p) => unitOf(model, p.key, ownUnit(model))));
+      return units.size === 1 ? withUnit(text, [...units][0]) : text;
+    };
     const c = themeColors();
     const layout = baseLayout();
     layout.hovermode = 'closest';
@@ -690,11 +792,11 @@
       const from = log ? 10 ** range[0] : range[0];
       const to = log ? 10 ** range[1] : range[1];
       const axisOn = (text, anchor) => ({ title: { text, font: { size: 11 } }, type: log ? 'log' : 'linear', range, gridcolor: c.grid,
-        zeroline: false, linecolor: c.grid, exponentformat: 'power', anchor, constrain: 'domain', ...(domain ? { domain } : {}),
-        uirevision: `${text}, ${kind}` });
-      layout[xa === 'x' ? 'xaxis' : 'xaxis2'] = axisOn(`measured${both ? (log ? ', amounts' : ', pH, SI and the like') : ''}`,
+        zeroline: false, linecolor: c.grid, exponentformat: 'power', separatethousands: true, anchor, constrain: 'domain',
+        ...(domain ? { domain } : {}), uirevision: `${text}, ${kind}` });
+      layout[xa === 'x' ? 'xaxis' : 'xaxis2'] = axisOn(inOne(`measured${both ? (log ? ', amounts' : ', pH, SI and the like') : ''}`, !log),
         ya === 'y' ? 'y' : 'y2');
-      layout[ya === 'y' ? 'yaxis' : 'yaxis2'] = { ...axisOn('the run', xa === 'x' ? 'x' : 'x2'), scaleanchor: xa, scaleratio: 1,
+      layout[ya === 'y' ? 'yaxis' : 'yaxis2'] = { ...axisOn(inOne('the run', !log), xa === 'x' ? 'x' : 'x2'), scaleanchor: xa, scaleratio: 1,
         ...(domain ? { domain: [0, 1] } : {}) };
       const line = (k, dash, name) => guides.push({ type: 'scatter', mode: 'lines', x: [from, to], y: [from * k, to * k],
         line: { color: c.text, width: dash ? 1 : 1.2, dash: dash || 'solid' }, hoverinfo: 'skip', showlegend: false, name,
@@ -706,6 +808,7 @@
       panel('amount', 'x', 'y', [0, 0.45]);
       panel('index', 'x2', 'y2', [0.55, 1]);
     } else panel(points[0].index ? 'index' : 'amount', 'x', 'y', null);
+    layout.meta = { says: `The run against what was measured of ${listOf(keys.map(labelOf))}` };
     Plotly.react(plot, [...guides, ...traces], layout, PLOT_CONFIG);
     squares = true;
     // The table: each column, each run; then each run all together, its sum of squares the Fit's misfit.
@@ -738,19 +841,19 @@
       + 'measured less its mean — one where they are the same, nought where the run does no better than that mean, below '
       + 'nought where it does worse; of a column alone, none where its values do not vary.</p>';
     box.hidden = false;
-    fitTableNow = { head: ['column', 'where', timeTitle(), 'distance (m)', 'measured', ...runs.flatMap((run) => [run.label, `residual, ${run.label}`])],
-      name: 'rtm_against_measured',
-      rows: points.map((p, j) => [labelOf(p.key), p.kind === 'time' ? `cell ${p.cell}` : 'along the column',
-        showT(p.t === null ? r.t[r.n - 1] : p.t), p.x, p.value, ...runs.flatMap((run) => (run.rows[j] ? [run.rows[j].v, run.rows[j].res] : [null, null]))]),
+    fitTableNow = { head: ['column', 'unit', 'where', timeTitle(), RtmColumn.head(state.compiled), 'measured', ...runs.flatMap((run) => [run.label, `residual, ${run.label}`])],
+      file: ['one to one'], lengths: [4],
+      rows: points.map((p, j) => [labelOf(p.key), unitOf(model, p.key, ownUnit(model)), p.kind !== 'time' ? 'along the column' : state.compiled && state.compiled.fracture > 1 ? `cell ${p.cell}` : 'the water',
+        showT(p.t === null ? r.t[r.n - 1] : p.t), pointAt(p), p.value, ...runs.flatMap((run) => (run.rows[j] ? [run.rows[j].v, run.rows[j].res] : [null, null]))]),
       extra: [{ name: 'how far off', head: ['column', 'run', 'points', 'bias', 'spread (root mean square)', 'sum of squares',
         'Nash-Sutcliffe efficiency', 'worst residual', 'where'], rows }] };
     const kept = bk ? runs.find((run) => run.r === bk.r) : null;
-    const left = [skipped ? `${skipped} amount${skipped === 1 ? '' : 's'} at or below zero left out` : '',
+    const left = [skipped ? `${howMany(skipped, 'amount')} at or below zero left out` : '',
       mine.after ? `${mine.after} after the run's end` : '', mine.lacks.size ? `this run has ${[...mine.lacks].join(', ')}` : '',
       keptHow && keptHow.lacks.size ? `${bk.label} has ${[...keptHow.lacks].join(', ')}` : '',
       keptHow && keptHow.after ? `${keptHow.after} after the end of ${bk.label}` : '',
       staleFit ? 'the fit was made against other measurements: <DATA> has changed since' : ''];
-    note.textContent = [`${points.length} value${points.length === 1 ? '' : 's'} measured, each column in its own unit`,
+    note.textContent = [`${howMany(points.length, 'value')} measured, each column in its own unit`,
       'this run read between its stored points and cells, linearly',
       runs.some((run) => run.symbol === 'diamond') ? 'the fitted run at the times measured, as the fit ran it' : '',
       kept ? `${bk.label} hollow` : '', ...left].filter(Boolean).join('; ');
@@ -759,6 +862,8 @@
   /** The fitted numbers into the model text, to six figures, each where withValue puts it. */
   function fitApply() {
     if (!state.fitResult) return;
+    const { asked } = state.fitResult;
+    const fresh = !ui.isStale(asked);
     let text = state.text;
     try {
       for (const p of state.fitResult.params) text = RtmModel.withValue(text, p, Number(p.value.toPrecision(6)));
@@ -766,6 +871,8 @@
     const kept = ui.putAside(text);
     state.text = text;
     $('rtmText').value = text;
+    // The text that was fitted, with the fit's own numbers in it, is still the one that the fit is of.
+    if (fresh) asked.of = text;
     ui.renderHighlight();
     ui.showAside(kept);
     state.fit.params.forEach((row, i) => { if (state.fitResult.params[i]) row.start = fmtNumber(Number(state.fitResult.params[i].value.toPrecision(6))); });
@@ -799,8 +906,18 @@
       if (!ev.detail && document.activeElement === document.body) $('rtmFitAdd').focus({ preventScroll: true });
     },
     'rtm:fitGo': () => { readFit(); saveState(); renderFit(); fitGo(); },
-    'rtm:fitRedraw': () => { drawFit(); },
+    'rtm:fitRedraw': () => { drawFit(); ui.tellRun(); },
     'rtm:fitApply': () => fitApply(),
+    'rtm:fitShow': (ev, el) => {
+      const f = state.fitsMade[Number(el.dataset.i)];
+      if (!f) return;
+      state.fitResult = f;
+      renderFitResult();
+      drawFit();
+      ui.renderUn();
+      ui.tellRun();
+      setStatus(`The fit of ${ui.asideWhen(f.asked.at)}. ${nearWords(f, { brief: true })}`, '');
+    },
   });
 
   // What the files after this one use of it.

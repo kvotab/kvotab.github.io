@@ -1147,9 +1147,11 @@ since, and the page as its reader has it: its trees apart or as one, its switche
 own files before those that come. An address asked for in a dialog that was put away
 neither shuts the next one nor writes in it; two files of one name on their way at once
 are both opened; and a row that has to be fetched does not take the choice, or a file
-being closed the keyboard, from who has gone elsewhere. The answers are held by the test,
-so that something is done between the question and the answer. Parts: `waits`, `link`,
-`visit`, `dialog`, `names`, `goes`. 48 checks.
+being closed the keyboard, from who has gone elsewhere. And a file that another page hands
+over is not asked for until the last of the page's scripts has come: where one was still
+on its way it was refused. The answers are held by the test, so that something is done
+between the question and the answer. Parts: `waits`, `link`, `visit`, `dialog`, `names`,
+`goes`, `handed`. 52 checks.
 
     python3 test-late.py
 

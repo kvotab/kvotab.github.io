@@ -25,10 +25,10 @@
    One global, RtmWords.
    ========================================================================== */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(() => root.RtmModel || require('./rtm-model.js'));
   root.RtmWords = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (theModel) {
   'use strict';
 
   const SECTIONS = {
@@ -67,7 +67,7 @@
       batch: 'one well-mixed water, with no distances in it',
       transport: 'a column of cells in a row' }],
     CELLS: ['how many cells the column is cut into: more of them are more exact, and slower', 'help-settings'],
-    LENGTH: ['how long the column is, in metres', 'help-settings'],
+    LENGTH: ['how long the column is, in metres; in a cylinder or a sphere, how thick, from INNER_RADIUS outwards', 'help-settings'],
     GRID: ['how wide each cell is', 'help-settings', {
       linear: 'all alike',
       log: 'thin at the left end and each wider than the one before it, for what happens at a surface',
@@ -77,6 +77,11 @@
     GRID_POWER: ['how the cells widen, with GRID = powerlaw: above 1 they are thinnest at the left end, below 1 at the right', 'help-settings'],
     FACES: ['where each cell begins and ends, in metres from the left end', 'help-settings'],
     SURFACE_LAYER: ['how thick the first cell is, in metres; the others share the rest of the column', 'help-a-surface'],
+    GEOMETRY: ['what the column is cut out of, by which its cells may hold more and more outwards', 'help-settings', {
+      plane: 'a slab or a pipe, as wide at one end as at the other',
+      cylinder: 'what lies round a rod or a hole, or the rod itself, counted to each metre of its length',
+      sphere: 'what lies round a ball, or a grain itself, counted for the whole of it' }],
+    INNER_RADIUS: ['how far from the middle the column begins, in metres, in a cylinder or a sphere; 0 is a solid one', 'help-settings'],
     DIFFUSION: ['whether what is dissolved spreads by itself, from where there is more of it to where there is less', 'help-settings', {
       0: 'it does not',
       1: 'it does',
@@ -89,12 +94,32 @@
       upwind: 'each cell takes in what the one before it holds, which is safe but smears a sharp front',
       limited: 'keeps a sharp front sharper, for a little more work' }],
     VELOCITY: ['how much water flows through, in m/{unit}, to the left below 0; divided by POROSITY it is how fast the water moves', 'help-settings'],
-    POROSITY: ['how much of the column is water, 0.3 for 30 %: the less there is, the faster the same flow goes', 'help-settings'],
+    POROSITY: ['how much of the column is water, 0.3 for 30 %, or a parameter given by cell; the less, the faster the same flow goes', 'help-settings'],
     LEFT: ['what lies beyond the left end', 'help-ends', END('left=')],
     RIGHT: ['what lies beyond the right end', 'help-ends', { ...END('right='), 'semi-infinite': 'the column goes on beyond it' }],
     EXTRA_CELLS: ['how many cells stand for the column beyond its end, with RIGHT = semi-infinite', 'help-ends'],
     TEND: ['how long the run is, in {units}, or with a unit of its own after the number, 30 d', 'help-settings'],
     MAX_STEP: ['the longest step in time the solver may take, in {units}; 0 leaves it to the solver', 'help-settings'],
+    METHOD: ['which solver the model is run with, where none is chosen under Solver; without this line, NDF', 'help-solver', {
+      ndf: 'the page’s own, made for reactions some of which are very much faster than others',
+      bdf: 'the same with the plain BDF formulas, which are a little less exact',
+      auto: 'begins with a quick method, and goes over to the NDF where that one will not do',
+      ros23: 'many plain steps with nothing to search for in them; steady where something changes at once',
+      dp45: 'quick, for reactions none of which is much faster than the others',
+      fbdf: 'a port from Julia: for a large column, or where the NDF does not get through',
+      'fbdf-gmres': 'the same port, for a column too large for the others',
+      qndf: 'a port from Julia of the formulas the NDF has, to compare it with',
+      qbdf: 'a port from Julia of the plain BDF formulas, to compare with',
+      kencarp4: 'a port from Julia: something between the NDF and RadauIIA5',
+      radauiia5: 'a port from Julia, the most exact in each step: for when two others disagree',
+      rodas5p: 'a port from Julia with nothing to search for in its steps: for a run that will not get past something',
+      rosenbrock23: 'a port from Julia of the method ros23, to compare with',
+      trbdf2: 'a port from Julia, quick where little is asked of it',
+      tsit5: 'a port from Julia, quick, for reactions none of which is much faster than the others',
+      vern7: 'the same as tsit5, for small tolerances',
+      defaultodealgorithm: 'a port from Julia that chooses among the others as the run goes' }, ['ndf', 'auto', 'ros23', 'dp45', 'fbdf', 'radauiia5', 'rodas5p', 'tsit5']],
+    RTOL: ['how large a share of an amount a step may be wrong by, where the panel says nothing; without this line, 1e-6', 'help-solver-settings'],
+    ATOL: ['how large an amount a step may be wrong by, where the panel says nothing; without this line, 1e-20', 'help-solver-settings'],
     TIME_UNIT: ['the unit that every time and every rate in the text is in; it changes no number', 'help-time-unit'],
     CLOCK: ['what the clock counts where that is not time, such as an acid added', 'help-time-unit'],
     CONC_UNIT: ['the unit the concentrations are in, for the page to write; it changes no number', 'help-settings'],
@@ -132,7 +157,7 @@
     PECLET: ['how sharp what flows stays on its way: the lower, the more it is smeared', ROCK],
   };
   // A value written another way, and the ones whose names say what they are: a unit.
-  const SAME = { cauchy: 'robin', outflow: 'free', 'debye-hückel': 'debye-huckel', start: '1', yes: '1', true: '1', on: '1', no: '0', false: '0', off: '0' };
+  const SAME = { cauchy: 'robin', outflow: 'free', cylindrical: 'cylinder', radial: 'cylinder', spherical: 'sphere', 'debye-hückel': 'debye-huckel', start: '1', yes: '1', true: '1', on: '1', no: '0', false: '0', off: '0' };
 
   const BIND = 'help-surface';
   const REAL_GAS = 'help-gas';
@@ -209,6 +234,7 @@
     DATA: {
       time: ['when each row was measured, in {units}', 'help-data-section'],
       distance: ['how far along the column each row was measured, in metres', 'help-data-section'],
+      radius: ['how far from the middle of a cylinder or a sphere each row was measured, in metres', 'help-data-section'],
       depth: ['how deep into the rock each row was measured, in metres', 'help-data-section'],
     },
     TABLE: {
@@ -226,7 +252,7 @@
   /** Names that mean something where they take a value, `name = ...`, by section, in lower case. */
   const KEYS = {
     SPECIES: {
-      d: ['how fast it spreads by itself in the water, in m²/{unit}', 'help-species-section'],
+      d: ['how fast it spreads by itself in the water, in m²/{unit}: a number, or a parameter given by cell', 'help-species-section'],
       dm: ['how fast it spreads in the rock beside the water, in m²/{unit}; without it, it never enters the rock', ROCK],
       de: ['how fast it spreads in the rock beside the water, in m²/{unit}; without it, it never enters the rock', ROCK],
       kd: ['how strongly the rock holds it, in m³/kg', ROCK],
@@ -252,6 +278,7 @@
       tc: ['the gas’s critical temperature, in kelvin', REAL_GAS],
       pc: ['the gas’s critical pressure, in atm', REAL_GAS],
       omega: ['the gas’s acentric factor, how far its molecules are from round', REAL_GAS],
+      vm: ['how much room a mole of the solid takes up, in cm³: for the volume of the minerals, on the charts', 'help-minerals'],
     },
     REACTIONS: {
       k: ['how fast it goes: the rate is k times how much there is of each on the left', 'help-reactions-section'],
@@ -328,32 +355,32 @@
     interp: ['a table read at a place or a time, between its rows', 'help-table-section'],
   };
 
+  /** Cells given by where they are, in metres: a part of the column, 0-0.35m, and one place, 0.2m, in <PARAMETERS> and <INITIAL>. */
+  const PLACES = {
+    PARAMETERS: { part: ['the cells whose middle lies between these two places, in metres along the column', 'help-parameters-section'],
+      place: ['the cell at this place, in metres along the column', 'help-parameters-section'] },
+    INITIAL: { part: ['the cells whose middle lies between these two places, in metres along the column', 'help-initial-section'],
+      place: ['the cell at this place, in metres along the column', 'help-initial-section'] },
+  };
+  const METRES = /^(\s*[^\s,;]+[\s,;]+)((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(m?-(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)?m)(?=[\s,;]|$)/;
+
   const IN_EXPRESSIONS = new Set(['REACTIONS', 'PARAMETERS', 'INITIAL', 'OUTPUT', 'DATA']);
 
-  /** The line a place in a text is on: { from, code, section, header }, the comment off it, its section that of the heading above it. */
+  /** The line a place in a text is on, as the compiler reads it: { from, code, section, header }, its section that of the heading above it. */
   function lineAt(text, pos) {
-    const from = text.lastIndexOf('\n', pos - 1) + 1;
-    const nl = text.indexOf('\n', from);
-    const raw = text.slice(from, nl < 0 ? text.length : nl);
-    const at = /(^|\s)#/.exec(raw);
-    const code = at ? raw.slice(0, at.index + at[1].length) : raw;
-    const HEAD = /^\s*<\s*([A-Za-z_]+)(?:\s+[^\s<>]+)*\s*>\s*$/;
-    const own = HEAD.exec(code);
-    let section = own ? own[1].toUpperCase() : '';
-    const above = section ? [] : text.slice(0, from).split('\n');
-    for (let i = above.length - 1; i >= 0 && !section; i -= 1) {
-      const m = HEAD.exec(above[i].replace(/(^|\s)#.*$/, '$1'));
-      if (m) section = m[1].toUpperCase();
-    }
-    return { from, code, section, header: !!own };
+    const from = pos ? text.lastIndexOf('\n', pos - 1) + 1 : 0;
+    let n = 0;
+    for (let i = text.indexOf('\n'); i >= 0 && i < from; i = text.indexOf('\n', i + 1)) n += 1;
+    const { code, section, header } = theModel().textLines(text)[n];
+    return { from, code, section, header: !!header };
   }
 
-  /** The value of a setting's line: what it is written as, its sentence, and the other values offered in its place. */
-  function valueOf(word, of) {
+  /** The value of a setting's line: what it is written as, its sentence, and the other values offered in its place, `offered` where they are not all of them. */
+  function valueOf(word, of, offered = Object.keys(of)) {
     const own = String(word).toLowerCase();
     const key = of[own] !== undefined ? own : SAME[own];
     if (key === undefined || of[key] === undefined) return null;
-    return { word, says: of[key], others: Object.keys(of).filter((k) => k !== key) };
+    return { word, says: of[key], others: offered.filter((k) => k !== key) };
   }
 
   /**
@@ -390,7 +417,7 @@
       if (!entry) return null;
       const p = from + m[1].length + m[2].length + m[3].length;
       const out = { ...say('setting', m[2].toUpperCase(), entry), valueAt: p };
-      const value = entry[2] && valueOf(m[4], entry[2]);
+      const value = entry[2] && valueOf(m[4], entry[2], entry[3]);
       if (value) out.value = { ...value, start: p, end: p + m[4].length };
       return out;
     }
@@ -399,6 +426,11 @@
       // <TABLE name log>: the word after the name; the name itself is a name.
       const more = section === 'TABLE' && w && w.word.toUpperCase() !== 'TABLE';
       return more ? say('word', w.word, WORDS.TABLE[w.word.toLowerCase()]) : say('section', `<${section}>`, SECTIONS[section]);
+    }
+    // The cells a line is of, given in metres, wherever in them the caret is.
+    if (PLACES[section]) {
+      const m = METRES.exec(code);
+      if (m && a >= m[1].length && b <= m[1].length + m[2].length) return say('word', m[2], PLACES[section][m[3] ? 'part' : 'place']);
     }
     // A key and the number it is given, wherever in the two the caret is.
     if (KEYS[section]) {
@@ -438,5 +470,5 @@
     return w.word === written ? say('read', w.word, read) : null;
   }
 
-  return { SECTIONS, SETTINGS, SAME, WORDS, KEYS, READS, FUNCTIONS, wordAt };
+  return { SECTIONS, SETTINGS, SAME, WORDS, KEYS, READS, FUNCTIONS, PLACES, wordAt };
 }));

@@ -11,12 +11,17 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, esc, listOf, afterPress, redraw, state, TABS, saveState, request, methodRefusal, worksInline, inlineWarning, endWorker, repaint,
-    infoRefresh, setStatus, setProgress, timeUnit, fmtTime, fmtNumber, fmtPe, fmtMv, fmtLength, renderTimeIn,
+    $, esc, listOf, howMany, afterPress, redraw, state, TABS, notice, noNotice, stampOf, saveState, request, methodRefusal, worksInline, inlineWarning, endWorker,
+    repaint,
+    infoRefresh, setStatus, setProgress, timesOf, timeUnit, textUnit, fmtTime, fmtNumber, fmtPe, fmtMv, renderTimeIn,
     // rtm-ui-solver.js
-    solverPayload, methodLabel,
+    tendGiven, solverPayload, methodLabel, updateSolverOptions,
+    // rtm-ui-lanes.js
+    stopMany,
+    // rtm-ui-pq.js
+    pqStop,
     // rtm-ui-charts.js
-    renderSeriesList, renderBeside, renderCells, renderProfileSpecies, renderGradSpecies, renderUnits, drawEvery, tickMoving,
+    renderSeriesList, renderBeside, renderCells, renderProfileSpecies, renderGradSpecies, renderUnits, drawEvery, tickMoving, openAlong,
     drawRun, profilePlayer, asHeldWords,
     // rtm-ui-composition.js
     renderComp, compPlayer,
@@ -31,11 +36,11 @@
     // rtm-ui-panel.js
     showTab,
     // rtm-ui-text.js
-    openExampleView, renderLineNumbers, showChanges,
+    clockBegins, openExampleView, renderLineNumbers, showChanges, asideWhen,
     // rtm-ui-gallery.js
     mineDrawn,
     // rtm-ui-phreeqc.js
-    pqRenderView,
+    pqRenderView, pqOffer,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -49,84 +54,130 @@
     compileTimer = due;
   }
 
-  async function compile() {
+  /*
+    A COMPILE THAT TAKES ITS TIME -- a column of ten thousand cells -- says so, and can be stopped as a run can. One that
+    takes all the memory there is takes the page down with it, and the next visit, which opens on the same text, would go
+    the same way. So the text is marked in the browser's storage while a slow compile of it goes on, and a page that finds
+    the mark on the text it opens on shows the text and compiles it when it is asked to (rtm-ui.js).
+  */
+  const COMPILING_KEY = 'kvot-rtm-compiling-v1';
+  const SLOW_COMPILE = 700;
+  function markCompiling(text) {
+    try {
+      if (text === null) localStorage.removeItem(COMPILING_KEY);
+      else localStorage.setItem(COMPILING_KEY, stampOf(text));
+    } catch (e) { ignoreFailure('the mark of a slow compile', e); }
+  }
+  /** Whether the page went down, or was left, in the middle of a slow compile of the text it now opens on. */
+  function leftCompiling() {
+    try { return localStorage.getItem(COMPILING_KEY) === stampOf(state.text); } catch (e) { return false; }
+  }
+  /** A compile begun, and what to do when it is over. */
+  function compileBegun(text) {
+    // The page does the work itself: nothing it could show would be seen before it is over.
+    if (worksInline()) markCompiling(text);
+    const due = setTimeout(() => {
+      if (state.running) return;
+      state.compiling = text;
+      markCompiling(text);
+      $('rtmStop').disabled = false;
+      setStatus('Compiling the model…');
+    }, SLOW_COMPILE);
+    return () => {
+      clearTimeout(due);
+      if (state.compiling !== text && !worksInline()) return;
+      state.compiling = null;
+      markCompiling(null);
+      if (!state.running) $('rtmStop').disabled = true;
+    };
+  }
+
+  let underWay = null;        // { text, done }: the compile that is going on
+  /** The text compiled: whether it could be. One that is being compiled already, as where Run is pressed meanwhile, is waited for and not asked for again. */
+  function compile() {
+    if (underWay && underWay.text === state.text) return underWay.done;
+    const one = { text: state.text, done: null };
+    underWay = one;
+    one.done = compileText().finally(() => { if (underWay === one) underWay = null; });
+    return one.done;
+  }
+
+  async function compileText() {
     // The one put off a moment after the last keystroke would compile this text again: landing after a run, it replaced
     // "Done in 0.6 s ..." with "Compiled: ...", which reads as though nothing had been run at all.
     clearTimeout(compileTimer);
     compileTimer = null;
     saveState();
-    // What has changed since the text was opened, as of this text.
+    ui.keepTyped();
+    noNotice('went');
+    // What has changed since the text was opened, as of this text; and whether what is drawn is still of it.
     showChanges();
+    ui.tellRun();
+    pqOffer();
     const note = state.textNote ? ` ${state.textNote}` : '';
+    const tone = state.textNoteTone || 'ok';
     state.textNote = null;
+    state.textNoteTone = null;
     // The text this compile is of, noted when all that follows from the answer is on the page (state.compiledText).
     const text = state.text;
-    try {
-      const reply = await request({ type: 'compile', text });
-      // Another text since: what is said of this one says nothing of that, which has a compile of its own coming.
-      if (state.text !== text) return true;
-      state.compiled = reply.model;
-      state.compileError = null;
-      renderFacts();
-      renderSeriesList();
-      renderCells();
-      renderUnits();
-      renderComp();
-      renderDg();
-      renderSw();
-      renderFit();
-      renderUn();
-      ui.renderTune();
-      drawJacobianPattern();
-      const m = reply.model;
-      const warn = m.warnings.length ? ` ${m.warnings.length} warning${m.warnings.length > 1 ? 's' : ''}: ${m.warnings[0]}` : '';
-      if (!state.running) {
-        setStatus(`Compiled: ${m.nspecies} species, ${m.nreactions} reactions, ${m.cells} cell`
-          + `${m.cells === 1 ? '' : 's'} — ${m.states} equations, Jacobian with ${m.nnz} non-zeros `
-          + `(${(100 * m.density).toFixed(2)} % of the matrix). Ready to run.${warn}${note}`, 'ok');
-        linkLines($('rtmStatus'));
-      }
-      // The warnings one a line, a line of the text one names a link to it; a name thought mistyped, a fix for it.
-      redraw($('rtmModelNote'), m.warnings.map((w) => {
-        const li = document.createElement('li');
-        li.textContent = w;
-        linkLines(li);
-        const fix = (m.fixes || []).find((f) => w.startsWith(`Line ${f.line}: ${f.name} is used up`));
-        for (const to of fix ? fix.meant : []) {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'rtm-fix';
-          b.dataset.onClick = 'rtm:fixName';
-          b.dataset.line = String(fix.line);
-          b.dataset.from = fix.name;
-          b.dataset.to = to;
-          b.textContent = `Change to ${to}`;
-          li.append(' ', b);
-        }
-        return li;
-      }));
-      $('rtmModelNote').hidden = !m.warnings.length;
-      renderLineNumbers();
-      infoRefresh();
-      state.compiledText = text;
-      return true;
-    } catch (e) {
-      if (state.text !== text) return true;
-      state.compiled = null;
-      state.compileError = e;
-      // What the text before this one was warned of, by its lines, is not said of this one.
-      $('rtmModelNote').replaceChildren();
-      $('rtmModelNote').hidden = true;
-      renderFacts();
-      renderLineNumbers();
-      infoRefresh();
-      if (!state.running) {
-        setStatus(`The model does not compile: ${e.message}${note}`, 'error');
-        linkLines($('rtmStatus'));
-      }
-      state.compiledText = text;
-      return false;
+    let reply;
+    const over = compileBegun(text);
+    try { reply = await request({ type: 'compile', text }); } catch (e) { return notCompiled(e, text, note); } finally { over(); }
+    // Another text since: what is said of this one says nothing of that, which has a compile of its own coming.
+    if (state.text !== text) return true;
+    state.compiled = reply.model;
+    state.compileError = null;
+    drawAll([renderFacts, updateSolverOptions, renderSeriesList, renderCells, renderUnits, renderComp, renderDg, renderSw, renderFit, renderUn, ui.renderTune,
+      drawJacobianPattern]);
+    const m = reply.model;
+    const warn = m.warnings.length ? ` ${m.warnings.length} warning${m.warnings.length > 1 ? 's' : ''}: ${m.warnings[0]}` : '';
+    if (!state.running) {
+      setStatus(`Compiled: ${m.nspecies} species, ${howMany(m.nreactions, 'reaction')}, ${howMany(m.cells, 'cell')}: ${
+        howMany(m.states, 'equation')}. Ready to run.${warn}${note}`, tone);
+      linkLines($('rtmStatus'));
     }
+    ui.showProblems(m.problems, 'warn');
+    renderLineNumbers();
+    infoRefresh();
+    state.compiledText = text;
+    return true;
+  }
+
+  /** What follows from a text that was refused; or from a worker that broke down on it, which says nothing of the text. */
+  function notCompiled(e, text, note) {
+    // Too large for this browser, it may be: it is asked about again before the next worker is given it.
+    if (e.broke) state.mostEquations = 0;
+    if (state.text !== text) return true;
+    state.compiled = null;
+    state.compileError = e;
+    // Everything wrong with it, each on its line; what the text before this one was warned of is not said of this one.
+    ui.showProblems(e.faults || [], 'error', e.whole !== false);
+    renderFacts();
+    renderLineNumbers();
+    infoRefresh();
+    if (!state.running) {
+      setStatus(`${e.broke ? 'The model could not be compiled' : 'The model does not compile'}: ${e.message}${note}`, 'error');
+      linkLines($('rtmStatus'));
+    }
+    state.compiledText = text;
+    return false;
+  }
+
+  /**
+   * Each of these done, one that fails not keeping the rest from it. A chart or a list that cannot be drawn is a fault
+   * of the page's and none of the model's, and is said as that: the numbers are there all the same.
+   */
+  function drawAll(work) {
+    let first = null;
+    for (const f of work) {
+      try { f(); } catch (e) {
+        first = first || e;
+        reportFailure('drawing', e);
+      }
+    }
+    if (!first) { noNotice('drawing'); return; }
+    notice('drawing', `Something on the page could not be drawn: ${first.message}. The numbers are not touched by it: they can be saved, and the rest goes on.`,
+      { tone: 'error', shut: true });
   }
 
   /*
@@ -137,7 +188,8 @@
     selected and the keyboard in it.
   */
   const LINE_NAMED = /\b([Ll]ine) (\d+)\b/g;
-  function linkLines(el) {
+  /** `now`: where the lines are of a text that has changed since, which line of the text in the page each is: 0, none. */
+  function linkLines(el, now = null) {
     const found = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -150,12 +202,14 @@
       // matchAll starts where the expression's last test left it.
       LINE_NAMED.lastIndex = 0;
       for (const m of node.data.matchAll(LINE_NAMED)) {
+        const at = now ? now(Number(m[2])) : Number(m[2]);
+        if (!at) continue;
         frag.append(node.data.slice(last, m.index));
         const link = document.createElement('button');
         link.type = 'button';
         link.className = 'rtm-line-link';
         link.dataset.onClick = 'rtm:goLine';
-        link.dataset.line = m[2];
+        link.dataset.line = String(at);
         link.textContent = m[0];
         frag.append(link);
         last = m.index + m[0].length;
@@ -165,56 +219,12 @@
     }
   }
 
-  /*
-    A FIX OFFERED: a name a warning thinks mistyped changed, on its line, into
-    the one it may have meant -- every place the name stands as a name in the
-    line's equation, nothing else -- as if typed: the browser's own insertText,
-    so that Cmd+Z takes it back as it would a keystroke, and the text compiled
-    again as after any typing.
-  */
-  function fixName(line, from, to) {
-    const ta = $('rtmText');
-    const lines = ta.value.split('\n');
-    const text = lines[line - 1];
-    if (text === undefined) return;
-    // The equation: the line up to its first comma outside brackets.
-    let depth = 0;
-    let end = text.length;
-    for (let k = 0; k < text.length; k += 1) {
-      const ch = text[k];
-      if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-      else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
-      else if (ch === ',' && depth === 0) { end = k; break; }
-    }
-    const eq = text.slice(0, end);
-    // Each word of it that is the name, a coefficient before it or not: 2Bx, 0.5 Bx.
-    const fixed = eq.replace(/\S+/g, (tok) => {
-      const m = /^((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)?(.*)$/.exec(tok);
-      return m[2] === from ? `${m[1] || ''}${to}` : tok;
-    });
-    if (fixed === eq) {
-      setStatus(`${from} is not on line ${line} any more: the text has changed since the warning.`, 'warn');
-      return;
-    }
-    if (state.tab !== 'model') showTab('model');
-    let start = 0;
-    for (let i = 0; i < line - 1; i += 1) start += lines[i].length + 1;
-    ta.focus({ preventScroll: true });
-    ta.setSelectionRange(start, start + eq.length);
-    // As typed, for the browser's undo; where it will not, set, and said to the page as typing is.
-    if (!document.execCommand('insertText', false, fixed)) {
-      ta.setRangeText(fixed, start, start + eq.length, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    // What changed, shown: the equation as it is now, selected, its line in view.
-    ta.setSelectionRange(start, start + fixed.length);
-    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
-    ta.scrollTop = Math.max(0, (line - 1) * lh - ta.clientHeight / 3);
-  }
-
   /** Line n of the model text: on the Model tab, scrolled to, selected whole, the keyboard in it. */
   function goLine(n) {
     const ta = $('rtmText');
+    // Named in a window over the page, that is shut: the line is under it.
+    const over = document.querySelector('dialog[open]');
+    if (over) over.close();
     const lines = ta.value.split('\n');
     if (!(n >= 1 && n <= lines.length)) return;
     if (state.tab !== 'model') showTab('model');
@@ -307,11 +317,13 @@
     // All of a name's lines stay listed while the caret stays on it.
     if (!usesNow || usesOpen !== `${usesNow.kind}|${usesNow.name}`) usesOpen = '';
     const here = text.slice(0, ta.selectionStart).split('\n').length;
-    const key = usesNow ? `${usesNow.kind}|${usesNow.name}|${usesOpen === `${usesNow.kind}|${usesNow.name}`}|${here}|`
-      + usesNow.places.map((p) => `${p.line}:${p.start}`).join(',') : JSON.stringify([word, number, timeUnit().symbol]);
+    // A species' name as the page reads it, whose digits and sign say what it is made of and its charge.
+    const as = usesNow && usesNow.kind === 'species' ? RtmChecks.readAs(text, usesNow.name) : '';
+    const key = usesNow ? `${usesNow.kind}|${usesNow.name}|${as}|${usesOpen === `${usesNow.kind}|${usesNow.name}`}|${here}|`
+      + usesNow.places.map((p) => `${p.line}:${p.start}`).join(',') : JSON.stringify([word, number, textUnit().symbol]);
     if (key !== usesDrawn) {
       usesDrawn = key;
-      if (usesNow || !(word || number)) drawUses(box, usesNow, here);
+      if (usesNow || !(word || number)) drawUses(box, usesNow, here, as);
       else drawWord(box, word, number);
     }
     const lines = new Set(usesNow ? usesNow.places.map((p) => p.line) : []);
@@ -320,10 +332,11 @@
       renderLineNumbers();
     }
     markUses(usesNow);
+    ui.markProblems();
   }
 
-  /** The sentence under the text: the name, then what each kind of line does with it, each line a link. */
-  function drawUses(box, uses, here) {
+  /** The sentence under the text: the name, what it is read as, then what each kind of line does with it, each line a link. */
+  function drawUses(box, uses, here, as) {
     box.replaceChildren();
     if (!uses) {
       box.textContent = 'Put the cursor on a name to see where it is used, or on another word to see what it means.';
@@ -337,10 +350,10 @@
     rename.className = 'rtm-line-link rtm-rename-link';
     rename.dataset.onClick = 'rtm:rename';
     rename.textContent = 'rename…';
-    box.append(name, ' ', rename, ' — ');
+    box.append(name, ' ', rename, ' — ', as);
     const open = usesOpen === `${uses.kind}|${uses.name}`;
     const terms = new Set(USE_TERMS.flatMap((r) => uses.roles[r] || []));
-    let said = 0;
+    let said = as ? 1 : 0;
     for (const [role, one, several] of USE_WORDS[uses.kind]) {
       let lines = uses.roles[role] || [];
       if (role === 'read' && uses.kind === 'species') lines = lines.filter((l) => !terms.has(l));
@@ -373,7 +386,7 @@
 
   /** What a word means, and which number the caret is on: the word, its sentence, the value it has and the others it might, the ways on. */
   function drawWord(box, word, number) {
-    const u = timeUnit();
+    const u = textUnit();
     const strong = (text) => { const b = document.createElement('strong'); b.textContent = text; return b; };
     const link = (text, data) => {
       const b = document.createElement('button');
@@ -596,30 +609,34 @@
 
   /*
     WHAT THE PAGE SOLVES, said from the compiled model a sentence at a
-    time: a batch, or a column and the rock behind it, and for how long; the
+    time: a batch, or a column, what it is a cut through, its layers and the
+    rock behind it, and for how long; the
     species and the reactions with a rate law; what moves, and through which
     ends; the relations held at equilibrium and how, between activities or
     concentrations, with exchangers, surfaces, the electron, a gas, solid
     solutions; the temperature; parameters, tables, what is read at the
     clock; and how many equations that makes.
   */
-  function renderFacts() {
-    renderAbout();
-    const el = $('rtmFacts');
-    const m = state.compiled;
-    if (!m) { el.textContent = state.compileError ? 'Does not compile; see the Model tab.' : 'Not compiled yet.'; return; }
+  const factsOf = (m, own) => timesOf(m, () => factsIn(m, own));
+  function factsIn(m, own) {
     const s = m.settings;
-    const count = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
+    const count = (n, one, many) => `${RtmLook.count(n)} ${n === 1 ? one : many || `${one}s`}`;
     const say = [];
-    const tend = fmtTime(s.TEND);
+    // The panel's time goes before the text's.
+    const tend = own > 0 && own !== s.TEND ? `${fmtTime(own)}, as Simulated time says (the text: ${fmtTime(s.TEND)})` : fmtTime(s.TEND);
     if (m.transport) {
       // The layout in words: its kind, the number that shapes it, and a pinned surface layer when there is one.
       const g = m.grid || { kind: s.GRID };
       const shape = g.kind === 'log' ? `on a log grid, the last cell ${g.ratio}× the first`
         : g.kind === 'powerlaw' ? `on a power-law grid, exponent ${g.power}`
           : g.kind === 'faces' ? 'its faces as given' : g.kind === 'linear' ? 'evenly spaced' : `on a ${g.kind} grid`;
-      say.push(`A column of ${count(m.fracture, 'cell')} over ${fmtLength(m.length != null ? m.length : s.LENGTH)}, ${shape}`
-        + `${g.surface > 0 ? `, the first a surface layer ${g.surface} m thick` : ''}, run for ${tend}.`);
+      const words = { number: fmtNumber, cells: (n) => count(n, 'cell') };
+      const column = RtmColumn.what(m, words);
+      say.push(`${column[0].toUpperCase()}${column.slice(1)}, ${shape}`
+        + `${g.surface > 0 ? `, the first a surface layer ${RtmColumn.written(g.surface)} thick` : ''}, run for ${tend}.`);
+      const made = RtmColumn.made(m, words);
+      if (made) say.push(`${made}.`);
+      if (!m.shape.plain) say.push(`What is in it, and what crosses its ends, is counted ${m.shape.counted.per}.`);
     } else {
       say.push(`A batch, one well-mixed water, run for ${tend}.`);
     }
@@ -631,8 +648,8 @@
         // needs to see of a layout worked out for them.
         const x = m.matrix;
         const why = { matched: 'worked out from the path', e: 'FARFCOMP’s rule', given: 'MATRIX_FIRST' }[x.rule] || '';
-        say.push(`Behind each cell, rock in ${count(x.n, 'matrix layer')} to ${x.total} m, ${x.grid}: the first `
-          + `${fmtLength(x.thickness[0])}${why ? ` (${why})` : ''}${x.n > 1 ? `, growing by ${x.ratio.toFixed(3)}` : ''}; `
+        say.push(`Behind each cell, rock in ${count(x.n, 'matrix layer')} to ${RtmColumn.written(x.total)}, ${x.grid}: the first `
+          + `${RtmColumn.written(x.thickness[0], x.thickness[0], 3)}${why ? ` (${why})` : ''}${x.n > 1 ? `, growing by ${x.ratio.toFixed(3)}` : ''}; `
           + `porosity ${x.porosity}, ${fmtNumber(x.aw)} m² of wall per m³ of water.`);
         say.push(x.enters.length ? `${listOf(x.enters)} enter${x.enters.length === 1 ? 's' : ''} the rock.`
           : 'Nothing enters the rock.');
@@ -643,7 +660,8 @@
           + `${s.DIFFUSION_GRADIENT === 'activity' ? ' down the activities' : ''}`);
       }
       if (s.ADVECTION && s.VELOCITY) {
-        moves.push(`${s.ADVECTION_SCHEME === 'limited' ? 'limited ' : ''}advection at ${fmtNumber(s.VELOCITY)} m/${timeUnit().symbol}`
+        moves.push(`${s.ADVECTION_SCHEME === 'limited' ? 'limited ' : ''}advection at ${fmtNumber(s.VELOCITY)} m/${timeUnit(m).symbol}`
+          + (RtmColumn.round(m) ? ` through the inner face, slower as the ${m.shape.geometry} widens` : '')
           + (m.travelTime ? `, a travel time of ${fmtTime(m.travelTime)}` : ''));
       }
       say.push(moves.length ? `Transport by ${moves.join(' and ')}${s.PECLET > 0 && s.ADVECTION ? `; Peclet number ${s.PECLET}` : ''}.`
@@ -654,15 +672,20 @@
         free: 'the flow takes what it takes', 'semi-infinite': 'the column goes on past it',
         reservoir: 'a well-mixed water of its own, which reacts',
       };
-      say.push(`The left end is ${s.LEFT}${does[s.LEFT] ? `: ${does[s.LEFT]}` : ''}.`);
-      say.push(`The right end is ${s.RIGHT}${does[s.RIGHT] ? `: ${does[s.RIGHT]}` : ''}`
+      say.push(RtmColumn.solid(m) ? `It goes in to its ${m.shape.geometry === 'cylinder' ? 'axis' : 'middle'}, where nothing crosses.`
+        : `The ${RtmColumn.round(m) ? 'inner face' : 'left end'} is ${s.LEFT}${does[s.LEFT] ? `: ${does[s.LEFT]}` : ''}.`);
+      say.push(`The ${RtmColumn.round(m) ? 'outer face' : 'right end'} is ${s.RIGHT}${does[s.RIGHT] ? `: ${does[s.RIGHT]}` : ''}`
         + `${m.extra ? `, in ${count(m.extra.n, 'more cell')}` : ''}.`);
     }
     if (m.nequilibria) {
       const n = m.nequilibria;
       const h = m.heldEquilibria;
       const a = m.activity;
-      say.push(`${count(n, 'relation')} at equilibrium, which conserve${n === 1 ? 's' : ''} ${count(m.nconserved, 'total')}.`);
+      // Without EQUILIBRATE a relation is in force only by a kf of its own.
+      const idle = s.EQUILIBRATE ? 0 : n - m.nfast;
+      say.push(!idle ? `${count(n, 'relation')} at equilibrium, which conserve${n === 1 ? 's' : ''} ${count(m.nconserved, 'total')}.`
+        : `${idle < n ? `${count(m.nfast, 'relation')} at equilibrium, by the kf on ${m.nfast === 1 ? 'its line' : 'their lines'}, and ${idle}`
+          : count(n, 'relation')} written, not in force: EQUILIBRATE is 0.`);
       if (m.speciated) {
         say.push(`The water is brought to equilibrium before the run starts, in ${count(m.speciated.iterations, 'iteration')}.`);
       }
@@ -674,7 +697,7 @@
           + `${h.complementarity ? (h.complementarity === h.minerals ? `, held by complementarity with no events`
             : `, ${h.complementarity} of them held by complementarity with no events`) : ''}.`);
       }
-      if (a) {
+      if (a && idle < n) {
         const name = { davies: 'Davies', sit: 'SIT', pitzer: 'Pitzer', llnl: 'LLNL’s B-dot' }[a.kind] || 'Debye–Hückel';
         const own = [
           ...(a.kind === 'sit' ? [`${count(a.sit, 'pair')} in <SIT>`] : []),
@@ -689,7 +712,7 @@
           + `${typeof a.temperature === 'number' ? `${a.temperature}\u00a0°C` : 'each cell’s temperature'}, for ${count(a.ions, 'ion')}`
           + `${own.length ? `, with ${own.join(', ')}` : ''}${vol}.`);
         if (a.conductance) say.push('The conductance, the density and the viscosity come from <CONDUCTANCE>.');
-      } else {
+      } else if (idle < n) {
         say.push('The relations hold between concentrations: no activity coefficients.');
       }
       if (m.exchange) {
@@ -723,7 +746,7 @@
     // water with no relation at equilibrium as of one with them; the minerals named where the model has any.
     if (m.evaporation) {
       const E = m.evaporation;
-      const tu = timeUnit();
+      const tu = timeUnit(m);
       const left = 1 - E * ((m.settings && m.settings.TEND) || 0);
       say.push(`The water ${E > 0 ? 'taken away' : 'added'} at ${fmtNumber(Math.abs(E))} kg to each kg there was at the start `
         + `in each ${tu.name}, ${fmtNumber(left)} kg of it left at the end: everything in it ${E > 0 ? 'concentrates' : 'is diluted'} `
@@ -742,15 +765,6 @@
       say.push(`The temperature is ${how}${k ? `; ${k} log K ${k === 1 ? 'follows' : 'follow'} it, by dH or an analytic `
         + 'expression' : ''}.`);
     }
-    // The unit labels follow the model: a run in years should not be asked
-    // for a "from" time in seconds.
-    const u = timeUnit();
-    $('rtmTendUnit').textContent = u.clock ? `${u.plural}, on the model's clock; blank uses TEND from the text`
-      : `${u.plural}, or with a unit; blank uses TEND from the text`;
-    $('rtmHmaxUnit').textContent = `${u.plural}; 0: a tenth of the run for the NDF, no limit for the ports`;
-    $('rtmH0Unit').textContent = `${u.plural}; 0: chosen from the derivative at the start`;
-    // The charts' time: in the model's unit, or in pore volumes where the water flows; each "from" in it.
-    renderTimeIn();
     if (m.nparameters) say.push(`${count(m.nparameters, 'parameter')}: ${m.parameters.join(', ')}.`);
     if (m.tables && m.tables.length) say.push(`${count(m.tables.length, 'table')}: ${m.tables.join(', ')}.`);
     // A release history, or anything else a rate law reads at the clock, and
@@ -770,12 +784,37 @@
       const c = h.cells;
       const contiguous = c.every((v, k) => k === 0 || v === c[k - 1] + 1);
       const where = c.length === 1 ? `cell ${c[0]}`
-        : contiguous ? `cells ${c[0]}–${c[c.length - 1]}` : `${c.length} cells`;
+        : contiguous ? `cells ${c[0]}–${c[c.length - 1]}` : count(c.length, 'cell');
       say.push(`${h.species} is held in ${where}.`);
     }
     if (m.anyMass) say.push('A mass matrix is in force.');
     say.push(`${count(m.states, 'equation')} to solve, with ${count(m.nnz, 'non-zero')} in their Jacobian.`);
-    el.replaceChildren(...say.map((t) => {
+    return say;
+  }
+
+  function renderFacts() {
+    renderAbout();
+    const el = $('rtmFacts');
+    const m = state.compiled;
+    $('rtmEquationsGo').hidden = !m;
+    if (!m) {
+      const wrong = state.problems.filter((p) => p.tone === 'error');
+      const at = wrong.find((p) => p.line);
+      el.textContent = !state.compileError ? 'Not compiled yet.'
+        : `The model does not compile${wrong.length > 1 ? `: ${wrong.length} mistakes, the first on` : at ? ':' : '.'}${at ? ` line ${at.line}.` : ''}`;
+      linkLines(el);
+      return;
+    }
+    // The unit labels follow the model: a run in years should not be asked
+    // for a "from" time in seconds.
+    const u = textUnit();
+    $('rtmTendUnit').textContent = u.clock ? `${u.plural}, on the model's clock; blank uses TEND from the text`
+      : `${u.plural}, or with a unit; blank uses TEND from the text`;
+    $('rtmHmaxUnit').textContent = `${u.plural}; 0: a tenth of the run for the NDF, no limit for the ports`;
+    $('rtmH0Unit').textContent = `${u.plural}; 0: chosen from the derivative at the start`;
+    // The charts' time: in the model's unit, or in pore volumes where the water flows; each "from" in it.
+    renderTimeIn();
+    el.replaceChildren(...factsOf(m, tendGiven()).map((t) => {
       const p = document.createElement('p');
       p.textContent = t;
       return p;
@@ -785,6 +824,113 @@
   /* ---------------------------------------------------------------------
      Running
      --------------------------------------------------------------------- */
+  /*
+    WHAT THE RUN THAT IS GOING ON HAS COME TO, as its worker hands it over
+    every two seconds (rtmHandOver in rtm-worker.js). Stop ends the worker,
+    and a worker may break down with its memory full after an hour: this is
+    then what there is of the run, and it is drawn as far as it goes. No more
+    is held than PARTS_MOST: past that, every other point is let go.
+  */
+  const PARTS_MOST = 64e6;    // bytes
+  let going = null;           // { given, m, started, tend, parts: [{ t, y, between }], width, held, nsteps, before }, or null; m, the model run
+  function takePart(run, { t, y, between, nsteps, tend }) {
+    run.parts.push({ t, y, between });
+    run.width = y.length / t.length;
+    run.held += y.byteLength;
+    run.nsteps = nsteps;
+    run.tend = tend;
+    if (run.held <= PARTS_MOST) return;
+    const { width } = run;
+    run.held = 0;
+    run.parts = run.parts.map((p, i) => {
+      // The newest point stays: it is where the run had come to.
+      const keep = Array.from(p.t.keys()).filter((k) => k % 2 === 0 || (i === run.parts.length - 1 && k === p.t.length - 1));
+      const y2 = new Float64Array(keep.length * width);
+      keep.forEach((k, j) => y2.set(p.y.subarray(k * width, (k + 1) * width), j * width));
+      run.held += y2.byteLength;
+      return { t: Float64Array.from(keep, (k) => p.t[k]), y: y2, between: Uint8Array.from(keep, (k) => p.between[k]) };
+    });
+  }
+  /** Its parts as one: { t, y, between }. */
+  function partsOf(run) {
+    const n = run.parts.reduce((s, p) => s + p.t.length, 0);
+    const all = { t: new Float64Array(n), y: new Float64Array(n * run.width), between: new Uint8Array(n) };
+    let at = 0;
+    for (const p of run.parts) {
+      all.t.set(p.t, at);
+      all.y.set(p.y, at * run.width);
+      all.between.set(p.between, at);
+      at += p.t.length;
+    }
+    return all;
+  }
+
+  /**
+   * A run cut short, drawn as far as it had come: by Stop (`why`: { kind: 'stopped' }), or because the worker broke down (`error` says how). What
+   * is drawn of a point the next worker works out. False where nothing had come, or where there is something newer by now.
+   */
+  async function cutShort(run, why, error = '') {
+    if (!run || !run.parts.length) return false;
+    const { given, m, tend, nsteps, started, before } = run;
+    const { modelNumber, runNumber } = state;
+    const ms = Date.now() - started;
+    const all = partsOf(run);
+    run.parts = [];
+    const ended = { reached: all.t[all.t.length - 1], asked: tend, why, error };
+    timesOf(m, () => setStatus(`${why ? 'Stopped' : 'The run broke off'} at ${fmtTime(ended.reached)} of ${fmtTime(tend)}: drawing what it had come to…`));
+    let part;
+    try {
+      part = await request({ type: 'cut', text: given.text, solver: given.solver, nsteps, ended, ...all });
+    } catch (e) {
+      ignoreFailure('what a run had come to', e);
+      return false;
+    }
+    if (state.modelNumber !== modelNumber || state.runNumber !== runNumber || (going && going !== run)) return false;
+    state.result = part;
+    state.ran = { ...given, at: Date.now(), ms };
+    state.runMs = null;
+    state.failed = { ...given, model: m, ...ended, partial: true };
+    state.runBefore = before;
+    afterRun(part, ms, true);
+    ui.sumOf(state.ran);
+    ui.ranNow();
+    // The text went on being written: what the page knows of it is of the text as it is.
+    if (state.text !== given.text) scheduleCompile(0);
+    setStatus(`${why ? 'Stopped' : 'The run broke off'} at ${fmtTime(ended.reached)} of ${fmtTime(tend)}, after ${nsteps.toLocaleString('en')} steps. What it had come to is drawn.${
+      why ? '' : ` ${error[0].toUpperCase()}${error.slice(1)}`}`, why ? 'warn' : 'error');
+    return true;
+  }
+
+  /** What was on show before a run that ended before its time, drawn again. */
+  function showBefore() {
+    const { runBefore: was } = state;
+    if (!was || state.running) return;
+    state.failed = null;
+    showRun(was);
+    setStatus(`This is the run of ${asideWhen(was.at)}, which was drawn before the one that ended too soon.`, 'ok');
+  }
+
+  /**
+   * What a run that goes on is headed for, in the status line: how long there is left to wait, once that is known, or that the steps it is allowed
+   * will not take it to its end. Worked out anew every two seconds.
+   */
+  function headedFor(run) {
+    const seen = [];
+    let said = '';
+    let due = 0;
+    return (t, tend, nsteps, w) => {
+      seen.push({ w, t, n: nsteps });
+      if (seen.length > 600) seen.splice(0, seen.length, ...seen.filter((s, i) => i % 2 === 0));
+      if (w < due) return said;
+      due = w + 2000;
+      const { maxSteps } = run.given.solver;
+      const { left, ends } = RtmAccount.pace(seen, { tend, maxSteps });
+      said = ends !== null ? `; at this pace the ${maxSteps.toLocaleString('en')} steps it is allowed end at about ${fmtTime(Number(ends.toPrecision(2)))}`
+        : left !== null ? `, ${RtmAccount.waitWords(left)} left` : '';
+      return said;
+    };
+  }
+
   /**
    * The model run, and what it gives drawn. `trial` is a text to run in place
    * of the one in the page -- that one with a number of it moved
@@ -798,7 +944,8 @@
     try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return; }
     if (trial === null) {
       const model = state.modelNumber;
-      if (!(await compile())) return;
+      if (state.compiling === state.text) setStatus('Compiling the model, which is run as soon as that is done…');
+      if (!(await compile())) { ui.toFirstProblem(); return; }
       // Another model since, which has not been asked to run; or Run pressed twice before the first press's compile was back: one run.
       if (state.modelNumber !== model || state.running) return;
     }
@@ -806,13 +953,16 @@
     const refusal = methodRefusal(solver.method);
     if (refusal) { setStatus(refusal, 'error'); return; }
     const text = trial === null ? state.text : trial;
+    // The model run, for the unit its times are said in: the text may be given another while it goes on.
+    const m = state.compiled;
 
     // What this run is given, kept with its result: the panel can be changed
     // while a run is going, and what is saved must say what was solved. A run
     // that fails with nothing to show leaves the one on show, and its text.
-    const given = { solver, text };
+    const given = { solver, text, of: state.text };
 
     state.running = true;
+    state.failed = null;
     const begun = () => {
       $('rtmRun').disabled = true;
       $('rtmVerify').disabled = true;
@@ -826,29 +976,67 @@
     // above it have to reach the screen first or they never appear at all.
     if (worksInline()) await repaint();
     const started = Date.now();
+    // The last whole run of this text: to come back to, should this one end before its time and be drawn in its place.
+    const { result: r0, ran: ran0 } = state;
+    const whole = r0 && ran0 && !r0.ended ? { ...ran0, result: r0 } : state.runBefore;
+    const before = trial === null && whole && whole.text === text ? whole : null;
+    const mine = { given, m, started, tend: 0, parts: [], width: 0, held: 0, nsteps: 0, before };
+    going = mine;
+    const headed = headedFor(mine);
+    const far = (t, { tend, nsteps, ms }) => {
+      setProgress(Math.min(1, t / tend));
+      timesOf(m, () => setStatus(`Running ${methodLabel()}: ${fmtTime(t)} of ${fmtTime(tend)}, ${nsteps.toLocaleString('en')} steps${headed(t, tend, nsteps, ms)}`));
+    };
     try {
-      const reply = await request({ type: 'run', text, solver }, (p) => {
-        setProgress(p.frac);
-        setStatus(`Running ${methodLabel()}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}, `
-          + `${p.nsteps.toLocaleString()} steps`);
+      // Handed over as it goes, where there is a worker to stop; not a number being tried, which the next one follows.
+      const reply = await request({ type: 'run', text, solver, hands: trial === null && !worksInline() }, (p) => {
+        if (p.type === 'kept') takePart(mine, p);
+        far(p.type === 'kept' ? p.t[p.t.length - 1] : p.t, p);
       });
       state.result = reply;
-      state.ran = given;
+      state.ran = { ...given, at: Date.now(), ms: Date.now() - started };
+      state.runBefore = null;
       clearTimeout(later);
-      afterRun(reply, Date.now() - started);
+      afterRun(reply, state.ran.ms);
       state.runMs = Date.now() - started;
+      ui.sumOf(state.ran);
+      ui.ranNow();
+      ui.copyRest();
     } catch (e) {
       clearTimeout(later);
-      if (e.partial) { state.result = e.partial; state.ran = given; afterRun(e.partial, Date.now() - started, true); }
+      if (e.broke && await cutShort(mine, null, e.message)) return;
+      const ended = e.partial ? e.partial.ended : { reached: 0, asked: e.asked, why: e.why, error: e.message };
+      if (e.partial) {
+        state.result = e.partial;
+        state.ran = { ...given, at: Date.now(), ms: Date.now() - started };
+        state.runBefore = before;
+        afterRun(e.partial, state.ran.ms, true);
+        ui.sumOf(state.ran);
+      }
+      state.failed = { ...given, model: m, ...ended, partial: !!e.partial };
       setProgress(null);
-      setStatus(`The run failed: ${e.message}`, 'error');
+      setStatus(ui.failedWords(state.failed, e.partial || null), 'error');
+      linkLines($('rtmStatus'), trial === null ? null : () => 0);
     } finally {
+      if (going === mine) going = null;
       state.running = false;
       $('rtmRun').disabled = false;
       $('rtmVerify').disabled = false;
       $('rtmStop').disabled = true;
       ui.renderTune();
+      ui.tellRun();
     }
+  }
+
+  /** A run made before, drawn as it was: `at`, when; `ms`, how long it took. */
+  function showRun({ result, text, solver, at, ms }) {
+    state.result = result;
+    state.runBefore = null;
+    state.ran = { solver, text, of: state.text, at, ms };
+    state.runMs = result.ended ? null : ms || null;
+    afterRun(result, ms || 0, true);
+    ui.sumOf(state.ran);
+    ui.tellRun();
   }
 
   function afterRun(reply, ms, partial) {
@@ -860,27 +1048,18 @@
     state.compiled = reply.model;
     // A look at the run before this one, through PHREEQC, stays on its tab and says which run it is.
     state.runNumber++;
-    renderFacts();
-    renderBeside();
-    infoRefresh();
-    // Nothing ticked is in this model: what moves most in it, ticked.
-    tickMoving(reply);
-    renderSeriesList();
-    renderCells();
-    renderProfileSpecies();
-    renderGradSpecies();
-    renderUnits();
-    renderComp();
-    renderDg();
-    renderSw();
-    renderFit();
-    renderUn();
-    // The run against what was measured, where it is open; else when its tab is shown.
-    if (state.tab === 'fit') drawFit();
-    else renderFitShow();
-    pqRenderView();
-    // Drawn on the tab in sight: the one an example asks for, opened first, or the one the reader is on.
-    if (partial || !openExampleView()) drawRun();
+    drawAll([
+      renderFacts, renderBeside, infoRefresh,
+      // Nothing ticked is in this model: what has been measured or moves most in it, ticked; and the charts along the column on
+      // something that is not the same all along it. A clock that is no time: a linear axis.
+      () => { tickMoving(reply); openAlong(reply); clockBegins(reply); },
+      renderSeriesList, renderCells, renderProfileSpecies, renderGradSpecies, renderUnits, renderComp, renderDg, renderSw, renderFit, renderUn,
+      // The run against what was measured, where it is open; else when its tab is shown.
+      () => { if (state.tab === 'fit') drawFit(); else renderFitShow(); },
+      pqRenderView,
+      // Drawn on the tab in sight: the one an example asks for, opened first, or the one the reader is on.
+      () => { if (partial || !openExampleView()) drawRun(); },
+    ]);
     if (partial) return;
     // A model of the reader's own gets a picture of what it draws, for its card.
     mineDrawn();
@@ -897,19 +1076,16 @@
       ? ` A fixed species moved by ${reply.heldDrift.toExponential(1)} before being held, `
         + 'which is more than round-off: check the tolerances.'
       : '';
-    // The switching solvers say which of their methods took the steps; an
-    // explicit method, and FBDF by GMRES, factorise nothing.
+    // The switching solvers say which of their methods took the steps.
     const methods = methodSteps(st);
-    const matrix = !st.ndecomps ? 'no iteration matrix'
-      : st.lu === 'refactor' ? 'sparse LU keeping its pivots' : st.sparse ? 'sparse LU' : 'dense LU';
     // Started again at the corners of a table read at the clock: said, since
     // it is what a run with a release history spends its first steps on.
     // Where <INFLOW> changes the water at the left end, there too.
     const inflowChanges = reply.model && reply.model.inflowWaters ? reply.model.inflowWaters.length - 1 : 0;
     const anyTables = !!(reply.model && reply.model.clockTables && reply.model.clockTables.length);
     const restarts = !st.breaks ? ''
-      : !inflowChanges ? `, started again at ${st.breaks.toLocaleString()} table corner${st.breaks === 1 ? '' : 's'}`
-        : `, started again at ${st.breaks.toLocaleString()} time${st.breaks === 1 ? '' : 's'} where ${anyTables
+      : !inflowChanges ? `, started again at ${st.breaks.toLocaleString('en')} table corner${st.breaks === 1 ? '' : 's'}`
+        : `, started again at ${st.breaks.toLocaleString('en')} time${st.breaks === 1 ? '' : 's'} where ${anyTables
           ? 'a table turns or ' : ''}the water at the left end changes`;
     // Minerals held at saturation: when one dissolved away or precipitated,
     // the run stopped there and went on; the first and the last are named.
@@ -917,12 +1093,14 @@
     const said = (e) => `${e.what} at ${fmtTime(e.t)}`;
     const minerals = !ev.length ? ''
       : ev.length === 1 ? ` ${said(ev[0])}.`
-        : ` ${ev.length.toLocaleString()} mineral changes, from “${said(ev[0])}” to “${said(ev[ev.length - 1])}”.`;
+        : ` ${ev.length.toLocaleString('en')} mineral changes, from “${said(ev[0])}” to “${said(ev[ev.length - 1])}”.`;
     // A mineral shown as the run did not hold it: said, and the line marked.
     const unheld = asHeldWords(reply);
-    setStatus(`Done in ${(ms / 1000).toFixed(2)} s — ${(st.nsteps || 0).toLocaleString()} steps `
-      + `(${(st.nfailed || 0).toLocaleString()} rejected)${methods ? `: ${methods}` : ''}${restarts}, ${reply.n.toLocaleString()} points kept, `
-      + `${matrix}.${minerals}${drift}${unheld ? ` ${unheld}` : ''}`, drift || unheld ? 'warn' : 'ok');
+    // What nothing in the model could have made, or a sum that does not close: said over the charts, line and all.
+    const look = ui.accountSaid(reply) ? ' Not all of it can be so: see what is said over the charts.' : '';
+    setStatus(`Done in ${(ms / 1000).toFixed(2)} s — ${(st.nsteps || 0).toLocaleString('en')} steps `
+      + `(${(st.nfailed || 0).toLocaleString('en')} rejected)${methods ? `: ${methods}` : ''}${restarts}, ${reply.n.toLocaleString('en')} points kept.`
+      + `${look}${minerals}${drift}${unheld ? ` ${unheld}` : ''}`, drift || unheld || look ? 'warn' : 'ok');
   }
 
   /**
@@ -933,13 +1111,18 @@
    */
   function methodSteps(st) {
     if (!st || !st.stepsBy) return null;
-    const parts = Object.entries(st.stepsBy).map(([name, k], i) => `${name} ${k.toLocaleString()}${i === 0 ? ` step${k === 1 ? '' : 's'}` : ''}`);
+    const parts = Object.entries(st.stepsBy).map(([name, k], i) => `${name} ${k.toLocaleString('en')}${i === 0 ? ` step${k === 1 ? '' : 's'}` : ''}`);
     const sw = st.switches || 0;
     return `${parts.join(', ')}; ${sw} switch${sw === 1 ? '' : 'es'}`;
   }
 
   function stop() {
-    if (!state.running && !state.dgBusy && !state.dgBoundsAsked && !state.dgLadderAsked) return;
+    if (state.compiling && !state.running) { stopCompile(); return; }
+    // Nothing of the solver's to stop: what PHREEQC is at.
+    if (!state.running && !state.dgBusy && !state.dgBoundsAsked && !state.dgLadderAsked) { pqStop(); return; }
+    const cut = going;
+    going = null;
+    stopMany();
     endWorker();
     ui.tuneStopped();
     state.running = false;
@@ -966,6 +1149,23 @@
     $('rtmStop').disabled = true;
     setProgress(null);
     setStatus('Stopped.');
+    cutShort(cut, { kind: 'stopped' }).then((drawn) => { if (drawn) { ui.renderTune(); ui.tellRun(); } });
+  }
+
+  /** A slow compile stopped: the text stays as it is, uncompiled, until it is changed or run. */
+  function stopCompile() {
+    endWorker(true);
+    // What waits for its answer, Run too, waits no more: there will be none.
+    underWay = null;
+    state.compiling = null;
+    markCompiling(null);
+    state.mostEquations = 0;
+    state.compiled = null;
+    state.compileError = null;
+    ui.showProblems([], 'warn');
+    $('rtmStop').disabled = true;
+    renderFacts();
+    setStatus('Stopped: the model is not compiled. It is when the text is changed, or by Run.', 'warn');
   }
 
   /* ---------------------------------------------------------------------
@@ -1001,9 +1201,9 @@
     const v = state.verify;
     if (!v) { el.innerHTML = ''; return; }
     const rows = v.checks.map((c) => {
-      const head = `<p><strong>${esc(c.label)}</strong>: ${c.checked.toLocaleString()} entries `
+      const head = `<p><strong>${esc(c.label)}</strong>: ${c.checked.toLocaleString('en')} entries `
         + `compared, ${c.ndiscrepancies} disagreed`
-        + (c.unresolvable ? `, ${c.unresolvable.toLocaleString()} too small beside the largest in `
+        + (c.unresolvable ? `, ${c.unresolvable.toLocaleString('en')} too small beside the largest in `
           + 'their column for a difference to measure' : '') + '.</p>';
       if (!c.ndiscrepancies) return head;
       const body = c.discrepancies.map((d) => `<tr><td>${esc(d.row)}</td><td>${esc(d.col)}</td>`
@@ -1088,12 +1288,14 @@
     if (!note) return;
     const diag = blocks.find((blk) => blk.off === 0);
     const chem = diag ? diag.coords.length / 2 : 0;
-    const whole = `${m.nnz} non-zeros (${(100 * m.density).toFixed(2)} % of the matrix)`;
-    const bits = [n === m.states ? `${n} × ${n}, ${whole}`
-      : `the species' ${n} × ${n} of the ${m.states} × ${m.states} the solver works with, which has ${whole}; `
-        + `the ${m.states - n} totals the held equilibria conserve are not drawn`,
-    `the chemistry of one cell is ${chem} of the ${ns * ns} it could be`];
-    if (m.cells > 1) bits.push(`${couplings} transport couplings across ${blocks.length - 1} kinds of neighbour`);
+    const { count } = RtmLook;
+    const square = (k) => `${count(k)} × ${count(k)}`;
+    const whole = `${count(m.nnz)} non-zeros (${(100 * m.density).toFixed(2)} % of the matrix)`;
+    const bits = [n === m.states ? `${square(n)}, ${whole}`
+      : `the species' ${square(n)} of the ${square(m.states)} the solver works with, which has ${whole}; `
+        + `the ${count(m.states - n)} totals the held equilibria conserve are not drawn`,
+    `the chemistry of one cell is ${count(chem)} of the ${count(ns * ns)} it could be`];
+    if (m.cells > 1) bits.push(`${count(couplings)} transport couplings across ${blocks.length - 1} kinds of neighbour`);
     note.textContent = `${bits.join('; ')}.`;
   }
 
@@ -1103,6 +1305,7 @@
   registerActions({
     'rtm:run': () => { run(); },
     'rtm:stop': () => stop(),
+    'rtm:runBefore': () => showBefore(),
     'rtm:verify': () => { verify(); },
     'rtm:aboutMore': () => {
       aboutOpen = !aboutOpen;
@@ -1113,7 +1316,6 @@
     },
     'rtm:applyModel': () => { state.text = $('rtmText').value; scheduleCompile(0); },
     'rtm:goLine': (ev, el) => goLine(Number(el.dataset.line)),
-    'rtm:fixName': (ev, el) => fixName(Number(el.dataset.line), el.dataset.from, el.dataset.to),
     'rtm:goUse': (ev, el) => goUse(Number(el.dataset.line)),
     'rtm:putWord': (ev, el) => putWord(el.dataset),
     'rtm:wordHelp': (ev, el) => { ui.helpAt(el.dataset.help); },
@@ -1127,6 +1329,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    scheduleCompile, compile, scheduleUses, textRange, modelAbout, renderFacts, run, stop,
+    scheduleCompile, compile, leftCompiling, scheduleUses, textRange, modelAbout, factsOf, renderFacts, run, showRun, stop, goLine, linkLines, methodSteps,
   });
 }(RtmUI));

@@ -6,18 +6,23 @@
 
      { type: 'capabilities', id }
      { type: 'compile', id, text }
-     { type: 'run',     id, text, solver: {...} }
+     { type: 'run',     id, text, solver: {...}, hands }
+     { type: 'cut',     id, text, solver: {...}, t, y, between, nsteps, ended }
      { type: 'verify',  id, text }
+     { type: 'equations', id, text }
 
-   and out: { type: 'compiled' | 'progress' | 'result' | 'verified' | 'error' }.
+   and out: { type: 'compiled' | 'progress' | 'kept' | 'result' | 'verified' | 'equations' | 'error' }.
 
    The page terminates the worker to abort a run, so there is no cancel message.
+   What the run had come to is with the page by then, where it asked for that
+   (hands: 'kept', every two seconds), and the next worker makes of it what is
+   drawn (cut).
 
    This file is the handler alone; rtm-worker-entry.js is what the Worker
    starts. The split is so that a page with no Worker at all can call this
    directly, which is what a file:// visit does.
    ========================================================================== */
-/* global RtmModel, FacsimileODE, FacsimileOdeJulia */
+/* global RtmModel, RtmAccount, RtmChecks, RtmEquations, RtmProblems, FacsimileODE, FacsimileOdeJulia */
 
 /**
  * The sparsity pattern, folded into three blocks the page can draw from.
@@ -103,8 +108,10 @@ function rtmHoldFixed(model, states, n, width) {
   return worst;
 }
 
-/** A summary of a compiled model, small enough to post to the page. */
-function rtmSummary(model) {
+/** A summary of a compiled model, small enough to post to the page; `text`, what it was compiled from. */
+function rtmSummary(model, text) {
+  // What there is to say of the text, each with its line and what would put it right (rtm-checks.js).
+  const problems = RtmChecks.check(text, model);
   return {
     species: model.speciesNames,
     nspecies: model.speciesNames.length,
@@ -115,8 +122,11 @@ function rtmSummary(model) {
     // The cells past a semi-infinite right-hand end, after the column's own.
     extra: model.extra ? {
       n: model.extra.n,
-      centres: Array.from(model.extra.centres),
+      centres: rtmPlaces(model, model.extra.centres),
       width: Array.from(model.extra.width),
+      area: Array.from(model.shape.area.subarray(model.fracture + 1)),
+      volume: Array.from(model.shape.volume.subarray(model.fracture)),
+      water: Array.from(model.shape.water.subarray(model.fracture)),
     } : null,
     // The rock matrix, when there is one: how many layers, how thick, and
     // how deep their centres sit, in metres from the fracture wall; how they
@@ -138,9 +148,25 @@ function rtmSummary(model) {
     travelTime: model.surface && model.surface.tw < Infinity ? model.surface.tw : null,
     // What crosses each end, per species, as a sum over the stored states.
     faces: model.faces,
-    centres: Array.from(model.grid.centres),
+    // Where each cell's centre is, in metres: from the left-hand face, or, in a cylinder and a sphere, its radius.
+    centres: rtmPlaces(model, model.grid.centres),
     width: Array.from(model.grid.width),
     length: model.grid.L,
+    // What the column is a cut through, and the faces' areas, the cells' volumes and the water in them (columnShape), its
+    // own cells' alone; what its amounts are counted to, in words; what of the porosity, the Ds and the Rs is not the same
+    // in every cell; and the layers those make, where they do (layersOf).
+    shape: model.transport ? {
+      geometry: model.shape.geometry,
+      inner: model.shape.inner,
+      plain: model.shape.plain,
+      counted: RtmModel.COUNTED[model.shape.per],
+      area: Array.from(model.shape.area.subarray(0, model.fracture + 1)),
+      volume: Array.from(model.shape.volume.subarray(0, model.fracture)),
+      water: Array.from(model.shape.water.subarray(0, model.fracture)),
+      held: model.shape.held,
+    } : null,
+    byCell: (model.byCell || []).map(([name, values]) => [name, Array.from(values)]),
+    layers: model.layers || null,
     // What the panel says about the layout: the kind and its one number, and
     // a surface layer's thickness when the first cell is pinned.
     grid: { kind: model.settings.GRID, ratio: model.settings.GRID_RATIO,
@@ -159,6 +185,8 @@ function rtmSummary(model) {
     nreactions: model.nreactions,
     nchannels: model.nchannels,
     nequilibria: model.nequilibria,
+    // Of them, those with a kf: pairs of fast reactions, in force without EQUILIBRATE.
+    nfast: model.equilibria.filter((eq) => eq.kf !== null).length,
     nconserved: model.conservation.length,
     nparameters: model.parameters ? model.parameters.length : 0,
     parameters: model.parameters || [],
@@ -166,7 +194,7 @@ function rtmSummary(model) {
     speciated: model.speciated
       ? { cells: model.speciated.length,
           stuck: model.speciated.filter((c) => !c.converged).length,
-          iterations: Math.max(...model.speciated.map((c) => c.iterations)) }
+          iterations: model.speciated.reduce((most, c) => Math.max(most, c.iterations), 0) }
       : null,
     anyMass: !!model.anyMass,
     nnz: model.nnz,
@@ -180,8 +208,9 @@ function rtmSummary(model) {
     // How many of the species are minerals (the facts name them where water taken away concentrates them too).
     minerals: (model.speciesList || []).filter((sp) => sp.mineral).length,
     settings: model.settings,
-    warnings: model.warnings,
-    fixes: model.fixes || [],
+    problems,
+    // The same in plain lines, for whatever keeps them with the run.
+    warnings: problems.map((p) => (p.line ? `Line ${p.line}: ${p.said}` : p.said)),
     initial: Array.from(model.toConcentrations ? model.toConcentrations(model.initialState()) : model.initialState()),
     // What flows in at the left, each species' left= or else its start -- from the start, where <INFLOW> changes it --
     // the water an inverse model can start from; and the water from each time <INFLOW> changes it on, {from, water}.
@@ -232,11 +261,23 @@ function rtmSummary(model) {
   };
 }
 
+/** What a chart along the column goes by (RtmColumn), for a reply that is still drawn when the text is another: a sweep's and a fit's. */
+function rtmColumn(model) {
+  return model.transport ? { shape: { geometry: model.shape.geometry, inner: model.shape.inner }, length: model.grid.L,
+    width: Array.from(model.grid.width), layers: model.layers || null } : null;
+}
+
+/** Distances along the column as the page draws them: as they are, or the radii they are at in a cylinder and a sphere. */
+function rtmPlaces(model, xs) {
+  const inner = model.transport ? model.shape.inner : 0;
+  return Array.from(xs, (x) => inner + x);
+}
+
 /** The cells' lowest and highest temperature at time t, C; null where TEMPERATURE is a number. */
 function rtmTemperatureRange(model, t) {
   if (!model.temperature || !model.temperature.varies) return null;
   const tc = model.temperatures(t);
-  return [Math.min(...tc), Math.max(...tc)];
+  return [tc.reduce((a, b) => Math.min(a, b)), tc.reduce((a, b) => Math.max(a, b))];
 }
 
 /** Each stored point's cells' temperatures, C, point by point, where TEMPERATURE goes with the cell or the time. */
@@ -283,16 +324,155 @@ function rtmRedoxSummary(model) {
   };
 }
 
+/*
+  POINTS BETWEEN THE STEPS. The solver takes the steps its tolerances call
+  for, and a quiet run takes few: twenty-nine, over five days in which
+  oxygen is let into a water with iron. The charts draw a straight line from
+  one to the next, and that one had the pe climb all through the last day,
+  where it stays low until the last quarter of an hour and then jumps: the
+  totals go evenly, which is all the steps have to follow, and the relations
+  turn over between two of them. So a run is read between its steps as well,
+  off the method's own curve through them and put on the relations there, at
+  the times of an even clock over the run and, before that, of one that goes
+  by the logarithm, for an axis that does.
+
+  Only where the steps lie further apart than the clock's ticks: a run of
+  thousands of steps gets next to none. Not in the first step, unless that is
+  a long one: a logarithmic axis begins where the solver first had something
+  to say. How many there may be goes by their size and never by the time
+  they take, so that a run made again is the same run.
+*/
+const RTM_CLOCK = { even: 200, decade: 12, bytes: 32e6, fewest: 50 };
+
+/*
+  WHAT A RUN HAS COME TO, HANDED OVER WHILE IT GOES ON. A worker at work hears
+  nothing: Stop ends it, and all it had worked out went with it; so it did
+  when the browser ran out of memory in the last minute of an hour. So where
+  the page asks for it (`hands`), the points kept since the last time go to
+  the page every two seconds, as the solver has them; what is to be drawn of
+  them is worked out only if the run is cut short, by the next worker, which
+  is given them back (`cut`). No more than so many bytes a time, the newest
+  point always: a run is not slowed by what it hands over.
+*/
+const RTM_HANDS = { first: 1500, every: 2000, bytes: 4e6, look: 20 };
+
+/** What runModel is to call after every step (onKept) for a run of `width` numbers a point; `clock`, ms. */
+function rtmHandOver(post, id, width, tend, clock = Date.now) {
+  const most = Math.max(1, Math.floor(RTM_HANDS.bytes / (8 * width)));
+  let last = -Infinity;              // the time of the newest point handed over
+  const began = clock();
+  let seen = began;
+  let due = began + RTM_HANDS.first;
+  let next = 1;                      // the clock is read at this step...
+  let every = 1;                     // ...and then so many further on: some fifty times a second, however quick they are
+  /** The part of a list of times, and of the states beside it, that is newer than what was handed over. */
+  const newer = (t, y) => {
+    let from = t.length;
+    while (from > 0 && t[from - 1] > last) from -= 1;
+    return { t: t.slice(from), y: y.slice(from) };
+  };
+  return (nsteps, kept) => {
+    if (nsteps < next) return;
+    const now = clock();
+    const gone = now - seen;
+    seen = now;
+    every = gone < RTM_HANDS.look / 2 ? Math.min(1024, 2 * every) : gone > 2 * RTM_HANDS.look ? Math.max(1, every >> 1) : every;
+    next = nsteps + every;
+    if (now < due) return;
+    const got = rtmPoints({ ...newer(kept.t, kept.y), grid: newer(kept.gridT, kept.gridY) });
+    const all = got.t.length;
+    if (all) {
+      const n = Math.min(all, most);
+      const t = new Float64Array(n);
+      const y = new Float64Array(n * width);
+      const between = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        const k = n > 1 ? Math.round(i * (all - 1) / (n - 1)) : all - 1;
+        t[i] = got.t[k];
+        y.set(got.y[k], i * width);
+        between[i] = got.between ? got.between[k] : 0;
+      }
+      last = t[n - 1];
+      post({ type: 'kept', id, t, y, between, nsteps, tend, ms: now - began }, [t.buffer, y.buffer, between.buffer]);
+    }
+    due = clock() + RTM_HANDS.every;
+  };
+}
+
+/** The clock's times for a run of `width` numbers a point, ascending, and which of them to keep: { outputTimes, keepRow }, or {} for a run too large. */
+function rtmClock(tend, width) {
+  const most = Math.floor(RTM_CLOCK.bytes / (8 * width));
+  if (!(tend > 0) || most < RTM_CLOCK.fewest) return {};
+  const even = Math.min(RTM_CLOCK.even, Math.floor(most / 2));
+  const tick = tend / even;
+  // The even clock's ticks are closer together than the logarithm's from here on.
+  const ratio = 10 ** (1 / RTM_CLOCK.decade);
+  const turn = Math.ceil(ratio / (ratio - 1));
+  const times = [];
+  for (let i = even - 1; i >= turn; i--) times.push(i * tick);
+  for (let t = Math.min(turn, even) * tick / ratio; times.length < most && t > 1e-15 * tend; t /= ratio) times.push(t);
+  const apart = (t) => 0.5 * Math.min(tick, t * (1 - 1 / ratio));
+  return {
+    outputTimes: Float64Array.from(times.reverse()),
+    keepRow: (t, before, after) => (before > 0 || t >= tick) && t - before >= apart(t) && after - t >= apart(t),
+  };
+}
+
+/**
+ * A run that did not come to its end, as far as it came: what the page is given of a whole one, and how it ended -- where, of how far, and why.
+ * `msg` has the text and the solver; `got`, the points (rtmPoints).
+ */
+function rtmPart(model, msg, { t, y, between }, stats, ended) {
+  const n = t.length;
+  const width = model.stateWidth || model.nspecies;
+  const states = rtmConcentrations(model, y, n, width, t, between);
+  const heldDrift = rtmHoldFixed(model, states, n, width);
+  const runKey = rtmNextKey();
+  rtmKept = { key: runKey, text: msg.text, model, t: Float64Array.from(t), states: Float64Array.from(states), n, width, between };
+  const besides = rtmBesides(rtmKept);
+  return {
+    runKey, t, states, between: between ? Uint8Array.from(between) : null, n, width, model: rtmSummary(model, msg.text), stats, heldDrift,
+    temps: rtmTemperatures(model, t, n), besides,
+    account: RtmAccount.of(model, t, y, states, n, width, { nonNegative: !!rtmSolver(msg.solver || {}, model).nonNegative, besides }),
+    ended,
+  };
+}
+
+/** What a run kept, steps and the clock's points together in the order of time: { t, y, between }, `between` 1 for a point that is no step, or null where there are none. */
+function rtmPoints(res) {
+  const g = res.grid;
+  if (!g || !g.t.length) return { t: res.t, y: res.y, between: null };
+  const steps = res.t.length;
+  const n = steps + g.t.length;
+  const t = new Float64Array(n);
+  const y = new Array(n);
+  const between = new Uint8Array(n);
+  let i = 0;
+  let j = 0;
+  for (let k = 0; k < n; k++) {
+    if (j >= g.t.length || (i < steps && res.t[i] <= g.t[j])) {
+      t[k] = res.t[i];
+      y[k] = res.y[i++];
+    } else {
+      t[k] = g.t[j];
+      y[k] = g.y[j++];
+      between[k] = 1;
+    }
+  }
+  return { t, y, between };
+}
+
 /**
  * The stored states as concentrations: the model's own where it keeps
  * concentrations, else converted -- logarithms back, totals dropped -- each
  * at its time ts[i], which the relations are those of where the temperature
- * goes with time.
+ * goes with time. A point between two steps (`between`) is on its relations
+ * already: the driver has put it there.
  */
-function rtmConcentrations(model, ys, n, width, ts) {
+function rtmConcentrations(model, ys, n, width, ts, between = null) {
   const states = new Float64Array(n * width);
   for (let i = 0; i < n; i++) {
-    states.set(model.toConcentrations ? model.toConcentrations(ys[i], ts[i]) : ys[i].subarray(0, width), i * width);
+    states.set(model.toConcentrations ? model.toConcentrations(ys[i], ts[i], { settled: !!between && !!between[i] }) : ys[i].subarray(0, width), i * width);
   }
   return states;
 }
@@ -314,14 +494,15 @@ function rtmUnheld(model, ys, shown, n, ts, s, events) {
     flat = new Float64Array(n * width);
     for (let i = 0; i < n; i++) flat.set(shown[i].subarray(0, width), i * width);
   }
-  const off = model.asHeld(ys, flat, n, width, ts, s.rtol, s.atol, (events || []).map((e) => e.t))
+  const { rtol, atol } = rtmSolver(s, model);
+  const off = model.asHeld(ys, flat, n, width, ts, rtol, atol, (events || []).map((e) => e.t))
     .filter((x) => x.off > 0).sort((a, b) => b.worst - a.worst);
   if (!off.length) return null;
   const x = off[0];
   const stride = model.stride || 1;
   const fc = Math.floor(x.cell / stride);
   const place = model.cells <= 1 ? null
-    : { cell: fc, layer: x.cell % stride, stride, x: fc < model.fracture ? model.grid.centres[fc] : null };
+    : { cell: fc, layer: x.cell % stride, stride, ...RtmAccount.alongOf(model, fc) };
   return { ...x, place, others: off.slice(1).map((o) => o.name) };
 }
 
@@ -344,10 +525,14 @@ function rtmErrorMessage(e) {
   species -- pH, saturation indices, totals, the text's <OUTPUT> -- without
   sending it back: its model and its stored concentrations, under the key
   the result carried. A worker started again has none, and says so; the
-  page then sends the run with the question.
+  page then sends the run with the question. No two runs have one key,
+  whichever worker made them: a run that the page has kept since before Stop,
+  or since the visit before, is not to be taken for the one made last.
 */
 let rtmKept = null;
 let rtmRunCount = 0;
+const RTM_WORKER_IS = Math.random().toString(36).slice(2);
+const rtmNextKey = () => `${RTM_WORKER_IS}-${++rtmRunCount}`;
 
 /**
  * Quantities of a run: for each key and each cell asked for, the value at
@@ -358,7 +543,7 @@ function rtmRunFor(msg) {
   if (rtmKept && rtmKept.key === msg.runKey) return rtmKept;
   if (!msg.states) return null;
   const model = rtmKept && rtmKept.text === msg.text ? rtmKept.model : RtmModel.compile(msg.text);
-  rtmKept = { key: msg.runKey, text: msg.text, model, t: msg.t, states: msg.states, n: msg.n, width: msg.width };
+  rtmKept = { key: msg.runKey, text: msg.text, model, t: msg.t, states: msg.states, n: msg.n, width: msg.width, between: msg.between || null };
   return rtmKept;
 }
 
@@ -456,9 +641,10 @@ function rtmWater(model, time) {
 }
 
 /**
- * Every model cell of the column with the water it stands for: a fracture
- * cell its width (1 where nothing flows), a layer of rock behind it that
- * width times the rock's wall area per water and the layer's thickness.
+ * Every model cell of the column with the water it stands for (the model's
+ * shape, columnShape): in a column of one porosity a cell's width, 1 in a
+ * batch; a layer of rock behind a cell that times the rock's wall area per
+ * water and the layer's thickness.
  */
 function rtmColumnCells(model) {
   const stride = model.stride || 1;
@@ -466,10 +652,16 @@ function rtmColumnCells(model) {
   const mx = model.matrix || null;
   const cells = [];
   for (let cell = 0; cell < nf; cell++) {
-    const wd = model.transport ? model.grid.width[cell] : 1;
+    const wd = model.transport ? model.shape.water[cell] : 1;
     for (let j = 0; j < stride; j++) cells.push([cell * stride + j, j === 0 ? wd : wd * mx.aw * mx.d[j - 1]]);
   }
   return cells;
+}
+
+/** What crosses the ends at each stored point of a run besides what the model's faces say (RtmAccount.atEnds), worked out once a run. */
+function rtmBesides(run) {
+  if (run.besides === undefined) run.besides = RtmAccount.atEnds(run.model, run.t, run.states, run.n, run.width);
+  return run.besides;
 }
 
 /** A rate at the n stored points summed over them by the trapezoidal rule: what it has come to at each. */
@@ -544,7 +736,7 @@ function rtmBudget(msg) {
   const stride = model.stride || 1;
   const nf = transport ? model.fracture : model.cells;
   const mx = model.matrix || null;
-  const widthOf = (i) => (transport ? model.grid.width[i] : 1);
+  const waterOf = (i) => (transport ? model.shape.water[i] : 1);
   // Each band: a mineral its own, the rest by where they are; the rock one band whatever is in it.
   const bandOf = (k, where) => (where === 'mineral' ? names[k] : { water: 'in the water', exchange: 'on an exchanger',
     surface: 'on a surface', gas: 'in a gas' }[where] || 'in the water');
@@ -560,7 +752,7 @@ function rtmBudget(msg) {
     const base = i * width;
     const water = rtmWater(model, t[i]);
     for (let cell = 0; cell < nf; cell++) {
-      const w = widthOf(cell) * water;
+      const w = waterOf(cell) * water;
       for (let j = 0; j < stride; j++) {
         const c = cell * stride + j;
         const scale = j === 0 ? w : w * mx.aw * mx.d[j - 1];
@@ -573,6 +765,7 @@ function rtmBudget(msg) {
     }
   }
   // What crosses each end, positive to the right: in at the left, out at the right; `bare` without the faces' constants.
+  const besides = rtmBesides(run);
   const fluxAt = (side, bare = false) => {
     const out = new Float64Array(n);
     if (!transport || !model.faces) return out;
@@ -583,6 +776,7 @@ function rtmBudget(msg) {
         if (!f) continue;
         let fv = bare ? 0 : rtmFaceConstant(f, t[i]);
         for (const [idx, wt] of f.terms) fv += wt * states[i * width + idx];
+        if (besides) fv += besides[side][i * ns + k];
         v += cnt * fv;
       }
       out[i] = v;
@@ -787,6 +981,7 @@ function rtmFlows(msg) {
   // What crossed each end, positive into the column at the left and out of it at the right.
   const inLeft = new Float64Array(nk);
   const outRight = new Float64Array(nk);
+  const besides = rtmBesides(run);
   if (transport && model.faces) {
     for (const [side, acc] of [['left', inLeft], ['right', outRight]]) {
       ks.forEach((k, q) => {
@@ -797,6 +992,7 @@ function rtmFlows(msg) {
         for (let i = 0; i < n; i++) {
           let v = f.at ? 0 : f.constant;
           for (const [idx, wt] of f.terms) v += wt * states[i * width + idx];
+          if (besides) v += besides[side][i * ns + k];
           v *= cnt[k];
           if (i > 0) acc[q] += 0.5 * (v + before) * (t[i] - t[i - 1]) + (f.at ? cnt[k] * rtmFaceOver(f, t[i - 1], t[i]) : 0);
           before = v;
@@ -1035,12 +1231,13 @@ function rtmRelationsSolve(run) {
   const byLines = new Float64Array(n * ns);
   const buf = new Float64Array(ns);
   // A constant that <INFLOW> steps is left out here and taken over each interval exactly below (rtmBudget).
+  const besides = rtmBesides(run);
   const faceFlux = (side, i, k) => {
     const f = transport && model.faces ? model.faces[side][k] : null;
     if (!f) return 0;
     let v = f.at ? 0 : f.constant;
     for (const [idx, wt] of f.terms) v += wt * states[i * width + idx];
-    return v;
+    return besides ? v + besides[side][i * ns + k] : v;
   };
   const leftFace = (k) => (transport && model.faces ? model.faces.left[k] : null);
   for (let i = 0; i < n; i++) {
@@ -2296,12 +2493,13 @@ function rtmSweep(msg, post) {
   const s = msg.solver || {};
   const vary = msg.vary;
   const lists = msg.values;
-  // The runs: every value of one, every pair of two, or -- for the uncertainty bands -- the draws given, a value of each
-  // thing varied to a run.
+  // The runs: every value of one, every pair of two, or -- a part of a sweep, or of the draws of an uncertainty -- those that
+  // the page gives, a value of each thing varied to a run.
   const combos = msg.combos || (lists.length === 2 ? lists[1].flatMap((b) => lists[0].map((a) => [a, b])) : lists[0].map((a) => [a]));
   const runs = [];
   let names = null;
   let keys = null;
+  let column = null;
   const started = Date.now();
   let lastReport = 0;
   combos.forEach((combo, r) => {
@@ -2330,6 +2528,7 @@ function rtmSweep(msg, post) {
       const nq = model.quantities.length;
       names = names || model.speciesNames;
       keys = keys || model.quantities.map((q) => q.key);
+      column = column || rtmColumn(model);
       const which = Int32Array.from({ length: nq }, (_, q) => q);
       const qOut = new Float64Array(nq);
       // At the cell, thinned to 400 points, the first and the last kept.
@@ -2360,8 +2559,9 @@ function rtmSweep(msg, post) {
         model.quantitiesAt(last, at.t[n - 1], k * stride, which, qOut);
         endQuant.set(qOut, k * nq);
       }
-      runs.push({ values: combo, ok: true, m, t, cellStates, cellQuant, nf, centres: Float64Array.from(model.grid.centres.slice(0, nf)),
-        endStates, endQuant, tend: at.t[n - 1], steps: res.stats ? res.stats.nsteps : null, seconds: (Date.now() - t0) / 1000,
+      runs.push({ values: combo, ok: true, m, t, cellStates, cellQuant, nf, centres: Float64Array.from(rtmPlaces(model, model.grid.centres.slice(0, nf))),
+        // Where the material changes along it, by layersOf.
+        changes: rtmPlaces(model, (model.layers || []).slice(1).map((l) => model.grid.faces[l.from])), endStates, endQuant, tend: at.t[n - 1], steps: res.stats ? res.stats.nsteps : null, seconds: (Date.now() - t0) / 1000,
         unheld: rtmUnheld(model, at.y, states, n, at.t, s, res.events) });
     } catch (e) {
       runs.push({ values: combo, ok: false, error: rtmErrorMessage(e), seconds: (Date.now() - t0) / 1000 });
@@ -2372,7 +2572,7 @@ function rtmSweep(msg, post) {
     if (!run.ok) continue;
     for (const key of ['t', 'cellStates', 'cellQuant', 'centres', 'endStates', 'endQuant']) transfer.push(run[key].buffer);
   }
-  return { reply: { type: 'sweep', id: msg.id, runs, species: names || [], keys: keys || [], cell: msg.cell,
+  return { reply: { type: 'sweep', id: msg.id, runs, species: names || [], keys: keys || [], cell: msg.cell, column,
     seconds: (Date.now() - started) / 1000 }, transfer };
 }
 
@@ -2395,8 +2595,8 @@ function rtmEach(msg, post) {
   const s = msg.solver || {};
   const targets = msg.targets || [];
   const delta = msg.delta > 0 ? msg.delta : 0.01;
-  const jobs = [{ target: -1, factor: 1 }];
-  targets.forEach((_, j) => { jobs.push({ target: j, factor: 1 + delta }, { target: j, factor: 1 - delta }); });
+  // Those the page asks for, of all there are: several workers have a part each.
+  const jobs = msg.jobs || [{ target: -1, factor: 1 }, ...targets.flatMap((_, j) => [{ target: j, factor: 1 + delta }, { target: j, factor: 1 - delta }])];
   const runs = [];
   let names = null;
   let keys = null;
@@ -2512,7 +2712,10 @@ function rtmCheck(msg, post) {
   const started = Date.now();
   const model = RtmModel.compile(run.text);
   const tend = s.tend > 0 ? s.tend : model.settings.TEND;
-  const times = run.t.subarray(0, run.n).filter((x) => x <= tend * (1 + 1e-12));
+  // At the run's own steps: what lies between them was read off the solver's curve, and is no answer of its own to check.
+  const rows = [];
+  for (let i = 0; i < run.n; i++) if (!(run.between && run.between[i]) && run.t[i] <= tend * (1 + 1e-12)) rows.push(i);
+  const times = Float64Array.from(rows, (i) => run.t[i]);
   let lastReport = 0;
   let res = null;
   let failed = '';
@@ -2551,7 +2754,7 @@ function rtmCheck(msg, post) {
       const j = c * ns + k;
       let p = 0;
       for (let i = 0; i < m; i++) {
-        const a = Math.abs(states[i * width + j]);
+        const a = Math.abs(states[rows[i] * width + j]);
         const b = Math.abs(careful[i * width + j]);
         if (a > p && a < Infinity) p = a;
         if (b > p && b < Infinity) p = b;
@@ -2571,7 +2774,7 @@ function rtmCheck(msg, post) {
       let d = 0;
       let iAt = -1;
       for (let i = 0; i < m; i++) {
-        const a = states[i * width + j];
+        const a = states[rows[i] * width + j];
         const b = careful[i * width + j];
         // Where the run itself has no number there is nothing to check; where the careful run has none, it blew
         // up there, and that is the whole of it.
@@ -2580,7 +2783,7 @@ function rtmCheck(msg, post) {
         if (x > d) { d = x; iAt = i; }
       }
       moved[j] = d === 0 ? 0 : scale > 0 ? d / scale : Infinity;
-      at[j] = iAt;
+      at[j] = iAt < 0 ? -1 : rows[iAt];
       if (iAt >= 0) there[j] = careful[iAt * width + j];
     }
   }
@@ -2683,7 +2886,7 @@ function rtmSpeciationTable(model, tab, values) {
       g = S.holds.map(() => 0);
       try { ok = S.settle(y, [held[i], 0], g); } catch (e) { ok = false; }
     }
-    if (!ok) throw new Error(`the water of cell ${tab.cell || 0} does not settle at ${rtmTableAxisName(tab)} ${x}`);
+    if (!ok) throw new Error(`the water${model.fracture > 1 ? ` of cell ${tab.cell || 0}` : ''} does not settle at ${rtmTableAxisName(tab)} ${x}`);
     cur = y;
     lnGamma = g;
     waters.set(x, y);
@@ -2796,6 +2999,58 @@ function rtmSolveSmall(A, b) {
     }
   }
   return M.map((row, i) => row[n] / row[i]);
+}
+
+/**
+ * What the measurements say of fitted numbers they cannot all tell apart,
+ * from the normal equations' matrix A = J'J and the residuals' variance:
+ * { cov, corr, free }. A combination of the numbers that changes nothing
+ * measured has an eigenvalue of nought in A, to the errors of the runs; the
+ * numbers in it are `free`, none of them determined, and their correlation is
+ * the one they have along it. What is left of A is inverted, for the rest of
+ * the numbers and for the curve, which such a combination does not move.
+ */
+function rtmLooseCovariance(A, scale) {
+  const n = A.length;
+  // Each number in units of what it does, so that one that does much hides none that does little.
+  const size = A.map((row, i) => Math.sqrt(Math.max(row[i], 0)));
+  const M = A.map((row, a) => row.map((v, b) => (size[a] > 0 && size[b] > 0 ? v / (size[a] * size[b]) : 0)));
+  const V = A.map((_, a) => A.map((__, b) => (a === b ? 1 : 0)));
+  // Jacobi's rotations: for the few numbers of a fit, a handful of rounds.
+  for (let round = 0; round < 60; round++) {
+    let off = 0;
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) off = Math.max(off, Math.abs(M[a][b]));
+    if (off < 1e-15) break;
+    for (let a = 0; a < n; a++) {
+      for (let b = a + 1; b < n; b++) {
+        if (M[a][b] === 0) continue;
+        const h = (M[b][b] - M[a][a]) / (2 * M[a][b]);
+        const tan = (h >= 0 ? 1 : -1) / (Math.abs(h) + Math.sqrt(h * h + 1));
+        const cos = 1 / Math.sqrt(tan * tan + 1);
+        const sin = tan * cos;
+        for (let k = 0; k < n; k++) { const x = M[k][a]; const y = M[k][b]; M[k][a] = cos * x - sin * y; M[k][b] = sin * x + cos * y; }
+        for (let k = 0; k < n; k++) { const x = M[a][k]; const y = M[b][k]; M[a][k] = cos * x - sin * y; M[b][k] = sin * x + cos * y; }
+        for (let k = 0; k < n; k++) { const x = V[k][a]; const y = V[k][b]; V[k][a] = cos * x - sin * y; V[k][b] = sin * x + cos * y; }
+      }
+    }
+  }
+  const seen = M.map((row, k) => row[k] > 1e-7);
+  const over = (a, b, held) => {
+    let v = 0;
+    for (let k = 0; k < n; k++) if (seen[k] === held) v += (V[a][k] * V[b][k]) / (held ? M[k][k] : 1);
+    return v;
+  };
+  const none = A.map((_, a) => over(a, a, false));
+  const free = none.map((v, a) => a).filter((a) => none[a] > 1e-4 || !(size[a] > 0));
+  const cov = A.map((_, a) => A.map((__, b) => (size[a] > 0 && size[b] > 0 ? (scale * over(a, b, true)) / (size[a] * size[b]) : 0)));
+  const corr = A.map((_, a) => A.map((__, b) => {
+    if (a === b) return 1;
+    if (!(size[a] > 0) || !(size[b] > 0)) return null;
+    const [fa, fb] = [free.includes(a), free.includes(b)];
+    if (fa && fb) return Math.max(-1, Math.min(1, over(a, b, false) / Math.sqrt(none[a] * none[b])));
+    return fa || fb ? null : cov[a][b] / Math.sqrt(cov[a][a] * cov[b][b]);
+  }));
+  return { cov, corr, free };
 }
 
 function rtmFit(msg, post) {
@@ -2939,13 +3194,69 @@ function rtmFit(msg, post) {
   const started = Date.now();
   let cur = evaluate(theta);
   const ssr0 = cur.ssr;
+  // How far off each point was at the numbers the fit starts from, for what it gained to be told.
+  const { r: r0 } = cur;
   history.push({ iteration: 0, ssr: cur.ssr, runs });
   let lambda = 1e-3;
   let why = '';
   let J = null;
+  /*
+    The most any point is moved by each number -- made ten times as large where
+    it is fitted in its logarithm, a unit of log K, any other by its own size.
+    Under a thousandth of a decade, 0.2 %, nothing measured says anything of it.
+  */
+  const decades = (j) => logged[j] || params[j].kind === 'logK';
+  const pullOf = (jac) => params.map((_, j) => jac.reduce((most, row, i) => Math.max(most, Math.abs(row[j]) * points[i].sdr), 0)
+    * (decades(j) ? 1 : Math.max(1, Math.abs(theta[j]))));
+  /*
+    LOOKED FOR. A number that does nothing where it starts -- a rate constant
+    guessed at a millionth of what it is, or at a million times as much --
+    leaves the fit no slope to go by. It is tried ten times more and ten times
+    less, a hundred times, and so on to ten decades either way, on in the
+    direction where the run comes nearer until it comes no nearer; and the fit
+    goes on from the nearest.
+  */
+  const sought = [];
+  const begun = theta;
+  let pull0 = null;
+  const seek = (pulls) => {
+    pull0 = pulls;
+    let went = false;
+    pulls.forEach((pull, j) => {
+      if (pull >= 1e-3 || !decades(j)) return;
+      const from = theta[j];
+      let best = null;
+      const tryAt = (far) => {
+        const trial = theta.slice();
+        trial[j] = from + far;
+        let next = null;
+        // Where the text cannot be run with it, or the run fails, it is no better there.
+        try { next = evaluate(trial); } catch (e) { if (e.budget) throw e; return false; }
+        const so = (best ? best.next : cur).ssr;
+        // Nearer by a thousandth at the least, and by more than the runs' own errors: what does nothing is not to wander.
+        if (!(next.ssr < so * 0.999 - noise(so))) return false;
+        best = { trial, next, far };
+        return true;
+      };
+      for (let far = 1; far <= 10 && !best; far++) if (!tryAt(far)) tryAt(-far);
+      if (!best) return;
+      const side = Math.sign(best.far);
+      for (let far = Math.abs(best.far) + 1; far <= 11 && tryAt(side * far); far++);
+      theta = best.trial;
+      cur = best.next;
+      went = true;
+      sought.push({ index: j, from: fromTheta(from, j), to: fromTheta(theta[j], j) });
+      history.push({ iteration: 0, ssr: cur.ssr, runs });
+    });
+    return went;
+  };
   try {
     for (let it = 1; it <= (msg.maxIter || 50); it++) {
       J = jacobian(theta, cur.r);
+      if (it === 1 && seek(pullOf(J))) J = jacobian(theta, cur.r);
+      // One that does nothing here stays where it is: the errors of the runs, taken for its slope, would send it a decade off at every step and hold the rest back.
+      const does = pullOf(J).map((v) => v >= 1e-3);
+      if (does.some(Boolean)) for (const row of J) does.forEach((d, j) => { if (!d) row[j] = 0; });
       const A = normal(J);
       const g = Array.from({ length: np }, (_, a) => {
         let v = 0;
@@ -3002,8 +3313,18 @@ function rtmFit(msg, post) {
     if (!e.budget) throw e;
     why = 'the runs allowed are used up';
   }
+  // A number that did nothing where it started, and does nothing where it ended, has been moved by the errors of the runs: back to where it was.
+  if (J && pull0) {
+    const now = pullOf(J);
+    const back = theta.map((v, j) => (now[j] < 1e-3 && pull0[j] < 1e-3 ? begun[j] : v));
+    if (back.some((v, j) => v !== theta[j])) {
+      try { if (evaluate(back).ssr <= cur.ssr * 1.001 + 10 * noise(cur.ssr)) theta = back; } catch (e) { /* it cannot be run there now: it stays where it is */ }
+    }
+  }
   // At the end: the Jacobian there for the standard errors, and the run itself, kept to draw.
   let cov = null;
+  let corr = null;
+  let free = [];
   let sd = null;
   const best = evaluate(theta, true);
   // Weighted, the covariance is (J'J)^-1 of the residuals over their deviations, as it stands; unweighted, scaled by the
@@ -3015,12 +3336,20 @@ function rtmFit(msg, post) {
       if (n > np) sd = Math.sqrt(best.ssr / (n - np));
       const scale = weighted ? 1 : sd * sd;
       const inv = Array.from({ length: np }, (_, a) => rtmSolveSmall(A, Array.from({ length: np }, (_, b) => (a === b ? 1 : 0))));
-      if (inv.every((col) => col && col.every(Number.isFinite))) {
-        cov = inv.map((col, a) => col.map((v, b) => scale * inv[b][a]));
-      }
+      /*
+        How much less is known of each number for the others being fitted with
+        it, 1 for one that has nothing to do with them. Beyond 1e7 the matrix
+        is singular to the errors of the runs, and its inverse is those errors
+        and nothing else -- a variance below nought as likely as not.
+      */
+      const well = inv.every((col, a) => col && col.every(Number.isFinite) && col[a] * A[a][a] > 0.5 && col[a] * A[a][a] < 1e7);
+      if (well) cov = inv.map((col, a) => col.map((v, b) => scale * inv[b][a]));
+      else ({ cov, corr, free } = rtmLooseCovariance(A, scale));
     } catch (e) { if (!e.budget) throw e; }
   }
-  const se = cov ? cov.map((row, a) => Math.sqrt(Math.max(0, row[a]))) : null;
+  const se = cov ? cov.map((row, a) => (free.includes(a) ? null : Math.sqrt(Math.max(0, row[a])))) : null;
+  if (cov && !corr) corr = cov.map((row, a) => row.map((v, b) => v / Math.sqrt(cov[a][a] * cov[b][b])));
+  const pull = J && pullOf(J);
   // The best run where it was measured: each table's columns at its cell along the run, or along the column at its time;
   // a table against pH, pe or Eh its water speciated at 101 values from a little below the least measured to a little above
   // the most, or at those measured alone where the water does not settle that far out.
@@ -3163,24 +3492,33 @@ function rtmFit(msg, post) {
     chi2: weighted ? best.ssr : null, dof: n - np,
     pChi2: weighted && n > np ? rtmChiSquareTail(best.ssr, n - np) : null,
     params: params.map((p, i) => ({ kind: p.kind, name: p.name, start: p.start, logged: logged[i], value: fromTheta(theta[i], i),
-      theta: theta[i], se: se ? se[i] : null })),
-    corr: cov ? cov.map((row, a) => row.map((v, b) => v / Math.sqrt(cov[a][a] * cov[b][b]))) : null,
+      theta: theta[i], se: se ? se[i] : null, pull: pull ? pull[i] : null })),
+    corr, free, sought,
     history,
     points: points.map((p, i) => ({ kind: p.kind, axis: p.axis || null, species: p.species || null,
       pH: p.kind === 'speciation' ? p.pH : null, table: p.table, t: p.t, x: p.x, cell: p.cell, key: p.key,
       water: p.kind === 'speciation' ? model0.data[p.table].water || [] : null,
-      index: p.index, value: p.value, residual: best.r[i] * p.sdr, sd: p.sd, normalized: weighted ? best.r[i] : null,
+      index: p.index, value: p.value, residual: best.r[i] * p.sdr, before: r0[i] * p.sdr, sd: p.sd, normalized: weighted ? best.r[i] : null,
       band: pointBand ? pointBand[i] : null })),
     curves,
+    // The column of the fitted run, which is where its points and its curves in distance are.
+    column: rtmColumn(model),
     text: textAt(theta),
   };
 }
 
+/** The solver a run is given, what it does not say of the method and the tolerances as the model's own text has it: METHOD, RTOL and ATOL. */
+function rtmSolver(s, model) {
+  const own = model && model.settings ? RtmModel.solverOf(model.settings) : {};
+  return { ...s, method: s.method || own.method || 'ndf', bdf: !!(s.bdf || (!s.method && own.bdf)), rtol: s.rtol || own.rtol, atol: s.atol || own.atol };
+}
+
 /** The solver's options for a run, from the page's settings (solverPayload in rtm-ui-solver.js): a run's and a sweep's alike. */
-function rtmSolveOptions(s, tend, onProgress, model) {
+function rtmSolveOptions(given, tend, onProgress, model) {
+  const s = rtmSolver(given, model);
   // The panel's maximum step, or where it is 0 the model's own MAX_STEP.
   const hmaxModel = model && model.settings && model.settings.MAX_STEP > 0 ? model.settings.MAX_STEP : 0;
-  const method = s.method || 'ndf';
+  const { method } = s;
   const viaJulia = typeof FacsimileOdeJulia !== 'undefined' && FacsimileOdeJulia.is(method);
   return {
     solver: viaJulia ? FacsimileOdeJulia.solver(method) : method,
@@ -3190,7 +3528,7 @@ function rtmSolveOptions(s, tend, onProgress, model) {
     nonNegative: !!s.nonNegative,
     matrix: s.matrix || 'auto',
     // Every κ zero: the NDF as the plain BDFs, QNDF as QBDF.
-    bdf: !!s.bdf,
+    bdf: s.bdf,
     maxSteps: s.maxSteps,
     maxPoints: s.maxPoints || 4000,
     norm: s.norm,
@@ -3220,12 +3558,24 @@ function rtmSolveOptions(s, tend, onProgress, model) {
     stagnationTol: s.stagnationTol ?? 0.5,
     belowTolRun: s.belowTolRun,
     autoAtol: s.autoAtol,
+    /*
+      What is read between two steps comes from the method's own curve through
+      them, not from a cubic drawn with the slopes at both ends: with two fast
+      reactions against each other those slopes are noise (facsimile-solver.js).
+      A sweep, a fit and the check of a run all read at times that are no steps.
+    */
+    ownRows: true,
     onProgress,
   };
 }
 
+/** The equations of a model that is built without asking: some 400 MB, and a run of minutes at the least. */
+const RTM_MOST_EQUATIONS = 200000;
+
 function handleRtmMessage(msg, post) {
   const id = msg.id;
+  // More where the reader has said to build a larger one all the same (msg.equations).
+  RtmModel.allowEquations(Math.max(RTM_MOST_EQUATIONS, msg.equations || 0));
   if (msg.type === 'capabilities') {
     post({ type: 'capabilities', id, solvers: rtmSolvers() });
     return;
@@ -3369,12 +3719,29 @@ function handleRtmMessage(msg, post) {
   try {
     model = RtmModel.compile(msg.text);
   } catch (e) {
-    post({ type: 'error', id, stage: 'compile', error: rtmErrorMessage(e), line: e && e.line });
+    const out = { type: 'error', id, stage: 'compile', error: rtmErrorMessage(e), line: e && e.line };
+    // Everything wrong with it, where the page asks what is: the first of them by its line is the one it is refused for.
+    if (msg.type === 'compile') {
+      Object.assign(out, RtmProblems.findAll(msg.text, RtmModel.compile, { first: e }));
+      const [first] = out.faults;
+      out.line = first.line || undefined;
+      out.error = first.line ? `Line ${first.line}: ${first.said}` : first.said;
+    }
+    post(out);
     return;
   }
 
   if (msg.type === 'compile') {
-    post({ type: 'compiled', id, model: rtmSummary(model) });
+    post({ type: 'compiled', id, model: rtmSummary(model, msg.text) });
+    return;
+  }
+
+  if (msg.type === 'equations') {
+    try {
+      post({ type: 'equations', id, parts: RtmEquations.of(msg.text, model) });
+    } catch (e) {
+      post({ type: 'error', id, stage: 'equations', error: rtmErrorMessage(e) });
+    }
     return;
   }
 
@@ -3414,59 +3781,90 @@ function handleRtmMessage(msg, post) {
     return;
   }
 
+  // A run that was cut short, given back as far as it had been handed over: what there is to draw of it.
+  if (msg.type === 'cut') {
+    try {
+      const n = msg.t.length;
+      const wide = model.nspecies;
+      const ys = Array.from({ length: n }, (_, i) => msg.y.subarray(i * wide, (i + 1) * wide));
+      const between = msg.between.some((b) => b) ? msg.between : null;
+      const part = rtmPart(model, msg, { t: msg.t, y: ys, between }, { nsteps: msg.nsteps }, msg.ended);
+      post({ type: 'result', id, ...part }, part.temps ? [part.t.buffer, part.states.buffer, part.temps.buffer] : [part.t.buffer, part.states.buffer]);
+    } catch (e) {
+      post({ type: 'error', id, stage: 'cut', error: rtmErrorMessage(e) });
+    }
+    return;
+  }
+
   if (msg.type !== 'run') return;
 
-  const s = msg.solver || {};
+  const s = rtmSolver(msg.solver || {}, model);
   const tend = s.tend > 0 ? s.tend : model.settings.TEND;
   let lastReport = 0;
   const started = Date.now();
 
   try {
-    const res = FacsimileODE.runModel(model, rtmSolveOptions(s, tend, (t, nsteps) => {
+    const res = FacsimileODE.runModel(model, { ...rtmSolveOptions(s, tend, (t, nsteps) => {
       const now = Date.now();
       if (now - lastReport < 250) return true;
       lastReport = now;
-      post({ type: 'progress', id, t, tend, nsteps, frac: Math.min(1, t / tend) });
+      post({ type: 'progress', id, t, tend, nsteps, ms: now - started, frac: Math.min(1, t / tend) });
       return true;
-    }, model));
+    }, model), ...rtmClock(tend, model.nspecies), ...(msg.hands ? { onKept: rtmHandOver(post, id, model.nspecies, tend) } : {}) });
+    const { t: ts, y: ys, between } = rtmPoints(res);
 
     // The state at every stored time, flattened: point-major, then cell-major
     // within a point, which is the order the model itself uses. A model that
     // holds its equilibria keeps logarithms and totals in its state; what is
     // stored is the concentrations, the shape every other model has.
-    const n = res.t.length;
+    const n = ts.length;
     const width = model.stateWidth || model.nspecies;
-    const states = rtmConcentrations(model, res.y, n, width, res.t);
+    const states = rtmConcentrations(model, ys, n, width, ts, between);
     // Each amount the run held as it is -- a mineral, a gas of a bubble, a member of a solid solution -- set against
     // what is shown of it, each cell settled on its own: where the two part, the run did not hold what is shown.
     const asHeld = model.asHeld
-      ? model.asHeld(res.y, states, n, width, res.t, s.rtol, s.atol, (res.events || []).map((e) => e.t)) : null;
+      ? model.asHeld(ys, states, n, width, ts, s.rtol, s.atol, (res.events || []).map((e) => e.t)) : null;
     const heldDrift = rtmHoldFixed(model, states, n, width);
     // Each stored point's cells' temperatures, where they go with the cell or the time: the PHREEQC tab reads them.
-    const temps = rtmTemperatures(model, res.t, n);
+    const temps = rtmTemperatures(model, ts, n);
     // Kept for the quantities the page asks for (rtmQuantities): copies, as what is posted is handed over.
-    const runKey = ++rtmRunCount;
-    rtmKept = { key: runKey, text: msg.text, model, t: Float64Array.from(res.t), states: Float64Array.from(states), n, width };
+    const runKey = rtmNextKey();
+    rtmKept = { key: runKey, text: msg.text, model, t: Float64Array.from(ts), states: Float64Array.from(states), n, width, between };
+    // What nothing in the model could have made or taken, and is there or gone all the same: a tenth of the run's own time at the most.
+    const account = RtmAccount.of(model, ts, ys, states, n, width,
+      { nonNegative: !!s.nonNegative, time: Math.min(400, Math.max(20, 0.1 * (Date.now() - started))), besides: rtmBesides(rtmKept) });
     const payload = {
       type: 'result',
       id,
       runKey,
-      t: res.t,
+      t: ts,
       states,
+      // 1 for a point that is no step of the solver's but was read between two (rtmClock), or null where every one is a step.
+      between: between ? Uint8Array.from(between) : null,
       temps,
+      // What crosses the ends besides what model.faces says, for the charts and the files: { left, right }, or null.
+      besides: rtmBesides(rtmKept),
       n,
       width,
-      model: rtmSummary(model),
+      model: rtmSummary(model, msg.text),
       stats: res.stats,
       heldDrift,
       asHeld,
+      account,
       // A mineral dissolving away or precipitating, where and when.
       events: (res.events || []).map((e) => ({ t: e.t, what: e.expr })),
       seconds: (Date.now() - started) / 1000,
     };
-    post(payload, temps ? [res.t.buffer, states.buffer, temps.buffer] : [res.t.buffer, states.buffer]);
+    post(payload, temps ? [ts.buffer, states.buffer, temps.buffer] : [ts.buffer, states.buffer]);
   } catch (e) {
     const out = { type: 'error', id, stage: 'run', error: rtmErrorMessage(e) };
+    // What is behind it, as the state it came to tells: the species, the cell and the line.
+    try {
+      const p = e && e.partial && e.partial.t && e.partial.t.length ? e.partial : null;
+      const start = model.initialState();
+      out.why = RtmAccount.why(model, p ? p.t[p.t.length - 1] : 0, p ? p.y[p.y.length - 1] : start, e, start);
+    } catch (x) { out.why = null; }
+    out.asked = tend;
     // Minerals coming and going at events, the limit reached: complementarity holds them without any.
     if (e && e.code === 'events' && model.heldEquilibria && model.heldEquilibria.minerals > 0
       && !(model.settings && model.settings.MINERALS === 'complementarity')) {
@@ -3476,16 +3874,8 @@ function handleRtmMessage(msg, post) {
     // Hand back whatever was integrated before the failure, as facsimile does:
     // the part that did run is usually where the trouble can be seen.
     if (e.partial && e.partial.t && e.partial.t.length > 1) {
-      const n = e.partial.t.length;
-      const width = model.stateWidth || model.nspecies;
-      const states = rtmConcentrations(model, e.partial.y, n, width, e.partial.t);
-      const heldDrift = rtmHoldFixed(model, states, n, width);
-      const runKey = ++rtmRunCount;
-      rtmKept = { key: runKey, text: msg.text, model, t: Float64Array.from(e.partial.t), states: Float64Array.from(states), n, width };
-      out.partial = {
-        runKey, t: e.partial.t, states, n, width, model: rtmSummary(model), stats: e.partial.stats || {},
-        heldDrift, temps: rtmTemperatures(model, e.partial.t, n),
-      };
+      const got = rtmPoints(e.partial);
+      out.partial = rtmPart(model, msg, got, e.partial.stats || {}, { reached: got.t[got.t.length - 1], asked: tend, why: out.why, error: out.error });
     }
     post(out);
   }
@@ -3497,4 +3887,4 @@ function handleRtmMessage(msg, post) {
   Hence a global rather than an export.
 */
 if (typeof self !== 'undefined') self.handleRtmMessage = handleRtmMessage;
-if (typeof module !== 'undefined' && module.exports) module.exports = { handleRtmMessage };
+if (typeof module !== 'undefined' && module.exports) module.exports = { handleRtmMessage, rtmHandOver, RTM_HANDS };

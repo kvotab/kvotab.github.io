@@ -13,6 +13,7 @@ const RtmLibrary = require(path.join(ROOT, 'rtm/js/rtm-library.js'));
 const RtmModel = require(path.join(ROOT, 'rtm/js/rtm-model.js'));
 const { RTM_EXAMPLES } = require(path.join(ROOT, 'rtm/js/rtm-examples.js'));
 const { RTM_DEFAULT_MODEL } = require(path.join(ROOT, 'rtm/js/rtm-default.js'));
+const standIn = require('./stand-in-store.js');
 
 const verbose = process.argv.includes('-v');
 let checks = 0;
@@ -25,54 +26,6 @@ function check(label, got, want) {
 }
 
 const { isModel, factsOf, uniqueName, fileNames, bareName, inOrder, ALL_SAVED, openStore } = RtmLibrary;
-
-/** IndexedDB, as much of it as the store uses; `refuse` for a browser that opens nothing, `room` for how many models fit. */
-function standIn({ refuse = false, room = Infinity } = {}) {
-  const kept = new Map();
-  const later = (f) => { setTimeout(f, 0); };
-  let made = 0;
-  const opened = [];
-  const connection = () => ({
-    shut: false,
-    createObjectStore() { made += 1; },
-    close() { this.shut = true; },
-    transaction() {
-      if (this.shut) throw Object.assign(new Error('it is closed'), { name: 'InvalidStateError' });
-      const t = { error: null };
-      const work = [];
-      t.objectStore = () => ({
-        getAll() { const r = {}; work.push((now) => { r.result = [...now.values()].map((m) => ({ ...m })); }); return r; },
-        put(m) { const copy = { ...m }; work.push((now) => { now.set(copy.id, copy); }); return {}; },
-        delete(id) { work.push((now) => { now.delete(id); }); return {}; },
-      });
-      later(() => {
-        const now = new Map(kept);
-        for (const f of work) f(now);
-        if (now.size > room) { t.error = Object.assign(new Error('no room'), { name: 'QuotaExceededError' }); t.onabort(); return; }
-        kept.clear();
-        for (const [k, v] of now) kept.set(k, v);
-        t.oncomplete();
-      });
-      return t;
-    },
-  });
-  return {
-    kept,
-    opened,
-    made: () => made,
-    open() {
-      const req = {};
-      later(() => {
-        if (refuse) { req.error = new Error('not here'); req.onerror(); return; }
-        req.result = connection();
-        opened.push(req.result);
-        if (!made) req.onupgradeneeded();
-        req.onsuccess();
-      });
-      return req;
-    },
-  };
-}
 
 (async () => {
   console.log('\n--- what is taken for a model ---');

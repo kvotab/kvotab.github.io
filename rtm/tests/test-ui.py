@@ -414,9 +414,11 @@ async def in_another_unit(page, tab, read):
     the model's over the same factor]. Time in is put back to the model's own after. A log axis starts by itself at a power
     of ten of the unit shown, so that it can have a few times more, or fewer, at its start in one unit than in the other:
     what is set beside each other is the times both have, from the last one back."""
-    async def choose(unit):
-        await page.ev("(() => { const s = document.getElementById('rtmTimeInTime'); s.value = %s;"
-                      " s.dispatchEvent(new Event('change', { bubbles: true })); })()" % json.dumps(unit))
+    async def choose(unit=None):
+        # (The model's own is the menu's, which is that of the run on show: what the tab draws may be of a text with another.)
+        await page.ev("((unit) => { const s = document.getElementById('rtmTimeInTime');"
+                      " s.value = unit || [...s.options].find((o) => /the model/.test(o.textContent)).value;"
+                      " s.dispatchEvent(new Event('change', { bubbles: true })); })(%s)" % json.dumps(unit))
         await page.ev("document.querySelector('[data-tab=\"%s\"]').click()" % tab)
         await asyncio.sleep(0.6)
     before = await page.ev(read)
@@ -427,7 +429,7 @@ async def in_another_unit(page, tab, read):
     want = 'd' if own == 'h' else 'h'
     await choose(want)
     after = await page.ev(read)
-    await choose(own)
+    await choose()
     back = await page.ev(read)
     f = TIME_SECONDS[own] / TIME_SECONDS[want]
     both = min(len(after[1]), len(before[1])) if isinstance(after, list) else 0
@@ -437,14 +439,32 @@ async def in_another_unit(page, tab, read):
 
 
 async def press(page, sel):
-    """A click with the mouse at the middle of the element, so that whatever lies on top of it is what is hit."""
-    x, y = await page.ev("(() => { const e = document.querySelector(%s); e.scrollIntoView({ block: 'nearest' });"
-                         " const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"
-                         % json.dumps(sel))
+    """
+    A click with the mouse at the middle of the element, so that whatever lies on top of it is what is hit. Not before the
+    element is where it was a moment ago: a list drawn or a font that comes moves what is under it.
+    """
+    at = ("(() => { const e = document.querySelector(%s); if (!e) return null; e.scrollIntoView({ block: 'nearest' });"
+          " const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % json.dumps(sel))
+    was = await page.ev(at)
+    for _ in range(100):
+        await page.ev("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        now = await page.ev(at)
+        if now == was:
+            break
+        was = now
+    x, y = was
     for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
         await page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1},
                         session=page.sid)
     await asyncio.sleep(0.3)
+
+
+async def reload(page):
+    """The page loaded again and its text compiled: told apart from the page as it was, which says "Compiled" too, by a mark."""
+    await page.ev('window.__rtmOld = true')
+    await page.call('Page.reload', {'ignoreCache': True}, session=page.sid)
+    await settle(page, "!window.__rtmOld && !!document.getElementById('rtmStatus')"
+                 " && document.getElementById('rtmStatus').textContent.startsWith('Compiled')", True, tries=240, pause=0.25)
 
 
 async def main():
@@ -473,7 +493,7 @@ async def main():
         # A clean slate: the page keeps the model text in localStorage, so a
         # run left over from a previous pass would be what is tested.
         await page.call('Page.addScriptToEvaluateOnNewDocument',
-                        {'source': "try{localStorage.removeItem('kvot-rtm-v1')}catch(e){}"
+                        {'source': "try{localStorage.removeItem('kvot-rtm-v1');localStorage.setItem('kvot.rtm.formulas','off')}catch(e){}"
                                    # The browser's save dialog off: a file saved is downloaded, and caught as the
                                    # tests catch it; the checks of asking where put in a dialog of their own.
                                    "window.showSaveFilePicker=undefined;"},
@@ -485,11 +505,11 @@ async def main():
         await settle(page, 'document.readyState', 'complete', tries=40, pause=0.25)
         # The texts put aside, the text as opened and the PHREEQC panel too: a suite run before this one, test-phreeqc-ui.py
         # most of all, leaves the panel open over the text. And the reader's own models, which test-ui-aids.py leaves and
-        # the list of examples would have.
-        await page.ev("localStorage.removeItem('kvot.rtm.full'); localStorage.removeItem('kvot-rtm-aside-v1');"
-                      " localStorage.removeItem('kvot-rtm-opened-v1'); localStorage.removeItem('kvot-rtm-phreeqc-v1')")
-        await page.ev("new Promise((r) => { const q = indexedDB.deleteDatabase('kvot-rtm-models');"
-                      " q.onsuccess = q.onerror = () => r(true); })")
+        # the list of examples would have, and the last run, which would be drawn again.
+        await page.ev("for (const k of ['kvot.rtm.full', 'kvot-rtm-aside-v1', 'kvot-rtm-opened-v1', 'kvot-rtm-phreeqc-v1',"
+                      " 'kvot-rtm-compiling-v1']) localStorage.removeItem(k)")
+        await page.ev("Promise.all(['kvot-rtm-models', 'kvot-rtm-history'].map((n) => new Promise((r) => {"
+                      " const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = () => r(true); })))")
         await page.call('Page.navigate', {'url': URL}, session=page.sid)
         try:
             await asyncio.sleep(5)
@@ -609,7 +629,7 @@ async def main():
             await page.ev("document.getElementById('rtmRun').click()")
             run = await wait_run(page)
             check('a transport run finishes', isinstance(run, str) and run.startswith('Done'), True)
-            check('and says what it cost', 'steps' in run and 'LU' in run, True)
+            check('and says what it cost', 'steps' in run and 'points kept' in run, True)
 
             # Nothing ticked: the species that change most are ticked for the reader, five at the most, each moving by a
             # twentieth of itself or more, none held, and the note says whose ticks they are. The list emptied by the reader
@@ -665,21 +685,28 @@ async def main():
               const hs = [...s.querySelectorAll('.rtm-item')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect().height);
               return [Math.round(s.getBoundingClientRect().height), s.classList.contains('sized'), Math.min(...hs), Math.max(...hs),
                 s.scrollHeight > s.clientHeight]; })()"""
+            # What is kept of it, a little after it has stood still.
+            KEPT = "JSON.parse(localStorage.getItem('kvot-rtm-v1')).seriesHeight"
             at_first = await page.ev(SERIES)
             await page.ev("""(() => { const s = document.getElementById('rtmSeries'); const b = s.getBoundingClientRect();
               s.dispatchEvent(new PointerEvent('pointerdown', { clientX: b.right - 6, clientY: b.bottom - 6, bubbles: true }));
               s.style.height = '450px'; })()""")
-            await asyncio.sleep(0.8)
+            kept = await settle(page, KEPT, 450, tries=120, pause=0.25)
             tall = await page.ev(SERIES)
-            kept = await page.ev("JSON.parse(localStorage.getItem('kvot-rtm-v1')).seriesHeight")
             await page.ev("document.getElementById('rtmSeries').style.height = '70px'")
-            await asyncio.sleep(0.8)
+            await settle(page, KEPT, 70, tries=120, pause=0.25)
             short = await page.ev(SERIES)
             await page.ev("""(() => { const s = document.getElementById('rtmSeries'); const b = s.getBoundingClientRect();
               s.dispatchEvent(new MouseEvent('dblclick', { clientX: b.right - 6, clientY: b.bottom - 6, bubbles: true })); })()""")
-            await asyncio.sleep(0.5)
+            kept_back = await settle(page, KEPT, 0, tries=120, pause=0.25)
             back = await page.ev(SERIES)
-            kept_back = await page.ev("JSON.parse(localStorage.getItem('kvot-rtm-v1')).seriesHeight")
+            # Dragged and given back its own height in one go, before the drag's has been kept: its own stands.
+            await page.ev("""(() => { const s = document.getElementById('rtmSeries'); const at = (b, more) => ({ clientX: b.right - 6, clientY: b.bottom - 6, bubbles: true, ...more });
+              s.dispatchEvent(new PointerEvent('pointerdown', at(s.getBoundingClientRect())));
+              s.style.height = '300px';
+              return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+                s.dispatchEvent(new MouseEvent('dblclick', at(s.getBoundingClientRect()))); setTimeout(done, 600); }))); })()""")
+            check('  also right after a drag, before that has been kept', [await page.ev(KEPT), (await page.ev(SERIES))[:2]], [0, [150, False]])
             check('the list on Against time drags as tall as wanted, past its 150 px: 450 px, its rows the height of their names; '
                   'made shorter than they are, it scrolls, the rows as they were; the height kept, and a double click on the '
                   'corner gives it back its own', [at_first, tall[:4], kept, short, back, kept_back],
@@ -699,8 +726,8 @@ async def main():
               const saves = '[data-on-click="rtm:export"], [data-on-click="rtm:downloadCsv"], [data-on-click="rtm:pqCsv"],'
                 + ' [data-on-click="rtm:pqInvCsv"], [data-on-click="rtm:pqBatchSave"], [data-on-click="rtm:toHdf5"],'
                 + ' [data-on-click="rtm:downloadHdf5"]';
-              // Export menus; a menu inside a setup box sets the work up, and is counted apart.
-              const menus = [...pane.querySelectorAll('.rtm-menu-btn')].filter((b) => !b.closest('.rtm-setup'));
+              // Export menus; a menu inside a setup box sets the work up, and is counted apart; the Help's is of its paper.
+              const menus = [...pane.querySelectorAll('.rtm-menu-btn')].filter((b) => !b.closest('.rtm-setup, .rtm-help-side'));
               return {
                 hiddenDrawn: [...document.querySelectorAll('.rtm [hidden]')].filter(drawn).map((e) => e.id || e.className || e.tagName),
                 menus: menus.length,
@@ -743,7 +770,7 @@ async def main():
                   const r = m.getBoundingClientRect(), q = b.getBoundingClientRect();
                   return [m.matches(':popover-open'), Math.round(r.top - q.bottom), Math.round(r.right - q.right), document.activeElement.textContent,
                     [...m.querySelectorAll('.rtm-menu-item')].map((x) => x.textContent).join(' ')]; })()"""),
-                [True, 4, 0, 'CSV', 'CSV Excel SVG PNG HTML'])
+                [True, 4, 0, 'CSV', 'CSV Excel SVG PNG Copy the picture Figure\u2026 HTML Report\u2026'])
             await press(page, '#rtmChartGradient')
             check('  a click elsewhere shuts it', await page.ev(
                 "document.getElementById('rtmExportGradient').matches(':popover-open')"), False)
@@ -784,9 +811,15 @@ async def main():
                   isinstance(drawn, list)
                   and all(any(d.endswith(u) for u in (' s', ' min', ' h', ' d', ' a')) for d in drawn)
                   and not drawn[1].endswith(' s') and not drawn[2].endswith(' s'), True)
-            # The solver's own steps are thousands of seconds wide by then, so
-            # the nearest computed profile to 10 h is not at 10 h. The chart
-            # draws what was computed and the note says which times moved.
+            # The solver's own steps are thousands of seconds wide by then, but a
+            # run is read between them too, by a clock of two hundred ticks: 10 h
+            # is one of them, and is drawn itself. Early in a run the points kept
+            # lie by the logarithm of the time, some hundredths of it apart: the
+            # chart draws the nearest, and the note says which times moved.
+            note = await page.ev("document.getElementById('rtmProfileNote').textContent")
+            check(f'a time that the run was read at is drawn itself, with nothing said of it ({note})',
+                  isinstance(note, str) and note != '' and 'nearest stored time' not in note, True)
+            await times('20 min, 30 min, 45 min')
             note = await page.ev("document.getElementById('rtmProfileNote').textContent")
             check(f'and says when the nearest computed time was used ({note})',
                   isinstance(note, str) and 'nearest stored time used for' in note, True)
@@ -827,7 +860,7 @@ async def main():
                 " return t.includes('The left end is robin: the flow carries in what it is given.')"
                 " && t.includes('The right end is free: the flow takes what it takes.'); })()"), True)
             check('and no warning is raised when the flow suits the faces', await page.ev(
-                "document.getElementById('rtmModelNote').hidden"), True)
+                "document.getElementById('rtmProblems').hidden"), True)
             await page.ev("document.getElementById('rtmRun').click()")
             run = await wait_run(page)
             check('a column with a third-type inlet runs',
@@ -862,7 +895,7 @@ async def main():
                 "(() => { const s = document.getElementById('rtmExample');"
                 " return s.querySelectorAll('option[value]:not([value=\"\"]):not([value^=\"aside:\"])').length"
                 " + ':' + [...s.querySelectorAll('optgroup')].filter((g) => g.label !== 'Your earlier texts').length; })()"),
-                '42:12')
+                '44:12')
             # Robertson: a batch model in seconds with a published answer.
             await page.ev("""(() => { const s = document.getElementById('rtmExample');
               s.value = 'robertson'; s.dispatchEvent(new Event('change', { bubbles: true })); })()""")
@@ -1049,7 +1082,7 @@ async def main():
                   'opens Robertson\'s reactions and its answer kept line for line, the prose in paragraphs; under it, what is '
                   'solved', [robFolded, rob],
                   ['P P BUTTON', [False, 'P P PRE P P PRE P BUTTON', 'A       -> B         k1 = 0.04',
-                   'Robertson (1966), stiff kinetics | Robertson\'s problem, the classic test of a stiff solver.',
+                   'Robertson (1966), stiff kinetics | Robertson\'s problem, from 1966: the classic test of a solver.',
                    'A batch, one well-mixed water, run for 116 d.3 species and 3 reactions with a rate law.'
                    '3 equations to solve, with 8 non-zeros in their Jacobian.']])
             # A text of one's own: its title written ##; one long paragraph, folded after the sentences that fit in 200
@@ -1268,8 +1301,10 @@ async def main():
             check('and says so on the colour bar', await page.ev(
                 "document.getElementById('rtmChartGradient')"
                 ".data[0].colorbar.title.text.startsWith('log')"), True)
-            check('and the range is given as powers', await page.ev(
-                "document.getElementById('rtmGradNote').textContent.includes('10^-')"), True)
+            check('and the range is given as the concentrations themselves', await page.ev(
+                "(() => { const z = document.getElementById('rtmChartGradient').data[0].z.flat().filter((v) => v !== null);"
+                " const said = document.getElementById('rtmGradNote').textContent.match(/; ([\\d.e+-]+) to ([\\d.e+-]+)/);"
+                " return !!said && [Math.min, Math.max].every((f, i) => Math.abs(z.reduce((a, b) => f(a, b)) - Math.log10(said[i + 1])) < 1e-3); })()"), True)
             check('smoothing is a choice, not the default', await page.ev(
                 "document.getElementById('rtmChartGradient').data[0].zsmooth"), 'best')
             await grad("""for (const id of ['rtmGradLogC', 'rtmGradSmooth']) {
@@ -1357,10 +1392,11 @@ async def main():
                    await page.ev("[...document.querySelectorAll('#rtmCompLines tbody tr')].some((tr) => tr.children[0].textContent"
                                  " === \"the summing's error\")"),
                    # The name after the Example picker, which still shows the example before the built-in model was put back.
-                   [rcsv[0].split('_', 2)[-1], rcsv[1][0][:111], len(rcsv[1]) > 500] if isinstance(rcsv, list) else rcsv],
+                   [rcsv[0].split('_', 2)[-1], rcsv[1][0].split('","')[:3], len(rcsv[1]) > 500] if isinstance(rcsv, list) else rcsv],
                   [True, False, ['budget_H2O2_by_reaction_cell0.csv',
-                                 't (s),"=> H2O2 (line 73), made per s","=> H2O2 (line 73), taken per s","=> H2O2 (line 73), net since the start"',
-                                 True]])
+                                 ['time (s),"H2O2 made by => H2O2, line 73 (per s) at cell 0 (5 µm)',
+                                  'H2O2 taken by => H2O2, line 73 (per s) at cell 0 (5 µm)',
+                                  'H2O2, net since the start, by => H2O2, line 73 at cell 0 (5 µm)'], True]])
             await pick('rtmCompBudgetAt', 'column')
             await pick('rtmCompBudgetBy', 'where')
             await pick('rtmCompBudgetOf', comp_before[1])
@@ -1427,10 +1463,10 @@ async def main():
               return [r.name, b ? (r.name.endsWith('.csv') ? String.fromCharCode(...b).split('\\n')[0] : String.fromCharCode(...b.slice(0, 2)))
                 : r.href.slice(0, 18)];
             })))()""")
-            want_csv = 't (s),pH @ cell 0,SI(Halite) @ cell 0,acid (mol/kgw) @ cell 0'
+            want_csv = 'time (s),pH,SI(Halite),acid (mol/kgw)'
             shapes = [[r[0].split('_')[-1], r[1]] for r in saved] if isinstance(saved, list) else saved
             check('saved as CSV, with the quantities ticked, as an Excel workbook, and the chart as SVG and PNG', shapes,
-                  [['cell0.csv', want_csv], ['cell0.xlsx', 'PK'], ['time.svg', '<s'], ['time.png', '\x89P']])
+                  [['time.csv', want_csv], ['time.xlsx', 'PK'], ['time.svg', '<s'], ['time.png', '\x89P']])
             await page.ev("document.querySelector('[data-on-click=\"rtm:clearSeries\"]').click()")
             await set_text(page, before[0])
             await settle(page, "document.getElementById('rtmStatus').textContent.slice(0, 9)", 'Compiled:', tries=40)
@@ -1862,8 +1898,8 @@ async def main():
             await caught(page, '__saved')
             csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).split('\\n')] : null; })()")
             check('saved as CSV: each water\'s ions in meq/kgw, their shares and its type',
-                  [csv[1][0][:42], csv[1][1][:10], csv[1][1][-10:], len(csv[1])] if isinstance(csv, list) else csv,
-                  ['water,t (s),cell,distance (m),Ca (meq/kgw)', '"model, 0.', 'Ca–Na–HCO₃', 4])
+                  [csv[1][0][:45], csv[1][1][:10], csv[1][1][-10:], len(csv[1])] if isinstance(csv, list) else csv,
+                  ['water,time (s),cell,distance (m),Ca (meq/kgw)', '"model, 0.', 'Ca–Na–HCO₃', 4])
             # A USSL diagram: none without the conductance; with <CONDUCTANCE>, the water's SC and its SAR by hand,
             # 1000 Na/sqrt(1000 (Ca + Mg)) of the dissolved totals, and the measured water's from its Na, Ca and Mg.
             await comp('ussl')
@@ -1899,7 +1935,7 @@ async def main():
                 document.getElementById('rtmCompNote').textContent]; })()""")
             ok = isinstance(wil, list) and abs(wil[0] - 5.3) < 1e-9 and abs(wil[1] - 200 / 5.3) < 1e-9 and wil[2] is not None \
                 and abs(wil[2][0] - 6.1) < 1e-9 and abs(wil[2][1] - 300 / 6.1) < 1e-9 and abs(wil[3] - 100) < 1e-9 \
-                and wil[4].startswith('cell 0: excellent to good at the start') and wil[4].endswith('; 1 measured')
+                and wil[4].startswith('the water: excellent to good at the start') and wil[4].endswith('; 1 measured')
             check('a Wilcox diagram: the cations\' total and the percent sodium by hand, the model\'s and the measured water\'s, '
                   f'the conductance along the top a hundred times the e.p.m., excellent to good in the note ({str(wil)[:160]})', ok, True)
             # Measured waters across every class: Wilcox's own example, the Colorado at Yuma (12.06 e.p.m., 39 %), and one either
@@ -1956,7 +1992,7 @@ async def main():
                 (document.getElementById('rtmChartComp').layout.annotations || []).filter((a) => a.text).map((a) => a.text).join(' ')]; })()""")
             check('principal components of a column whose four ions only mix, taken as they are, at its last cell: each element '
                   f'dissolved by default, all of the variance on the first component ({flat})',
-                  isinstance(flat, str) and re.match(r'cell 4: \d+ waters, 4 variables; PC1 100\.0 % of the variance, PC2 0\.0 %, PC3 0\.0 %; '
+                  isinstance(flat, str) and re.match(r'cell 4 \(45 mm\): \d+ waters, 4 variables; PC1 100\.0 % of the variance, PC2 0\.0 %, PC3 0\.0 %; '
                                                      r'1 measured, put on them$', flat) is not None, True)
             check('  every water on that one line, the water measured half and half on it too, and an arrow for each ion', lie,
                   [True, 1, True, 'Ca+2 Cl- Na+ SO4-2'])
@@ -1984,7 +2020,7 @@ async def main():
             pca_sheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                        " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
             check('  saved to Excel: the scores, the loadings, the variance each component carries, and the model text', pca_sheets,
-                  ['run', 'loadings', 'variance', 'model'])
+                  ['run', 'loadings', 'variance', 'model', 'about the run'])
             await pca(rtmCompPcaLog=True)
             await comp('wilcox')
             check('a Wilcox diagram without an ACTIVITY: refused, the concentrations\' unit unknown', await page.ev(
@@ -2059,8 +2095,8 @@ async def main():
             await caught(page, '__xlsx')
             sheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                    " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
-            check('  saved to Excel: the points, the boundaries on a sheet of their own, and the model text', sheets,
-                  ['run', 'boundaries', 'model'])
+            check('  saved to Excel: the points, the boundaries on a sheet of their own, the model text and how the diagram was made', sheets,
+                  ['run', 'boundaries', 'model', 'about the diagram'])
             await dg(show=[['rtmDgShow', 'contour'], ['rtmDgQ', 'tot(C)']])
             tot = await page.ev("""(() => { const t = document.getElementById('rtmChartDg').data[0];
               return [t.type, t.y.every((y, j) => t.z[j].every((v) => Math.abs(v - y) < 1e-9))]; })()""")
@@ -2077,7 +2113,7 @@ async def main():
             await page.ev("document.querySelector('[data-pane=\"diagram\"][data-as=\"csv\"]').click()")
             await caught(page, '__saved')
             csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).split('\\n').length] : null; })()")
-            check('saved as CSV: a row per log total, a column per pH', csv, ['rtm_diagram_pH_tot.csv', 6])
+            check('saved as CSV: a row per log total, a column per pH', csv, ['releasehistory_diagram_tot_C_pH_total_C.csv', 6])
             await dg(calc=[['rtmDgYKind', '']])
             await set_text(page, before)
             await settle(page, "document.getElementById('rtmStatus').textContent.slice(0, 9)", 'Compiled:', tries=40)
@@ -2111,15 +2147,15 @@ async def main():
                       isinstance(pe_rung, list) and len(pe_rung) == 1 and abs(pe_rung[0] - 13.02) < 1e-9,
                       await page.ev("document.getElementById('rtmChartDg').data.filter((t) => t.line && t.line.dash === 'dot').map((t) => t.y[0])"),
                       await page.ev("document.getElementById('rtmDgNote').textContent")],
-                  [True, [12], 'cell 0 as it starts, its pH held at 3.000; 1 couple turns over here: Fe+3/Fe+2 at pe 13.02'])
+                  [True, [12], 'the water as it starts, its pH held at 3; 1 couple turns over here: Fe+3/Fe+2 at pe 13.02'])
             await page.ev("(() => { window.__saved = []; window.__click = HTMLAnchorElement.prototype.click;"
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
             await page.ev("document.querySelector('[data-pane=\"diagram\"][data-as=\"csv\"]').click()")
             await caught(page, '__saved')
             lcsv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, ...(await r.body).trim().split('\\n')] : null; })()")
-            check('  saved as CSV: a row per couple, its pe and its Eh', isinstance(lcsv, list) and lcsv[:2] == ['rtm_ladder_pH_3.csv',
-                  'couple,oxidised,reduced,pe,Eh (V)'] and lcsv[2].startswith('Fe+3/Fe+2,Fe(3),Fe(2),13.02') and len(lcsv) == 3, True)
+            check('  saved as CSV: a row per couple, its pe and its Eh', isinstance(lcsv, list) and lcsv[:2] == ['releasehistory_diagram_ladder_pH_3_pe.csv',
+                  'couple,oxidised,reduced,pe at the start,Eh (V) at the start'] and lcsv[2].startswith('Fe+3/Fe+2,Fe(3),Fe(2),13.02') and len(lcsv) == 3, True)
             per25 = math.log(10) * 0.0083147 * 298.15 / 96.4935
             await dg(calc=[['rtmDgXKind', 'Eh'], ['rtmDgXFrom', '0.6'], ['rtmDgXTo', '0.95'], ['rtmDgXN', '36'], ['rtmDgYFrom', '3']],
                      show=[['rtmDgShow', 'ladder']])
@@ -2144,7 +2180,7 @@ async def main():
             check('the redox couples, as lines, over pH 2 to 8 and pe -4 to 14: iron(3) over iron(2) flat at pe 13.02, the relation\'s '
                   'log K, and sulfate over sulfide along pe = (33.65 - 9 pH)/8, each to 1e-9; the note saying how many turn over',
                   lines, ['Fe+3/Fe+2 | SO4-2/HS-', 1, True, 1, True, True,
-                          'cell 0 as it starts; 2 couples turn over on this map, each where the water holds as much of its element in '
+                          'the water as it starts; 2 couples turn over on this map, each where the water holds as much of its element in '
                           'either state'])
             await dg(calc=[['rtmDgYKind', ''], ['rtmDgXKind', 'pH']])
             await set_text(page, before)
@@ -2156,6 +2192,10 @@ async def main():
             await settle(page, "document.getElementById('rtmStatus').textContent.startsWith('Compiled: 2 species')", True, tries=40)
             await page.ev("document.querySelector('[data-tab=\"sweep\"]').click()")
             await asyncio.sleep(0.4)
+            check('a model that has not what was varied before: its first parameter instead, from half, the value and twice it', await page.ev(
+                "[document.getElementById('rtmSwWhat').value, document.getElementById('rtmSwValues').value]"), ['parameter:kk', '0.05, 0.1, 0.2'])
+            await page.ev("(() => { const w = document.getElementById('rtmSwWhat'); w.value = 'initial:A';"
+                          " w.dispatchEvent(new Event('change', { bubbles: true })); })()")
             check('a parameter offered to vary, and a new choice starting from half, the value and twice it', await page.ev(
                 "(() => { const w = document.getElementById('rtmSwWhat'); w.value = 'parameter:kk';"
                 " w.dispatchEvent(new Event('change', { bubbles: true }));"
@@ -2182,7 +2222,7 @@ async def main():
                 p.layout.yaxis.title.text, t.x.join(' '),
                 Math.max(...t.x.map((k, i) => Math.abs(t.y[i] / (k * Math.exp(-10 * k)) - 1))) < 5e-5]; })()""")
             check('  a reaction\'s rate among what can be drawn, kk A at the end of each run; its extent, a sum over the run, not',
-                  sw_rate, ['rate(1)', 'A => B, rate (/s), at the end at cell 0', '0.1 0.2 0.3 0.4', True])
+                  sw_rate, ['rate(1)', 'A => B, rate (/s), at the end', '0.1 0.2 0.3 0.4', True])
             await page.ev("(() => { const k = document.getElementById('rtmSwKey'); k.value = 'A';"
                           " k.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.4)
@@ -2228,7 +2268,7 @@ async def main():
             await asyncio.sleep(0.4)
             ranked = await page.ev("""(() => { const p = document.getElementById('rtmChartSw'), t = p.data[0];
               return [document.getElementById('rtmSwShow').value, t.type + ' ' + t.orientation, t.y.join(' | '), Math.abs(t.x[0] + 1) < 1e-4,
-                t.marker.color[0], p.layout.xaxis.title.text, document.getElementById('rtmSwNote').textContent]; })()""")
+                t.marker.color[0] === RtmLook.fill(RtmLook.ROLES.minus, document.documentElement.dataset.theme), p.layout.xaxis.title.text, document.getElementById('rtmSwNote').textContent]; })()""")
             await page.ev("(() => { window.__saved = []; window.__click = HTMLAnchorElement.prototype.click;"
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
                           " if (this.href.startsWith('blob:')) rec.body = fetch(this.href).then((r) => r.text()); window.__saved.push(rec); }; })()")
@@ -2239,11 +2279,13 @@ async def main():
                   'exp(-10 kk), moves -1 per cent for each per cent of kk, a bar to the left, to 1e-4; the CSV a row for it',
                   [each_bar, each_done, ranked, [each_csv[0], each_csv[1][0], len(each_csv[1])] if isinstance(each_csv, list) else each_csv],
                   [['its one constant, 1 % either way (3 runs)', True, True], '3 of 3 runs done ',
-                   ['ranked', 'bar h', 'kk', True, '#e0663e', '% change in A, at the end, for 1 % more of each',
-                    'A, at the end at cell 0, 0.3679 as written; 1 constant, 3 runs; 1 moves it by more than 0.1 % for 1 % more, '
+                   ['ranked', 'bar h', 'kk', True, True, '% change in A, at the end, for 1 % more of each',
+                    'A, at the end, 0.3679 as written; 1 constant, 3 runs; 1 moves it by more than 0.1 % for 1 % more, '
                     'the most kk, -1'],
-                   ['rtm_each_constant_A_end.csv', 'constant,as the text gives it,"A at the end, as written",with 1 % more of it,'
-                    'with 1 % less,% change for 1 % more', 2]])
+                   ['releasehistory_sweep_each_constant_A_end.csv',
+                    'constant,as the text gives it,"A, as written at the end of the run",'
+                    '"A, with 1 % more of the constant at the end of the run","A, with 1 % less of it at the end of the run",'
+                    'change in A for 1 % more of it (%) at the end of the run', 2]])
             # Through the run: A, exp(-kk t), moves -kk t per cent for each per cent of kk -- -0.5 at day 5, -1 at the end.
             await page.ev("(() => { const s = document.getElementById('rtmSwShow'); s.value = 'through';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -2255,7 +2297,7 @@ async def main():
                 document.getElementById('rtmSwNote').textContent.split('; ')[0]]; })()""")
             check('  through the run: A, exp(-kk t), moving -kk t per cent for each per cent of kk, -0.5 at day 5 and -1 at the end',
                   through, ['through the run, the eight that move it most', 1, 'kk', True, True,
-                            '% change in A at cell 0, for 1 % more of each', 'A at cell 0 through the run, at 198 times'])
+                            '% change in A,<br>for 1 % more of each', 'A through the run, at 198 times'])
             await page.ev("(() => { const s = document.getElementById('rtmSwShow'); s.value = 'ranked';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.3)
@@ -2279,14 +2321,15 @@ async def main():
             await asyncio.sleep(0.4)
             k_ranked = await page.ev("""(() => { const p = document.getElementById('rtmChartSw'), t = p.data[0];
               return [document.getElementById('rtmSwShow').selectedOptions[0].textContent, t.y.join(' | '), Math.abs(t.x[0] - 0.5) < 1e-6,
-                t.marker.color[0], p.layout.xaxis.title.text, document.getElementById('rtmSwNote').textContent]; })()""")
+                t.marker.color[0] === RtmLook.fill(RtmLook.ROLES.plus, document.documentElement.dataset.theme), p.layout.xaxis.title.text,
+                document.getElementById('rtmSwNote').textContent]; })()""")
             check('  each log K in turn: none offered where the text has no relation; calcite into water with nothing but its '
                   'ions, Ca = sqrt K, moving half a per cent for each per cent of K, a bar to the right, to 1e-6',
                   [no_k, k_opt, k_done, k_ranked],
                   [False, "its one log K, K 1 % either way (3 runs)", '3 of 3 runs done ',
-                   ['each log K, by how much it moves it', 'log K of Calcite <=> Ca+2 + CO3-2', True, '#3b82c4',
+                   ['each log K, by how much it moves it', 'log K of Calcite <=> Ca+2 + CO3-2', True, True,
                     '% change in Ca+2, at the end, for 1 % more of each K',
-                    'Ca+2, at the end at cell 0, 5.754e-5 as written; 1 log K, 3 runs; 1 moves it by more than 0.1 % for 1 % more, '
+                    'Ca+2, at the end, 5.754e-5 as written; 1 log K, 3 runs; 1 moves it by more than 0.1 % for 1 % more, '
                     'the most log K of Calcite <=> Ca+2 + CO3-2, 0.5']])
             await set_text(page, before)
             await settle(page, "document.getElementById('rtmStatus').textContent.slice(0, 9)", 'Compiled:', tries=40)
@@ -2396,7 +2439,7 @@ async def main():
                   'the disk with the network off it draws the same traces, the same boundaries and the same axes, under the '
                   'chart\'s note, the model text below, and Plotly says there how a part zoomed in on is left again', [name, body.startswith('<!doctype html>'), 'plotly.js v2.27.0' in body,
                                                           '<script src' not in body, there],
-                  ['rtm_pourbaix_diagram.html', True, True, True, shown[:4] + ['2.27.0', shown[4], True, True, True]])
+                  ['pourbaix_diagram_Fe_species_pH_pe.html', True, True, True, shown[:4] + ['2.27.0', shown[4], True, True, True]])
             # What is the model's goes into the page as text, whatever it says.
             hostile = '# </script><img src=x onerror="window.__pwned=1"><!-- <script>window.__pwned=2</script> & "q"\n'
             await set_text(page, hostile + await page.ev("document.getElementById('rtmText').value"))
@@ -2528,7 +2571,8 @@ async def main():
                 /at saturation with Al\\(OH\\)3\\(a\\)/.test(document.getElementById('rtmDgNote').textContent)]; })()""")
             check('  amorphous Al(OH)3 named beside it: a line of its own and no species; the CSV a column for each; the water at '
                   'saturation with it chosen, its index 0 and gibbsite\'s 2.69 above at every pH, to 1e-9', [two_lines, sol_csv, amorph],
-                  [2, ['rtm_solubility_pH.csv', 'pH,"Al dissolved, at saturation with Gibbsite","Al dissolved, at saturation with Al(OH)3(a)"'],
+                  [2, ['gibbsite_diagram_solubility_pH.csv', 'pH,"log concentration of Al dissolved, at saturation with Gibbsite (mol/kgw) at the start",'
+                       '"log concentration of Al dissolved, at saturation with Al(OH)3(a) (mol/kgw) at the start"'],
                    [False, 'Gibbsite | Al(OH)3(a)', True, True, True]])
             # --- a run kept, and the next drawn beside it on the charts of the run ---
             ok = await example('salinisation', "document.querySelector('.rtm-tabs button.active').dataset.tab === 'composition'"
@@ -2545,7 +2589,7 @@ async def main():
             first = await page.ev("Object.fromEntries(document.getElementById('rtmChartTime').data.map((t) => [t.name, t.y]))")
             await page.ev("document.getElementById('rtmKeep').click()")
             keep = await page.ev("[document.getElementById('rtmBesideWrap').hidden, document.getElementById('rtmBeside').selectedOptions[0].textContent,"
-                                 " /^This run is kept, kept at \\d\\d:\\d\\d/.test(document.getElementById('rtmStatus').textContent)]")
+                                 " /^This run is kept: change the model/.test(document.getElementById('rtmStatus').textContent)]")
             label = keep[1].split(',')[0]
             check('Keep this run: the run kept, chosen to be drawn beside the next, named by the time it was kept and its example',
                   [keep[0], bool(re.match(r'^kept at \d\d:\d\d(:\d\d)?, salinisation$', keep[1])), keep[2]], [False, True, True])
@@ -2641,7 +2685,7 @@ async def main():
             check('the salinisation example opens on Composition: the outlet\'s path through a Piper diagram, the measured waters '
                   'beside it, from Ca-HCO3 at the start to Na-Cl', [ok, await page.ev(
                       "[document.getElementById('rtmChartComp').data.filter((t) => t.name === 'measured').length,"
-                      " /^cell 19: Ca–HCO₃ at the start, Na–Cl at/.test(document.getElementById('rtmCompNote').textContent)]")],
+                      " /^cell 19 \\(0\\.195 m\\): Ca–HCO₃ at the start, Na–Cl at/.test(document.getElementById('rtmCompNote').textContent)]")],
                   [True, [3, True]])
             # The examples of what came after: each opens, once run, on its view, worked out there.
             ok = await example('sodicwater', "document.getElementById('rtmCompView').value === 'wilcox'"
@@ -2649,17 +2693,17 @@ async def main():
             check('the sodic water opens on a Wilcox diagram: excellent to good at the start, doubtful to unsuitable once the well '
                   'water comes through', [ok, await page.ev("[document.getElementById('rtmCompView').value,"
                                                             " document.getElementById('rtmCompNote').textContent]")],
-                  [True, ['wilcox', 'cell 19: excellent to good at the start, doubtful to unsuitable at 1.39 d']])
+                  [True, ['wilcox', 'cell 19 (0.195 m): excellent to good at the start, doubtful to unsuitable at 1.39 d']])
             ok = await example('salinitypca', "/PC1/.test(document.getElementById('rtmCompNote').textContent)")
             pc_note = await page.ev("document.getElementById('rtmCompNote').textContent") or ''
             pc1 = re.search(r'PC1 ([0-9.]+) % of the variance', pc_note)
             check(f'the salinity example read as principal components: the first near nine tenths of the variance ({pc_note})',
-                  bool(ok) and pc1 is not None and 80 < float(pc1.group(1)) < 95 and pc_note.startswith('cell 19: '), True)
+                  bool(ok) and pc1 is not None and 80 < float(pc1.group(1)) < 95 and pc_note.startswith('cell 19 (0.195 m): '), True)
             # Fresh water through a salty aquifer, on a Durov diagram in linear time: the outlet's water through the four types of
             # an aquifer freshening, its pH highest where it is Na-HCO3, its dissolved solids falling, the measured waters one a type.
             # Its pH and TDS come from the worker after the first drawing: the five panels are there once they have.
             ok = await example('freshening', "document.getElementById('rtmCompView').value === 'durov'"
-                                             " && /^cell 19: /.test(document.getElementById('rtmCompNote').textContent)"
+                                             " && /^cell 19 \\(0\\.195 m\\): /.test(document.getElementById('rtmCompNote').textContent)"
                                              " && document.getElementById('rtmChartComp').data.filter((d) => d.name === 'the model').length === 5")
             fresh = await page.ev(r"""(() => { const p = document.getElementById('rtmChartComp');
               const m = p.data.find((d) => d.name === 'the model');
@@ -2676,7 +2720,7 @@ async def main():
             check('the freshening example opens on a Durov diagram in linear time: the outlet\'s water from Na-Cl through Na-HCO3, '
                   'its pH highest there, near 9, and Mg-HCO3 to Ca-HCO3, its TDS from near 3700 mg/kgw to 500, in all five panels; '
                   'the measured waters one of each type', [ok, fresh],
-                  [True, ['cell 19: Na–Cl at the start, Ca–HCO₃ at 6.94 d; 4 measured', False, 5, 3, True, 'Na–HCO₃', True, True, True,
+                  [True, ['cell 19 (0.195 m): Na–Cl at the start, Ca–HCO₃ at 6.94 d; 4 measured', False, 5, 3, True, 'Na–HCO₃', True, True, True,
                           'Na–Cl / Na–HCO₃ / Mg–HCO₃ / Ca–HCO₃']])
             # The same run in the unit the example gives, mg/kgw, on every chart of concentrations. Against time at the outlet the
             # calcium, magnesium, sodium and chloride dissolved, each by its atomic weight, and what was measured of them by the
@@ -2710,7 +2754,7 @@ async def main():
                    ratio(mmol[2], own[1], 1000), own[0]],
                   ['mg mg mg mg', 'mol/kgw | mmol/kgw | µmol/kgw | nmol/kgw | mg/kgw | µg/kgw', 'concentration (mg/kgw)',
                    [40.078, 2.80546, 22.44368, 92.1794], True, 'mmol mmol mmol mmol', 'concentration (mmol/kgw)', True,
-                   'concentration'])
+                   'concentration (mol/kgw)'])
             await unit('rtmUnitTime', 'mg')
             await page.ev("""(() => { for (const v of ['CaX2', 'Ca+2']) {
                 const el = document.querySelector(`#rtmSeries input[value="${v}"]`);
@@ -2727,9 +2771,10 @@ async def main():
             check('  a species whose name is no formula, CaX2, ticked in mg: left off, the note naming it; in the CSV in its own '
                   'unit, mol/kgw, the rest in mg/kgw', left,
                   ['Ca, dissolved | Ca, dissolved, measured | Mg, dissolved | Mg, dissolved, measured | Na, dissolved | '
-                   'Na, dissolved, measured | Cl- | Cl-, measured | Ca+2', 'left off, not in mg/kgw: CaX2 (no formula mass)',
-                   't (s),"Ca, dissolved (mg/kgw) @ cell 19","Mg, dissolved (mg/kgw) @ cell 19","Na, dissolved (mg/kgw) @ cell 19",'
-                   'Cl- (mg/kgw) @ cell 19,CaX2 (mol/kgw) @ cell 19,Ca+2 (mg/kgw) @ cell 19'])
+                   'Na, dissolved, measured | Cl- | Cl-, measured | Ca+2', 'at cell 19 (0.195 m); left off, not in mg/kgw: CaX2 (no formula mass)',
+                   'time (s),"Ca, dissolved (mg/kgw) at cell 19 (0.195 m)","Mg, dissolved (mg/kgw) at cell 19 (0.195 m)",'
+                   '"Na, dissolved (mg/kgw) at cell 19 (0.195 m)",Cl- (mg/kgw) at cell 19 (0.195 m),'
+                   'CaX2 (mol/kgw) at cell 19 (0.195 m),Ca+2 (mg/kgw) at cell 19 (0.195 m)'])
             await page.ev("document.getElementById('rtmKeep').click()")
             klabel = (await page.ev("document.getElementById('rtmBeside').selectedOptions[0].textContent")).split(',')[0]
             await page.ev("document.getElementById('rtmRun').click()")
@@ -2773,9 +2818,10 @@ async def main():
             no_zones = await page.ev("[...document.getElementById('rtmGradSpecies').options].some((o) => o.value === '*zones')")
             check('  against distance CaX2 as the model has it, the note saying why, and Ca+2 in mg/kgw, the CSV\'s headers saying '
                   'so; on Gradient Ca+2 in mg/kgw, and no redox zones in Show, the model having no electron',
-                  [prof, phead[0] if phead else None, bool(phead) and all(h.endswith(' (mg/kgw)') for h in phead[1:]), grad, no_zones],
-                  [[['CaX2 concentration', 'CaX2 as the model has it, not in mg/kgw: no formula mass'], ['Ca+2 (mg/kgw)', '']],
-                   'distance from the left-hand face (m)', True, 'Ca+2 (mg/kgw)', False])
+                  [prof, phead[0] if phead else None, bool(phead) and len(phead) > 1
+                   and all(re.fullmatch(r'Ca\+2 \(mg/kgw\) at ([0-9.]+ [a-z]+|the start)', h) for h in phead[1:]), grad, no_zones],
+                  [[['CaX2 concentration (mol/kgw)', 'CaX2 as the model has it, not in mg/kgw: no formula mass'],
+                    ['Ca+2 concentration (mg/kgw)', '']], 'distance from the left-hand face (m)', True, 'Ca+2 concentration (mg/kgw)', False])
             # Against distance one time at a time: the slider under the bar at the end while the Times are drawn; moved, one
             # curve at the stored point it is at, on an axis that spans the whole run and so holds still from point to point;
             # the very curve the Times draw at that stored time, typed; play moves it on through the run at the pace chosen and
@@ -2814,8 +2860,8 @@ async def main():
                   'one curve, the note saying so, its axis the same from point to point; the very curve the Times draw at that '
                   'stored time, typed, which brings the Times back',
                   [at_times[:7], at100[:7], note100, at100[7] == at300[7], typed[0] == y300 and len(y300) == 20, typed[1]],
-                  [[False, '513', '513', 'drag or play', True, 'play', 8], [False, '513', '100', '1.31 h', False, 'play', 1],
-                   '20 cells over 0.2 m; at 1.31 h on the slider, the axis over the whole run', True, True, 'drag or play'])
+                  [[False, '632', '632', 'drag or play', True, 'play', 8], [False, '632', '100', '17.6 min', False, 'play', 1],
+                   '20 cells over 0.2 m; at 17.6 min on the slider, the axis over the whole run', True, True, 'drag or play'])
             await slide(300)
             await page.ev("(() => { const s = document.getElementById('rtmProfilePace'); s.value = '5';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -2827,9 +2873,9 @@ async def main():
             back = await page.ev(row_js)
             check('  play, the run in 5 s: the slider moving on from point 300, the button pause, the axis still; at the end of the '
                   'run it stops, the button play again; back to Times the eight curves again',
-                  [sorted({x[5] for x in seen[:-1]}), places[0], places == sorted(places), len({x for x in places if 300 < x < 513}) > 1,
+                  [sorted({x[5] for x in seen[:-1]}), places[0], places == sorted(places), len({x for x in places if 300 < x < 632}) > 1,
                    {x[7] for x in seen} == {at300[7]}, p3[5], p3[2], p3[3], back[:7]],
-                  [['pause'], 300, True, True, True, 'play', '513', '6.94 d', [False, '513', '513', 'drag or play', True, 'play', 8]])
+                  [['pause'], 300, True, True, True, 'play', '632', '6.94 d', [False, '632', '632', 'drag or play', True, 'play', 8]])
             await page.ev("(() => { const s = document.getElementById('rtmProfileSpecies'); s.value = '*ticked';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.6)
@@ -2840,7 +2886,7 @@ async def main():
             tk450 = await page.ev(row_js)
             check('  those ticked against time on the slider: the four at its stored point, their axis the same from point to point',
                   [tk60[2:4], tk_names, tk60[7] == tk450[7], tk450[3]],
-                  [['60', '18.4 min'], 'Ca, dissolved | Mg, dissolved | Na, dissolved | Cl-', True, '2.04 d'])
+                  [['60', '42.4 s'], 'Ca, dissolved | Mg, dissolved | Na, dissolved | Cl-', True, '1.18 d'])
             await page.ev("document.getElementById('rtmProfileAll').click()")
             await page.ev("(() => { const s = document.getElementById('rtmProfileSpecies'); s.value = 'Ca+2';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -2875,7 +2921,7 @@ async def main():
                   [pv[:4], [round(v, 12) for v in pv[4]], len(pv[5]) == len(in_s) > 100
                    and max(abs(x * 2e4 / t - 1) for x, t in zip(pv[5], in_s) if t > 0) < 1e-12,
                    isinstance(pv[6], (int, float)) and 0.9 < pv[6] < 1.0],
-                  [['pore volumes', 'pv pv pv', '5e-11 PV', 'a pore volume 5.56 h'], [0.5, 2.25, 5.0, 20.0], True, True])
+                  [['pore volumes', 'pv pv pv', '5e-11 PV', 'at cell 19 (0.195 m); a pore volume 5.56 h'], [0.5, 2.25, 5.0, 20.0], True, True])
 
             async def cells(text):
                 await page.ev("(() => { const c = document.getElementById('rtmCells'); c.value = %s;"
@@ -2898,8 +2944,8 @@ async def main():
             await caught(page, '__saved')
             csv4 = await page.ev("""(async () => { const r = window.__saved[0]; const l = r ? (await r.body).split('\\n') : [''];
               const row = (l[101] || '').split(',').slice(0, 2).map(Number);
-              return [r && r.name, l[0].startsWith('pore volumes,t (s),"Ca, dissolved (mg/kgw) @ cell 4 (0.045 m)",'
-                + '"Ca, dissolved (mg/kgw) @ cell 9 (0.095 m)"'), l[0].endsWith(',Cl- (mg/kgw) @ cell 19 (0.195 m)'),
+              return [r && r.name, l[0].startsWith('pore volumes,time (s),"Ca, dissolved (mg/kgw) at cell 4 (0.045 m)",'
+                + '"Ca, dissolved (mg/kgw) at cell 9 (0.095 m)"'), l[0].endsWith(',Cl- (mg/kgw) at cell 19 (0.195 m)'),
                 Math.abs(row[0] * 2e4 / row[1] - 1) < 1e-12]; })()""")
             await cells('')
             await unit('rtmCell', '9')
@@ -2918,8 +2964,8 @@ async def main():
                    four[4] == one and len(one) > 100, four[5], four[6], csv4, bad],
                   ['Cl- at 0.045 m | Cl- at 0.095 m | Cl- at 0.145 m | Cl- at 0.195 m', 16, True, True, True,
                    'at cells 4, 9, 14, 19, faintest nearest the inlet; a pore volume 5.56 h',
-                   ['rtm_cell4_9_14_19.csv', True, True, True],
-                   'at cell 4; could not read 40, x as a cell: 20 cells, 0 to 19; a pore volume 5.56 h'])
+                   ['freshening_time_cell4_9_14_19.csv', True, True, True],
+                   'at cell 4 (0.045 m); could not read 40, x as a cell: 20 cells, 0 to 19; a pore volume 5.56 h'])
             await page.ev("document.querySelector('[data-tab=\"gradient\"]').click()")
             await asyncio.sleep(0.6)
             await page.ev("(() => { window.__saved = []; window.__click = HTMLAnchorElement.prototype.click;"
@@ -2931,7 +2977,7 @@ async def main():
               const tx = document.getElementById('rtmChartTime').data.find((t) => t.name === 'Cl-').x, gx = p.data[0].x;
               return [p.layout.xaxis.title.text, p.data[0].hovertemplate.split('<br>')[0],
                 `${document.getElementById('rtmGradTMin').value} ${document.getElementById('rtmGradTMinUnit').textContent}`,
-                r ? (await r.body).split('\\n')[0].split(',')[0] : null, gx.length === tx.length - 1 && gx.every((x, k) => x === tx[k + 1])]; })()""")
+                r ? (await r.body).split('\\n')[0].split('"')[1] : null, gx.length === tx.length - 1 && gx.every((x, k) => x === tx[k + 1])]; })()""")
             await page.ev("document.querySelector('[data-tab=\"profile\"]').click()")
             await page.ev("(() => { const t = document.getElementById('rtmProfileTimes'); t.value = '0.5, 1, 2 PV, 5';"
                           " t.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -2949,7 +2995,7 @@ async def main():
             check('  Gradient across pore volumes, its from turned, its CSV saying so; Against distance\'s Times read in them, 2 PV '
                   'as typed; back in seconds, the Times\' bare numbers and each from turned into seconds, the same curves drawn',
                   [grad_pv, prof_pv[0], back[0], back[1] == prof_pv[1] and len(back[1]) == 20, back[2:]],
-                  [['pore volumes', '%{x:.3g} PV', '5e-11 PV', 'distance (m) \\ pore volumes: Ca+2 (mg/kgw)', True],
+                  [['pore volumes', '%{x:.4~g} PV, %{y:.4~g} m', '5e-11 PV', 'Ca+2 (mg/kgw): distance (m) down, pore volumes across', True],
                    '0.498 PV | 0.999 PV | 2.00 PV | 4.97 PV', '2.77 h | 5.55 h | 11.1 h | 1.15 d', True,
                    ['10000, 20000, 2 PV, 100000', '1e-6', '1e-6', 's|s|s', 'time (s)']])
             # Another time unit, the same curves. The selects offer every unit, the model's said so, and pore volumes where
@@ -2994,7 +3040,7 @@ async def main():
             check('  Composition, which has no Time in of its own, in hours too: the Durov path\'s colour scale of time, its CSV\'s '
                   'time column and its from, whole in its box; and the panel\'s facts, 6.94 d run for 167 h', [isinstance(comp_h, list) and len(comp_h[0]) > 0
                                                and all(str(t).endswith('time (h)') for t in comp_h[0])] + (comp_h[1:] if isinstance(comp_h, list) else [comp_h]),
-                  [True, 'water,t (h)', 'h', True, True])
+                  [True, 'water,time (h)', 'h', True, True])
             # A time from a thousand up written out: the run's 6.94 d in minutes is 10000 min, not 1.00e+4 min.
             await page.ev("(() => { const s = document.getElementById('rtmTimeInTime'); s.value = 'min';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -3027,7 +3073,7 @@ async def main():
                    len(prof_h) == 2 and near(prof_h[0], 5) and near(prof_h[1], 24), back_s[:4], back_s[4] == in_s],
                   [['s:seconds (the model’s)', 'min:minutes', 'h:hours', 'd:days', 'a:years', 'pv:pore volumes'],
                    ['time (h)', 'h h h', '2.77778e-10 h'], [2.777777778, 12.5, 27.777777778, 111.111111111], True,
-                   ['t (h),t (s)', True], True, ['18000, 1 d', '1e-6', 's|s|s', 'time (s)'], True])
+                   ['time (h),time (s)', True], True, ['18000, 1 d', '1e-6', 's|s|s', 'time (s)'], True])
             check('  the from as wide as what it says, 2.77778e-10 whole', from_fits, True)
             await page.ev("document.querySelector('[data-tab=\"composition\"]').click()")
             await asyncio.sleep(0.3)
@@ -3064,13 +3110,13 @@ async def main():
                   'element\'s total as its species make it, the calcite at saturation, the exchanger\'s fractions adding up to 1; '
                   'Cell and At in the toolbar, Along and log time not; Text among the saves, the picture\'s not',
                   [shown, listed],
-                  [True, [['The water of cell 19 (1.95e-1 m) at 6.94 d', 'Solution composition', 'Description of solution',
+                  [True, [['The water of cell 19 (0.195 m) at 6.94 d', 'Solution composition', 'Description of solution',
                            'Distribution of species', 'Saturation indices', 'Minerals', 'Exchange composition'],
                           'OH- H+', 'C Ca', True, '0.00', True, 'true true false false', 'CSV Excel Text']])
             await page.ev("(() => { const t = document.getElementById('rtmCompTimes'); t.value = '1 d';"
                           " t.dispatchEvent(new Event('change', { bubbles: true })); })()")
             # The stored point nearest a day, which reads as 1.00 d, or as 24.0 h a little short of one.
-            at1 = await settle(page, "/^The water of cell 19 \\(1\\.95e-1 m\\) at (1\\.0\\d d|2[34]\\.\\d h)$/.test("
+            at1 = await settle(page, "/^The water of cell 19 \\(0\\.195 m\\) at (1\\.0\\d d|2[34]\\.\\d h)$/.test("
                                      "document.querySelector('#rtmCompListing h4').textContent)", True, tries=60, pause=0.25)
             await page.ev("(() => { window.__saved = []; window.__click = HTMLAnchorElement.prototype.click;"
                           " HTMLAnchorElement.prototype.click = function () { const rec = { name: this.download };"
@@ -3085,13 +3131,15 @@ async def main():
             ca_line = next((l.split() for l in txt[1] if l.startswith('\tCa ')), None)
             check('  at a time asked for, 1 d, its water; saved as Text in PHREEQC\'s columns and blocks, a column in mg/kgw after '
                   'them, and as CSV the distribution of species, the same column last',
-                  [at1, txt[0], bool(re.match(r'The water of cell 19 \(1\.95e-1 m\) at (1\.0\d d|2[34]\.\d h)$', txt[1][0])), txt[1][2], any(l.strip().startswith('pH  =') for l in txt[1]),
+                  [at1, txt[0], bool(re.match(r'The water of cell 19 \(0\.195 m\) at (1\.0\d d|2[34]\.\d h)$', txt[1][0])), txt[1][2], any(l.strip().startswith('pH  =') for l in txt[1]),
                    sum(1 for l in txt[1] if l.startswith('Ca ')), txt[1][4].split(), bool(ca_line) and len(ca_line) == 3
-                   and abs(float(ca_line[2]) / (float(ca_line[1]) * 40078) - 1) < 1e-3, csv[0], csv[1][0]],
-                  [True, 'rtm_freshening_water_cell19.txt', True,
+                   and abs(float(ca_line[2]) / (float(ca_line[1]) * 40078) - 1) < 1e-3, csv[0],
+                   re.sub(r' at cell 19 \(0\.195 m\), (1\.0\d d|2[34]\.\d h)', ' there', csv[1][0])],
+                  [True, 'freshening_composition_water_cell19.txt', True,
                    '-----------------------------Solution composition------------------------------', True, 1,
                    ['Elements', 'Molality', 'mg/kgw'], True,
-                   'rtm_freshening_water_cell19.csv', 'species,in,molality,activity,log molality,log activity,log gamma,mg/kgw'])
+                   'freshening_composition_water_cell19.csv', 'species,in,"molality (mol/kgw) there","activity there","log molality there",'
+                   '"log activity there","log gamma there","concentration (mg/kgw) there"'])
             # The same run's calcium as a budget over the run: in the water, on the exchanger and in the calcite, stacked, what
             # has gone out on top, and what was there and came in, dashed, along the top of the stack: it closes; the CSV a row
             # for each stored time.
@@ -3119,8 +3167,10 @@ async def main():
                    [bcsv[0], bcsv[1][0], len(bcsv[1]) > 100] if isinstance(bcsv, list) else bcsv],
                   ['in the water | on an exchanger | Calcite | gone out at the right-hand end | there at the start, and come in at the '
                    'left | made by reactions, net', True,
-                   ['rtm_freshening_budget_Ca.csv', 't (s),in the water,on an exchanger,Calcite,gone out at the right-hand end,'
-                    'come in at the left-hand end,"made by reactions, net","in the column, all of it"', True]])
+                   ['freshening_composition_budget_Ca.csv',
+                    'time (s),"Ca, in the water (mol/kgw · m)","Ca, on an exchanger (mol/kgw · m)","Ca, Calcite (mol/kgw · m)",'
+                    '"Ca, gone out at the right-hand end (mol/kgw · m)","Ca, come in at the left-hand end (mol/kgw · m)",'
+                    '"Ca, made by reactions, net (mol/kgw · m)","Ca, in the column, all of it (mol/kgw · m)"', True]])
             await page.ev("(() => { const t = document.getElementById('rtmCompTimes'); t.value = '';"
                           " t.dispatchEvent(new Event('change', { bubbles: true }));"
                           " const v = document.getElementById('rtmCompView'); v.value = 'durov'; v.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -3183,9 +3233,9 @@ async def main():
                   'waters move and the axes hold still on the Durov, the Schoeller, where an element is (its bands the same) and the '
                   'principal components (their loadings the same), the note saying so',
                   [row_time[0], row_col, stills, slid == typed, label400, typed_row[3], note400.endswith('on the slider, the axes over the whole run')],
-                  [True, [False, '513', '513', 'drag or play', True, 'play'],
+                  [True, [False, '632', '632', 'drag or play', True, 'play'],
                    {'durov': [True, True, True, True], 'schoeller': [True, True, True, True], 'where': [True, True, True, True],
-                    'pca': [True, True, True, True]}, True, '1.08 d', 'drag or play', True])
+                    'pca': [True, True, True, True]}, True, '19.6 h', 'drag or play', True])
             await page.ev("(() => { const t = document.getElementById('rtmCompTimes'); t.value = '';"
                           " t.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.4)
@@ -3200,9 +3250,9 @@ async def main():
             c_back = await page.ev(comp_row)
             check('  play on the Composition tab, the run in 5 s: the slider moving on from point 300, the button pause; at the end of '
                   'the run it stops; back to At, At\'s time again',
-                  [sorted({x[5] for x in seen[:-1]}), places[0], places == sorted(places), len({x for x in places if 300 < x < 513}) > 1,
+                  [sorted({x[5] for x in seen[:-1]}), places[0], places == sorted(places), len({x for x in places if 300 < x < 632}) > 1,
                    c3[5], c3[2:4], c_back],
-                  [['pause'], 300, True, True, 'play', ['513', '6.94 d'], [False, '513', '513', 'drag or play', True, 'play']])
+                  [['pause'], 300, True, True, 'play', ['632', '6.94 d'], [False, '632', '632', 'drag or play', True, 'play']])
             # As the examples after it find the tab: along the run, a Durov diagram.
             await page.ev("(() => { const s = document.getElementById('rtmCompAlong'); s.value = 'time';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -3268,8 +3318,8 @@ async def main():
                   [ok_hours, ok_pv, isinstance(pvs, list) and pvs[2] < 1e-4, isinstance(pvs, list) and pvs[3]],
                   [True, True, True, 'ticked for you at the first run: the one species that changed; at cells 4, 12, 24, '
                    f'faintest nearest the inlet; a pore volume 2.08 d; in the model\'s own unit: '
-                   f'mg needs the unit the concentrations are in, ACTIVITY\'s mol/kgw or a CONC_UNIT; dashed, the run {klabel} in its own '
-                   'pore volumes, 4.17 d each'])
+                   f'mg needs the unit the concentrations are in, ACTIVITY\'s mol/kgw or a CONC_UNIT; dashed, the run {klabel} (VELOCITY = 0.002, here '
+                   '0.004; TEND = 500, here 250) in its own pore volumes, 4.17 d each'])
             # As the next model finds them: in seconds, at one cell, nothing beside, the log boxes as they were.
             await unit('rtmTimeInTime', '')
             await cells('')
@@ -3333,8 +3383,8 @@ async def main():
                   'the axis saying mol/L in its own unit; in mg/L the calcium 40078 times as much, the axis, the table and the CSV '
                   'saying mg/L',
                   [named[0], named[1], in_mg[0], isinstance(in_mg[1], (int, float)) and abs(in_mg[1] / (named[2] * 40078) - 1) < 1e-9,
-                   in_mg[2], isinstance(csv_head, list) and 'Ca+2 (mg/L) @ cell 0' in csv_head],
-                  ['mol/L | mmol/L | µmol/L | nmol/L | mg/L | µg/L', 'concentration (mol/L)', 'concentration (mg/L)', True,
+                   in_mg[2], isinstance(csv_head, list) and 'Ca+2 (mg/L)' in csv_head],
+                  ['mol/L | mmol/L | µmol/L | nmol/L | mg/L | µg/L', 'Ca+2 concentration (mol/L)', 'Ca+2 concentration (mg/L)', True,
                    'Every species (mg/L)', True])
             # The Danckwerts example opens on Against time in pore volumes, its tracer at four cells a quarter of the column
             # apart, as its description says: at a Péclet number of 5 the front spreading as it goes, half-way up at 0.29 pore
@@ -3349,7 +3399,7 @@ async def main():
                 document.getElementById('rtmTimeNote').textContent, d.map((t) => Number(half(t).toFixed(2)))]; })()""")
             check('the Danckwerts example opens on Against time in pore volumes at four cells a quarter of the column apart, '
                   'the front half-way up at 0.29 pore volumes a quarter of the way along and at 0.86 at the outlet', [ok, dw],
-                  [True, ['pore volumes', 'linear', 'X at 0.238 m | X at 0.488 m | X at 0.738 m | X at 0.988 m', '9, 19, 29, 39',
+                  [True, ['pore volumes', 'linear', 'X at 0.2375 m | X at 0.4875 m | X at 0.7375 m | X at 0.9875 m', '9, 19, 29, 39',
                           'at cells 9, 19, 29, 39, faintest nearest the inlet; a pore volume 11.6 d', [0.29, 0.53, 0.75, 0.86]]])
             ok = await example('calcitefit', "/^Fitted in|could not/.test(document.getElementById('rtmStatus').textContent)")
             fitted = await page.ev("[document.querySelector('.rtm-tabs button.active').dataset.tab,"
@@ -3390,8 +3440,8 @@ async def main():
             misfits = [float(row.split(',')[1]) for row in history[1][1:] if row]
             both = await fit_csv('match')
             pts = [row.split(',') for row in both[1][1:] if row]
-            ss_run = sum(float(p[6]) ** 2 for p in pts)
-            ss_fit = sum(float(p[8]) ** 2 for p in pts)
+            ss_run = sum(float(p[7]) ** 2 for p in pts)
+            ss_fit = sum(float(p[9]) ** 2 for p in pts)
             seen = await page.ev("""[document.getElementById('rtmChartFit').data.filter((t) => t.mode === 'markers').map((t) => `${t.name} ${t.marker.symbol}`).join(' | '),
               document.querySelectorAll('#rtmFitMatch tbody tr').length, document.getElementById('rtmFitNote').textContent]""")
             check('  the run against what was measured beside the fit made from the text\'s own numbers: the run on show, read between '
@@ -3399,7 +3449,7 @@ async def main():
                   f'last digit; diamonds beside circles (this run {ss_run:.7g}, the fit\'s first {misfits[0] if misfits else None})',
                   [both[0], both[1][0], len(pts), bool(misfits) and abs(ss_run / misfits[0] - 1) < 2e-3,
                    bool(misfits) and abs(ss_fit / misfits[-1] - 1) < 1e-12, seen],
-                  ['rtm_against_measured.csv', 'column,where,time (d),distance (m),measured,this run,"residual, this run",the fitted run,'
+                  ['calcitefit_fit_one_to_one.csv', 'column,unit,where,time (d),distance (m),measured,this run,"residual, this run",the fitted run,'
                    '"residual, the fitted run"', 10, True, True,
                    ['pH circle | Ca_mg (mg/kgw) circle | pH, fitted diamond | Ca_mg (mg/kgw), fitted diamond', 6,
                     '10 values measured, each column in its own unit; this run read between its stored points and cells, linearly; '
@@ -3433,7 +3483,7 @@ async def main():
             for row in shifted[1][1:]:
                 if row:
                     f = row.split(',')
-                    res.setdefault(f[0], []).append(float(f[6]))
+                    res.setdefault(f[0], []).append(float(f[7]))
             first = await page.ev(match_rows)
             check('  the run\'s own values as <DATA>, pH less 0.1, Ca_mg twice and half by turns: pH\'s bias +0.1 and spread 0.1, '
                   'Ca_mg\'s bias a factor of 1 and spread a factor of 2, the sums of squares 0.04 and 4 (log10 2)^2, exactly; the '
@@ -3490,7 +3540,7 @@ async def main():
             along = await fit_csv('match')
             check('  a table in distance, a tracer\'s profile at a stored time twice over: each residual -log10 2, past both ends read '
                   'as the end cells; a value after the run\'s end and an amount of none, said',
-                  [[round(float(row.split(',')[6]), 12) for row in along[1][1:] if row and row.split(',')[6]],
+                  [[round(float(row.split(',')[7]), 12) for row in along[1][1:] if row and row.split(',')[7]],
                    (await page.ev(match_rows))[0].split(' | ')[:5],
                    await page.ev("document.getElementById('rtmFitNote').textContent")],
                   [[round(-math.log10(2), 12)] * 5, ['Tr', 'this run', '5', '−0.301 (× 0.5)', '0.301 (× 2)'],
@@ -3596,7 +3646,7 @@ async def main():
                   [ok, zfit],
                   [True, ['fit', True, 'pH', 'lines:101 lines:101 lines:101 markers:8 lines:101 lines:101 lines:101 markers:8', False,
                           'Zn_sorbed (%)', True, 'the water at the fitted numbers, held at each pH; shaded, about 95 % for the curve, from the fitted numbers\' standard errors and correlations', True, True,
-                          'Zn_sorbed (%), the water of cell 0 | Zn_sorbed (%), the water of cell 0, Zn+2 = 0.0001',
+                          'Zn_sorbed (%), the water | Zn_sorbed (%), the water, Zn+2 = 0.0001',
                           False, 'pH | the Zn in the cell, sys(Zn)', 'linear', True, True]])
             await page.ev("(() => { const s = document.getElementById('rtmFitAgainst'); s.value = 'held:sys(Zn)';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -3609,20 +3659,20 @@ async def main():
             check('  against the zinc in the cell: the isotherm at pH 6.5 on a log axis in powers of ten through its eight measured, '
                   'named by the pH its line holds', ziso,
                   ['log', 'power', 'Zn in the cell, dissolved, sorbed and as minerals (mol/kgw)', 'lines:101 lines:101 lines:101 markers:8',
-                   'Zn_sorbed (%), the water of cell 0, pH = 6.5',
+                   'Zn_sorbed (%), the water, pH = 6.5',
                    'the water at the fitted numbers, with each total of Zn in the cell; shaded, about 95 % for the curve, from the fitted numbers\' standard errors and correlations',
                    '1e-7 3e-7 0.000001 0.000003 0.00001 0.00003 0.0001 0.0003', 'held:sys(Zn)'])
             zcsv = await fit_csv('data')
-            # Each point's water, the CSV's second column, read as CSV: a water of its own is quoted, holding a comma.
+            # Each point's water, the CSV's third column, read as CSV: a water of its own is quoted, holding a comma.
             zrows = list(__import__('csv').reader(zcsv[1][1:])) if zcsv[1] else []
-            zwhere = sorted(set(r[1] for r in zrows if len(r) > 1))
-            ziso_row = next(([r[4], r[5]] for r in zrows if len(r) > 5 and r[1] == 'the water of cell 0, pH = 6.5'), None)
+            zwhere = sorted(set(r[2] for r in zrows if len(r) > 2))
+            ziso_row = next(([r[5], r[6]] for r in zrows if len(r) > 6 and r[2] == 'the water, pH = 6.5'), None)
             check('  the CSV a pH column and a sys(Zn) one, an isotherm\'s point at the pH its line holds and at its total, the '
                   'deviations, the residuals over them, and each point\'s water',
                   [zcsv[0], zcsv[1][0] if zcsv[1] else '', zwhere, ziso_row],
-                  ['rtm_fit.csv', 'column,where,time (s),distance (m),pH,sys(Zn) (mol/kgw),measured,sd,the run,about 95 % from,about 95 % to,'
+                  ['zincfit_fit.csv', 'column,unit,where,time (s),distance (m),pH,sys(Zn) (mol/kgw),measured,sd,the run,about 95 % from,about 95 % to,'
                    'residual,residual over its sd',
-                   ['the water of cell 0', 'the water of cell 0, Zn+2 = 0.0001', 'the water of cell 0, pH = 6.5'], ['6.5', '1e-7']])
+                   ['the water', 'the water, Zn+2 = 0.0001', 'the water, pH = 6.5'], ['6.5', '1e-7']])
             await page.ev("""(() => {
               window.__xlsx = null;
               window.__click = HTMLAnchorElement.prototype.click;
@@ -3635,8 +3685,8 @@ async def main():
             await caught(page, '__xlsx')
             fsheets = await page.ev("(async () => { const w = await window.__xlsx;"
                                     " return w ? [...w.matchAll(/<sheet [^>]*name=\"([^\"]+)\"/g)].map((m) => m[1]) : null; })()")
-            check('  saved to Excel: the points, every curve with its band on a sheet of its own, and the model text', fsheets,
-                  ['run', 'curves', 'model'])
+            check('  saved to Excel: the points, the numbers fitted, every curve with its band on a sheet of its own, the model text and how the fit was made', fsheets,
+                  ['run', 'fitted', 'curves', 'model', 'about the fit'])
             await page.ev("document.querySelector('.rtm-tabs [data-tab=\"diagram\"]').click()")
             await asyncio.sleep(0.4)
             await page.ev("""(() => { const set = (id, v) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
@@ -3791,7 +3841,7 @@ async def main():
                   'its own axis on the right: methane and siderite from the inlet, the ferrihydrite partly gone in the iron zone, '
                   'manganese(2) beyond it, the oxygen at the far end', [n_prof, dist],
                   [9, ['*ticked', 'pe | O2 | N(5), dissolved | Mn+2 | Ferrihydrite | Siderite | S(6), dissolved | C(-4), dissolved | '
-                       'C(0), dissolved', '30 cells over 30 m; at 40.0 d, the end of the run; the log axis from 1e-10', 'log', -10,
+                       'C(0), dissolved', '30 cells over 30 m; at 40.0 d, the end of the run; the log axis from 1e-10 mol/kgw', 'log', -10,
                        '1e-10', True, True, True, True, True]])
             check('  its legend under the axis\' title, not over it, though the chart was drawn while its tab was hidden', await page.ev(
                 """(() => { const p = document.getElementById('rtmChartProfile');
@@ -3849,13 +3899,14 @@ async def main():
             csv = await page.ev("(async () => { const r = window.__saved[0]; return r ? [r.name, (await r.body).trim().split('\\n')] : null; })()")
             check('  saved as CSV: the distance and a column for each drawn, a row for each cell, what a log axis cannot show there '
                   'too -- the oxygen at the inlet on day 20 under 1e-60, below the floor, and the ferrihydrite there none',
-                  [csv[0], csv[1][0][:60], len(csv[1]), float(csv[1][1].split(',')[2]) < 1e-60, csv[1][1].split(',')[5]]
+                  [csv[0], csv[1][0][:72], len(csv[1]), float(csv[1][1].split(',')[2]) < 1e-60, csv[1][1].split(',')[5]]
                   if isinstance(csv, list) else csv,
-                  ['rtm_profile_ticked.csv', 'distance from the left-hand face (m),pe,O2,"N(5), dissolved"', 31, True, '0'])
+                  ['redoxplume_distance_ticked.csv', 'distance from the left-hand face (m),pe at 20.0 d,O2 (mol/kgw) at 20.0 d', 31, True, '0'])
             await page.ev("(() => { const t = document.getElementById('rtmProfileTimes'); t.value = '';"
                           " t.dispatchEvent(new Event('change', { bubbles: true })); })()")
             # Against time, the example's log axis from 1e-10 too; a floor above some curves names them, one not read says so,
-            # and empty the axis reaches the least drawn, the oxygen at the inlet at 1e-73.
+            # and empty the axis follows no curve further down than twelve powers of ten below its highest: the oxygen at the
+            # inlet goes on to 1e-73.
             await page.ev("document.querySelector('[data-tab=\"time\"]').click()")
             await asyncio.sleep(0.6)
 
@@ -3871,11 +3922,13 @@ async def main():
             unread = await time_floor('abc')
             cleared = await time_floor('')
             check('  Against time, the example\'s log axis from 1e-10 as well; from 1e-3 the note names the curves wholly below it; '
-                  'one not read says so, the axis reaching the least drawn, as it does with none',
-                  [opened, above[0], above[1], unread[1], unread[0] < -60, cleared[0] < -60, cleared[1]],
-                  [['1e-10', -10, 'the log axis from 1e-10'], -3,
-                   'the log axis from 1e-3, below it all through: O2, N(5), dissolved, Mn+2, S(6), dissolved, C(-4), dissolved',
-                   'could not read "abc" as where the log axis starts', True, True, ''])
+                  'one not read says so, the axis beginning by itself, as it does with none, and the note names the curves that go on down',
+                  [opened, above[0], above[1], unread[1], unread[0], cleared[0], cleared[1]],
+                  [['1e-10', -10, 'at cell 0 (0.5 m); the log axis from 1e-10 mol/kgw'], -3,
+                   'at cell 0 (0.5 m); the log axis from 1e-3 mol/kgw, below it all through: O2, N(5), dissolved, Mn+2, S(6), dissolved, '
+                   'C(-4), dissolved', 'at cell 0 (0.5 m); could not read "abc" as where the log axis starts', -18, -18,
+                   'at cell 0 (0.5 m); the log axis from 1e-18 mol/kgw, though O2, N(5), dissolved and C(-4), dissolved go on down: '
+                   'a smaller number after "from" shows more'])
             check('  the floor waits while the axis is linear', await page.ev(
                 "(() => { const b = document.getElementById('rtmLogY'); b.checked = false; b.dispatchEvent(new Event('change', { bubbles: true }));"
                 " const off = [document.getElementById('rtmYFrom').disabled, document.getElementById('rtmChartTime').layout.yaxis.type];"
@@ -3886,11 +3939,11 @@ async def main():
             await page.ev("document.querySelector('[data-tab=\"gradient\"]').click()")
             await asyncio.sleep(0.6)
 
-            async def grad_floor(view):
+            async def grad_floor(view, start='1e-10'):
                 await page.ev("(() => { document.getElementById('rtmGradSpecies').value = 'CH4';"
-                              " document.getElementById('rtmGradLogC').checked = true; document.getElementById('rtmGradCFrom').value = '1e-10';"
+                              " document.getElementById('rtmGradLogC').checked = true; document.getElementById('rtmGradCFrom').value = %s;"
                               " const v = document.getElementById('rtmGradView'); v.value = %s;"
-                              " v.dispatchEvent(new Event('change', { bubbles: true })); })()" % json.dumps(view))
+                              " v.dispatchEvent(new Event('change', { bubbles: true })); })()" % (json.dumps(start), json.dumps(view)))
                 await asyncio.sleep(1.0)
                 return await page.ev("(() => { const p = document.getElementById('rtmChartGradient'), d = p.data[0];"
                                      " return [d.type, d.zmin === undefined ? d.cmin : d.zmin, (d.zmax === undefined ? d.cmax : d.zmax) > -3.5,"
@@ -3909,8 +3962,10 @@ async def main():
             check('  Gradient, methane by log concentration from 1e-10: the colour scale from it, what lies below in its colour; a '
                   'surface\'s value axis from it, below it out of the box; the CSV with every value, 1e-144 where the water is oxic',
                   [g_map, isinstance(g_least, (int, float)) and g_least < -140, g_surface],
-                  [['heatmap', -10, True, None, 'the colour scale from 1e-10, below it in its colour'], True,
-                   ['surface', -10, True, -10, 'the colour scale from 1e-10, below it out of the box']])
+                  [['heatmap', -10, True, None, 'the colour scale from 1e-10 mol/kgw, below it in its colour'], True,
+                   ['surface', -10, True, -10, 'the colour scale from 1e-10 mol/kgw, below it out of the box']])
+            check('    and with nothing said it begins twelve powers of ten below the most there is', await grad_floor('map', ''),
+                  ['heatmap', -16, True, None, 'the colour scale from 1e-16 mol/kgw, below it in its colour: a smaller number after "from" shows more'])
             await page.ev("(() => { document.getElementById('rtmGradSpecies').value = 'pe'; document.getElementById('rtmGradLogC').checked = false;"
                           " document.getElementById('rtmGradCFrom').value = ''; const v = document.getElementById('rtmGradView'); v.value = 'contour';"
                           " v.dispatchEvent(new Event('change', { bubbles: true })); })()")
@@ -3955,7 +4010,7 @@ async def main():
                         {k: 1 for k in ('Fe+2', 'FeOH+', 'FeS_ppt', 'Siderite')}),
                        ('Pyrolusite/Mn+2', 2, {'Pyrolusite': 1}, {'Mn+2': 1})]
             by_hand = []
-            head = [h.rsplit(' @ cell 15', 1)[0] for h in cell_csv[1][0].split(',')]
+            head = [re.sub(r'( \([^()]*\))? (@|at) cell 15.*$', '', h) for h in cell_csv[1][0].split(',')]
             for line in cell_csv[1][1:]:
                 v = dict(zip(head, [float(x) if x else 0.0 for x in line.split(',')]))
                 tot = lambda terms: sum(n * max(0.0, v[k]) for k, n in terms.items())
@@ -3976,10 +4031,10 @@ async def main():
                   [['The redox zones: the couple holding the pe', 'heatmap',
                     'O2/H2O | NO3-/N2 | Pyrolusite/Mn+2 | Fe+3/Fe+2 | SO4-2/HS- | CO3-2/CH4',
                     'SO4-2/HS- > CO3-2/CH4 > Fe+3/Fe+2 > Pyrolusite/Mn+2 > NO3-/N2 > O2/H2O',
-                    'the redox zones by the couple holding the pe, oxidised first: O2/H2O 57.4 %, NO3-/N2 4.1 %, Pyrolusite/Mn+2 '
-                    '14.2 %, Fe+3/Fe+2 12.4 %, SO4-2/HS- 2.7 %, CO3-2/CH4 9.1 % of the waters; never holding it: NO3-/NO2-; '
+                    'the redox zones by the couple holding the pe, oxidised first: O2/H2O 58.5 %, NO3-/N2 4.0 %, Pyrolusite/Mn+2 '
+                    '13.9 %, Fe+3/Fe+2 12.1 %, SO4-2/HS- 2.7 %, CO3-2/CH4 8.9 % of the waters; never holding it: NO3-/NO2-; '
                     'drawn as a map: zones are no amount to draw contours of or raise into a surface', True, True],
-                   'rtm_gradient__zones.csv', 2836, True, ['O2/H2O', 'NO3-/N2', 'Pyrolusite/Mn+2', 'Fe+3/Fe+2']])
+                   'redoxplume_map_redox_zones.csv', 2905, True, ['O2/H2O', 'NO3-/N2', 'Pyrolusite/Mn+2', 'Fe+3/Fe+2']])
             await page.ev("(() => { const c = document.getElementById('rtmCell'); c.value = '0';"
                           " c.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await page.ev("document.querySelector('[data-tab=\"gradient\"]').click()")
@@ -4039,7 +4094,7 @@ async def main():
                    'CH2O | CH2O => CO3-2 + 6 H+ + 4 e-, rate (right) | CH2O => CO3-2 + 6 H+ + 4 e-, extent',
                    'CH2O => CO3-2 + 6 H+ + 4 e-, rate (mol/kgw/d)', True, 0.0, 0.0, True])
             # The right-hand axis names each with its unit: with Eh and pe ticked beside the rate, the rate in mol/kgw a day,
-            # Eh in volts and pe, which has none, bare; on Against distance the same, those ticked against time at the end.
+            # Eh in volts and pe, which has none, bare, on two lines; on Against distance the same, those ticked against time at the end.
             await page.ev("""(() => { for (const k of ['Eh', 'pe']) {
                 const i = document.querySelector(`#rtmSeries input[value="${k}"]`); i.checked = true;
                 i.dispatchEvent(new Event('change', { bubbles: true })); } })()""")
@@ -4050,10 +4105,10 @@ async def main():
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
             d_axis = await settle(page, "(() => { const p = document.getElementById('rtmChartProfile');"
                                         " return p.layout && p.layout.yaxis2 ? p.layout.yaxis2.title.text : ''; })()",
-                                  'CH2O => CO3-2 + 6 H+ + 4 e-, rate (mol/kgw/d), Eh (V), pe', tries=40, pause=0.25)
+                                  'CH2O => CO3-2 + 6 H+ + 4 e-, rate (mol/kgw/d),<br>Eh (V), pe', tries=40, pause=0.25)
             await page.ev("document.querySelector('[data-tab=\"time\"]').click()")
             check('  the right-hand axis names each with its unit, against time and along the column: the rate in mol/kgw a day, '
-                  'Eh in volts, pe bare', [t_axis, d_axis], ['CH2O => CO3-2 + 6 H+ + 4 e-, rate (mol/kgw/d), Eh (V), pe'] * 2)
+                  'Eh in volts, pe bare', [t_axis, d_axis], ['CH2O => CO3-2 + 6 H+ + 4 e-, rate (mol/kgw/d),<br>Eh (V), pe'] * 2)
             await page.ev('document.querySelector(\'[data-on-click="rtm:clearSeries"]\').click()')
             await page.ev("""(() => { const b = document.getElementById('rtmLogY'); b.checked = true;
               b.dispatchEvent(new Event('change', { bubbles: true }));
@@ -4233,7 +4288,7 @@ async def main():
                   [f04[0] if isinstance(f04, list) else f04, ok04, f04[2:] if isinstance(f04, list) else None, ok08,
                    [fcsv[0], fcsv[1][0], len(fcsv[1]) > 100] if isinstance(fcsv, list) else fcsv],
                   ['Halite, cleared to', True, [True, 'distance from the inlet (m)', True], True,
-                   ['fronts.csv', 't (s),"Halite, cleared to (m)"', True]])
+                   ['fronts.csv', 'time (s),"Halite, cleared to (m)"', True]])
             await pick('rtmCompView', comp_before)
             await set_text(page, before)
             await settle(page, "document.getElementById('rtmStatus').textContent.slice(0, 9)", 'Compiled:', tries=40)
@@ -4352,8 +4407,8 @@ async def main():
             ko = sorted(ks)
             want = [math.exp(-10 * ko[95]), math.exp(-10 * ko[50]), math.exp(-10 * ko[5])]
             check('  the bands at the end: 5 %, the median and 95 % of A are exp(-10 kk) at kk\'s 95th, 51st and 6th of 101, '
-                  'to the solver\'s tolerance', [band[0] == 10] + [abs(band[i] / w - 1) < 1e-4 for i, w in zip([1, 3, 5], want)],
-                  [True, True, True, True])
+                  'to the solver\'s tolerance', band[:1] + [abs(band[i] / w - 1) < 1e-4 for i, w in zip([1, 3, 5], want)],
+                  [10, True, True, True])
             rho = await page.ev("document.getElementById('rtmUnNote').textContent")
             matters = await page.ev("(() => { const s = document.getElementById('rtmUnShow'); s.value = 'matters';"
                                     " s.dispatchEvent(new Event('change', { bubbles: true }));"
@@ -4384,7 +4439,7 @@ async def main():
                   isinstance(painted, float) and 0.002 < painted < 0.10, True)
             check('the caption counts the chemistry block', await page.ev(
                 "document.getElementById('rtmJacNote').textContent"
-                ".includes('363 of the 1296')"), True)
+                ".includes('363 of the 1,296')"), True)
 
             # --- batch mode ---------------------------------------------------
             await page.ev("document.querySelector('[data-tab=\"model\"]').click()")
@@ -4429,7 +4484,7 @@ async def main():
                                       ".textContent.slice(0, 26)", 'The model does not compile')
             check('a species that is not declared is refused', said, 'The model does not compile')
             check('and the message names it', await page.ev(
-                "document.getElementById('rtmStatus').textContent.includes('\"Q\"')"), True)
+                "document.getElementById('rtmStatus').textContent.includes(' Q is not in <SPECIES>')"), True)
 
             # --- a small model of the reader's own, end to end -----------------
             await set_text(page, '<SETTINGS>\nMODE = batch\nTEND = 10\n\n<SPECIES>\nA 1.0\nB 0.0\n'
@@ -4469,7 +4524,7 @@ async def main():
             await settle(page, "/is open in the Data Browser|failed|blocked/.test("
                                "document.getElementById('rtmStatus').textContent)", True, tries=240, pause=0.5)
             said = str(await page.ev("document.getElementById('rtmStatus').textContent"))
-            sent = re.match(r'^(rtm[\w.-]*\.h5) is open in the Data Browser\.$', said)
+            sent = re.match(r'^([\w.+-]+\.h5) is open in the Data Browser\.$', said)
             check(f'the run reaches the Data Browser ({said!r})', bool(sent), True)
             rb_tabs = [x for x in (await page.call('Target.getTargets'))['result']['targetInfos']
                        if x['type'] == 'page' and 'rb.html' in x['url']]
@@ -4632,7 +4687,8 @@ async def main():
             # --- Kompartment's solvers: the menu, Auto, and the rows each reads -
             check('Kompartment’s solvers are on the menu', await page.ev(
                 "[...document.getElementById('rtmMethod').options].map(o => o.value).join(',')"),
-                'ndf,auto,ros23,dp45,julia_auto,julia_fbdf,julia_fbdf_krylov,julia_qndf,julia_kencarp4,'
+                # The first, with no value, is the one nobody has chosen.
+                ',ndf,auto,ros23,dp45,julia_auto,julia_fbdf,julia_fbdf_krylov,julia_qndf,julia_kencarp4,'
                 'julia_radau5,julia_rodas5p,julia_rosenbrock23,julia_trbdf2,julia_tsit5,julia_vern7')
             shown = ("[...document.querySelectorAll('#sec-solver [data-solver-opt]')]"
                      ".filter(el => !el.hidden).map(el => el.dataset.solverOpt).join(' ')")
@@ -4657,7 +4713,8 @@ async def main():
             check('Auto runs', isinstance(run, str) and run.startswith('Done'), True)
             check('and says which method took the steps', isinstance(run, str)
                   and bool(re.search(r'\): (Tsit5|Vern7) \d+ steps?; 0 switches', run)), True)
-            check('and that it formed no matrix', isinstance(run, str) and 'no iteration matrix' in run, True)
+            check('and About this run, that it formed no matrix', await page.ev(
+                "(RtmUI.runRecord().find(([what]) => what === 'Steps') || [''])[1].endsWith('no iteration matrix')"), True)
             await page.ev("document.querySelector('[data-tab=\"time\"]').click()")
             await asyncio.sleep(1.2)
             au = await page.ev(
@@ -4809,16 +4866,15 @@ async def main():
                 " return de.scrollHeight - de.clientHeight; })()"), 0)
             await page.ev("document.querySelector('[data-tab=\"model\"]').click()")
             await asyncio.sleep(0.4)
-            # The model text, and the warnings under it where there are any -- the
-            # built-in model's line 194 -- take what the pane has left, so their
-            # foot lines up with the foot of the status box in the panel beside it.
+            # The model text, and what is under it -- the built-in model's two
+            # warnings, of line 194, among it -- take what the pane has left, so
+            # their foot lines up with the foot of the status box in the panel
+            # beside it.
             check('the model text, with its warnings under it, reaches the foot of the panel beside it', await page.ev(
-                "(() => { const ta = document.getElementById('rtmText').getBoundingClientRect();"
-                " const note = document.getElementById('rtmModelNote');"
-                " const foot = note.hidden ? ta.bottom"
-                "   : note.getBoundingClientRect().bottom + parseFloat(getComputedStyle(note).marginBottom);"
+                "(() => { const under = [...document.querySelectorAll('.rtm-pane[data-pane=\"model\"] > *')].filter((e) => e.offsetParent);"
+                " const foot = under[under.length - 1].getBoundingClientRect().bottom;"
                 " const st = document.getElementById('rtmStatus').getBoundingClientRect();"
-                " return Math.abs(foot - st.bottom) <= 2; })()"), True)
+                " return [!document.getElementById('rtmProblems').hidden, Math.abs(foot - st.bottom) <= 2]; })()"), [True, True])
 
             # --- the syntax colouring -----------------------------------------
             # The coloured copy is a second rendering of the same characters
@@ -5002,9 +5058,9 @@ async def main():
             await settle(page, "document.getElementById('rtmModelNote').textContent.includes('Bx is used up')", True, tries=40, pause=0.25)
             undone = await page.ev("document.getElementById('rtmText').value")
             want = TYPO.replace('Bx => AB, r = k*[B]', 'B => AB, r = k*[B]')
-            check('a fix offered for a name thought mistyped: Change to B; a click changes it on its line alone, the equation '
-                  'as it is now selected, and the warning goes; Cmd+Z takes it back',
-                  [offered, fixed == want, shown, undone == TYPO], [['Change to B'], True, 'B => AB', True])
+            check('a fix offered for a name thought mistyped: Change to B; a click changes it on its line alone, the name put in '
+                  'selected, and the warning goes; Cmd+Z takes it back',
+                  [offered, fixed == want, shown, undone == TYPO], [['Change to B'], True, 'B', True])
             await page.ev("(() => { const c = document.getElementById('rtmLineNumbers');"
                           " c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.3)
@@ -5029,7 +5085,7 @@ async def main():
                   [True, True, [['194', 'warn']], True])
 
             # Where a name is used: the caret on UVIO2s+2 in the built-in model's line 182, and the line under the text
-            # says where it is listed, made and used up -- the Help's own example -- each line a link, the caret's own
+            # says where it is listed, made and used up, each line a link, the caret's own
             # in bold; the lines marked beside the numbers, and the name in the coloured copy at its nine places; the
             # text box as high as it was under the hint. A link puts the caret on the name on its line. After the name
             # stands rename…, which test-ui-aids.py presses.
@@ -5059,17 +5115,14 @@ async def main():
             await caret_on('UVIO2s+2', 182, 2)
             await uses_say('UVIO2s+2 rename… —')
             on = await page.ev(USES)
-            example = await page.ev("""(() => { const p = [...document.querySelectorAll('#rtmHelp p, p')].find((x) =>
-              x.textContent.trim().startsWith('On a name')); const em = p && p.querySelector('em');
-              return em ? em.textContent.replace(/\\s+/g, ' ') : null; })()""")
             check('where a name is used: the caret on UVIO2s+2, and the line under the text says where it is listed, made and '
-                  'used up, as the Help\'s example has it; each line a link, the caret\'s line in bold; the lines marked '
+                  'used up; each line a link, the caret\'s line in bold; the lines marked '
                   'beside the numbers, the name at its nine places in the text; the text box as high as under the hint',
-                  [hint['text'], on['text'], on['text'] == f'UVIO2s+2 rename… — {example}', on['links'], on['marked'], on['ranges'],
+                  [hint['text'], on['text'], on['links'], on['marked'], on['ranges'],
                    on['box'] == hint['box']],
                   ['Put the cursor on a name to see where it is used, or on another word to see what it means.',
                    'UVIO2s+2 rename… — in the list of species on line 56 · made on lines 181, 184, 188 and 191 · used up on lines '
-                   '182 and 187', True,
+                   '182 and 187',
                    [['line 56', False], ['181', False], ['184', False], ['188', False], ['191', False], ['182', True],
                     ['187', False]],
                    [['56', 'use'], ['181', 'use'], ['182', 'use'], ['184', 'use'], ['187', 'use'], ['188', 'use'],
@@ -5110,14 +5163,14 @@ async def main():
                           " c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()")
             await asyncio.sleep(0.4)
             coloured = await page.ev(USES)
-            short = ('OH- rename… — in the list of species on line 28 · added on line 76 · made on lines 78, 79, 80, 81 and 34 more '
+            short = ('OH- rename… — 1 O, 1 H, charge -1 · in the list of species on line 28 · added on line 76 · made on lines 78, 79, 80, 81 and 34 more '
                      '· used up on lines 94, 107, 136, 140 and 150')
             check('  a name on many lines, OH- made on 38: the first four and 34 more, the box as high; a click lists them '
                   'all, until the caret goes to another name; the colouring off, nothing marked in the text but the numbers '
                   'still; on again, all 57 places',
                   [many['text'], many['box'] == hint['box'], listed, again, plain['ranges'], len(plain['marked']) > 40,
                    len(coloured['ranges']), set(coloured['ranges'])],
-                  [short, True, 'OH- rename… — in the list of species on line 28 · added on line 76 · made on lines '
+                  [short, True, 'OH- rename… — 1 O, 1 H, charge -1 · in the list of species on line 28 · added on line 76 · made on lines '
                    + ', '.join(str(n) for n in made[:-1]) + f' and {made[-1]} · used up on lines 94, 107, 136, 140 and 150',
                    short, [], True, 57, {'OH-'}])
             # A model of our own: a rate that reads a species its line does not make or use up, said; a species no line
@@ -5167,7 +5220,7 @@ async def main():
                          True, tries=120, pause=0.5)
             written = await page.ev("document.getElementById('rtmStatus').textContent")
             check(f'writing the file says what it wrote ({written!r})',
-                  bool(re.match(r'^rtm[\w.-]*\.h5 written \(\d+\.\d MB\)\.$', str(written))), True)
+                  bool(re.match(r'^[\w.+-]+\.h5 written \(\d+\.\d MB\)\.$', str(written))), True)
             check('and says it went well', await page.ev(
                 "document.getElementById('rtmStatus').className"), 'rtm-status ok')
 
@@ -5559,8 +5612,7 @@ async def main():
               s.dispatchEvent(new Event('change', { bubbles: true })); })(%s)"""
             TEXT = "document.getElementById('rtmText').value"
             await page.ev("localStorage.removeItem('kvot-rtm-aside-v1')")
-            await page.call('Page.reload', {'ignoreCache': True}, session=page.sid)
-            await settle(page, "document.getElementById('rtmStatus').textContent.startsWith('Compiled')", True, tries=120, pause=0.25)
+            await reload(page)
             await page.ev("document.querySelector('[data-tab=\"model\"]').click()")
             robertson = await page.ev("RTM_EXAMPLES.find((e) => e.id === 'robertson').text")
             await page.ev(CHOOSE % json.dumps('robertson'))
@@ -5610,8 +5662,7 @@ async def main():
             await asyncio.sleep(0.3)
             check('  a text put aside again moves to the top, once', (await page.ev(ASIDE))['listed'],
                   ['Fourth', 'Sixth', 'Fifth', 'Third', 'A dropped model'])
-            await page.call('Page.reload', {'ignoreCache': True}, session=page.sid)
-            await settle(page, "document.getElementById('rtmStatus').textContent.startsWith('Compiled')", True, tries=120, pause=0.25)
+            await reload(page)
             kept = await page.ev(ASIDE)
             await page.ev(CHOOSE % json.dumps('aside:3'))
             await asyncio.sleep(0.5)
@@ -5660,7 +5711,7 @@ async def main():
         await page.call('Network.enable', session=page.sid)
         await page.call('Network.setCacheDisabled', {'cacheDisabled': True}, session=page.sid)
         await page.call('Page.addScriptToEvaluateOnNewDocument',
-                        {'source': "try{localStorage.removeItem('kvot-rtm-v1')}catch(e){}"
+                        {'source': "try{localStorage.removeItem('kvot-rtm-v1');localStorage.setItem('kvot.rtm.formulas','off')}catch(e){}"
                                    "try{delete window.Worker}catch(e){window.Worker=undefined}"
                                    "window.showSaveFilePicker=undefined;"},
                         session=page.sid)
@@ -5736,7 +5787,7 @@ async def main():
                   and 'What is shown of Calcite is not what the run held: at ' in run
                   and ' the water settled on its own holds ' in run and ' where the run held ' in run
                   and ' of the stored waters.' in run
-                  and run.endswith('MINERALS = complementarity in <SETTINGS> holds a mineral with no events.')
+                  and 'MINERALS = complementarity in <SETTINGS> holds a mineral with no events.' in run
                   and tone == 'rtm-status warn', True)
             # The runs the tabs make, read back the same way: the careful run that checks the run says so, and a
             # sweep of TEND of each of its runs, naming the one where the two part most.

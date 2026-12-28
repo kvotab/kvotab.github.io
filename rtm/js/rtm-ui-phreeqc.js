@@ -12,17 +12,19 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, someOf, state, TABS, CHARTS, saveState, fileStem, infoRefresh, setStatus, setProgress, timeUnit,
+    $, Plotly, esc, someOf, howMany, redraw, state, TABS, CHARTS, saveState, fileName, infoRefresh, setStatus, setProgress, timesOf, timeUnit,
     fmtTime, parseTimes, nearestIndex, timeTitle, showT,
     // rtm-ui-pq.js
     PQ_EXAMPLE, pq, pqSave, pqDependents, pqHasTransport, pqHasPath, pqReadControls, pqNumber, pqCellList, pqNum,
-    pqShowPanel, pqRenderDatabases, pqDatabase, pqFileText, pqDatabaseChosen, pqRequest, pqBusy,
+    pqShowPanel, pqRenderDatabases, pqDatabase, pqChooseDatabase, pqKeepDatabase, pqDatabaseChosen, pqTakeDatabase, pqRequest, pqAtWork, pqBusy,
+    // rtm-ui-pqcheck.js
+    pqPut, pqKnown, pqLook, pqLookSoon, pqTold, pqSlipsNote,
     // rtm-ui-charts.js
-    renderBeside, PLOT_CONFIG, themeColors, baseLayout, stretchOf,
-    // rtm-ui-diagrams.js
-    DG_PALETTE,
+    renderBeside, cellPlace, placeSaid, markEnd, underPointer, PLOT_CONFIG, themeColors, curveLine, barFill, hueNumbers, baseLayout, stretchOf, inLength,
     // rtm-ui-export.js
-    csvOf, saveBlob, saidSaved,
+    partOf, csvOf, saveBlob, saidSaved,
+    // rtm-ui-panel.js
+    showTab,
     // rtm-ui-text.js
     anotherModel, renderHighlight, putAside, showAside, setOpened,
   } = ui;
@@ -37,9 +39,63 @@
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
-    pq.water = await pqFileText(file);
-    $('rtmPqWater').value = pq.water;
-    pqSave();
+    let read;
+    try {
+      read = await RtmFiles.read(file, { what: 'an input for PHREEQC' });
+    } catch (e) {
+      setStatus(e.message, 'error');
+      return;
+    }
+    if (RtmFiles.phreeqcOf(read.text) === 'database') {
+      setStatus(`${file.name} is a database of PHREEQC's, not an input for it: open it under Database.`, 'warn');
+      return;
+    }
+    pqPut('water', read.text, PQ_EXAMPLE);
+    setStatus(`${file.name} opened: the input for PHREEQC.${read.older ? ` ${RtmFiles.olderSaid([file.name])}` : ''}`, 'ok');
+  }
+
+  /*
+    AN INPUT OR A DATABASE OF PHREEQC'S THAT CAME TO THE MODEL TEXT: a file
+    opened with Open… or dropped on the page, or a text pasted there. A
+    database is loaded and chosen. An input goes into the panel a water is
+    written from; one that is a batch's -- it has {names} to fill in, or its
+    settings above it, or the Batch tab is open -- to that tab. The model text
+    is left as it is: Write the model, in the panel, makes one of the input.
+  */
+  async function pqTakeFiles(files, notes = []) {
+    const [database, input] = ['database', 'input'].map((kind) => files.find((f) => f.phreeqc === kind));
+    const others = files.length - (database ? 1 : 0) - (input ? 1 : 0);
+    if (database && !(await pqTakeDatabase({ ...database, name: fileOf(database.name) }))) return;
+    if (!input) return;
+    pqTakeInput(input, [database ? `With ${fileOf(database.name)}, which is loaded and chosen.` : '', ...notes,
+      others ? `${howMany(others, 'other input')} left out: one is opened at a time.` : ''].filter(Boolean));
+  }
+  const fileOf = (name) => name.split('/').pop();
+  function pqTakeInput({ name, text }, notes = []) {
+    const said = notes.length ? ` ${notes.join(' ')}` : '';
+    if (state.tab === 'batch' || ui.isBatchInput(text)) { ui.pqBatchTakeInput({ name: fileOf(name), text }, said); return; }
+    pqPut('water', text, PQ_EXAMPLE);
+    pqOpen();
+    setStatus(`${name ? `${fileOf(name)} is an input for PHREEQC: it is` : 'The input for PHREEQC that was in the model text is'} in the panel “A water from PHREEQC”, `
+      + `over the model text. “Write the model” there makes the model text of it.${said}`, 'ok');
+  }
+  /** The panel a water is written from shown, with the keyboard in it. */
+  function pqOpen() {
+    if (state.tab !== 'model') showTab('model');
+    if (!pq.open) { pqShowPanel(true); pqSave(); }
+    $('rtmPq').scrollIntoView({ block: 'nearest' });
+    // On a touch screen the box would bring its keyboard up.
+    if (!window.matchMedia('(pointer: coarse)').matches) $('rtmPqWater').focus({ preventScroll: true });
+  }
+  /** The panel's button for the model text as the input, there while that text is one for PHREEQC. */
+  function pqOffer() {
+    $('rtmPqTake').hidden = RtmFiles.phreeqcOf(state.text) !== 'input';
+  }
+  /** The model text taken for what it is, an input for PHREEQC. */
+  function pqTakeText() {
+    const text = RtmFiles.inputIn($('rtmText').value);
+    if (!text.trim()) { setStatus('There is nothing in the model text to take.', 'warn'); return; }
+    pqTakeInput({ name: '', text });
   }
 
   function pqReport(html) {
@@ -48,9 +104,13 @@
     el.hidden = !html;
   }
 
-  function pqWaterReport(reply) {
+  /** What a single run warned of, in plain words; `known`, the database it was run with (pqKnown). */
+  const toldOnce = (warnings, known) => RtmPqCheck.told((warnings || []).map((said) => ({ said, times: 1, first: 0 })), known);
+
+  function pqWaterReport(reply, told) {
     const r = reply.report;
-    const out = [];
+    // First what PHREEQC warned of, and what the input has to be looked at: the model below is of what PHREEQC read.
+    const out = [pqTold(told), pqSlipsNote('water', 'the model', told)];
     out.push(`<p>Written into the text below: <strong>${r.species} species</strong> and <strong>${r.equilibria} `
       + `equilibria</strong>, the water at ${pqNum(r.temperature)} °C and ionic strength `
       + `${pqNum(r.ionicStrength)} mol/kgw, pH ${r.pH.toFixed(3)} as PHREEQC has it; from ${esc(reply.database)}, `
@@ -366,19 +426,20 @@
     }
     if (r.unknown.length) items.push(`Not in the database, kept with no relation: ${esc(someOf(r.unknown, 8))}.`);
     for (const s of r.skipped) items.push(`No relation for ${esc(s.species)}: it needs ${esc(s.missing.join(', '))}.`);
-    for (const w of reply.warnings || []) items.push(`PHREEQC: ${esc(w.replace(/\s+/g, ' '))}`);
     if (items.length) out.push(`<ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul>`);
     return out.join('');
   }
 
-  async function pqWrite() {
-    if (pq.busy) return;
+  async function pqWrite(ev) {
+    if (pqAtWork('rtmPqWrite', ev)) return;
     pqReadControls();
     if (!pq.water.trim()) {
       pqReport('<p class="error">Give PHREEQC a water first: a SOLUTION, as in a PHREEQC input file. '
         + '“An example water” puts one in.</p>');
       return;
     }
+    const slips = pqLook('water').length;
+    const known = pqKnown();
     const floor = pqNumber($('rtmPqFloor'));
     const relax = pq.eq === 'pairs' ? pqNumber($('rtmPqRelax'), { positive: true }) : null;
     const D = pq.diff === 'one' ? pqNumber($('rtmPqD'), { positive: true }) : null;
@@ -391,7 +452,7 @@
     const besidePath = pq.besideP && pqHasPath();
     pqBusy(true, beside ? 'Writing the model through PHREEQC, and running its own TRANSPORT of the input beside it…'
       : besidePath ? 'Writing the model through PHREEQC, and running its own steps along the path beside it…'
-        : 'Writing the model through PHREEQC…');
+        : 'Writing the model through PHREEQC…', 'rtmPqWrite');
     try {
       const reply = await pqRequest({
         type: 'toModel', database: pqDatabase(), water: { name: 'The water', text: pq.water },
@@ -413,11 +474,19 @@
       state.verify = null;
       anotherModel();
       renderBeside();
-      pqReport(pqWaterReport(reply));
+      const told = toldOnce(reply.warnings, known);
+      pqReport(pqWaterReport(reply, told));
       saveState();
+      const n = told.list.length;
+      if (n || slips) {
+        state.textNote = n ? `PHREEQC warned of ${howMany(n, 'thing')}: the report under its input begins with ${n === 1 ? 'it' : 'them'}.`
+          : `PHREEQC's input has ${howMany(slips, 'thing')} to look at, listed under it.`;
+        state.textNoteTone = 'warn';
+      }
       ui.compile();
     } catch (e) {
-      pqReport(`<p class="error">PHREEQC could not make a model of that water: ${esc(e.message)}</p>`);
+      if (e.stopped) { setStatus('Stopped: no model is written, and the text is as it was.'); return; }
+      pqReport(`<p class="error">PHREEQC could not make a model of that water: ${esc(RtmPqCheck.refused(e.message))}</p>${pqSlipsNote('water')}`);
       setStatus('PHREEQC could not make a model of that water: the panel on the Model tab says why.', 'error');
     } finally {
       pqBusy(false);
@@ -425,8 +494,11 @@
   }
 
   /* ---- a run back out ---- */
-  async function pqView() {
-    if (pq.busy) return;
+  /** The run that PHREEQC is given, for what is saved of the answer (madeFrom, rtm-ui-account.js): another may have been made by then. */
+  const lookedAt = (rows) => ({ asked: state.ran || { text: state.text, of: state.text, at: Date.now() }, textIs: 'the model text the run was made with', about: 'about the run',
+    whole: [...ui.runRecord(), ...rows] });
+  async function pqView(ev) {
+    if (pqAtWork('rtmPqLook', ev)) return;
     pqReadControls();
     const r = state.result;
     if (!r) {
@@ -442,207 +514,81 @@
     }
     const phases = pq.phases ? pq.phases.split(/[,;]/).map((s) => s.trim()).filter(Boolean) : null;
     const water = pq.fill && pq.water.trim() ? { name: 'The water', text: pq.water } : null;
-    // Which run it is of: another may be made while PHREEQC looks at this one.
-    const { runNumber } = state;
-    pqBusy(true, 'Looking at the run through PHREEQC…');
+    const known = pqKnown();
+    const database = pqDatabase();
+    pqBusy(true, 'Looking at the run through PHREEQC…', 'rtmPqLook');
     setProgress(0);
     const started = Date.now();
+    // The run looked at, by its number: another may have been made by the time PHREEQC is done.
+    const { runNumber } = state;
+    const asked = lookedAt([['Looked at by', `PHREEQC, with ${database ? database.name : 'phreeqc.dat'}${water ? ', filled in from the water of the panel' : ''}`]]);
     try {
       const reply = await pqRequest({
-        type: 'view', database: pqDatabase(), water,
+        type: 'view', database, water,
         // temps: each stored point's cells' temperatures, where the model's go with the cell or the time.
         run: { t: r.t, states: r.states, temps: r.temps || null, n: r.n, width: r.width, model: r.model },
         modelText: (state.ran && state.ran.text) || state.text,
         options: { times, cells, phases, siFloor: -3, unit: timeUnit().symbol },
       }, (m) => setProgress(m.total ? m.done / m.total : 0));
       // The cells' centres as the run had them, for the view against distance.
-      pq.view = { ...reply, runNumber, water: !!water, centres: (r.model.centres || []).slice() };
+      pq.view = { ...reply, said: database ? database.said : reply.database, told: toldOnce(reply.warnings, known), runNumber, water: !!water,
+        centres: (r.model.centres || []).slice(), length: r.model.length, shape: r.model.shape, ended: r.ended || null, asked,
+        // Of its model, what its times are written by.
+        counts: { timeUnit: r.model.timeUnit, clock: r.model.clock } };
       const shown = [...new Set(reply.table.cell)];
       if (!shown.includes(pq.cell)) pq.cell = shown[0];
       pqRenderView();
-      setStatus(`PHREEQC looked at ${reply.report.waters.toLocaleString()} waters in `
+      setStatus(`PHREEQC looked at ${RtmLook.count(reply.report.waters)} waters in `
         + `${((Date.now() - started) / 1000).toFixed(1)} s.`, 'ok');
     } catch (e) {
-      setStatus(`PHREEQC could not look at the run: ${e.message}`, 'error');
+      if (e.stopped) setStatus(`Stopped before PHREEQC had looked at all of the waters${pq.view ? ': what is shown is the look before' : ''}.`);
+      else setStatus(`PHREEQC could not look at the run: ${e.message}`, 'error');
     } finally {
       setProgress(null);
       pqBusy(false);
     }
   }
 
+  // The column that a look is of, as far as a place in it is said.
+  const columnOf = (v) => ({ centres: v.centres, fracture: v.centres.length, shape: v.shape, length: v.length });
+  // How many phases are listed before the others are asked for.
+  const PHASES_FIRST = 12;
+  /** What PHREEQC found, under its chart: the page's markup of the words of rtm-pqview.js, what matters first. */
   function pqSummary(v) {
-    const r = v.report;
-    const where = (x) => `${r.cells > 1 ? `cell ${x.cell}, ` : ''}${x.t > 0 ? fmtTime(x.t) : 'at the start'}`;
-    const tempWhy = {
-      'the model text': ', as the top of the model text has it',
-      'the water': ', the water’s',
-      none: ': nothing said otherwise',
-    }[r.temperatureFrom] || '';
-    // A run whose temperature goes with the cell or the time: each water at its own.
-    const tempAt = r.temperatures
-      ? (r.temperatures[0] === r.temperatures[1] ? `at ${pqNum(r.temperatures[0])} °C, the run’s`
-        : `each at its own temperature in the run, ${pqNum(r.temperatures[0])} to ${pqNum(r.temperatures[1])} °C`)
-      : `at ${pqNum(r.temperature)} °C${tempWhy}`;
-    const out = [];
-    out.push(`<p>${r.waters.toLocaleString()} waters (${r.cells} cell${r.cells === 1 ? '' : 's'} × ${r.times} times) `
-      + `${tempAt}, through ${esc(v.database)} and PHREEQC ${esc(v.version)}: pH `
-      + `${r.pH[0].toFixed(2)} to ${r.pH[1].toFixed(2)}, ionic strength ${pqNum(r.ionicStrength[0])} to `
-      + `${pqNum(r.ionicStrength[1])} mol/kgw.</p>`);
-    if (r.waterError) {
-      out.push(`<p class="warn">PHREEQC would not take the water in the panel on the Model tab, so nothing was `
-        + `filled in from it: ${esc(r.waterError)}</p>`);
-    }
-    if (r.supersaturated.length) {
-      out.push(`<p>Supersaturated: ${r.supersaturated.slice(0, 8).map((s) => `<strong>${esc(s.phase)}</strong>, `
-        + `saturation index up to ${s.si.toFixed(2)} (${where(s)})`).join('; ')}`
-        + `${r.supersaturated.length > 8 ? `; and ${r.supersaturated.length - 8} more` : ''}.</p>`);
-    } else {
-      out.push('<p>No phase is supersaturated anywhere in the run.</p>');
-    }
-    if (r.activity) {
-      // The model works its activity coefficients out itself: how closely
-      // they follow PHREEQC's is the question, not how far PHREEQC's moved.
-      const d = r.drift[0];
-      const g = r.activity.gap[0];
-      const moved = d && Math.abs(d.by) > 0
-        ? `moved by up to ${pqNum(Math.abs(d.by))} in log K (${esc(d.rel)}${d.t !== null ? `; ${where(d)}` : ''})`
-        : 'did not move';
-      if (g) {
-        const big = Math.abs(g.by) > 0.02;
-        out.push(`<p${big ? ' class="warn"' : ''}>The model works its activity coefficients out as the run goes `
-          + `(ACTIVITY = ${esc(r.activity.kind)}). PHREEQC's ${moved}, and the model's own are within `
-          + `${pqNum(Math.abs(g.by))} of PHREEQC's in log K (${esc(g.rel)}${g.t !== null ? `; ${where(g)}` : ''}).`
-          + (big ? ' That is further than it should be: the database may work some activities out in a way this '
-            + 'page does not, or PHREEQC counts species the model leaves out.' : '') + '</p>');
-      }
-    } else if (r.drift.length) {
-      const d = r.drift[0];
-      const big = Math.abs(d.by) > 0.02;
-      out.push(`<p${big ? ' class="warn"' : ''}>The activity coefficients in the model's equilibria moved by up to `
-        + `${pqNum(Math.abs(d.by))} in log K (${esc(d.rel)}${d.t !== null ? `; ${where(d)}` : ''}). `
-        + (big ? 'Conditional constants made for the start are that far off by then: write the model again from a '
-          + 'water nearer the run, or read what depends on them with that in mind.'
-          : 'Conditional constants made for the start still hold.') + '</p>');
-    }
-    // The model's exchanger, against PHREEQC's loaded from the same water.
-    if (r.exchange) {
-      const x = r.exchange;
-      if (x.error) {
-        out.push(`<p class="warn">PHREEQC would not load the exchanger from the waters: ${esc(x.error)}.</p>`);
-      } else {
-        const big = Math.abs(x.gap) > 1e-3;
-        out.push(`<p${big ? ' class="warn"' : ''}>The exchanger (${x.exchangers.map(esc).join(', ')}): loaded by PHREEQC `
-          + 'from each water at the capacity the run has there, every species on it is within '
-          + `${pqNum(Math.abs(x.gap))} of the run's equivalent fraction`
-          + `${x.worst ? ` (${esc(x.worst)}${x.t !== null ? `; ${where(x)}` : ''})` : ''}.`
-          + (big ? ' That is further than holding the relations leaves it: the water the run has may be missing '
-            + 'species PHREEQC counts, or the relations are not the database\'s.' : '') + '</p>');
+    const say = sayOf(v);
+    const all = RtmPqView.phases(v);
+    const first = RtmPqView.shown(all, PHASES_FIRST);
+    const list = v.everyPhase ? all : first;
+    const warn = (said) => `<p class="warn">${esc(said)}</p>`;
+    // A number and its unit stay on one line in the narrow columns of a telephone.
+    const spot = (p) => esc(RtmPqView.where(v, say, p.most)).replace(/(\d) (?=\p{L})/gu, '$1&nbsp;');
+    const pairs = (rows) => `<dl class="rtm-pq-lines">${rows.map((x) => `<dt>${esc(x.label)}</dt><dd${x.tone ? ` class="${x.tone}"` : ''}>${esc(x.said)}</dd>`).join('')}</dl>`;
+    const out = [`<p>${esc(RtmPqView.head(v, say))}</p>`, ...RtmPqView.wrong(v, say).map(warn)];
+    if (v.told.list.length) out.push(`<p>Of the water on the Model tab, which fills in what the model does not have:</p>${pqTold(v.told)}`);
+    if (list.length) {
+      out.push(`<div class="rtm-pq-wide"><table class="rtm-table rtm-pq-phases"><thead><tr><th>Phase</th><th>At its highest</th><th>Index</th><th>${v.report.cells > 1 ? 'Where and when' : 'When'}</th><th>In the model</th></tr></thead><tbody>`,
+        ...list.map((p) => `<tr class="${p.how}"><td>${esc(p.name)}</td><td>${esc(RtmPqView.standing(p))}</td><td>${p.most ? RtmPqView.index(p.most.si) : '–'}</td>`
+          + `<td>${p.most ? spot(p) : ''}</td><td>${esc(p.model || 'no')}</td></tr>`), '</tbody></table></div>');
+      if (first.length < all.length) {
+        out.push(`<p><button type="button" class="rtm-more" id="rtmPqEvery" aria-expanded="${!!v.everyPhase}" data-on-click="rtm:pqEveryPhase">${v.everyPhase ? 'Show fewer' : `Show all ${all.length} phases`}</button></p>`);
       }
     }
-    // The model's surface, against PHREEQC's loaded from the same water.
-    if (r.surface) {
-      const x = r.surface;
-      if (x.error) {
-        out.push(`<p class="warn">PHREEQC would not load the surface from the waters: ${esc(x.error)}.</p>`);
-      } else {
-        const pg = x.psiGap;
-        const big = Math.abs(x.gap) > 1e-3 || (pg && Math.abs(pg.by) > 1e-4);
-        out.push(`<p${big ? ' class="warn"' : ''}>The surface (sites ${x.sites.map(esc).join(', ')}): loaded by PHREEQC `
-          + `from each water with the sites the run has there, ${pg ? (x.cd ? 'by CD-MUSIC' : 'with its double layer')
-            : 'without electrostatics'}, `
-          + `every species on it is within ${pqNum(Math.abs(x.gap))} of the run's fraction of its sites`
-          + `${x.worst ? ` (${esc(x.worst)}${x.t !== null ? `; ${where(x)}` : ''})` : ''}`
-          + (pg ? `, and ${x.potentials.length > 1 ? 'every potential' : 'the potential'} within ${pqNum(Math.abs(pg.by) * 1e3)} mV of the run's`
-            + `${pg.name ? ` (${esc(pg.name)}${pg.t !== null ? `; ${where(pg)}` : ''})` : ''}` : '') + '.'
-          + (big ? ' That is further than holding the relations leaves it: the water the run has may be missing '
-            + 'species PHREEQC counts, or the relations are not the database\'s.' : '') + '</p>');
-      }
-    }
-    // The model's gases, against the pressure each water holds them at.
-    if (r.gas && r.gas.compared) {
-      const x = r.gas;
-      const big = Math.abs(x.gap) > 1e-4;
-      out.push(`<p${big ? ' class="warn"' : ''}>The gas phase (${x.species.map(esc).join(', ')}, ${x.fixed === 'volume'
-        ? `in ${pqNum(x.volume)} L per kgw` : `at ${pqNum(x.pressure)} atm`}): each gas's partial pressure in the run is `
-        + `within ${pqNum(Math.abs(x.gap))} in log of the pressure PHREEQC finds each water holds it at`
-        + `${x.worst ? ` (${esc(x.worst)}${x.t !== null ? `; ${where(x)}` : ''})` : ''}.`
-        + (big ? ' That is further than holding the relations leaves it: the water the run has may be missing species '
-          + 'PHREEQC counts, or the relations are not the database\'s.' : '') + '</p>');
-    }
-    // The model's redox couples, against PHREEQC sharing out each element at the run's pe.
-    if (r.redox) {
-      const x = r.redox;
-      const pe = x.pe ? (x.pe[1] - x.pe[0] < 5e-3 ? `pe ${pqNum(x.pe[0])}` : `pe ${pqNum(x.pe[0])} to ${pqNum(x.pe[1])}`)
-        : 'no pe';
-      if (x.error) {
-        out.push(`<p class="warn">The electron ${esc(x.electron)}, ${pe} over the waters: PHREEQC would not share the `
-          + `valence states out at that pe: ${esc(x.error)}.</p>`);
-      } else if (!x.elements.length) {
-        out.push(`<p>The electron ${esc(x.electron)}, ${pe} over the waters, which PHREEQC is given with each. No `
-          + 'element the run carries has more than one valence state for it to share out.</p>');
-      } else {
-        const big = Math.abs(x.gap) > 1e-3;
-        out.push(`<p${big ? ' class="warn"' : ''}>The electron ${esc(x.electron)}, ${pe} over the waters. Given each `
-          + `water at its pe, with ${x.elements.map(esc).join(', ')} each one total, PHREEQC shares the valence states `
-          + `out to within ${pqNum(Math.abs(x.gap))} of the run's, as a part of their element`
-          + `${x.worst ? ` (${esc(x.worst)}${x.t !== null ? `; ${where(x)}` : ''})` : ''}.`
-          + (big ? ' That is further than holding the relations leaves it: the run may be missing a valence state '
-            + 'PHREEQC has, or the relations are not the database\'s.' : '') + '</p>');
-      }
-    }
-    // The model's solid solutions, each member against x lambda in the run.
-    for (const x of r.solids || []) {
-      if (!x.compared) {
-        out.push(`<p>The solid solution ${esc(x.name)}: the run has none of it in the waters looked at.</p>`);
-        continue;
-      }
-      const big = Math.abs(x.gap) > 1e-4;
-      out.push(`<p${big ? ' class="warn"' : ''}>The solid solution ${esc(x.name)} (${x.members.map(esc).join(', ')}): each `
-        + `member's saturation index PHREEQC finds in the water is log10 of its activity in the run's solid, its mole fraction`
-        + `${x.binary ? ' times lambda' : ''}, to within ${pqNum(Math.abs(x.gap))}`
-        + `${x.worst ? ` (${esc(x.worst)}${x.t !== null ? `; ${where(x)}` : ''})` : ''}.`
-        + (big ? ' That is further than holding the relations leaves it: the run may be missing species PHREEQC counts, or '
-          + 'the relations are not the database\'s.' : '') + '</p>');
-    }
-    // The model's minerals, as PHREEQC sees the water around them.
-    for (const mn of r.minerals || []) {
-      const at = mn.present ? (mn.present[1] - mn.present[0] < 5e-5 ? `SI ${pqNum(mn.present[0])}`
-        : `SI ${pqNum(mn.present[0])} to ${pqNum(mn.present[1])}`) : null;
-      out.push(`<p>${esc(mn.name)}, a mineral of the model: ${at ? `where it has some, PHREEQC finds the water at ${at}` : 'the model has none of it in the waters looked at'}`
-        + `${mn.absent !== null ? `${at ? '; where' : ', and where'} it has none, SI up to ${pqNum(mn.absent)}` : ''}.</p>`);
-    }
-    if (r.notNeutral) {
-      out.push(`<p class="warn">The waters are not neutral: ${pqNum(r.notNeutral.cb)} eq/kgw at `
-        + `${where(r.notNeutral)}. The model probably leaves out a counter-ion, and the ionic strength is then too `
-        + `low${v.water ? '' : '; “fill in from the water” takes what the model does not carry from the water on the Model tab'}.</p>`);
-    }
-    if (r.noH) out.push('<p class="warn">The run has no H+, so PHREEQC set the pH by charge balance.</p>');
-    if (r.failed.length) {
-      out.push(`<p class="warn">PHREEQC could not calculate ${r.failed.length} of the waters; the first at `
-        + `${where(r.failed[0])}: ${esc(r.failed[0].error)}</p>`);
-    }
-    out.push(`<p>Counted (${r.counted.length}): ${r.counted.map((c) => esc(c.name)
-      + (c.as !== c.name ? ` as ${esc(c.as)}` : '')).join(', ')}.</p>`);
-    if (r.skipped.length) out.push(`<p>Left out: ${r.skipped.map((s) => `${esc(s.name)}, ${esc(s.why)}`).join('; ')}.</p>`);
-    if (r.unmapped.length) {
-      out.push(`<p>Not in the database, so left out (${r.unmapped.length}): ${r.unmapped.slice(0, 12)
-        .map((u) => `${esc(u.name)} (up to ${pqNum(u.peak)})`).join(', ')}${r.unmapped.length > 12 ? ', and more' : ''}.</p>`);
-    }
-    if (r.background.length) {
-      out.push(`<p>From the water, held as it was: ${r.background.map(([k, x]) => `${esc(k)} ${pqNum(x)}`).join(', ')} `
-        + 'mol/kgw.</p>');
-    }
-    if (r.unchecked.length) {
-      out.push(`<p>${r.unchecked.length} of the model's equilibria could not be followed: a species in them is not in `
-        + 'the database.</p>');
-    }
+    out.push(...RtmPqView.under(v, all).map((said) => `<p>${esc(said)}</p>`), pairs(RtmPqView.lines(v, say)));
+    // What it was given is folded away, and stays as the reader has it while the tab is drawn again.
+    const given = $('rtmPqSummary').querySelector('details');
+    out.push(`<details class="rtm-pq-given"${given && given.open ? ' open' : ''}><summary>What PHREEQC was given</summary>${pairs(RtmPqView.given(v, say))}</details>`);
     return out.join('');
   }
+  /** How the page writes a number, a time and a cell, for the words of a look. */
+  const sayOf = (v) => ({ num: (x) => pqNum(x).replace(/^-/, '−'), time: (t) => timesOf(v.counts, () => fmtTime(t)), place: ({ cell, layer }) => cellPlace(columnOf(v), cell, layer) });
 
   // The PHREEQC tab: a run looked at through PHREEQC, and the inverse models, its chart drawn again where it was cleared.
   TABS.phreeqc = { show: (afresh) => { pqRenderView(); if (afresh.some((el) => el.id === 'rtmChartPqInv')) pqInvDraw(); } };
-  CHARTS.phreeqc = { plot: 'rtmChartPq', note: 'rtmPqSummary', name: 'through PHREEQC' };
-  CHARTS.inverse = { plot: 'rtmChartPqInv', note: 'rtmPqInvNote', name: 'inverse models through PHREEQC' };
+  CHARTS.phreeqc = { plot: 'rtmChartPq', draw: () => pqDraw(), note: 'rtmPqNote', name: 'through PHREEQC', ended: () => pq.view && pq.view.ended,
+    file: () => ['phreeqc', pq.mode === 'distance' ? 'distance' : 'time', pq.mode !== 'distance' && pq.view && pq.view.centres.length > 1 ? `cell${pq.cell}` : ''],
+    asked: () => (pq.view ? pq.view.asked : null) };
+  CHARTS.inverse = { plot: 'rtmChartPqInv', draw: () => pqInvDraw(), note: 'rtmPqInvNote', name: 'inverse models through PHREEQC',
+    file: () => ['phreeqc', 'inverse models'], asked: () => (pq.invResult ? pq.invResult.asked : null) };
 
   function pqRenderView() {
     pqInvRender();
@@ -658,7 +604,7 @@
         + 'PHREEQC again to see the new one.';
     }
     if (!v) {
-      if (typeof Plotly !== 'undefined') Plotly.purge(plot);
+      if (Plotly.there) Plotly.purge(plot);
       plot.hidden = true;
       $('rtmPqEmpty').textContent = state.result
         ? 'Look at the run through PHREEQC: the pH as an activity, the ionic strength and the saturation index '
@@ -679,10 +625,11 @@
     $('rtmPqCell').innerHTML = cells.map((c) => `<option value="${c}">${c}</option>`).join('');
     $('rtmPqCell').value = String(pq.cell);
     $('rtmPqTimeWrap').hidden = pq.mode !== 'distance';
-    $('rtmPqTime').innerHTML = times.map((t, k) => `<option value="${k}">${esc(t > 0 ? fmtTime(t) : 'the start')}</option>`).join('');
+    $('rtmPqTime').innerHTML = times.map((t, k) => `<option value="${k}">${esc(t > 0 ? sayOf(v).time(t) : 'the start')}</option>`).join('');
     $('rtmPqTime').value = String(pq.at);
     $('rtmPqLogTWrap').hidden = pq.mode !== 'time';
-    $('rtmPqSummary').innerHTML = pqSummary(v);
+    redraw($('rtmPqSummary'), pqSummary(v));
+    $('rtmPqNote').textContent = RtmPqView.note(v, sayOf(v));
     pqDraw();
   }
 
@@ -690,9 +637,12 @@
   function pqDraw() {
     const v = pq.view;
     const plot = $('rtmChartPq');
-    if (!v || typeof Plotly === 'undefined') return;
-    if (state.tab !== 'phreeqc') return;
+    if (!v || !Plotly.there) return;
+    if (state.tab !== 'phreeqc' && !Plotly.taken) return;
     plot.hidden = false;
+    timesOf(v.counts, () => pqDrawLook(v, plot));
+  }
+  function pqDrawLook(v, plot) {
     const T = v.table;
     const distance = pq.mode === 'distance';
     const logT = pq.logT && !distance;
@@ -709,33 +659,41 @@
     if (distance) rows.sort((a, b) => T.cell[a] - T.cell[b]);
     const where = (i) => (v.centres && v.centres[T.cell[i]] !== undefined ? v.centres[T.cell[i]] : T.cell[i]);
     const x = rows.map((i) => (distance ? where(i) : showT(T.t[i])));
-    const traces = [{ name: 'pH, −log a(H+)', x, y: rows.map((i) => T.pH[i]), mode: 'lines', type: 'scatter',
-      yaxis: 'y', line: { width: 2 } }];
+    const numberOf = hueNumbers(['pH', ...v.phases]);
+    const traces = [{ name: 'pH, −log a(H+)', x, y: rows.map((i) => T.pH[i]), mode: 'lines', type: 'scatter', ...underPointer('pH'),
+      yaxis: 'y', line: { ...curveLine(numberOf('pH')), width: 2 } }];
     for (const p of v.phases) {
-      traces.push({ name: p, x, y: rows.map((i) => T.si[p][i]), mode: 'lines', type: 'scatter', yaxis: 'y2' });
+      traces.push({ name: p, x, y: rows.map((i) => T.si[p][i]), mode: 'lines', type: 'scatter', yaxis: 'y2',
+        yhoverformat: RtmLook.FIGURES.log, line: curveLine(numberOf(p)) });
     }
     const layout = baseLayout();
     const c = themeColors();
+    const column = columnOf(v);
     layout.xaxis = { ...layout.xaxis, type: logT ? 'log' : 'linear', anchor: 'y2',
-      title: { text: distance ? `distance (m), at ${at > 0 ? fmtTime(at) : 'the start'}` : timeTitle(),
-        font: { size: 11 } }, uirevision: stretchOf(distance ? 'distance' : timeTitle(), x[x.length - 1]) };
+      title: { text: distance ? `${RtmColumn.head(column)}, at ${at > 0 ? fmtTime(at) : 'the start'}`
+        : `${timeTitle()}${column.fracture > 1 ? `,${placeSaid(column, pq.cell)}` : ''}`,
+      font: { size: 11 } }, uirevision: stretchOf(distance ? 'distance' : timeTitle(), x[x.length - 1]) };
     layout.yaxis = { ...layout.yaxis, domain: [0.62, 1], exponentformat: 'none',
       title: { text: 'pH', font: { size: 11 } } };
     layout.yaxis2 = { gridcolor: c.grid, linecolor: c.grid, domain: [0, 0.52], anchor: 'x', zeroline: true, automargin: true,
       zerolinecolor: c.text, zerolinewidth: 1, title: { text: 'saturation index', font: { size: 11 } }, uirevision: [...v.phases] };
     layout.margin = { ...layout.margin, b: 48 };
     layout.legend = { ...layout.legend, y: -0.16 };
+    if (!distance && v.ended) markEnd(layout, v.ended, showT(v.ended.reached), { axes: ['x', ''] });
+    layout.meta = { says: `The pH and the saturation indices by PHREEQC, ${distance ? `along the column at ${at > 0 ? fmtTime(at) : 'the start'}`
+      : `against time${placeSaid(column, pq.cell)}`}` };
+    if (distance) inLength(traces, layout, RtmColumn.at(column, column.length));
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
   }
 
   async function pqCsv() {
     if (!pq.view) { setStatus('Look at a run through PHREEQC first: there is no table yet.', 'warn'); return; }
-    saidSaved(await saveBlob(new Blob([pq.view.csv], { type: 'text/csv' }), `${fileStem()}_phreeqc.csv`));
+    saidSaved(await saveBlob(new Blob([pq.view.csv], { type: 'text/csv' }), `${fileName(['phreeqc'], undefined, partOf(pq.view.ended))}.csv`));
   }
 
   /* ---- inverse models: PHREEQC's INVERSE_MODELING between two waters of the run ---- */
 
-  /** The waters an inverse model can go between: what flows in, and each cell of the column. */
+  /** The waters an inverse model can go between: what flows in, and the cells of the column (of very many, some, and those chosen). */
   function pqInvWaters() {
     const r = state.result;
     const m = r && r.model;
@@ -745,7 +703,7 @@
     const later = m.inflowWaters && m.inflowWaters.length > 1 ? m.inflowWaters.slice(1) : [];
     return [...(m.inflow ? [{ value: 'inflow', label: later.length ? 'the water flowing in at the start' : 'the water flowing in' }] : []),
       ...later.map((w, k) => ({ value: `inflow:${k + 1}`, label: `the water flowing in from ${fmtTime(w.from)}` })),
-      ...Array.from({ length: n }, (_, i) => ({ value: String(i), label: n > 1 ? `cell ${i}` : 'the water' }))];
+      ...RtmColumn.offered(n, [pq.inv.from, pq.inv.to].map(Number)).map((i) => ({ value: String(i), label: n > 1 ? `cell ${i}` : 'the water' }))];
   }
 
   function pqInvRender() {
@@ -812,8 +770,8 @@
     return { pick: { cell, k, label: `${where} ${when}` } };
   }
 
-  async function pqInverse() {
-    if (pq.busy) return;
+  async function pqInverse(ev) {
+    if (pqAtWork('rtmPqInvGo', ev)) return;
     pqInvRead();
     const r = state.result;
     if (!r) { setStatus('Run the model first: an inverse model goes between two waters of a run.', 'warn'); return; }
@@ -825,9 +783,10 @@
     if (u === null || !(u < 1)) { setStatus('The uncertainty is a fraction of each total, from 0 to below 1: 0.05 is 5 %.', 'error'); return; }
     const phases = pq.inv.phases ? pq.inv.phases.split(/[,;]/).map((x) => x.trim()).filter(Boolean) : [];
     const water = pq.fill && pq.water.trim() ? { name: 'The water', text: pq.water } : null;
-    const { runNumber } = state;
-    pqBusy(true, 'PHREEQC is looking for inverse models…');
+    pqBusy(true, 'PHREEQC is looking for inverse models…', 'rtmPqInvGo');
     const started = Date.now();
+    const { runNumber } = state;
+    const asked = lookedAt([['Inverse models', `from ${a.pick.label} to ${b.pick.label}, within ${u} of each total${phases.length ? `, by ${phases.join(', ')}` : ''}`]]);
     try {
       const reply = await pqRequest({
         type: 'inverse', database: pqDatabase(), water,
@@ -835,7 +794,7 @@
         modelText: (state.ran && state.ran.text) || state.text,
         options: { only: [a.pick, b.pick], inverse: { phases, uncertainty: u, range: pq.inv.range, minimal: pq.inv.minimal } },
       });
-      pq.invResult = { ...reply.inverse, runNumber };
+      pq.invResult = { ...reply.inverse, runNumber, asked };
       pqInvDraw();
       const n = reply.inverse.models.length;
       const secs = ((Date.now() - started) / 1000).toFixed(1);
@@ -843,7 +802,8 @@
       else setStatus('PHREEQC found no inverse model: no mixture of the phases named makes the one water of the other '
         + 'within the uncertainty. More phases, or a larger uncertainty, may find one.', 'warn');
     } catch (e) {
-      setStatus(`PHREEQC could not work out inverse models: ${e.message}`, 'error');
+      if (e.stopped) setStatus(`Stopped before PHREEQC had found the models${pq.invResult ? ': those shown are from before' : ''}.`);
+      else setStatus(`PHREEQC could not work out inverse models: ${e.message}`, 'error');
     } finally {
       pqBusy(false);
     }
@@ -856,7 +816,7 @@
     $('rtmPqInvShow').hidden = !v;
     $('rtmPqInvOut').hidden = !v;
     if (!v) {
-      if (typeof Plotly !== 'undefined') Plotly.purge(plot);
+      if (Plotly.there) Plotly.purge(plot);
       plot.hidden = true;
       return;
     }
@@ -889,17 +849,17 @@
       : '<p class="warn">No model: no mixture of the phases named makes the one water of the other within the uncertainty.</p>';
     // Bars where a model moves a phase; none where none does.
     const moved = v.models.some((m) => m.phases.length);
-    if (!moved || typeof Plotly === 'undefined' || state.tab !== 'phreeqc') {
-      if (!moved) { if (typeof Plotly !== 'undefined') Plotly.purge(plot); plot.hidden = true; }
+    if (!moved || !Plotly.there || (state.tab !== 'phreeqc' && !Plotly.taken)) {
+      if (!moved) { if (Plotly.there) Plotly.purge(plot); plot.hidden = true; }
       return;
     }
     plot.hidden = false;
     const names = v.phases.map((ph) => ph.name);
     const traces = v.models.map((m, i) => {
       const at = names.map((nm) => m.phases.find((ph) => ph.name === nm) || null);
-      const tr = { type: 'bar', name: `model ${i + 1}${m.minimal ? '' : ', not minimal'}`, x: names,
-        y: at.map((ph) => (ph ? ph.value : null)), marker: { color: DG_PALETTE[i % DG_PALETTE.length] },
-        hovertemplate: `model ${i + 1}: %{x} %{y:.3e} mol<extra></extra>` };
+      const tr = { type: 'bar', name: `model ${i + 1}${m.minimal ? '' : ', not minimal'}`, meta: { unit: 'mol' }, x: names,
+        y: at.map((ph) => (ph ? ph.value : null)), marker: { color: barFill(i) },
+        hovertemplate: `model ${i + 1}: %{x} %{y:${RtmLook.FIGURES.amount}} mol<extra></extra>` };
       if (v.range) {
         tr.error_y = { type: 'data', symmetric: false, thickness: 1.2, width: 4,
           array: at.map((ph) => (ph ? ph.max - ph.value : null)), arrayminus: at.map((ph) => (ph ? ph.value - ph.min : null)) };
@@ -912,6 +872,7 @@
     layout.hovermode = 'closest';
     layout.xaxis.title = { text: 'phase', font: { size: 11 } };
     layout.yaxis.title = { text: 'mole transfer (mol), dissolving above zero', font: { size: 11 } };
+    layout.meta = { says: 'What each inverse model dissolves and forms between the waters, by PHREEQC' };
     layout.yaxis.exponentformat = 'power';
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
   }
@@ -932,7 +893,7 @@
       add('largest fractional adjustment', '', m.maxFraction, null, null);
     });
     const tab = { head: ['model', 'minimal', 'what', 'name', 'value', 'minimum', 'maximum'], rows };
-    saidSaved(await saveBlob(new Blob([`${csvOf(tab)}\n`], { type: 'text/csv' }), `${fileStem()}_inverse.csv`));
+    saidSaved(await saveBlob(new Blob([`${csvOf(tab)}\n`], { type: 'text/csv' }), `${fileName(['phreeqc', 'inverse models'])}.csv`));
   }
 
   /* ---------------------------------------------------------------------
@@ -940,31 +901,25 @@
      --------------------------------------------------------------------- */
   registerActions({
     'rtm:pqPanel': () => { pqShowPanel(!pq.open); pqSave(); },
-    'rtm:pqWaterEdited': () => { pq.water = $('rtmPqWater').value; pqSave(); pqDependents(); },
+    'rtm:pqWaterEdited': () => { pq.water = $('rtmPqWater').value; pqSave(); pqDependents(); pqLookSoon('water'); },
     'rtm:pqOpenWater': () => $('rtmPqWaterFile').click(),
     'rtm:pqWaterChosen': (ev) => { pqWaterChosen(ev); },
-    'rtm:pqExample': () => {
-      pq.water = PQ_EXAMPLE;
-      $('rtmPqWater').value = PQ_EXAMPLE;
-      pqSave();
-    },
+    'rtm:pqExample': () => pqPut('water', PQ_EXAMPLE),
+    'rtm:pqTake': () => pqTakeText(),
     'rtm:pqDbChosen': (ev, el) => {
       if (el.value === '__open') {
         pqRenderDatabases();
         $('rtmPqDbFile').click();
         return;
       }
-      pq.db = el.value;
-      pq.dbPicks++;
-      pq.missingDb = null;
-      pqRenderDatabases();
-      pqSave();
-      infoRefresh();
+      pqChooseDatabase(el.value);
     },
     'rtm:pqDbFileChosen': (ev) => { pqDatabaseChosen(ev); },
+    'rtm:pqKeepDb': (ev, box) => { pqKeepDatabase(box.checked); },
+    'rtm:pqForgetDb': () => { pqKeepDatabase(false); },
     'rtm:pqSettings': () => { pqReadControls(); infoRefresh(); },
-    'rtm:pqWrite': () => { pqWrite(); },
-    'rtm:pqView': () => { pqView(); },
+    'rtm:pqWrite': (ev) => { pqWrite(ev); },
+    'rtm:pqView': (ev) => { pqView(ev); },
     'rtm:pqRedraw': () => {
       pq.cell = Number($('rtmPqCell').value) || 0;
       pq.logT = $('rtmPqLogT').checked;
@@ -976,12 +931,13 @@
     },
     'rtm:pqCsv': () => pqCsv(),
     'rtm:pqInvSettings': () => { pqInvRead(); pqInvRender(); infoRefresh(); },
-    'rtm:pqInverse': () => { pqInverse(); },
+    'rtm:pqEveryPhase': () => { pq.view.everyPhase = !pq.view.everyPhase; redraw($('rtmPqSummary'), pqSummary(pq.view)); },
+    'rtm:pqInverse': (ev) => { pqInverse(ev); },
     'rtm:pqInvCsv': () => pqInvCsv(),
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    pqReport, pqRenderView, pqInverse,
+    pqReport, pqRenderView, pqInverse, pqTakeFiles, pqOffer, pqOpen,
   });
 }(RtmUI));

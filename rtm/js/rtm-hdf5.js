@@ -13,9 +13,14 @@
                               layer of rock behind it (transport only), and
                               the cells past a semi-infinite right-hand end
      /Ends/<end>/<NAME>       what crosses each end of the column, per m2 of
-                              the water's cross-section (transport only)
+                              the water's cross-section -- or of the column,
+                              per metre of a cylinder, for a whole sphere, as
+                              the group says (transport only)
      /Grid/...                what each cell is: where its centre sits, how
-                              deep into the rock it is, how wide it is
+                              deep into the rock it is, how wide it is; the
+                              areas of its faces, its volume and the water in
+                              it; and /Material/..., what of the porosity, the
+                              Ds and the Rs is not the same in every cell
      /Settings/<NAME>         the settings the model compiled with
      /Model/source            the model text, a line per string
      /IndexLists/...          the members of the groups above
@@ -91,14 +96,22 @@
   /**
    * What crosses one end of the column, out of the flat state: the model's
    * own sum over the states beside it, `terms` of [state, weight] and a
-   * `constant`, at every stored time.
+   * `constant` -- one for each stretch of the run, where <INFLOW> changes the
+   * water at the left end: up to `at`[0], from there on, ..., the time a
+   * stretch begins at being the one before's still -- at every stored time,
+   * and what crosses it besides (`besides` of the run).
    */
-  function faceSeries(run, f) {
+  function faceSeries(run, side, si) {
+    const f = run.model.faces[side][si];
+    const more = run.besides ? run.besides[side] : null;
+    const ns = run.model.species.length;
     const out = new Float64Array(run.n);
+    let p = 0;
     for (let i = 0; i < run.n; i++) {
-      let v = f.constant;
+      while (f.at && p < f.at.length && (f.at[p] < run.t[i] || f.at[p] <= 0)) p++;
+      let v = f.at ? f.constants[p] : f.constant;
       for (const [idx, w] of f.terms) v += w * run.states[i * run.width + idx];
-      out[i] = v;
+      out[i] = more ? v + more[i * ns + si] : v;
     }
     return out;
   }
@@ -146,17 +159,24 @@
     const unitName = (m.timeUnit && m.timeUnit.name) || 'second';
     const settings = m.settings || {};
     const transport = !!m.transport;
+    // What the column is a cut through, what its ends are called, and what the amounts in it and through them are counted to.
+    const shape = transport ? m.shape : null;
+    const round = transport && shape.geometry !== 'plane';
+    const endName = (side) => (round ? `the ${side === 'left' ? 'inner' : 'outer'} face` : `the ${side} end`);
+    const fluxUnit = transport ? `concentration·${shape.counted.unit}/${unit}` : '';
+    const reach = !round ? `${fracture} cells over ${m.length} m`
+      : `a ${shape.inner > 0 ? 'hollow ' : ''}${shape.geometry} ${shape.inner > 0 ? `from ${shape.inner} to ${shape.inner + m.length} m` : `of ${m.length} m`} in radius, in ${fracture} cells`;
 
     const summary = [
       ['What was solved', transport
-        ? `${fracture} cells over ${m.length} m`
+        ? reach + (m.layers ? `, ${m.layers.length} layers` : '')
           + (m.matrix ? `, each with ${m.matrix.n} layers of rock ${m.matrix.total} m deep` : '')
         : 'a batch: one cell, no transport'],
       ['Species', `${ns}`],
       ['Reactions', `${m.nreactions || 0}`],
       ...(m.nequilibria ? [['Equilibria', `${m.nequilibria}`]] : []),
       ['Solver', `${stats.solver || solver.method || ''}, rtol ${solver.rtol}, atol ${solver.atol}`],
-      ['Time', `${run.t && run.n ? run.t[run.n - 1] : 0} ${unitName}s, ${run.n} points kept`],
+      ['Time', `${run.t && run.n ? run.t[run.n - 1] : 0} ${unitName}s${run.ended ? ` of the ${run.ended.asked} asked for: the run ended early` : ''}, ${run.n} points kept`],
     ].filter(([, v]) => v !== null && v !== undefined && v !== '');
 
     const root = group({
@@ -170,11 +190,13 @@
       fracture_cells: Number(fracture),
       matrix_layers: Number(stride - 1),
       length: Number(m.length || 0),
+      ...(transport ? { geometry: shape.geometry, inner_radius: Number(shape.inner), amounts: shape.counted.per } : {}),
       species: Number(ns),
       reactions: Number(m.nreactions || 0),
       equilibria: Number(m.nequilibria || 0),
       // The run, in the terms the solver reports it in.
-      solver: String(stats.solver || solver.method || ''),
+      // (one that ended early has not said by what name its method goes)
+      solver: String(stats.solver || (solver.method === 'ndf' ? (solver.bdf ? 'BDF' : 'NDF') : solver.method) || ''),
       rtol: Number(solver.rtol),
       atol: Number(solver.atol),
       error_norm: String(solver.norm || 'max'),
@@ -182,11 +204,16 @@
       jacobian: 'analytic, sparse',
       jacobian_nonzeros: Number(m.nnz || 0),
       non_negative: !!solver.nonNegative,
+      // A run that ended early says so, how far it was to go, and only what was counted of it.
+      complete: !run.ended,
+      ...(run.ended ? { time_asked_for: Number(run.ended.asked) } : {}),
       steps: Number(stats.nsteps || 0),
-      failed_steps: Number(stats.nfailed || 0),
-      function_evaluations: Number(stats.nfevals || 0),
-      jacobians_formed: Number(stats.npds || 0),
-      factorisations: Number(stats.ndecomps || 0),
+      ...(run.ended ? {} : {
+        failed_steps: Number(stats.nfailed || 0),
+        function_evaluations: Number(stats.nfevals || 0),
+        jacobians_formed: Number(stats.npds || 0),
+        factorisations: Number(stats.ndecomps || 0),
+      }),
       seconds: Number(run.seconds || stats.seconds || 0),
       points: Number(run.n || 0),
       probabilistic: false,
@@ -212,14 +239,14 @@
     */
     const end = (cell === 'left' || cell === 'right') && m.faces ? cell : null;
     const shown = end ? 0 : Math.min(cells - 1, Math.max(0, cell) * stride + Math.min(layer, stride - 1));
-    const where = end ? `the flux through the ${end} end`
+    const where = end ? `the flux through ${endName(end)}`
       : cells === 1 ? 'the batch'
         : (layer > 0 ? `cell ${cell}, rock layer ${layer}` : `cell ${cell}`);
     species.forEach((name, si) => {
       put(root, ['Species', linkName(name)], end
-        ? dataset(faceSeries(run, m.faces[end][si]), F64, {
-          unit: `concentration·m/${unit}`, name, time_dependent: true, index: [name],
-          description: `${name}: ${where}, per m² of the water's cross-section`, created_time: created,
+        ? dataset(faceSeries(run, end, si), F64, {
+          unit: fluxUnit, name, time_dependent: true, index: [name],
+          description: `${name}: ${where}, ${shape.counted.per}`, created_time: created,
           end,
         })
         : dataset(columnSeries(run, ns, si, shown), F64, {
@@ -250,23 +277,24 @@
 
     /*
       /Ends: what crosses each end of the column, every species, positive to
-      the right and per m2 of the water's cross-section. At an outlet that is
-      the release, which is what a far-field path is read for.
+      the right and per m2 of the water's cross-section -- in a cylinder and a
+      sphere positive outwards, per metre of the one and for the whole of the
+      other. At an outlet that is the release, which is what a far-field path
+      is read for.
     */
     if (transport && m.faces) {
       put(root, ['Ends'], group({
-        description: 'What crosses each end of the column, per m² of the water’s cross-section, '
-          + 'positive to the right',
+        description: `What crosses each end of the column, ${shape.counted.per}, positive ${round ? 'outwards' : 'to the right'}`,
       }));
       for (const side of ['left', 'right']) {
         put(root, ['Ends', side], group({
-          description: `Every species through the ${side} end`,
+          description: `Every species through ${endName(side)}`,
           IndexLists: ['Species'], time_dependent: true, end: side,
         }));
         species.forEach((name, si) => {
-          put(root, ['Ends', side, linkName(name)], dataset(faceSeries(run, m.faces[side][si]), F64, {
-            unit: `concentration·m/${unit}`, name, time_dependent: true, index: [name],
-            description: `${name} through the ${side} end`, created_time: created, end: side,
+          put(root, ['Ends', side, linkName(name)], dataset(faceSeries(run, side, si), F64, {
+            unit: fluxUnit, name, time_dependent: true, index: [name],
+            description: `${name} through ${endName(side)}`, created_time: created, end: side,
           }));
         });
       }
@@ -294,7 +322,7 @@
         if (j > 0 && !withMatrix) continue;
         const path = cellName(i, j);
         // The cells past a semi-infinite end are the column going on.
-        const past = i >= fracture ? ', past the right-hand end' : '';
+        const past = i >= fracture ? `, past ${round ? endName('right') : 'the right-hand end'}` : '';
         put(root, ['Cells', path], group({
           description: j > 0
             ? `Every species in layer ${j} of the rock behind cell ${i}${past}`
@@ -340,19 +368,46 @@
           + 'rock alike, in the order /Cells lists them',
         IndexLists: ['Grid'], rows: Number(cells),
       }));
+      // What there is one of for each cell of the column: its own, then those past a semi-infinite end. The areas and the
+      // volumes are the column's own, solid and all, where amounts are not to each m2 of the water in it.
+      const past = m.extra || {};
+      const each = (own, more) => Float64Array.from([...(own || []), ...(more || [])]);
       const columns = [
-        ['x', x, 'm', 'Distance along the column to the centre of the cell'],
+        ...(round ? [['radius', x, 'm', 'Radius of the centre of the cell']] : []),
+        ['x', round ? x.map((r) => r - shape.inner) : x, 'm', `Distance along the column to the centre of the cell${round ? ', from the inner face' : ''}`],
         ['depth', depth, 'm', 'Depth into the rock to the centre of the layer, 0 in the water'],
         ['cell', cellOf, '', 'Which cell of the column'],
         ['layer', layerOf, '', 'Which layer of rock behind it, 0 for the water itself'],
-        ['width', Float64Array.from([...(m.width || []), ...((m.extra && m.extra.width) || [])]), 'm',
+        ['width', each(m.width, past.width), 'm',
           'How wide each cell of the column is, those past a semi-infinite end after it'],
+        ...(transport && !shape.plain ? [
+          ['area_left', each(shape.area.slice(0, fracture), [shape.area[fracture], ...(past.area || [])].slice(0, past.n || 0)), 'm²',
+            `Area of the face at the left of each cell of the column${round ? ', its inner one' : ''}, ${shape.counted.per}`],
+          ['area_right', each(shape.area.slice(1), past.area), 'm²',
+            `Area of the face at the right of each cell of the column${round ? ', its outer one' : ''}, ${shape.counted.per}`],
+          ['volume', each(shape.volume, past.volume), 'm³', `Volume of each cell of the column, ${shape.counted.per}`],
+        ] : []),
+        ...(transport ? [['water', each(shape.water, past.water), 'm³',
+          `Water in each cell of the column, ${shape.counted.per}: a concentration times it, added up over the cells, is what the column holds in its water`]] : []),
       ].filter(([, values]) => values.length);
       for (const [name, values, u, description] of columns) {
         put(root, ['Grid', name], dataset(values, F64, { name, unit: u, description }));
       }
       put(root, ['IndexLists', 'Grid'], dataset(columns.map(([name]) => name), STR,
         { name: 'Grid', members: columns.length }));
+    }
+
+    // Of what the column is made, where that goes with the cell.
+    const byCell = m.byCell || [];
+    if (byCell.length) {
+      put(root, ['Material'], group({
+        description: 'What of the porosity, the diffusion coefficients and the retardation is not the same in every cell: a value for each cell of the column',
+        IndexLists: ['Material'], ...(m.layers ? { layers: m.layers.length } : {}),
+      }));
+      for (const [name, values] of byCell) {
+        put(root, ['Material', linkName(name)], dataset(Float64Array.from(values), F64, { name, description: `${name} in each cell of the column` }));
+      }
+      put(root, ['IndexLists', 'Material'], dataset(byCell.map(([name]) => name), STR, { name: 'Material', members: byCell.length }));
     }
 
     // The case: every setting the model compiled with, a dataset each.

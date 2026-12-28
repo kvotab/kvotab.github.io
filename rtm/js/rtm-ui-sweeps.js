@@ -12,13 +12,16 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress, fmtTime, fmtNumber,
-    shownTime, timeTitle, showT,
+    $, Plotly, esc, listOf, howMany, state, TABS, CHARTS, saveState, infoRefresh, setStatus, setProgress, timesOf, fmtTime, fmtNumber,
+    typedNumber, timeTitle, showT,
     // rtm-ui-solver.js
     solverPayload,
+    // rtm-ui-lanes.js
+    manyRuns, cameOf, whyFewer, runsSaid,
     // rtm-ui-charts.js
-    speciesNames, quantityOf, isQuantity, pickerOptions, cellOptions, PLOT_CONFIG, themeColors, boxHeight, baseLayout, stretchOf, chartTable,
-    firstChange, beginAxis, unheldNote, unheldRuns,
+    speciesNames, quantityOf, isQuantity, labelOf, axisOf, pickerOptions, inFigures, underPointer, cellPlace, placeOf, placeSaid, asCompiled, unitOf, ownUnit, titleOf,
+    cellOptions, PLOT_CONFIG, chartTheme, themeColors, hue, curveLine, colourBar, hueNumbers, boxHeight, baseLayout, stretchOf,
+    chartTable, inLength, firstChange, beginAxis, unheldNote, unheldRuns,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -31,9 +34,13 @@
      each way of drawing them is drawn here without running again.
      --------------------------------------------------------------------- */
   state.swResult = null;
+  // What is drawn as a table, and as `file` what a file of it is of.
   let swTableNow = null;
   TABS.sweep = { show: () => { renderSw(); renderSwShow(); drawSw(); } };
-  CHARTS.sweep = { plot: 'rtmChartSw', note: 'rtmSwNote', name: 'sweeps', table: () => swTableNow };
+  CHARTS.sweep = { plot: 'rtmChartSw', draw: () => drawSw(), note: 'rtmSwNote', name: 'sweeps', table: () => swTableNow,
+    file: () => ['sweep', ...(swTableNow ? swTableNow.file : [])],
+    asked: () => (state.swResult ? { asked: state.swResult.asked, said: 'These runs were made', again: ['Run them again', 'rtm:swGo'],
+      textIs: 'the model text the runs were made from', about: 'about the runs', rows: () => swRecord(state.swResult) } : null) };
   state.swBusy = false;
 
   /** tuneChoices' groups as a select's options, `chosen` selected; with no model to choose from, the one chosen. */
@@ -53,9 +60,12 @@
     if (!m) return [];
     const kinds = (typeof RtmModel !== 'undefined' && RtmModel.SETTINGS) || {};
     const groups = [];
-    // The temperature too, where the text gives it as a number: one that goes with the cell or the clock is no single number to vary.
-    const settings = Object.entries(kinds).filter(([name, spec]) => ['number', 'int', 'time'].includes(spec.kind)
-      || (spec.kind === 'temperature' && typeof m.settings[name] === 'number'))
+    // The temperature too, where the text gives it as a number: one that goes with the cell or the clock is no single number to
+    // vary, and nor is a porosity that goes with the cell.
+    // One that does nothing in a model of this kind only where the text gives it: a stirred water has no cells.
+    const own = new Set(RtmTune.numbersIn(state.text, RtmModel).filter((x) => x.kind === 'setting').map((x) => x.name));
+    const settings = Object.entries(kinds).filter(([name, spec]) => ((['number', 'int', 'time'].includes(spec.kind) && typeof m.settings[name] !== 'string')
+      || (spec.kind === 'temperature' && typeof m.settings[name] === 'number')) && RtmTune.doesSomething(name, m, own.has(name)))
       .map(([name]) => ({ value: `setting:${name}`, label: `${name}${typeof m.settings[name] === 'number' ? ` (${fmtNumber(m.settings[name])})` : ''}` }));
     groups.push({ label: 'Settings', items: settings });
     // Each label says what it is, as the closed menu shows the label alone, and the number the text gives it.
@@ -64,7 +74,13 @@
       return v === null ? '' : ` (${fmtNumber(v)})`;
     };
     if (m.parameters && m.parameters.length) {
-      groups.push({ label: 'Parameters', items: m.parameters.map((p) => ({ value: `parameter:${p}`, label: `${p}${given('parameter', p)}` })) });
+      // One given on several lines, a layer or a stretch of cells each, line by line; and all of them at once, which makes them alike.
+      const lines = typeof RtmModel !== 'undefined' && RtmModel.parameterLines ? RtmModel.parameterLines(state.text) : [];
+      groups.push({ label: 'Parameters', items: m.parameters.flatMap((p) => {
+        const own = lines.filter((x) => x.of === p && x.name !== p);
+        return [...own.filter((x) => x.value !== null).map((x) => ({ value: `parameter:${x.name}`, label: `${x.name} (${fmtNumber(x.value)})` })),
+          { value: `parameter:${p}`, label: own.length ? `${p}, one number on all its lines` : `${p}${given('parameter', p)}` }];
+      }) });
     }
     groups.push({ label: 'A species at the start', items: m.species.map((sp) => ({ value: `initial:${sp}`,
       label: `${sp} at the start${given('initial', sp)}` })) });
@@ -88,7 +104,7 @@
 
   /**
    * The first of what can be varied that `taken` has not got, the likeliest first: a parameter, a reaction's constant, a
-   * log K, a species' start or what flows in, and a setting last -- a batch model has CELLS, which changes nothing.
+   * log K, a species' start or what flows in, and a setting last.
    */
   function nextChoice(taken) {
     const all = tuneChoices().flatMap((g) => g.items.map((it) => it.value)).filter((v) => !taken.has(v));
@@ -108,26 +124,46 @@
     : v.kind === 'logK' ? `log K of ${v.name}` : v.kind === 'rate'
       ? `${v.name.slice(v.name.lastIndexOf(' | ') + 3)} of ${v.name.slice(0, v.name.lastIndexOf(' | '))}` : v.name);
 
+  /** The most runs of one sweep. */
+  const SW_MOST = 400;
   /**
-   * The values to run: a list, "0.5, 1, 2", or a range, "1e-6 to 1e-4 in 5",
-   * spaced evenly or with "log" after it in the logarithm.
+   * The values to run: a list, "0.5, 1, 2" or "0,5; 1; 2", or a range, "1e-6 to 1e-4 in 5", spaced evenly or with "log" after
+   * it in the logarithm: { values }, or { why }, what is wrong with it.
    */
   function swValues(text) {
     const t = String(text).trim();
-    const range = /^(\S+)\s+to\s+(\S+)\s+in\s+(\d+)(\s+log)?$/i.exec(t);
+    const range = /^(\S+)\s+to\s+(\S+)\s+in\s+(\d+)(\s*,?\s*log)?$/i.exec(t);
     if (range) {
-      const a = Number(range[1]);
-      const b = Number(range[2]);
+      const a = typedNumber(range[1]);
+      const b = typedNumber(range[2]);
       const n = Number(range[3]);
-      if (!Number.isFinite(a) || !Number.isFinite(b) || !(n >= 2)) return null;
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return { why: `${Number.isFinite(a) ? range[2] : range[1]} is not a number` };
+      if (n < 2) return { why: 'a range has two values or more in it' };
       if (range[4]) {
-        if (!(a > 0 && b > 0)) return null;
-        return Array.from({ length: n }, (_, i) => Number((a * (b / a) ** (i / (n - 1))).toPrecision(12)));
+        if (!(a > 0 && b > 0)) return { why: 'a range spaced in the logarithm goes from one number above nought to another' };
+        return { values: Array.from({ length: n }, (_, i) => Number((a * (b / a) ** (i / (n - 1))).toPrecision(12))) };
       }
-      return Array.from({ length: n }, (_, i) => Number((a + ((b - a) * i) / (n - 1)).toPrecision(12)));
+      return { values: Array.from({ length: n }, (_, i) => Number((a + ((b - a) * i) / (n - 1)).toPrecision(12))) };
     }
-    const list = t.split(/[\s,;]+/).filter(Boolean).map(Number);
-    return list.length && list.every(Number.isFinite) ? list : null;
+    const { words, why } = RtmNotation.listed(t);
+    if (why) return { why };
+    if (!words.length) return { why: 'there are no values yet: a list, 0.5, 1, 2, or a range, 1e-6 to 1e-4 in 5; with log after it there is the same factor between them' };
+    const wrong = words.find((w) => !Number.isFinite(Number(w)));
+    if (wrong !== undefined) return { why: `${wrong} is not a number: a list is written 0.5, 1, 2, and a range 1e-6 to 1e-4 in 5, or in 5 log for the same factor between them` };
+    return { values: words.map(Number) };
+  }
+
+  /** How many runs what is typed makes, and over what, said before they are asked for; or what is wrong with it. */
+  function swCount() {
+    const w = state.sw;
+    if (!state.compiled || isEach(w.what)) return '';
+    const lists = [swValues(w.values), ...(w.what2 ? [swValues(w.values2)] : [])];
+    const wrong = lists.find((l) => l.why);
+    if (wrong) return `${wrong.why[0].toUpperCase()}${wrong.why.slice(1)}.`;
+    const n = lists.reduce((sum, l) => sum * l.values.length, 1);
+    if (n > SW_MOST) return `${n} runs: ${SW_MOST} are the most there may be.`;
+    const some = (v) => (v.length > 5 ? `${v.slice(0, 3).map(fmtNumber).join(', ')} … ${fmtNumber(v[v.length - 1])}` : v.map(fmtNumber).join(', '));
+    return `${howMany(n, 'run')}: ${lists.map((l) => some(l.values)).join('; each with ')}.`;
   }
 
   function renderSw() {
@@ -143,6 +179,7 @@
       if (!all.includes(w.what) && !eachOffered.some(([v]) => v === w.what)) {
         w.what = (all.find((v) => v === 'setting:VELOCITY' && m.transport)
           || all.find((v) => v.startsWith('parameter:')) || all.find((v) => v.startsWith('initial:')) || all[0]);
+        w.values = startValues(w.what);
       }
       if (w.what2 && !all.includes(w.what2)) w.what2 = '';
       if (!(w.cell < m.fracture)) w.cell = m.fracture - 1;
@@ -159,6 +196,9 @@
     $('rtmSwAndWrap').hidden = isEach(w.what);
     $('rtmSwCell').innerHTML = cellOptions(m, w.cell);
     $('rtmSwCellWrap').hidden = !m || m.fracture < 2;
+    const count = swCount();
+    $('rtmSwCount').textContent = count;
+    $('rtmSwCount').hidden = !count;
     $('rtmSwGo').disabled = state.swBusy;
   }
 
@@ -173,20 +213,20 @@
     return given ? given : null;
   }
 
+  /** What a new choice starts from: half, the value and twice it, where the model has one; a log K a unit either side. */
+  function startValues(value) {
+    const c = swCurrent(value);
+    if (!c) return '';
+    return value.startsWith('logK:') ? `${fmtNumber(c - 1)}, ${fmtNumber(c)}, ${fmtNumber(c + 1)}`
+      : `${fmtNumber(c / 2)}, ${fmtNumber(c)}, ${fmtNumber(c * 2)}`;
+  }
+
   function readSw() {
     const w = state.sw;
     const what = $('rtmSwWhat').value;
     const what2 = $('rtmSwWhat2').value;
-    // A new choice starts from half, the value and twice it, where the model has one.
-    // A log K a unit either side.
-    const start = (value) => {
-      const c = swCurrent(value);
-      if (!c) return '';
-      return value.startsWith('logK:') ? `${fmtNumber(c - 1)}, ${fmtNumber(c)}, ${fmtNumber(c + 1)}`
-        : `${fmtNumber(c / 2)}, ${fmtNumber(c)}, ${fmtNumber(c * 2)}`;
-    };
-    w.values = what !== w.what ? start(what) : $('rtmSwValues').value;
-    w.values2 = what2 !== w.what2 ? start(what2) : $('rtmSwValues2').value;
+    w.values = what !== w.what ? startValues(what) : $('rtmSwValues').value;
+    w.values2 = what2 !== w.what2 ? startValues(what2) : $('rtmSwValues2').value;
     w.what = what;
     w.what2 = what2;
     w.cell = Number($('rtmSwCell').value) || 0;
@@ -198,14 +238,16 @@
     const w = state.sw;
     if (isEach(w.what)) { await eachGo(w.what); return; }
     const vary = [swVary(w.what), ...(w.what2 ? [swVary(w.what2)] : [])];
-    const lists = [swValues(w.values), ...(w.what2 ? [swValues(w.values2)] : [])];
-    if (lists.some((l) => !l)) { setStatus('Give the values: a list, 0.5, 1, 2, or a range, 1e-6 to 1e-4 in 5, with log after it to space them in the logarithm.', 'error'); return; }
+    const read = [swValues(w.values), ...(w.what2 ? [swValues(w.values2)] : [])];
+    const wrong = read.find((l) => l.why);
+    if (wrong) { setStatus(`Not run: ${wrong.why}.`, 'error'); return; }
+    const lists = read.map((l) => l.values);
     if (vary.length === 2 && vary[0].kind === vary[1].kind && vary[0].name === vary[1].name) {
       setStatus('The two things varied are the same thing: give the second another, or nothing.', 'error');
       return;
     }
     const nruns = lists.reduce((n, l) => n * l.length, 1);
-    if (nruns > 400) { setStatus(`${nruns} runs: 400 at most.`, 'error'); return; }
+    if (nruns > SW_MOST) { setStatus(`Not run: that is ${nruns} runs, and ${SW_MOST} are the most there may be.`, 'error'); return; }
     let solver;
     try { solver = solverPayload(); } catch (e) { setStatus(e.message, 'error'); return; }
     state.swBusy = true;
@@ -216,19 +258,20 @@
     setProgress(0);
     setStatus(`Running ${nruns} times…`);
     const text = state.text;
+    const of = asCompiled();
+    const { cell } = w;
+    const asked = ui.askedNow(text, { solver, m: of.model, cell });
     try {
-      const reply = await request({ type: 'sweep', text, solver, vary, values: lists, cell: w.cell }, (p) => {
-        setProgress(p.frac);
-        setStatus(`Running ${p.run + 1} of ${p.runs}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}, ${p.nsteps.toLocaleString()} steps`);
-      });
-      state.swResult = { reply, vary, lists, text };
-      const failed = reply.runs.filter((r) => !r.ok);
+      // Every value of the one, or every pair of the two, the first the fastest.
+      const combos = lists.length === 2 ? lists[1].flatMap((b) => lists[0].map((a) => [a, b])) : lists[0].map((a) => [a]);
+      const reply = await manyRuns({ total: nruns, m: of.model, points: solver.maxPoints,
+        message: (list) => ({ type: 'sweep', text, solver, vary, combos: list.map((i) => combos[i]), cell }), is: (i) => ({ values: combos[i] }) });
+      setProgress(null);
+      if (!reply.runs.length) return;
+      state.swResult = { reply, vary, lists, text, of, asked };
       const uh = unheldRuns(reply.runs);
       const unheld = uh.worst ? unheldNote(uh.worst.unheld, { off: uh.off, of: uh.of, runName: swRunName(uh.worst) }) : '';
-      setProgress(null);
-      setStatus(`${reply.runs.length - failed.length} of ${reply.runs.length} runs done in ${reply.seconds.toFixed(2)} s`
-        + `${failed.length ? `; ${swRunName(failed[0])} failed: ${failed[0].error}` : '.'}${unheld}`,
-      failed.length || unheld ? 'warn' : 'ok');
+      setStatus(...cameOf(reply, { failedSaid: (run) => `${swRunName(run)} failed: ${run.error}`, unheld: `${unheld}${alikeNote(reply.runs, vary)}` }));
       renderSwShow();
       drawSw();
     } catch (e) {
@@ -240,7 +283,35 @@
       $('rtmRun').disabled = false;
       $('rtmStop').disabled = true;
       $('rtmSwGo').disabled = false;
+      ui.tellRun();
     }
+  }
+
+  /**
+   * What is said where every run came out the same, or '': what was varied has no part in the model, and where the text's own
+   * list says why -- a velocity with no advection -- that too.
+   */
+  function alikeNote(runs, vary) {
+    const [first, ...rest] = runs.filter((r) => r.ok);
+    const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+    if (!rest.length || !rest.every((r) => r.steps === first.steps && same(r.endStates, first.endStates) && same(r.cellStates, first.cellStates))) return '';
+    const names = vary.map((v) => v.name);
+    const why = state.problems.find((p) => names.some((name) => p.said.startsWith(`${name} is given, but`)));
+    return ` Every run came out the same: ${listOf(vary.map(swVaryLabel))} ${vary.length > 1 ? 'have' : 'has'} no part in what this model works out.${why ? ` ${why.said}` : ''}`;
+  }
+
+  /** Which place a tab's own runs have followed, for the record of them: '' in a stirred water. */
+  const followed = (m, cell) => (m && m.fracture > 1 ? cellPlace(m, cell) : '');
+  /** What was run, as the files saved of it have it: [[what, value]]. */
+  function swRecord(s) {
+    const each = s.kind === 'each';
+    return [
+      ['What was varied', each ? `${s.targets.map((t) => t.label).join('; ')}: each raised by 1 % and lowered by 1 %, one at a time`
+        : s.vary.map((v, d) => `${swVaryLabel(v)}: ${s.lists[d].map(fmtNumber).join(', ')}`).join('; and ')],
+      ['Left out', each ? s.left.join('; ') : ''],
+      ['Runs', runsSaid(s.reply)],
+      ['Followed through each run', followed(s.of.model, s.asked.cell)],
+    ];
   }
 
   /** A run's name: what was varied, and its value. */
@@ -296,22 +367,9 @@
     const m = state.compiled;
     if (!m || typeof RtmModel === 'undefined' || !RtmModel.tunables) return { targets: out, logKs, left };
     const text = state.text;
-    // Lines the text has once changed, each with the number it had: the same number put back changes nothing.
-    const sameEverywhere = (vary, base) => {
-      let back;
-      try { back = RtmModel.withValue(text, vary, base); } catch (e) { return false; }
-      if (back === text) return true;
-      const a = text.split(/\r?\n/);
-      const b = back.split(/\r?\n/);
-      if (a.length !== b.length) return false;
-      return a.every((line, i) => {
-        if (line === b[i]) return true;
-        const x = line.trim().split(/[\s,=]+/);
-        const y = b[i].trim().split(/[\s,=]+/);
-        return x.length === y.length && x.every((tok, j) => tok === y[j] || (Number.isFinite(Number(tok)) && Number(tok) === Number(y[j])));
-      });
-    };
-    for (const p of m.parameters || []) {
+    // One number wherever the text gives it one, which a run would set to another.
+    const sameEverywhere = (vary, base) => RtmModel.valuesIn(text, vary).every((v) => v === base);
+    for (const { name: p } of RtmModel.parameterLines(text)) {
       const vary = { kind: 'parameter', name: p };
       const given = RtmModel.valueIn(text, vary);
       const base = given === null ? NaN : Number(given);
@@ -362,26 +420,29 @@
     setProgress(0);
     setStatus(`Running ${nruns} times…`);
     const text = state.text;
+    const of = asCompiled();
+    const { cell } = w;
+    const asked = ui.askedNow(text, { solver, m: of.model, cell });
     // Every run read at the same times, through the run: a hundred spread evenly and a hundred in the logarithm.
     const tend = solver.tend > 0 ? solver.tend : state.compiled.settings.TEND;
     const times = [...new Set([...Array.from({ length: 100 }, (_, i) => (tend * (i + 1)) / 100),
       ...Array.from({ length: 100 }, (_, i) => tend * 10 ** (-6 + (6 * i) / 99))])].sort((a, b) => a - b);
     try {
-      const reply = await request({ type: 'each', text, solver, targets: targets.map((t) => ({ vary: t.vary, base: t.base,
-        ...(t.k ? { up: t.up, down: t.down } : {}) })),
-        delta: EACH_DELTA, cell: w.cell, ...(tend > 0 ? { times } : {}) }, (p) => {
-        setProgress(p.frac);
-        setStatus(`Running ${p.run + 1} of ${p.runs}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}, ${p.nsteps.toLocaleString()} steps`);
-      });
-      state.swResult = { kind: 'each', what, reply, targets, left, text };
+      // The model as written, and then each raised and lowered.
+      const jobs = [{ target: -1, factor: 1 },
+        ...targets.flatMap((_, j) => [{ target: j, factor: 1 + EACH_DELTA }, { target: j, factor: 1 - EACH_DELTA }])];
+      const moved = targets.map((t) => ({ vary: t.vary, base: t.base, ...(t.k ? { up: t.up, down: t.down } : {}) }));
+      const reply = await manyRuns({ total: nruns, m: of.model, points: solver.maxPoints,
+        message: (list) => ({ type: 'each', text, solver, targets: moved, jobs: list.map((i) => jobs[i]), delta: EACH_DELTA, cell, ...(tend > 0 ? { times } : {}) }),
+        is: (i) => jobs[i] });
+      setProgress(null);
+      // Stopped before the model as written was run: nothing to set another against.
+      if (!reply.runs.some((r) => r.target < 0)) return;
+      state.swResult = { kind: 'each', what, reply, targets, left, text, of, asked };
       w.show = 'ranked';
-      const failed = reply.runs.filter((r) => !r.ok);
       const uh = unheldRuns(reply.runs);
       const unheld = uh.worst ? unheldNote(uh.worst.unheld, { off: uh.off, of: uh.of, runName: eachRunName(uh.worst) }) : '';
-      setProgress(null);
-      setStatus(`${reply.runs.length - failed.length} of ${reply.runs.length} runs done in ${reply.seconds.toFixed(2)} s`
-        + `${failed.length ? `; ${eachRunName(failed[0])} failed: ${failed[0].error}` : '.'}${unheld}`,
-      failed.length || unheld ? 'warn' : 'ok');
+      setStatus(...cameOf(reply, { failedSaid: (run) => `${eachRunName(run)} failed: ${run.error}`, unheld }));
       renderSwShow();
       drawSw();
     } catch (e) {
@@ -393,8 +454,25 @@
       $('rtmRun').disabled = false;
       $('rtmStop').disabled = true;
       $('rtmSwGo').disabled = false;
+      ui.tellRun();
     }
   }
+
+  /** What a sweep's charts call the key drawn, with its unit: in the model's own, as the runs came out. */
+  const swTitle = (key) => titleOf(state.swResult.of, key, ownUnit(state.swResult.of));
+  /** The cell its runs were kept at. */
+  const swPlace = () => placeOf(state.swResult.of.model, state.swResult.reply.cell);
+  // The same in what a chart shows, in words: nothing in a batch, which is one cell.
+  const swAt = () => placeSaid(state.swResult.of.model, state.swResult.reply.cell);
+  // What a constant moves it by is a share of it, which has no unit; or, of a pH and the like, a difference, in its own.
+  const movedTitle = (key) => (axisOf(key) === 'index' ? `change in ${swTitle(key)}` : `% change in ${labelOf(key)}`);
+  /** What a column of its tables is headed, of the key drawn: the thing, its unit, the cell the runs were kept at, and when. */
+  const swUnit = (key) => unitOf(state.swResult.of, key, ownUnit(state.swResult.of));
+  const swHead = (thing, unit, when = '') => RtmNames.head(thing, unit, placeOf(state.swResult.of.model, state.swResult.reply.cell), when);
+  // The same of how much 1 % more of a constant moves it, of a log K 1 % more of its K.
+  const movedHead = (key, what, when) => swHead(`change in ${labelOf(key)} for 1 % more of ${what}`, axisOf(key) === 'index' ? swUnit(key) : '%', when);
+  /** What is varied, as a column of it is headed: a concentration at the start or flowing in with its unit. */
+  const variedHead = (v) => RtmNames.withUnit(swVaryLabel(v), v.kind === 'initial' || v.kind === 'left' ? swUnit(v.name) : '');
 
   /** A run of each in turn by its name: the model as written, or a constant raised or lowered. */
   const eachRunName = (run) => (run.target < 0 ? 'the model as written'
@@ -410,7 +488,6 @@
     const k = !q ? rp.species.indexOf(key) : (rp.keys.indexOf(key) >= 0 ? rp.species.length + rp.keys.indexOf(key) : -1);
     const of = w.of === 'max' || w.of === 'min' ? w.of : 'end';
     const ofText = { end: 'at the end', max: 'its largest', min: 'its smallest' }[of];
-    const yTitle = q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : key;
     const base = rp.runs.find((r) => r.target === -1);
     const failed = rp.runs.filter((r) => !r.ok).length;
     if (!base || !base.ok || k < 0) {
@@ -441,7 +518,7 @@
     const nk = state.swResult.targets.filter((t) => t.k).length;
     const nc = state.swResult.targets.length - nk;
     const ofEach = `for 1 % more of each${!nc ? ' K' : nk ? ' constant or K' : ''}`;
-    const per = `${index ? 'change' : '% change'} in ${yTitle}, ${ofText}, ${ofEach}`;
+    const per = `${movedTitle(key)}, ${ofText}, ${ofEach}`;
     const c = themeColors();
     const layout = baseLayout();
     layout.hovermode = 'closest';
@@ -454,23 +531,28 @@
     layout.yaxis.type = 'category';
     layout.margin.l = 20;
     const fmt = (v) => (Math.abs(v) >= 1e-3 && Math.abs(v) < 1e4 ? String(Number(v.toPrecision(3))) : v.toExponential(2));
+    layout.meta = { says: `How much each constant moves ${labelOf(key)}${swAt()}, ${ofText}` };
     Plotly.react(plot, [{ type: 'bar', orientation: 'h', x: shown.map((r) => r.s), y: shown.map((r) => r.t.label),
-      marker: { color: shown.map((r) => (r.s >= 0 ? '#3b82c4' : '#e0663e')) },
+      marker: { color: shown.map((r) => hue(r.s >= 0 ? RtmLook.ROLES.plus : RtmLook.ROLES.minus)) },
       text: shown.map((r) => fmt(r.s)), textposition: 'outside', cliponaxis: false,
-      hovertemplate: '%{y}<br>%{x:.4g}<extra></extra>', showlegend: false }], layout, PLOT_CONFIG);
+      hovertemplate: `%{y}<br>%{x:${RtmLook.FIGURES.amount}}<extra></extra>`, showlegend: false }], layout, PLOT_CONFIG);
     const strong = rows.filter((r) => r.s !== null && Math.abs(r.s) > (index ? 1e-3 : 0.1));
     const top = rows[0] && rows[0].s !== null ? rows[0] : null;
-    note.textContent = [`${yTitle}, ${ofText} at cell ${rp.cell}, ${fmtNumber(y0)} as written`,
-      `${[nc ? `${nc} constant${nc === 1 ? '' : 's'}` : '', nk ? `${nk} log K${nk === 1 ? '' : "'s"}` : ''].filter(Boolean).join(' and ')}, `
-        + `${rp.runs.length} runs${failed ? `, ${failed} failed` : ''}`,
+    const unit = swUnit(key);
+    note.textContent = [`${labelOf(key)}, ${ofText}${swAt()}, ${inFigures(key, y0)}${unit ? ` ${unit}` : ''} as written`,
+      `${[nc ? howMany(nc, 'constant') : '', nk ? `${nk} log K${nk === 1 ? '' : "'s"}` : ''].filter(Boolean).join(' and ')}, `
+        + `${howMany(rp.runs.length, 'run')}${failed ? `, ${failed} failed` : ''}`,
+      whyFewer(rp, rp.asked - rp.runs.length),
       `${strong.length} move${strong.length === 1 ? 's' : ''} it by more than ${index ? '0.001' : '0.1 %'} for 1 % more`
         + `${top ? `, the most ${top.t.label}, ${fmt(top.s)}` : ''}`,
       rows.length > shown.length ? `the ${shown.length} that move it most drawn` : '',
       state.swResult.left.length ? `left out: ${state.swResult.left.join('; ')}` : '']
       .filter(Boolean).join('; ');
-    swTableNow = { head: ['constant', 'as the text gives it', `${key} ${ofText}, as written`, 'with 1 % more of it', 'with 1 % less',
-      index ? 'change for 1 % more' : '% change for 1 % more'],
-    name: `rtm_each_${!nk ? 'constant' : !nc ? 'logK' : 'constant_and_logK'}_${key.replace(/[^\w.-]+/g, '_')}_${of}`,
+    const when = of === 'end' ? 'the end of the run' : '';
+    const value = (how) => swHead([labelOf(key), of === 'end' ? '' : ofText, how].filter(Boolean).join(', '), unit, when);
+    swTableNow = { head: ['constant', 'as the text gives it', value('as written'), value('with 1 % more of the constant'), value('with 1 % less of it'),
+      movedHead(key, 'it', when)],
+    file: ['each', !nk ? 'constant' : !nc ? 'logK' : 'constant and logK', key, of],
     rows: rows.map((r) => [r.t.label, r.t.base, y0, r.up, r.dn, r.s]) };
   }
 
@@ -490,7 +572,6 @@
     const key = w.key;
     const q = isQuantity(key) ? quantityOf(key) : null;
     const index = !!(q && q.axis === 'index');
-    const yTitle = q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : key;
     const keys = rp.seriesKeys || [];
     const k = keys.indexOf(key);
     const base = rp.runs.find((r) => r.target === -1);
@@ -499,7 +580,7 @@
       plot.hidden = true;
       $('rtmSwEmpty').hidden = false;
       $('rtmSwEmpty').textContent = !base || !base.ok ? 'The model as written did not run: nothing to set the others against.'
-        : `${yTitle} is kept at the end of each run only: a reaction's rate and extent are too many in a network to keep through it.`;
+        : `${labelOf(key)} is kept at the end of each run only: a reaction's rate and extent are too many in a network to keep through it.`;
       note.textContent = '';
       return;
     }
@@ -527,7 +608,6 @@
       return { t, e, most, when };
     }).sort((x, z) => z.most - x.most);
     const shown = curves.filter((x) => x.e && x.most > 0).slice(0, 8);
-    const palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf'];
     const logT = $('rtmSwLogT').checked;
     // A log axis from before the first of them begins to move (firstChange).
     const from = logT ? firstChange(ts, shown.map((x) => (i) => x.e[i])) : 0;
@@ -539,21 +619,39 @@
     const nkK = state.swResult.targets.filter((t) => t.k).length;
     const ncC = state.swResult.targets.length - nkK;
     const ofEach = `for 1 % more of each${!ncC ? ' K' : nkK ? ' constant or K' : ''}`;
-    layout.yaxis.title = { text: `${index ? 'change' : '% change'} in ${yTitle} at cell ${rp.cell}, ${ofEach}`, font: { size: 11 } };
+    layout.yaxis.title = { text: `${movedTitle(key)}${swAt()},<br>${ofEach}`, font: { size: 11 } };
     layout.yaxis.zeroline = true;
+    layout.meta = { says: `How much each constant moves ${labelOf(key)}${swAt()} through the run` };
     Plotly.react(plot, shown.map((x, q2) => ({ type: 'scatter', mode: 'lines', name: x.t.label, x: ts.filter((_, i) => keep[i]).map(showT),
-      y: x.e.filter((_, i) => keep[i]), line: { color: palette[q2], width: 1.8 } })), layout, PLOT_CONFIG);
+      y: x.e.filter((_, i) => keep[i]), line: { ...curveLine(q2), width: 1.8 } })), layout, PLOT_CONFIG);
     const fmt = (v) => (Math.abs(v) >= 1e-3 && Math.abs(v) < 1e4 ? String(Number(v.toPrecision(3))) : v.toExponential(2));
     const top = shown[0];
-    note.textContent = [`${yTitle} at cell ${rp.cell} through the run, at ${ts.length} times`,
-      `${state.swResult.targets.length} constant${state.swResult.targets.length === 1 ? '' : 's'}, ${rp.runs.length} runs`,
+    note.textContent = [`${labelOf(key)}${swAt()} through the run, at ${howMany(ts.length, 'time')}`,
+      `${howMany(state.swResult.targets.length, 'constant')}, ${howMany(rp.runs.length, 'run')}`,
+      whyFewer(rp, rp.asked - rp.runs.length),
       shown.length < curves.length ? `the ${shown.length} that move it most drawn` : '',
       top ? `the most ${top.t.label}, ${fmt(top.e[top.when])} at ${fmtTime(ts[top.when])}` : '',
       state.swResult.left.length ? `left out: ${state.swResult.left.join('; ')}` : '']
       .filter(Boolean).join('; ');
-    swTableNow = { head: [`t (${shownTime().sym})`, ...curves.map((x) => x.t.label)],
-      name: `rtm_each_through_the_run_${key.replace(/[^\w.-]+/g, '_')}`,
+    swTableNow = { head: [timeTitle(), ...curves.map((x) => movedHead(key, x.t.label.replace(/^log K/, 'K')))],
+      file: ['each', !nkK ? 'constant' : !ncC ? 'logK' : 'constant and logK', key, 'through the run'],
       rows: ts.map((x, i) => [showT(x), ...curves.map((c) => (c.e ? c.e[i] : null))]) };
+  }
+
+  /** What of the runs is drawn, w.key, in its select: among what the text has now -- as it was where the text has no model. */
+  function renderRunsKey(w, select) {
+    if (!state.compiled) return;
+    if (!speciesNames().includes(w.key) && !(quantityOf(w.key) && !quantityOf(w.key).of)) w.key = speciesNames()[0] || '';
+    select.innerHTML = pickerOptions(w.key, false);
+  }
+
+  /** Whether the runs of reply rp have no such key, the text being another since: then nothing is drawn, and the note says why. */
+  function runsLack(rp, key, plot, note) {
+    if (!rp.species.length || rp.species.includes(key) || rp.keys.includes(key)) return false;
+    Plotly.purge(plot);
+    plot.hidden = true;
+    note.textContent = `${labelOf(key)} is not among what these runs kept: they are of the text before it was changed.`;
+    return true;
   }
 
   function renderSwShow() {
@@ -566,8 +664,7 @@
         ...(state.swResult.reply.times ? [['through', 'through the run, the eight that move it most']] : [])];
       if (!opts.some(([v]) => v === w.show)) w.show = 'ranked';
       $('rtmSwShow').innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === w.show ? ' selected' : ''}>${esc(t)}</option>`).join('');
-      if (!speciesNames().includes(w.key) && !(quantityOf(w.key) && !quantityOf(w.key).of)) w.key = speciesNames()[0] || '';
-      $('rtmSwKey').innerHTML = pickerOptions(w.key, false);
+      renderRunsKey(w, $('rtmSwKey'));
       $('rtmSwOf').value = w.of;
       $('rtmSwOfWrap').hidden = w.show !== 'ranked';
       $('rtmSwLogT').checked = w.logT;
@@ -584,8 +681,7 @@
     ];
     if (!opts.some(([v]) => v === w.show)) w.show = opts[0][0];
     $('rtmSwShow').innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === w.show ? ' selected' : ''}>${esc(t)}</option>`).join('');
-    if (!speciesNames().includes(w.key) && !(quantityOf(w.key) && !quantityOf(w.key).of)) w.key = speciesNames()[0] || '';
-    $('rtmSwKey').innerHTML = pickerOptions(w.key, false);
+    renderRunsKey(w, $('rtmSwKey'));
     $('rtmSwOf').value = w.of;
     $('rtmSwLogT').checked = w.logT;
     $('rtmSwOfWrap').hidden = w.show === 'time' || w.show === 'profile';
@@ -594,9 +690,8 @@
     $('rtmSwLogWrap').hidden = isQuantity(w.key) && quantityOf(w.key).axis === 'index';
   }
 
-  // A run's colour, along viridis by its place in the sweep.
-  const VIRIDIS = ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'];
-  const swColour = (i, n) => VIRIDIS[Math.round((n > 1 ? i / (n - 1) : 0) * (VIRIDIS.length - 1))];
+  // A run's colour, along the scale by its place in the sweep.
+  const swColour = (i, n) => RtmLook.along(n > 1 ? i / (n - 1) : 1, chartTheme());
 
   /** A key's values in a run of the sweep, at the cell along the run or along the column at the end. */
   const swSeries = (run, key, where) => runSeries(state.swResult.reply, run, key, where);
@@ -621,11 +716,12 @@
     if (!y) return null;
     const fin = y.filter(Number.isFinite);
     if (!fin.length) return null;
-    return state.sw.of === 'max' ? Math.max(...fin) : state.sw.of === 'min' ? Math.min(...fin) : y[y.length - 1];
+    return state.sw.of === 'max' ? fin.reduce((a, b) => Math.max(a, b)) : state.sw.of === 'min' ? fin.reduce((a, b) => Math.min(a, b))
+      : y[y.length - 1];
   }
 
   function drawSw() {
-    if (typeof Plotly === 'undefined') return;
+    if (!Plotly.there) return;
     const plot = $('rtmChartSw');
     const empty = $('rtmSwEmpty');
     const note = $('rtmSwNote');
@@ -640,22 +736,29 @@
     }
     empty.hidden = true;
     plot.hidden = false;
-    if (state.swResult.kind === 'each') { drawEach(plot, note); return; }
+    timesOf(state.swResult.of.model, () => (state.swResult.kind === 'each' ? drawEach(plot, note) : drawRuns(plot, note)));
+  }
+
+  /** The runs of a sweep, as the bar over the chart asks for them. */
+  function drawRuns(plot, note) {
     const w = state.sw;
     const rp = state.swResult.reply;
     const runs = rp.runs;
     const ok = runs.filter((r) => r.ok);
     const key = w.key;
+    if (runsLack(rp, key, plot, note)) return;
     const q = isQuantity(key) ? quantityOf(key) : null;
     const logY = $('rtmSwLog').checked && (!q || q.axis === 'conc');
-    const yTitle = q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : `${key} concentration`;
+    const yTitle = swTitle(key);
     const ofText = { end: 'at the end', max: 'its largest', min: 'its smallest' }[w.of];
     const layout = baseLayout();
     layout.hovermode = 'closest';
     const [v1, v2] = state.swResult.vary;
+    // What is varied, in words.
+    const varied = [v1, v2].filter(Boolean).map((v) => RtmFigure.unitless(swVaryLabel(v)));
     const logX = (vals) => vals.every((v) => v > 0) && Math.max(...vals) / Math.min(...vals) >= 100;
-    const where = `cell ${rp.cell}`;
-    const bits = [`${ok.length} run${ok.length === 1 ? '' : 's'}${ok.length < runs.length ? ` of ${runs.length}, ${runs.length - ok.length} failed` : ''}`];
+    const bits = [`${howMany(ok.length, 'run')}${ok.length < runs.length ? ` of ${runs.length}, ${runs.length - ok.length} failed` : ''}`,
+      whyFewer(rp, rp.asked - runs.length)].filter(Boolean);
     if (w.show === 'time' || w.show === 'profile') {
       const ys = ok.map((run) => swSeries(run, key, w.show === 'time' ? 'cell' : 'end'));
       const onLog = w.show === 'time' && w.logT;
@@ -666,20 +769,32 @@
         const x = w.show === 'time' ? Array.from(run.t, showT) : Array.from(run.centres);
         const keep = x.map((xx, i) => (!onLog || (xx > 0 && xx >= from)) && Number.isFinite(y[i]) && (!logY || y[i] > 0));
         return { type: 'scatter', mode: 'lines', name: swRunName(run), x: x.filter((_, i) => keep[i]), y: y.filter((_, i) => keep[i]),
-          line: { color: swColour(runs.indexOf(run), runs.length), width: 1.6 } };
+          line: { color: swColour(runs.indexOf(run), runs.length), width: 1.6 }, ...underPointer(key),
+          meta: { head: w.show === 'time' ? swHead(`${labelOf(key)}, ${swRunName(run)}`, swUnit(key))
+            : RtmNames.head(`${labelOf(key)}, ${swRunName(run)}`, swUnit(key), '', 'the end of the run') } };
       });
       layout.xaxis.type = onLog ? 'log' : 'linear';
       if (onLog) beginAxis(layout.xaxis, traces);
-      layout.xaxis.title = { text: w.show === 'time' ? timeTitle() : 'distance from the left-hand face (m)', font: { size: 11 } };
+      layout.xaxis.title = { text: w.show === 'time' ? timeTitle() : RtmColumn.title(rp.column), font: { size: 11 } };
       layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, Math.max(...ok.map((run) => (w.show === 'time' ? run.t : run.centres)).map((xs) => xs[xs.length - 1])));
       layout.yaxis.type = logY ? 'log' : 'linear';
       layout.yaxis.title = { text: yTitle, font: { size: 11 } };
+      // Where the material changes along the column, a thin line, in a sweep that leaves it where it is.
+      const turns = w.show === 'time' ? [] : RtmColumn.shared(ok.map((run) => run.changes));
+      layout.shapes = RtmColumn.lines(turns, themeColors().text);
+      layout.meta = { says: `${labelOf(key)} ${w.show === 'time' ? `against time${swAt()}` : 'along the column at the end'}, for each ${listOf(varied)}` };
+      // (The longest of them, where it is the length that is varied.)
+      if (w.show === 'profile') inLength(traces, layout, Math.max(RtmColumn.at(rp.column, rp.column.length), ...ok.map((run) => run.centres[run.centres.length - 1])));
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
-      swTableNow = chartTable(plot, `rtm_sweep_${w.show}`);
-      bits.push(w.show === 'time' ? where : 'the end of each run');
+      swTableNow = { ...chartTable(plot), file: [key, w.show === 'time' ? 'time' : 'distance'] };
+      bits.push(...[w.show === 'time' ? swPlace() : 'the end of each run'].filter(Boolean));
+      if (turns.length) bits.push(RtmColumn.lined(turns, rp.column));
       note.textContent = bits.join('; ');
       return;
     }
+    // What a column of what each run comes to is headed, and what a file of them is of.
+    const heading = (how = '') => swHead([labelOf(key), w.of === 'end' ? '' : ofText, how].filter(Boolean).join(', '), swUnit(key), w.of === 'end' ? 'the end of the run' : '');
+    const ofFile = [key, w.of, 'by', ...[v1, v2].filter(Boolean).map((v) => v.name)];
     if (state.swResult.vary.length === 1 || w.show === 'lines') {
       const firsts = state.swResult.lists[0];
       const seconds = state.swResult.vary.length === 2 ? state.swResult.lists[1] : [null];
@@ -690,15 +805,16 @@
         });
         return { type: 'scatter', mode: 'lines+markers', name: b === null ? `${yTitle}, ${ofText}` : `${swVaryLabel(v2)} = ${fmtNumber(b)}`,
           x: pts.map(([a]) => a), y: pts.map(([, y]) => (y !== null && (!logY || y > 0) ? y : null)),
-          line: { color: b === null ? '#1f77b4' : swColour(j, seconds.length), width: 1.6 }, marker: { size: 7 } };
+          line: { color: b === null ? hue(hueNumbers([key])(key)) : swColour(j, seconds.length), width: 1.6 }, marker: { size: 7 }, ...underPointer(key) };
       });
       layout.xaxis.type = logX(firsts) ? 'log' : 'linear';
       layout.xaxis.title = { text: swVaryLabel(v1), font: { size: 11 } };
       layout.xaxis.uirevision = stretchOf(swVaryLabel(v1), firsts[firsts.length - 1], firsts[0]);
       layout.yaxis.type = logY ? 'log' : 'linear';
-      layout.yaxis.title = { text: `${yTitle}, ${ofText} at ${where}`, font: { size: 11 } };
+      layout.yaxis.title = { text: `${yTitle}, ${ofText}${swAt()}`, font: { size: 11 } };
+      layout.meta = { says: `${labelOf(key)}${swAt()}, ${ofText}, against ${varied.join(', for each ')}` };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
-      swTableNow = { head: [swVaryLabel(v1), ...traces.map((tr) => tr.name)], name: `rtm_sweep_${w.of}`,
+      swTableNow = { head: [variedHead(v1), ...seconds.map((b) => heading(b === null ? '' : `${swVaryLabel(v2)} = ${fmtNumber(b)}`))], file: ofFile,
         rows: firsts.map((a, i) => [a, ...traces.map((tr) => tr.y[i])]) };
       note.textContent = bits.join('; ');
       return;
@@ -714,12 +830,13 @@
     const title = `${logY ? 'log₁₀ ' : ''}${yTitle}, ${ofText}`;
     const lx = logX(xs);
     const ly = logX(ys);
-    const trace = { type: w.show === 'surface' ? 'surface' : 'contour', x: lx ? xs.map(Math.log10) : xs, y: ly ? ys.map(Math.log10) : ys, z,
-      colorscale: 'Viridis', connectgaps: false,
-      colorbar: { title: { text: title, side: 'right', font: { size: 11 } }, thickness: 14, outlinewidth: 0, tickfont: { size: 10 } },
-      ...(w.show === 'contour' ? { contours: { coloring: 'heatmap', showlabels: true, labelfont: { size: 10 } }, line: { width: 0.6 } } : {}) };
     const xt = `${lx ? 'log₁₀ ' : ''}${swVaryLabel(v1)}`;
     const yt = `${ly ? 'log₁₀ ' : ''}${swVaryLabel(v2)}`;
+    const figures = `:${RtmLook.FIGURES.amount}`;
+    const trace = { type: w.show === 'surface' ? 'surface' : 'contour', x: lx ? xs.map(Math.log10) : xs, y: ly ? ys.map(Math.log10) : ys, z,
+      colorscale: 'Viridis', connectgaps: false, hovertemplate: `${esc(xt)} %{x${figures}}<br>${esc(yt)} %{y${figures}}<br>${esc(title)} %{z${figures}}<extra></extra>`,
+      colorbar: colourBar(title),
+      ...(w.show === 'contour' ? { contours: { coloring: 'heatmap', showlabels: true, labelfont: { size: 10 } }, line: { width: 0.6 } } : {}) };
     if (w.show === 'surface') {
       const c = themeColors();
       const ax = (text) => ({ title: { text, font: { size: 11 } }, gridcolor: c.grid, color: c.text });
@@ -731,10 +848,11 @@
       layout.yaxis.title = { text: yt, font: { size: 11 } };
       layout.yaxis.uirevision = stretchOf(yt, ys[ys.length - 1], ys[0]);
     }
+    layout.meta = { says: `${labelOf(key)}${swAt()}, ${ofText}, by ${listOf(varied)}` };
     Plotly.react(plot, [trace], layout, PLOT_CONFIG);
-    swTableNow = { head: [`${swVaryLabel(v2)} \\ ${swVaryLabel(v1)}: ${title}`, ...xs], name: `rtm_sweep_${w.of}`,
+    swTableNow = { head: [RtmNames.corner(`${logY ? 'log₁₀ ' : ''}${heading()}`, variedHead(v2), variedHead(v1)), ...xs], file: ofFile,
       rows: ys.map((b, j) => [b, ...z[j]]) };
-    bits.push(`${title} at ${where}`);
+    bits.push(`${title}${swAt()}`);
     note.textContent = bits.join('; ');
   }
 
@@ -759,6 +877,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    tuneOptions, tuneChoices, nextChoice, swVary, swVaryLabel, renderSw, swCurrent, swGo, runSeries,
+    tuneOptions, tuneChoices, nextChoice, swVary, swVaryLabel, renderSw, swCurrent, swGo, runSeries, renderRunsKey, runsLack, followed,
   });
 }(RtmUI));

@@ -12,8 +12,10 @@
   const {
     // rtm-ui-core.js
     $, Plotly, DEFAULT_WIDTH, state, TABS, CHARTS, saveState,
+    // rtm-ui-libs.js
+    chartsNote,
     // rtm-ui-charts.js
-    profilePlayer,
+    profilePlayer, chartTheme,
     // rtm-ui-composition.js
     compPlayer,
   } = ui;
@@ -40,10 +42,12 @@
     // wrapped there when it is resized: on Against time it lay over the x
     // axis's title. A chart not as wide as its box is cleared here and drawn
     // afresh below.
-    const afresh = typeof Plotly === 'undefined' ? []
+    const afresh = !Plotly.there ? []
       : [...document.querySelectorAll(`.rtm-pane[data-pane="${name}"] .plot`)]
         .filter((p) => !p.hidden && p._fullLayout && Math.abs(p._fullLayout.width - p.clientWidth) > 1);
     afresh.forEach((p) => Plotly.purge(p));
+    chartsNote();
+    ui.tellRun();
     // What the tab draws (TABS); and Plotly needs telling once its div stops being display:none.
     const tab = TABS[name];
     if (tab && tab.show) {
@@ -218,12 +222,44 @@
 
   /** Every chart on show fitted to its box again (CHARTS); one behind another tab has no width, and is fitted once its tab is shown. */
   function resize() {
-    if (typeof Plotly === 'undefined') return;
+    if (!Plotly.there) return;
     for (const { plot } of Object.values(CHARTS)) {
       const el = $(plot);
       if (el && el.clientWidth) Plotly.Plots.resize(el);
     }
   }
+
+  /** What draws the charts has come (rtm-ui-libs.js): the open tab's is drawn, as showing the tab would. */
+  function chartsCame() {
+    const tab = TABS[state.tab];
+    if (!tab || !tab.show || tab.plots === false) return;
+    tab.show([]);
+    resize();
+  }
+
+  /**
+   * What is in sight drawn again as it is, nothing worked out again: the charts of the open tab alone, so that what stands in
+   * a field of it, typed and not yet entered, is left there. The other tabs' are drawn as they are shown.
+   */
+  function drawAgain() {
+    const tab = TABS[state.tab];
+    if (!tab || !tab.show) return;
+    if (tab.plots === false) tab.show([]);
+    else for (const { plot, draw } of Object.values(CHARTS)) if ($(plot).clientWidth) draw();
+  }
+
+  /*
+    THE PAGE IN ITS OTHER THEME, by the switch at its foot or with the
+    computer's own: the charts in its colours, with the part zoomed in on, the
+    curves put out and the runs kept beside as they were.
+  */
+  let theme = chartTheme();
+  document.documentElement.addEventListener('kvot-theme-change', () => {
+    // (The site says so as the page loads too, with nothing changed.)
+    if (chartTheme() === theme) return;
+    theme = chartTheme();
+    drawAgain();
+  });
 
   /*
     EACH CHART KEPT TO ITS BOX. A chart's box is what its tab has left over
@@ -232,7 +268,7 @@
     again whenever the two are a pixel apart.
   */
   function watchPlots() {
-    if (typeof Plotly === 'undefined' || typeof ResizeObserver !== 'function') return;
+    if (typeof ResizeObserver !== 'function') return;
     const seen = new ResizeObserver((entries) => {
       for (const { target } of entries) {
         const drawn = target._fullLayout;
@@ -403,6 +439,21 @@
   }
 
   /* ---------------------------------------------------------------------
+     Windows over the page
+     --------------------------------------------------------------------- */
+  const ready = new WeakSet();
+  /** A window of the page's own, a <dialog>, opened over it: Escape shuts it, its cross, and a press beside it. */
+  function openWindow(id) {
+    const box = $(id);
+    if (!ready.has(box)) {
+      ready.add(box);
+      box.addEventListener('click', (ev) => { if (ev.target === box) box.close(); });
+    }
+    if (!box.open) box.showModal();
+    return box;
+  }
+
+  /* ---------------------------------------------------------------------
      Actions
      --------------------------------------------------------------------- */
   registerActions({
@@ -410,10 +461,11 @@
     'rtm:tabsKey': (ev) => tabsKey(ev),
     'rtm:tabsOn': (ev, el) => tabsOn(Number(el.dataset.by)),
     'rtm:full': () => setFull(!document.documentElement.classList.contains('rtm-full')),
+    'rtm:winClose': (ev, el) => el.closest('dialog').close(),
   });
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    showTab, initTabs, setupMenus, resize, watchPlots, initSideResize, initFootResize, initSections, fullState,
+    showTab, chartsCame, drawAgain, initTabs, setupMenus, resize, watchPlots, initSideResize, initFootResize, initSections, fullState, openWindow,
   });
 }(RtmUI));

@@ -797,7 +797,6 @@
                     ticker, the dialogs, files by address and the samples
       rb-resize     the bars that are dragged: the tree's size and the
                     chart's height, kept for the next visit
-      rb-handoff    receiving files from another page, in memory
       rb-smui       the tree's menu: the selection to the User Interface for
                     statsmodels, or saved as HDF5; its path copied, the
                     groups below it opened or closed
@@ -807,6 +806,9 @@
       rb-offline    the copy of the page for a start without a network, which
                     rb-sw.js beside this file answers from; and the page as an
                     app with a window of its own (rb/rb.webmanifest)
+      rb-handoff    receiving files from another page, in memory, and those of
+                    the page's own address; the last of all, as a file can come
+                    as soon as this one says that the page listens
 
     These are classic scripts sharing globals, not ES modules, and every one of
     them is strict ('use strict' at the top; asserted at runtime by
@@ -884,10 +886,10 @@
   <script src="./rb/js/rb-help.js?v=20261226"></script>
   <script src="./rb/js/rb-init.js?v=20261226b"></script>
   <script src="./rb/js/rb-resize.js?v=20261222"></script>
-  <script src="./resources/js/rb-handoff.js?v=20261226"></script>
   <script src="./rb/js/rb-smui.js?v=20261226"></script>
   <script src="./rb/js/rb-drive-config.js?v=20261110"></script>
   <script src="./rb/js/rb-drive.js?v=20261226"></script>
   <script src="./rb/js/rb-offline.js?v=20261226"></script>
+  <script src="./resources/js/rb-handoff.js?v=20261226"></script>
 </body>
 </html>

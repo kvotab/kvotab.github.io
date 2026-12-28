@@ -14,12 +14,11 @@
      ALL_SAVED                what the .zip of all the models says of itself
      openStore()              the store: all(), put(models), remove(ids)
 
-   THE STORE is the browser's own IndexedDB on the reader's computer. Nothing
-   in it is sent anywhere, and no other browser or computer has it. A model is
-   { id, name, text, at, picture }: `at` when it was kept, `picture` a small
-   picture of what it drew, a data: address, or ''. Where the browser keeps
-   nothing for the page the models are held until the page is closed, and
-   keeps() says so.
+   THE STORE is the browser's own on the reader's computer (rtm-store.js). A
+   model is { id, name, text, at, picture }: `at` when it was kept, `picture`
+   a small picture of what it drew, a data: address, or ''. Where the browser
+   keeps nothing for the page the models are held until the page is closed,
+   and keeps() says so.
 
    rtm/tests/test-library.js runs these in Node, the store on a stand-in of
    its own.
@@ -27,10 +26,11 @@
    One global, RtmLibrary.
    ========================================================================== */
 (function (root, factory) {
-  const api = factory();
+  const inNode = typeof module !== 'undefined' && module.exports;
+  const api = factory(inNode ? require('./rtm-store.js') : root.RtmStore);
   root.RtmLibrary = api;
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+  if (inNode) module.exports = api;
+}(typeof self !== 'undefined' ? self : this, function (RtmStore) {
   'use strict';
 
   /** A model's text has its species in it, in a section of their own; nothing else a .txt holds is likely to. */
@@ -121,76 +121,19 @@
   }
 
   const DB = 'kvot-rtm-models';
-  const STORE = 'models';
+  const SHELF = 'models';
 
-  /**
-   * The store. Each call answers when the browser has done it: put(models)
-   * writes them all or none, and throws where there is no room for them.
-   * `idb` is the browser's indexedDB, or a stand-in for it.
-   */
-  function openStore(idb = typeof indexedDB === 'undefined' ? null : indexedDB) {
-    // What is held where the browser keeps nothing.
-    const held = new Map();
-    let refused = !idb;
-    let opening = null;
-
-    function open() {
-      if (!opening) {
-        opening = new Promise((resolve, reject) => {
-          const req = idb.open(DB, 1);
-          req.onupgradeneeded = () => { req.result.createObjectStore(STORE, { keyPath: 'id' }); };
-          req.onsuccess = () => {
-            const db = req.result;
-            // Another tab of a later page, or the browser clearing the site, asks for it: let go, and opened again when needed.
-            db.onversionchange = () => { db.close(); opening = null; };
-            db.onclose = () => { opening = null; };
-            resolve(db);
-          };
-          req.onerror = () => reject(req.error);
-        });
-        opening.catch(() => { opening = null; });
-      }
-      return opening;
-    }
-
-    async function transact(mode, work) {
-      const db = await open();
-      return new Promise((resolve, reject) => {
-        const t = db.transaction(STORE, mode);
-        const asked = work(t.objectStore(STORE));
-        t.oncomplete = () => resolve(asked ? asked.result : undefined);
-        t.onabort = () => reject(t.error || new Error('the browser stopped it'));
-        t.onerror = () => {};
-      });
-    }
-
+  /** The store of the reader's own models. `idb` is the browser's indexedDB, or a stand-in for it. */
+  function openStore(idb) {
+    const store = RtmStore.open(DB, [SHELF], idb);
     const latestFirst = (list) => list.filter((m) => m && typeof m.text === 'string' && typeof m.name === 'string')
       .sort((a, b) => (b.at || 0) - (a.at || 0) || (a.name < b.name ? -1 : 1));
-
     return {
       /** Every model kept, the latest first. */
-      async all() {
-        if (!refused) {
-          try { return latestFirst(await transact('readonly', (s) => s.getAll())); } catch (e) { refused = true; }
-        }
-        return latestFirst([...held.values()]);
-      },
-      async put(models) {
-        if (!refused) {
-          await transact('readwrite', (s) => { for (const m of models) s.put(m); });
-          return;
-        }
-        for (const m of models) held.set(m.id, m);
-      },
-      async remove(ids) {
-        if (!refused) {
-          await transact('readwrite', (s) => { for (const id of ids) s.delete(id); });
-          return;
-        }
-        for (const id of ids) held.delete(id);
-      },
-      /** Whether what is put here is there the next time the page is opened. */
-      keeps: () => !refused,
+      all: async () => latestFirst(await store.all(SHELF)),
+      put: (models) => store.put(SHELF, models),
+      remove: (ids) => store.remove(SHELF, ids),
+      keeps: store.keeps,
     };
   }
 

@@ -24,15 +24,21 @@
    One global, RtmTune.
    ========================================================================== */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(() => root.RtmNotation || require('./rtm-notation.js'));
   root.RtmTune = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (theNotation) {
   'use strict';
 
   // A number no model text has: put in, it shows where the number it replaces stood.
   const MARK = 123456789.125;
   const NUMBER = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(.*)$/;
+
+  /** What a text gives where a number is to stand: { value, was, rest }, the number, how it is written -- as print has it as well -- and what comes after it; or null. */
+  function numberOf(text) {
+    const m = NUMBER.exec(theNotation().evened(text));
+    return m && { value: Number(m[1]), was: text.slice(0, m[1].length), rest: text.slice(m[1].length) };
+  }
 
   /**
    * Where the text gives the number: { value, was, parts } -- its value; as
@@ -47,6 +53,7 @@
     try { parts = withValue(text, vary, MARK).split(String(MARK)); } catch (e) { return null; }
     if (parts.length < 2 || !text.startsWith(parts[0])) return null;
     const was = [];
+    let value;
     let at = parts[0].length;
     for (let i = 1; i < parts.length; i += 1) {
       // The number is on one line, and what follows it there is as it was: what is between is the number.
@@ -55,42 +62,41 @@
       let end = text.indexOf('\n', at);
       if (end < 0) end = text.length;
       if (!text.slice(at, end).endsWith(after)) return null;
-      const m = NUMBER.exec(text.slice(at, end - after.length));
-      if (!m || (m[2] && !(vary.kind === 'setting' && /^\s*[A-Za-z]+\s*$/.test(m[2])))) return null;
-      was.push(m[1]);
-      parts[i] = m[2] + parts[i];
-      at += m[1].length + parts[i].length;
+      const n = numberOf(text.slice(at, end - after.length));
+      if (!n || (n.rest && !(vary.kind === 'setting' && /^\s*[A-Za-z]+\s*$/.test(n.rest)))) return null;
+      if (i === 1) value = n.value;
+      was.push(n.was);
+      parts[i] = n.rest + parts[i];
+      at += n.was.length + parts[i].length;
     }
-    return at === text.length ? { value: Number(was[0]), was, parts } : null;
+    return at === text.length ? { value, was, parts } : null;
   }
 
   const MOVABLE = new Set(['number', 'int', 'time', 'temperature']);
+  // What says how a column is laid out and what goes through it, and what the rock beside a crack is like.
+  const OF_A_COLUMN = new Set(['CELLS', 'LENGTH', 'GRID_RATIO', 'GRID_POWER', 'SURFACE_LAYER', 'INNER_RADIUS', 'VELOCITY', 'POROSITY', 'EXTRA_CELLS']);
+  const OF_A_ROCK = new Set(['MATRIX_CELLS', 'MATRIX_DEPTH', 'MATRIX_FIRST', 'MATRIX_POROSITY', 'MATRIX_DENSITY', 'WETTED_SURFACE', 'APERTURE',
+    'TRANSPORT_RESISTANCE', 'TRAVEL_TIME', 'PECLET']);
+  /** Whether a setting is one to vary in a model of this kind (`transport`, a column; `matrix`, one with rock beside it): it is on the text's own lines, or does something there. */
+  const doesSomething = (name, { transport, matrix }, written) => written || (OF_A_ROCK.has(name) ? !!matrix : !OF_A_COLUMN.has(name) || !!transport);
   /**
    * The numbers a text gives, of those a sweep can vary: [{ kind, name,
    * value }], each once, in the order of the text -- a setting's, a
-   * parameter's where each of its lines gives it one, a species' at the start
-   * and flowing in, a reaction's constants and a relation's log K. Read off
-   * the lines in one go; placesOf finds each of them, and nothing besides.
+   * parameter's, or each line's of one given on several, a species' at the
+   * start and flowing in, a reaction's constants and a relation's log K. Read
+   * off the lines in one go; placesOf finds each of them, and nothing besides.
    */
-  function numbersIn(text, { SETTINGS, tunables }) {
+  function numbersIn(text, { SETTINGS, textLines, tunables, parameterLines }) {
     const out = new Map();
     const put = (kind, name, value) => { if (!out.has(`${kind}:${name}`)) out.set(`${kind}:${name}`, { kind, name, value }); };
-    const params = new Map();
-    let section = '';
-    for (const raw of String(text).split('\n')) {
-      const code = raw.replace(/(^|\s)#.*$/, '').trim();
-      if (!code) continue;
-      const head = /^<\s*([A-Za-z_]+)(?:\s+[^\s<>]+)*\s*>$/.exec(code);
-      if (head) { section = head[1].toUpperCase(); continue; }
+    for (const { section, header, code: whole } of textLines(text)) {
+      const code = whole.trim();
+      if (header || !code) continue;
       if (section === 'SETTINGS') {
         const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(code);
         const spec = m && SETTINGS[m[1].toUpperCase()];
         const n = spec && MOVABLE.has(spec.kind) && NUMBER.exec(m[2]);
         if (n && (!n[2] || /^\s*[A-Za-z]+$/.test(n[2]))) put('setting', m[1].toUpperCase(), Number(n[1]));
-      } else if (section === 'PARAMETERS') {
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)\s+\S+\s+(.+?)(?:\s+(?:fracture|matrix))?$/i.exec(code);
-        const n = m && NUMBER.exec(m[2]);
-        if (m) params.set(m[1], !n || n[2] ? null : params.has(m[1]) ? params.get(m[1]) : Number(n[1]));
       } else if (section === 'SPECIES') {
         const words = code.split(/[\s,;]+/).filter(Boolean);
         // The first that is neither a key=value nor one of the language's own words, which are letters alone.
@@ -100,7 +106,7 @@
         if (left && !left[2]) put('left', words[0], Number(left[1]));
       }
     }
-    for (const [name, value] of params) if (value !== null) put('parameter', name, value);
+    for (const { name, value } of parameterLines(text)) if (value !== null) put('parameter', name, value);
     for (const { kind, name, value } of tunables(text)) put(kind, name, value);
     return [...out.values()];
   }
@@ -115,11 +121,12 @@
     const from = s.lastIndexOf('\n', pos - 1) + 1;
     const nl = s.indexOf('\n', from);
     const line = s.slice(from, nl < 0 ? s.length : nl);
-    if (![...line.matchAll(/\d+\.?\d*|\.\d+/g)].some((m) => pos - from >= m.index - 1 && pos - from <= m.index + m[0].length + 1)) return null;
-    // Only what the line names can be on it: a reaction's constant and a log K by the equation, its blanks as one.
+    if (![...theNotation().evened(line).matchAll(/\d+\.?\d*|\.\d+/g)].some((m) => pos - from >= m.index - 1 && pos - from <= m.index + m[0].length + 1)) return null;
+    // Only what the line names can be on it: a reaction's constant and a log K by the equation, its blanks as one; a
+    // parameter by its name, before the cells of its line where it is given on several.
     const said = line.replace(/\s+/g, ' ');
     const named = (x) => (x.kind === 'setting' ? said.toUpperCase().includes(x.name)
-      : said.includes(x.kind === 'rate' ? x.name.slice(0, x.name.lastIndexOf(' | ')) : x.name));
+      : said.includes(x.kind === 'rate' ? x.name.slice(0, x.name.lastIndexOf(' | ')) : x.kind === 'parameter' ? x.name.split(' ')[0] : x.name));
     for (const x of numbersIn(s, model)) {
       const p = named(x) && placesOf(s, x, model.withValue);
       let at = 0;
@@ -197,5 +204,5 @@
     return m && !m[2] && Number.isFinite(Number(m[1])) ? m[1] : '';
   }
 
-  return { TICKS, numbersIn, placesOf, numberAt, putIn, editOf, rangeOf, tickOf, valueAt, readNumber };
+  return { TICKS, doesSomething, numbersIn, placesOf, numberAt, putIn, editOf, rangeOf, tickOf, valueAt, readNumber };
 }));

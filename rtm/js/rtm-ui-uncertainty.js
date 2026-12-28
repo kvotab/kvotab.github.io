@@ -10,15 +10,19 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, quantile, redraw, ownNumber, state, TABS, CHARTS, saveState, request, infoRefresh, setStatus, setProgress,
-    fmtTime, fmtNumber, fit4, typedNumber, shownTime, timeTitle, showT,
+    $, Plotly, esc, howMany, quantile, redraw, ownNumber, state, TABS, CHARTS, saveState, infoRefresh, setStatus, setProgress,
+    timesOf, fmtNumber, typedNumber, timeTitle, showT,
+    // rtm-ui-libs.js
+    loadModule,
     // rtm-ui-solver.js
     solverPayload,
+    // rtm-ui-lanes.js
+    manyRuns, cameOf, whyFewer, runsSaid,
     // rtm-ui-charts.js
-    speciesNames, quantityOf, isQuantity, labelOf, pickerOptions, cellOptions, measured, PLOT_CONFIG, themeColors, baseLayout, stretchOf,
-    firstChange, unheldNote, unheldRuns,
+    quantityOf, isQuantity, labelOf, inFigures, underPointer, placeOf, placeSaid, asCompiled, unitOf, ownUnit, titleOf, cellOptions,
+    measured, PLOT_CONFIG, chartTheme, themeColors, hue, hueNumbers, baseLayout, stretchOf, inLength, firstChange, unheldNote, unheldRuns,
     // rtm-ui-sweeps.js
-    tuneOptions, tuneChoices, nextChoice, swVary, swVaryLabel, swCurrent, runSeries,
+    tuneOptions, tuneChoices, nextChoice, swVary, swVaryLabel, swCurrent, runSeries, renderRunsKey, runsLack, followed,
   } = ui;
 
   /* ---------------------------------------------------------------------
@@ -34,9 +38,13 @@
      taken across runs at each of them.
      --------------------------------------------------------------------- */
   state.unResult = null;
+  // What is drawn as a table, and as `file` what a file of it is of.
   let unTableNow = null;
-  TABS.uncertainty = { show: () => { renderUn(); renderUnShow(); drawUn(); } };
-  CHARTS.uncertainty = { plot: 'rtmChartUn', note: 'rtmUnNote', name: 'uncertainty', table: () => unTableNow };
+  TABS.uncertainty = { show: () => { renderUn(); renderUnShow(); unAgain(); drawUn(); } };
+  CHARTS.uncertainty = { plot: 'rtmChartUn', draw: () => drawUn(), note: 'rtmUnNote', name: 'uncertainty', table: () => unTableNow,
+    file: () => ['uncertainty', ...(unTableNow ? unTableNow.file : [])],
+    asked: () => (state.unResult ? { asked: state.unResult.asked, said: 'These runs were made', again: ['Run them again', 'rtm:unGo'],
+      textIs: 'the model text the runs were made from', about: 'about the runs', rows: () => unRecord(state.unResult) } : null) };
   state.unBusy = false;
   const UN_MAX = 8;
   // The families offered, and what each row's three fields are for them.
@@ -52,8 +60,8 @@
   let unEngine = null;
   async function distributionsEngine() {
     if (!unEngine) {
-      const base = new URL('distributions/js/', document.baseURI).href;
-      unEngine = Promise.all([import(`${base}dist.js`), import(`${base}sampling.js`)])
+      const what = 'the distributions to draw from';
+      unEngine = Promise.all([loadModule('distributions/js/dist.js', what), loadModule('distributions/js/sampling.js', what)])
         .then(([dist, sampling]) => ({ makeDistribution: dist.makeDistribution, uniforms: sampling.uniforms }))
         .catch((e) => { unEngine = null; throw e; });
     }
@@ -210,6 +218,21 @@
     return Array.from({ length: n }, (_, i) => D.map((d, j) => d.at(us[j].u[i], us[j].uc[i])));
   }
 
+  /** What was drawn and how, as the files saved of it have it: [[what, value]]. */
+  function unRecord(r) {
+    const scheme = { lhs: 'a Latin hypercube', sobol: 'Sobol’s sequence' }[r.scheme] || 'simple random draws';
+    return [
+      ['What was drawn', r.rows.map((row) => { const f = UN_FAMILIES[row.family] || UN_FAMILIES.normal;
+        return `${swVaryLabel(swVary(row.what))}: ${f.label}, ${f.fields.map((name, i) => `${name} ${[row.a, row.b, row.c][i]}`).join(', ')}`; }).join('; ')],
+      ['How', `${r.n} draws by ${scheme}, seed ${r.seed}${r.corr ? ', with the correlations that the fit found' : ''}${r.withBase ? '; and the model as it is written' : ''}`],
+      ['Runs', runsSaid(r.reply)],
+      ['Followed through each run', followed(r.of.model, r.asked.cell)],
+    ];
+  }
+
+  /** What was not run, where every draw was. */
+  const unLacks = 'the model as it is written';
+
   async function unGo() {
     if (state.unBusy || state.running) return;
     if (!state.compiled) { setStatus('The model does not compile: there is nothing to run.', 'error'); return; }
@@ -244,23 +267,25 @@
     $('rtmUnGo').disabled = true;
     setProgress(0);
     const combos = withBase ? [base, ...draws] : draws;
+    const of = asCompiled();
+    const asked = ui.askedNow(text, { solver, m: of.model, cell: u.cell });
     setStatus(`Running ${combos.length} times…`);
     try {
-      const reply = await request({ type: 'sweep', text, solver, vary, combos, times, cell: u.cell }, (p) => {
-        setProgress(p.frac);
-        setStatus(`Running ${p.run + 1} of ${p.runs}: ${fmtTime(p.t)} of ${fmtTime(p.tend)}`);
-      });
-      state.unResult = { reply, vary, withBase, rows: u.rows, n: draws.length, scheme: u.scheme, seed: u.seed,
-        corr: u.useCorr && unCorrApplies(u) && u.rows.length > 1 };
-      const runs = reply.runs.slice(withBase ? 1 : 0);
-      const failed = runs.filter((r) => !r.ok);
+      // (Read at the times asked for, a run keeps few points of its own: RTM's worker, rtmSweep.)
+      const reply = await manyRuns({ total: combos.length, m: of.model, points: 1000 + times.length,
+        message: (list) => ({ type: 'sweep', text, solver, vary, combos: list.map((i) => combos[i]), times, cell: u.cell }), is: (i) => ({ values: combos[i] }) });
+      setProgress(null);
+      // Stopped, it may have ended before the model as written, or a single draw, was run.
+      const first = withBase && !!reply.runs.length && !reply.runs[0].nth;
+      const runs = reply.runs.slice(first ? 1 : 0);
+      if (!runs.length) return;
+      state.unResult = { reply, of, vary, withBase: first, rows: u.rows, n: draws.length, scheme: u.scheme, seed: u.seed,
+        corr: u.useCorr && unCorrApplies(u) && u.rows.length > 1, asked };
       // A run of the uncertainty by its name: the model as written, or its draw.
       const uh = unheldRuns(reply.runs);
       const unheld = uh.worst ? unheldNote(uh.worst.unheld, { off: uh.off, of: uh.of,
-        runName: withBase && uh.at === 0 ? 'the model as written' : `draw ${uh.at + (withBase ? 0 : 1)}` }) : '';
-      setProgress(null);
-      setStatus(`${runs.length - failed.length} of ${runs.length} runs done in ${reply.seconds.toFixed(2)} s`
-        + `${failed.length ? `; the first that failed: ${failed[0].error}` : '.'}${unheld}`, failed.length || unheld ? 'warn' : 'ok');
+        runName: first && uh.at === 0 ? 'the model as written' : `draw ${uh.worst.nth + (withBase ? 0 : 1)}` }) : '';
+      setStatus(...cameOf(reply, { runs, asked: draws.length, failedSaid: (run) => `the first that failed: ${run.error}`, unheld, lacks: unLacks }));
       renderUnShow();
       drawUn();
     } catch (e) {
@@ -272,6 +297,7 @@
       $('rtmRun').disabled = false;
       $('rtmStop').disabled = true;
       $('rtmUnGo').disabled = false;
+      ui.tellRun();
     }
   }
 
@@ -283,8 +309,7 @@
     if (u.show === 'profile' && !column) u.show = 'time';
     $('rtmUnShow').querySelector('option[value="profile"]').hidden = !column;
     $('rtmUnShow').value = u.show;
-    if (!speciesNames().includes(u.key) && !(quantityOf(u.key) && !quantityOf(u.key).of)) u.key = speciesNames()[0] || '';
-    $('rtmUnKey').innerHTML = pickerOptions(u.key, false);
+    renderRunsKey(u, $('rtmUnKey'));
     $('rtmUnOf').value = u.of;
     $('rtmUnOfWrap').hidden = u.show === 'time' || u.show === 'profile';
     $('rtmUnLogTWrap').hidden = u.show !== 'time';
@@ -332,6 +357,12 @@
   */
   const GSA_URL = 'rtm/js/rtm-gsa/indices.js?v=20261110b';
   let unIndicesBusy = null;
+  /** Indices that wait for a part of the page which did not come: asked for again as the tab is opened, or when there is a connection. */
+  function unAgain() {
+    const all = state.unResult && state.unResult.indices;
+    for (const [sig, got] of all || []) if (got.missing) all.delete(sig);
+  }
+  window.addEventListener('online', () => { unAgain(); if (state.tab === 'uncertainty' && state.unResult) drawUn(); });
   async function unIndicesAsk(sig, ok) {
     const res = state.unResult;
     if (!res || unIndicesBusy) return;
@@ -351,7 +382,7 @@
     res.indices.set(sig, { busy: true });
     const seed = Number(state.unc.seed) || 1;
     try {
-      const I = await import(new URL(GSA_URL, document.baseURI).href);
+      const I = await loadModule(GSA_URL, 'what works them out');
       // The dummy's draws, a stream of their own apart from the bootstrap's.
       const next = I.seeded(seed + 7919);
       const xs = [...res.vary.map((_, j) => ok.map(([r]) => r.values[j])), ok.map(() => next())];
@@ -363,7 +394,7 @@
       setStatus(`Sensitivity indices worked out from ${ok.length} runs, each with a 95 % interval from ${out.boots} bootstrap resamples.`,
         'ok');
     } catch (e) {
-      res.indices.set(sig, { error: `the sensitivity indices could not be worked out: ${e.message}` });
+      res.indices.set(sig, { error: `the sensitivity indices could not be worked out: ${e.message}`, missing: !!e.missing });
     } finally {
       unIndicesBusy = null;
       if (state.unResult === res && state.tab === 'uncertainty') drawUn();
@@ -371,7 +402,7 @@
   }
 
   function drawUn() {
-    if (typeof Plotly === 'undefined') return;
+    if (!Plotly.there) return;
     const plot = $('rtmChartUn');
     const empty = $('rtmUnEmpty');
     const note = $('rtmUnNote');
@@ -385,23 +416,39 @@
     }
     empty.hidden = true;
     plot.hidden = false;
+    timesOf(state.unResult.of.model, () => drawSpread(plot, note));
+  }
+
+  /** The spread of the runs, as the bar over the chart asks for it. */
+  function drawSpread(plot, note) {
     const u = state.unc;
     const rp = state.unResult.reply;
     const base = state.unResult.withBase && rp.runs[0].ok ? rp.runs[0] : null;
     const runs = rp.runs.slice(state.unResult.withBase ? 1 : 0).filter((r) => r.ok);
     const key = u.key;
+    if (runsLack(rp, key, plot, note)) return;
     const q = isQuantity(key) ? quantityOf(key) : null;
     const index = !!(q && q.axis === 'index');
     const logY = $('rtmUnLogY').checked && !index;
-    const yTitle = q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : `${key} concentration`;
+    // In the model's own unit, as the runs came out; and the cell they were kept at.
+    const ofModel = state.unResult.of;
+    const yTitle = titleOf(ofModel, key, ownUnit(ofModel));
+    const unit = unitOf(ofModel, key, ownUnit(ofModel));
+    // A column of it: the thing, its unit, the cell the runs were kept at, and when.
+    const headed = (how, when = '', where = placeOf(ofModel.model, rp.cell)) => RtmNames.head([labelOf(key), how].filter(Boolean).join(', '), unit, where, when);
+    const place = placeOf(ofModel.model, rp.cell);
+    const at = placeSaid(ofModel.model, rp.cell);
+    const said = `${labelOf(key)}${at}`;
     const layout = baseLayout();
     layout.hovermode = 'closest';
     const c = themeColors();
-    const blue = '#1f77b4';
+    // The runs in the colour of what is drawn; on them, in another shade of it or in the text's, what is to be seen through them.
+    const own = hue(hueNumbers([key])(key));
     const failedNote = rp.runs.length - (state.unResult.withBase ? 1 : 0) > runs.length
       ? `; ${rp.runs.length - (state.unResult.withBase ? 1 : 0) - runs.length} failed and are left out` : '';
-    const what = `${runs.length} runs, drawn by ${{ lhs: 'Latin hypercube', sobol: 'Sobol', random: 'simple random' }[state.unResult.scheme]}`
-      + `${state.unResult.corr ? ' with the fit\'s correlations' : ''}${failedNote}`;
+    const fewerNote = whyFewer(rp, state.unResult.n - rp.runs.length + (state.unResult.withBase ? 1 : 0), unLacks);
+    const what = `${howMany(runs.length, 'run')}, drawn by ${{ lhs: 'Latin hypercube', sobol: 'Sobol', random: 'simple random' }[state.unResult.scheme]}`
+      + `${state.unResult.corr ? ' with the fit\'s correlations' : ''}${failedNote}${fewerNote ? `; ${fewerNote}` : ''}`;
     if (u.show === 'time' || u.show === 'profile') {
       const where = u.show === 'time' ? 'cell' : 'end';
       const series = runs.map((r) => runSeries(rp, r, key, where));
@@ -416,61 +463,72 @@
       const keep = xs.map((x) => !logT || (x > 0 && x >= from));
       const X = xs.filter((_, i) => keep[i]).map((x) => (u.show === 'time' ? showT(x) : x));
       const B = bands.map((b) => b.filter((_, i) => keep[i]));
+      const hover = (words) => `${words}: %{y:${underPointer(key).yhoverformat}}<extra></extra>`;
       const traces = [
         { type: 'scatter', mode: 'lines', x: X, y: B[0], line: { width: 0 }, hoverinfo: 'skip', showlegend: false },
         { type: 'scatter', mode: 'lines', name: '5 to 95 %', x: X, y: B[4], line: { width: 0 }, fill: 'tonexty',
-          fillcolor: 'rgba(31,119,180,0.18)', hovertemplate: '95 %: %{y:.4g}<extra></extra>' },
+          fillcolor: RtmLook.tint(own, 0.18), hovertemplate: hover('95 %') },
         { type: 'scatter', mode: 'lines', x: X, y: B[1], line: { width: 0 }, hoverinfo: 'skip', showlegend: false },
         { type: 'scatter', mode: 'lines', name: '25 to 75 %', x: X, y: B[3], line: { width: 0 }, fill: 'tonexty',
-          fillcolor: 'rgba(31,119,180,0.35)', hovertemplate: '75 %: %{y:.4g}<extra></extra>' },
-        { type: 'scatter', mode: 'lines', name: 'the median', x: X, y: B[2], line: { color: '#ff7f0e', width: 2 },
-          hovertemplate: 'median: %{y:.4g}<extra></extra>' },
+          fillcolor: RtmLook.tint(own, 0.35), hovertemplate: hover('75 %') },
+        { type: 'scatter', mode: 'lines', name: 'the median', x: X, y: B[2], line: { color: RtmLook.shades(own, 2, chartTheme())[1], width: 2 },
+          hovertemplate: hover('median') },
       ];
       if (base) {
         const y = runSeries(rp, base, key, where).filter((_, i) => keep[i]);
-        traces.push({ type: 'scatter', mode: 'lines', name: 'the model as written', x: X, y, line: { color: c.text, width: 1.2, dash: 'dash' } });
+        traces.push({ type: 'scatter', mode: 'lines', name: 'the model as written', x: X, y, line: { color: c.text, width: 1.2, dash: 'dash' }, ...underPointer(key) });
       }
       // What <DATA> measured there: at the cell kept, or along the column at the end of the run.
       if (u.show === 'time') {
         for (const d of measured('time', key)) {
           if ((d.tab.cell || 0) !== u.cell || (d.tab.layer || 0) !== 0) continue;
           traces.push({ type: 'scatter', mode: 'markers', name: 'measured', x: d.x.map(showT), y: d.y,
-            marker: { size: 8, symbol: 'circle-open', color: c.text, line: { width: 1.6 } } });
+            marker: { size: 8, symbol: 'circle-open', color: c.text, line: { width: 1.6 } }, ...underPointer(key) });
         }
       }
       layout.xaxis.type = logT ? 'log' : 'linear';
-      layout.xaxis.title = { text: u.show === 'time' ? timeTitle() : 'distance from the left-hand face (m)', font: { size: 11 } };
+      layout.xaxis.title = { text: u.show === 'time' ? timeTitle() : RtmColumn.title(rp.column), font: { size: 11 } };
       layout.xaxis.uirevision = stretchOf(layout.xaxis.title.text, xs[xs.length - 1]);
       layout.yaxis.type = logY ? 'log' : 'linear';
       layout.yaxis.title = { text: yTitle, font: { size: 11 } };
+      // Where the material changes along the column, a thin line.
+      const turns = u.show === 'time' ? [] : RtmColumn.shared(runs.map((r) => r.changes));
+      layout.shapes = RtmColumn.lines(turns, c.text);
+      layout.meta = { says: u.show === 'time' ? `The spread of ${said} against time, over ${howMany(runs.length, 'run')}`
+        : `The spread of ${labelOf(key)} along the column at the end, over ${howMany(runs.length, 'run')}` };
+      if (u.show !== 'time') inLength(traces, layout, RtmColumn.at(rp.column, rp.column.length));
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
-      unTableNow = { head: [u.show === 'time' ? `t (${shownTime().sym})` : 'distance (m)', ...UN_P.map((p) => `${labelOf(key)}, ${p} %`),
-        ...(base ? [`${labelOf(key)}, the model as written`] : [])], name: `rtm_uncertainty_${u.show}`,
-      rows: xs.map((x, i) => [u.show === 'time' ? showT(x) : x, ...bands.map((b) => b[i]), ...(base ? [runSeries(rp, base, key, where)[i]] : [])]) };
-      note.textContent = `${what}; ${u.show === 'time' ? `cell ${rp.cell}` : 'the end of each run'}`;
+      const ofBand = (how) => (u.show === 'time' ? headed(how) : headed(how, 'the end of the run', ''));
+      unTableNow = { head: [u.show === 'time' ? timeTitle() : RtmColumn.title(rp.column), ...UN_P.map((p) => ofBand(`${p} % of the runs below it`)),
+        ...(base ? [ofBand('the model as written')] : [])], file: [key, u.show === 'time' ? 'time' : 'distance'],
+      rows: xs.map((x, i) => [u.show === 'time' ? showT(x) : x, ...bands.map((b) => b[i]), ...(base ? [runSeries(rp, base, key, where)[i]] : [])]), ...(u.show === 'time' ? {} : { lengths: [0] }) };
+      note.textContent = [what, u.show === 'time' ? place : 'the end of each run', turns.length ? RtmColumn.lined(turns, rp.column) : '']
+        .filter(Boolean).join('; ');
       return;
     }
     // One value of each run: its value at the end at the cell, its largest or its smallest.
     const summary = (r) => {
       const y = runSeries(rp, r, key, 'cell').filter(Number.isFinite);
       if (!y.length) return null;
-      return u.of === 'max' ? Math.max(...y) : u.of === 'min' ? Math.min(...y) : y[y.length - 1];
+      return u.of === 'max' ? y.reduce((a, b) => Math.max(a, b)) : u.of === 'min' ? y.reduce((a, b) => Math.min(a, b))
+        : y[y.length - 1];
     };
     const vals = runs.map(summary);
     const ok = runs.map((r, i) => [r, vals[i]]).filter(([, v]) => v !== null && Number.isFinite(v));
     const ofText = { end: 'at the end', max: 'its largest', min: 'its smallest' }[u.of];
     const labels = state.unResult.vary.map(swVaryLabel);
-    unTableNow = { head: ['run', ...labels, `${labelOf(key)}, ${ofText} at cell ${rp.cell}`], name: 'rtm_uncertainty_runs',
+    unTableNow = { head: ['run', ...labels, u.of === 'end' ? headed('', 'the end of the run') : headed(ofText)],
+      file: [key, u.of, { spread: 'spread', matters: 'what matters' }[u.show] || 'runs'],
       rows: ok.map(([r, v], i) => [i + 1, ...r.values, v]) };
     if (u.show === 'spread') {
       const sorted = ok.map(([, v]) => v).sort((a, b) => a - b);
       const useLog = logY && sorted[0] > 0;
       const shown = useLog ? sorted.map(Math.log10) : sorted;
       const marks = [5, 50, 95].map((p) => percentile(sorted, p));
-      const traces = [{ type: 'histogram', x: shown, marker: { color: 'rgba(31,119,180,0.6)', line: { color: blue, width: 1 } },
+      const traces = [{ type: 'histogram', x: shown, marker: { color: RtmLook.tint(own, 0.6), line: { color: own, width: 1 } },
         name: 'the runs', nbinsx: Math.min(40, Math.max(8, Math.round(Math.sqrt(sorted.length) * 2))), hovertemplate: '%{x}: %{y} runs<extra></extra>' }];
       layout.shapes = marks.map((v, i) => ({ type: 'line', xref: 'x', yref: 'paper', x0: useLog ? Math.log10(v) : v, x1: useLog ? Math.log10(v) : v,
-        y0: 0, y1: 1, line: { color: blue, width: i === 1 ? 2 : 1, dash: i === 1 ? 'solid' : 'dot' } }));
+        y0: 0, y1: 1, line: { color: own, width: i === 1 ? 2 : 1, dash: i === 1 ? 'solid' : 'dot' } }));
       if (base) {
         const bv = summary(base);
         if (bv !== null && Number.isFinite(bv) && (!useLog || bv > 0)) {
@@ -478,12 +536,14 @@
             y0: 0, y1: 1, line: { color: c.text, width: 1.2, dash: 'dash' } });
         }
       }
-      layout.xaxis.title = { text: `${useLog ? 'log₁₀ ' : ''}${yTitle}, ${ofText} at cell ${rp.cell}`, font: { size: 11 } };
+      layout.xaxis.title = { text: `${useLog ? 'log₁₀ ' : ''}${yTitle}, ${ofText}${at}`, font: { size: 11 } };
       layout.yaxis.title = { text: 'runs', font: { size: 11 } };
       layout.yaxis.uirevision = layout.xaxis.title.text;
       layout.bargap = 0.04;
+      layout.meta = { says: `The spread of ${said}, ${ofText}, over ${howMany(sorted.length, 'run')}` };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
-      note.textContent = `${what}; 5 % ${fit4(marks[0])}, the median ${fit4(marks[1])}, 95 % ${fit4(marks[2])}`
+      const [low, mid, high] = marks.map((v) => `${inFigures(key, v)}${unit ? ` ${unit}` : ''}`);
+      note.textContent = `${what}; 5 % ${low}, the median ${mid}, 95 % ${high}`
         + `${base ? '; the dashed line the model as written' : ''}`;
       return;
     }
@@ -494,7 +554,7 @@
       if (!got || got.busy) {
         if (!got) unIndicesAsk(sig, ok);
         Plotly.purge(plot);
-        note.textContent = `${what}; working out the sensitivity indices of ${labelOf(key)}, ${ofText} at cell ${rp.cell}…`;
+        note.textContent = `${what}; working out the sensitivity indices of ${labelOf(key)}, ${ofText}${at}…`;
         return;
       }
       if (got.error) {
@@ -503,8 +563,8 @@
         return;
       }
       const names = [...labels, 'a dummy: drawn, never used'];
-      const kinds = [['s1', 'first-order Sobol\' index (EASI)', blue], ['delta', 'Borgonovo\'s δ', '#ff7f0e'],
-        ['pawn', 'PAWN, the median KS distance', '#2ca02c']];
+      const kinds = [['s1', 'first-order Sobol\' index (EASI)', hue(0)], ['delta', 'Borgonovo\'s δ', hue(1)],
+        ['pawn', 'PAWN, the median KS distance', hue(2)]];
       const traces = kinds.map(([k, name, col]) => ({
         type: 'bar', orientation: 'h', name, y: names, x: got.inputs.map((r) => r[k]), marker: { color: col },
         error_x: { type: 'data', symmetric: false, array: got.inputs.map((r) => r[`${k}High`] - r[k]),
@@ -512,33 +572,34 @@
         hovertemplate: `%{y}: %{x:.3f}<extra>${esc(name)}</extra>` }));
       const ends = got.inputs.flatMap((r) => [r.s1Low, r.s1High, r.deltaLow, r.deltaHigh, r.pawnLow, r.pawnHigh]).filter(Number.isFinite);
       Plotly.react(plot, traces, {
-        ...layout, barmode: 'group', bargap: 0.25, hovermode: 'closest',
+        ...layout, barmode: 'group', bargap: 0.25, hovermode: 'closest', meta: { says: `What ${said}, ${ofText}, is sensitive to` },
         margin: { ...layout.margin, l: Math.min(320, 40 + 7 * Math.max(...names.map((nm) => nm.length))) },
         xaxis: { ...layout.xaxis, range: [Math.min(0, ...ends) - 0.02, Math.max(1, ...ends) + 0.02], uirevision: sig,
           title: { text: `sensitivity of ${labelOf(key)}, ${ofText}, with 95 % intervals`, font: { size: 11 } } },
         yaxis: { ...layout.yaxis, automargin: true, autorange: 'reversed' } }, PLOT_CONFIG);
       unTableNow = { head: ['the number drawn', 'first-order Sobol\' index (EASI)', 'its 95 % interval from', 'to', 'Borgonovo\'s δ',
-        'from', 'to', 'PAWN, the median KS distance', 'from', 'to'], name: 'rtm_uncertainty_indices',
+        'from', 'to', 'PAWN, the median KS distance', 'from', 'to'], file: [key, u.of, 'indices'],
       rows: names.map((nm, j) => {
         const r = got.inputs[j];
         return [nm, r.s1, r.s1Low, r.s1High, r.delta, r.deltaLow, r.deltaHigh, r.pawn, r.pawnLow, r.pawnHigh];
       }),
       extra: [{ name: 'runs', head: unTableNow.head, rows: unTableNow.rows }] };
       const dummy = got.inputs[got.inputs.length - 1];
-      note.textContent = `${what}; with ${labelOf(key)}, ${ofText} at cell ${rp.cell}, from ${got.boots} bootstrap resamples: `
+      note.textContent = `${what}; with ${labelOf(key)}, ${ofText}${at}, from ${got.boots} bootstrap resamples: `
         + `${labels.map((l, j) => `${l} S1 ${got.inputs[j].s1.toFixed(3)}, δ ${got.inputs[j].delta.toFixed(3)}`).join('; ')}; `
         + `the dummy, how large chance alone makes them, S1 ${dummy.s1.toFixed(3)}, δ ${dummy.delta.toFixed(3)}, PAWN ${dummy.pawn.toFixed(3)}`;
       return;
     }
     // What matters: Spearman's rank correlation of each number drawn with the value.
     const rho = state.unResult.vary.map((_, j) => spearman(ok.map(([r]) => r.values[j]), ok.map(([, v]) => v)));
-    Plotly.react(plot, [{ type: 'bar', orientation: 'h', x: rho, y: labels, marker: { color: rho.map((v) => (v < 0 ? '#d62728' : blue)) },
+    Plotly.react(plot, [{ type: 'bar', orientation: 'h', x: rho, y: labels, marker: { color: rho.map((v) => hue(v < 0 ? RtmLook.ROLES.minus : RtmLook.ROLES.plus)) },
       hovertemplate: '%{y}: %{x:.3f}<extra></extra>' }], {
       ...layout, margin: { ...layout.margin, l: Math.min(320, 40 + 7 * Math.max(...labels.map((s) => s.length))) },
+      meta: { says: `What ${said}, ${ofText}, goes with` },
       xaxis: { ...layout.xaxis, range: [-1, 1], title: { text: `Spearman's rank correlation with ${labelOf(key)}, ${ofText}`, font: { size: 11 } } },
       yaxis: { ...layout.yaxis, automargin: true } }, PLOT_CONFIG);
     unTableNow = { ...unTableNow, head: [...unTableNow.head], rows: unTableNow.rows };
-    note.textContent = `${what}; ${labels.map((l, j) => `${l} ${rho[j].toFixed(3)}`).join(', ')}`;
+    note.textContent = `${what}; with ${labelOf(key)}, ${ofText}${at}: ${labels.map((l, j) => `${l} ${rho[j].toFixed(3)}`).join(', ')}`;
   }
 
   /* ---------------------------------------------------------------------

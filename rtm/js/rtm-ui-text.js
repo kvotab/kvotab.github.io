@@ -11,7 +11,11 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, listOf, redraw, state, saveState, setStatus, renderTimeIn,
+    $, Plotly, esc, listOf, howMany, redraw, state, keptFor, keepAs, saveState, fileStem, setStatus, renderTimeIn,
+    // rtm-ui-libs.js
+    need,
+    // rtm-ui-solver.js
+    forgetTend,
     // rtm-ui-pq.js
     pq, pqSave, pqWriteControls,
     // rtm-ui-charts.js
@@ -83,10 +87,7 @@
     renderHighlight();
     about.textContent = e.about + (e.reference ? `  ${e.reference}` : '');
     about.hidden = false;
-    state.result = null;
-    state.verify = null;
     anotherModel();
-    renderBeside();
     applyExampleView(e.view || null);
     showAside(kept);
     saveState();
@@ -98,10 +99,11 @@
    * reader's own and one from a link have in common. The text there is put
    * aside first, where it is worth keeping. `opened` is what the new one is
    * compared with from now on (setOpened), `fileName` what Save... offers,
-   * `said` the line under the toolbar; the Model tab is shown, and the text
-   * compiled.
+   * `said` the line under the toolbar, `view` how its first run is shown, as
+   * an example's is. The Model tab is shown and the text compiled; with `go`
+   * it is run, and the tab its view opens on shown.
    */
-  function takeText(raw, { opened, fileName = null, said = '' }) {
+  function takeText(raw, { opened, fileName = null, said = '', view = null, go = false }) {
     // As a text box holds a text: its lines ended one way.
     const text = raw.replace(/\r\n?/g, '\n');
     const kept = putAside(text);
@@ -115,9 +117,10 @@
     $('rtmText').value = text;
     renderHighlight();
     anotherModel();
+    if (view) applyExampleView(view);
     showAside(kept);
-    showTab('model');
-    ui.scheduleCompile(0);
+    showTab(go && view ? view.tab : 'model');
+    if (go) ui.run(); else ui.scheduleCompile(0);
   }
 
   /**
@@ -134,9 +137,12 @@
    */
   function anotherModel() {
     ui.stop();
+    clockEnds();
+    forgetTend();
     state.modelNumber++;
     state.compiled = null;
     state.compileError = null;
+    state.problems = [];
     state.compiledText = null;
     state.dgResult = null;
     state.swResult = null;
@@ -148,9 +154,17 @@
     state.unc.corr = null;
     state.unticked = false;
     state.ticked = null;
+    // What the charts opened on was the page's choice, by the run of the one before; what the reader chose stays.
+    for (const [key, was] of Object.entries(state.opensOn)) if (state[key] === was) state[key] = '';
+    state.opensOn = {};
+    // Nor is its run: the charts are empty until this one has been run.
+    state.result = null;
+    state.verify = null;
     pendingView = null;
-    if (Plotly) Plotly.afresh();
+    Plotly.afresh();
     ui.tuneClear();
+    renderBeside();
+    ui.tellRun();
   }
 
   /*
@@ -243,6 +257,31 @@
     }
   }
 
+  /*
+    A CLOCK THAT COUNTS NO TIME (CLOCK) -- the reaction added, the degrees
+    it has warmed, the cells the water has moved -- goes along a linear axis
+    from the model's first run on: a logarithm is for what goes fast at first
+    and slowly later. The boxes are the reader's after that, and stand as
+    they did when another model is loaded.
+  */
+  const LOG_TIMES = ['rtmLogT', 'rtmGradLogT', 'rtmCompLogT'];
+  let clockOf = null;         // the model it has been done for, by its number
+  let clockWas = null;        // how the boxes stood before
+  function clockBegins(r) {
+    if (!r.model.clock || clockOf === state.modelNumber) return;
+    clockOf = state.modelNumber;
+    if (pendingView && typeof pendingView.logT === 'boolean') return;
+    clockWas = clockWas || [...LOG_TIMES.map((id) => $(id).checked), state.sw.logT];
+    for (const id of LOG_TIMES) $(id).checked = false;
+    state.sw.logT = false;
+  }
+  function clockEnds() {
+    if (!clockWas) return;
+    LOG_TIMES.forEach((id, k) => { $(id).checked = clockWas[k]; });
+    state.sw.logT = clockWas[LOG_TIMES.length];
+    clockWas = null;
+  }
+
   /**
    * After a run, the view an example asked for: its tab, drawn as it is shown, and a diagram, a sweep, a fit, the uncertainty
    * or an inverse model worked out there. Whether there was one.
@@ -312,47 +351,51 @@
     return hlSettings;
   }
 
+  /**
+   * A line without its comment, and the comment: whatever follows a # at the
+   * start of the line or after a space, the rule the compiler strips by, so
+   * that what is greyed out is exactly what it never sees.
+   */
+  function commentOff(raw) {
+    const at = /(^|\s)#/.exec(raw);
+    const cut = at ? at.index + at[1].length : raw.length;
+    return [raw.slice(0, cut), raw.slice(cut)];
+  }
+  const HL_HEADING = /^\s*<\s*([A-Za-z_]+)(?:\s+[^<>]*)?>\s*$/;
+
   /** One line of the model text as HTML, given the section it is in. */
   function highlightLine(raw, section) {
     if (!raw) return '';
-    if (/^\s*<[^<>]*>\s*$/.test(raw)) return hlSpan('sec', raw);
-    /*
-      The comment is whatever follows a # at the start of the line or after a
-      space -- the same rule readSections strips by, so what is greyed out is
-      exactly what the compiler never sees.
-    */
-    const at = /(^|\s)#/.exec(raw);
-    const cut = at ? at.index + at[1].length : -1;
-    const code = cut < 0 ? raw : raw.slice(0, cut);
-    const comment = cut < 0 ? '' : raw.slice(cut);
+    const [own, comment] = commentOff(raw);
+    if (/^\s*<[^<>]*>\s*$/.test(own)) return hlSpan('sec', own) + (comment ? hlSpan('com', comment) : '');
+    // Coloured as it is read, print's → as an arrow and its 1.0×10⁻³ as a number, and drawn as it is written: the columns are the same.
+    const code = RtmNotation.evened(own, section);
+    let m = null;
+    const drawn = (cls) => { const s = own.slice(m.index, HL_TOKEN.lastIndex); return cls ? hlSpan(cls, s) : esc(s); };
     const words = hlWords(RtmWords.WORDS, section);
     const assign = hlWords(RtmWords.KEYS, section);
     const fns = typeof FacsimileModel !== 'undefined' ? FacsimileModel.FUNCTIONS : {};
     const settings = settingWords();
     let html = '';
     HL_TOKEN.lastIndex = 0;
-    let m;
     while ((m = HL_TOKEN.exec(code)) !== null) {
-      if (m[1] !== undefined) { html += esc(m[1]); continue; }
-      if (m[2] !== undefined) { html += hlSpan('op', m[2]); continue; }
-      if (m[3] !== undefined) { html += hlSpan('num', m[3]); continue; }
+      if (m[1] !== undefined) { html += drawn(''); continue; }
+      if (m[2] !== undefined) { html += drawn('op'); continue; }
+      if (m[3] !== undefined) { html += drawn('num'); continue; }
       if (m[4] !== undefined) {
         const word = m[4];
         const lower = word.toLowerCase();
         const rest = code.slice(HL_TOKEN.lastIndex);
         const takesValue = /^\s*=[^=>]/.test(rest) || /^\s*=$/.test(rest);
+        // A species' line begins with its name, whatever that is: a = 1.
+        const name = section === 'SPECIES' && !code.slice(0, m.index).trim();
         // A rate law's SI(phase) and SR(phase) are functions of the page's own.
-        if (/^\s*\(/.test(rest) && (fns[lower] || (section === 'REACTIONS' && (word === 'SI' || word === 'SR')))) {
-          html += hlSpan('fn', word);
-        } else if (takesValue && section === 'SETTINGS' && settings.names.has(lower)) html += hlSpan('key', word);
-        else if (takesValue && hlHas(assign, lower)) html += hlSpan('key', word);
-        else if (section === 'SETTINGS' && settings.values.has(lower)) html += hlSpan('key', word);
-        else if (hlHas(words, lower)) html += hlSpan('key', word);
-        else html += esc(word);
+        const fn = /^\s*\(/.test(rest) && (fns[lower] || (section === 'REACTIONS' && (word === 'SI' || word === 'SR')));
+        const key = section === 'SETTINGS' ? (takesValue && settings.names.has(lower)) || settings.values.has(lower) : takesValue && hlHas(assign, lower);
+        html += drawn(name ? '' : fn ? 'fn' : key || hlHas(words, lower) ? 'key' : '');
         continue;
       }
-      if (m[5] !== undefined) { html += hlSpan('op', m[5]); continue; }
-      html += esc(m[6]);
+      html += drawn(m[5] !== undefined ? 'op' : '');
     }
     return html + (comment ? hlSpan('com', comment) : '');
   }
@@ -370,11 +413,18 @@
     let section = '';
     for (let i = 0; i < lines.length; i += 1) {
       // <TABLE name> carries a name after the word; the section is the word.
-      const sec = /^\s*<\s*([A-Za-z_]+)(?:\s+[^<>]*)?>\s*$/.exec(lines[i]);
+      const sec = lines[i].includes('<') && HL_HEADING.exec(commentOff(lines[i])[0]);
       if (sec) section = sec[1].toUpperCase();
       secs[i] = section;
     }
     return secs;
+  }
+
+  /** A whole text as HTML, coloured: for where one is shown and not written, whether or not the box is coloured. */
+  function colouredText(text) {
+    const lines = text.split('\n');
+    const sections = lineSections(lines);
+    return lines.map((line, i) => highlightLine(line, sections[i])).join('\n');
   }
 
   /*
@@ -396,25 +446,16 @@
   /*
     THE LINE NUMBERS, in a column of their own beside the text: one a line,
     as many as the text has -- an empty last line is a line the caret can
-    stand on -- moved up as far as the text is scrolled. The lines the
-    compile's warnings name (Line 194: ...) are marked in the warning's tone,
-    the line its error names in the error's, and the lines that name the
-    name the caret is on (showUses) in bold. Drawn again only when the count
-    or the marks change; until the text compiles again, the marks stay on
-    the lines they were given.
+    stand on -- moved up as far as the text is scrolled. The lines something
+    is said of (state.problems) are marked in its tone, a warning's or an
+    error's, and the lines that name the name the caret is on (showUses) in
+    bold. Drawn again only when the count or the marks change; until the text
+    compiles again, the marks stay on the lines they were given.
   */
   let lineNosDrawn = '';
   function lineMarks() {
     const marks = new Map();
-    const m = state.compiled;
-    if (m && Array.isArray(m.warnings)) {
-      for (const w of m.warnings) {
-        const at = /^Line (\d+):/.exec(w);
-        if (at) marks.set(Number(at[1]), 'warn');
-      }
-    }
-    const e = state.compileError;
-    if (e && Number.isInteger(e.line) && e.line > 0) marks.set(e.line, 'error');
+    for (const p of state.problems) if (p.line) marks.set(p.line, p.tone);
     // The lines that name the name the caret is on (showUses).
     for (const line of state.useLines) marks.set(line, marks.has(line) ? `${marks.get(line)} use` : 'use');
     return marks;
@@ -530,8 +571,8 @@
     return !!String(text || '').trim() && text !== RTM_DEFAULT_MODEL && !EXAMPLES.some((e) => e.text === text) && !ui.isMine(text);
   }
 
-  /** What a text is called in the list: its ## title, else its first comment, else how long it is. */
-  function asideTitle(text) {
+  /** What a text is called: its ## title, else its first comment, else how long it is. */
+  function textTitle(text) {
     let title = ui.modelAbout(text).title;
     if (!title) {
       const lines = String(text).split(/\r?\n/);
@@ -539,6 +580,11 @@
         .find((l) => /[A-Za-z]/.test(l) && !/^[=\-#\s]+$/.test(l));
       title = comment || `a text of ${lines.length} lines`;
     }
+    return title;
+  }
+  /** The same, short enough for a list. */
+  function asideTitle(text) {
+    const title = textTitle(text);
     return title.length > 60 ? `${title.slice(0, 59)}…` : title;
   }
 
@@ -560,6 +606,7 @@
   function putAside(next) {
     const text = state.text;
     if (text === next || !worthKeeping(text)) return null;
+    ui.keepVersion('open', text);
     // With what it was opened as, for the list of what has changed when it comes back.
     const entry = { text, title: asideTitle(text), at: Date.now(), opened: state.opened };
     setAside([entry, ...state.aside.filter((x) => x.text !== text)].slice(0, ASIDE_MAX));
@@ -608,10 +655,7 @@
     $('rtmText').value = entry.text;
     renderHighlight();
     $('rtmExampleAbout').hidden = true;
-    state.result = null;
-    state.verify = null;
     anotherModel();
-    renderBeside();
     showAside(kept, entry);
     // Compared again with what it was opened as, where that came with it.
     setOpened(entry.opened || { text: entry.text, kind: 'back', name: entry.title });
@@ -640,10 +684,8 @@
   let changesNow = [];        // RtmModel.lineChanges from opened.text to the text
 
   function loadOpened() {
-    try {
-      const o = JSON.parse(localStorage.getItem(OPENED_KEY) || 'null');
-      if (o && typeof o.text === 'string' && typeof o.kind === 'string') state.opened = o;
-    } catch (e) { state.opened = null; }
+    const o = keptFor(OPENED_KEY);
+    if (o && typeof o.text === 'string' && typeof o.kind === 'string') state.opened = o;
   }
 
   /** The text as opened from now on, kept between visits; the list put away. */
@@ -653,9 +695,8 @@
     changesOpen = false;
     keepOpened();
   }
-  function keepOpened() {
-    try { localStorage.setItem(OPENED_KEY, JSON.stringify(state.opened)); } catch (e) { /* kept for this visit */ }
-  }
+  // Where there is no room for it, it is there for this visit.
+  const keepOpened = () => { keepAs(OPENED_KEY, state.opened); };
 
   /** The text in the page is now also one of the reader's own models, by its id: what it is compared with stays as it was. */
   function openedIs(id) {
@@ -675,6 +716,9 @@
     if (kind === 'back') return [`since “${name}” came back`, `“${name}” as it came back`];
     if (kind === 'link') return ['since you opened it from a link', 'the model the link brought'];
     if (kind === 'mine') return [`since you opened “${name}” from your models`, `“${name}” as you opened it`];
+    if (kind === 'case') return [`since you opened the problem “${name}”`, `the problem “${name}”`];
+    if (kind === 'help') return [`since you took “${name}” from the Help`, `“${name}” as the Help has it`];
+    if (kind === 'new') return [`since “${name}” was written from your answers`, `“${name}” as your answers made it`];
     return [`since the page was opened, ${asideWhen(at)}`, `the text when the page was opened, ${asideWhen(at)}`];
   }
 
@@ -842,16 +886,9 @@
   /* ---------------------------------------------------------------------
      Files
      --------------------------------------------------------------------- */
-  /** The name Save… offers: the one the text was saved under or opened from, else its title's, else model.rtm. */
-  function modelFileName() {
-    if (state.modelName) return state.modelName;
-    const title = ui.modelAbout(state.text).title;
-    const clean = title ? title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
-    return `${clean || 'model'}.rtm`;
-  }
-
+  /** Save…, by the name the text was saved under or opened from, so that it takes the place of what it was; else as its other files are called. */
   async function saveFile() {
-    const saved = await saveBlob(new Blob([state.text], { type: 'text/plain' }), modelFileName());
+    const saved = await saveBlob(new Blob([state.text], { type: 'text/plain' }), state.modelName || `${fileStem().replace(/^rtm$/, 'model')}.rtm`);
     if (saved && saved.asked) {
       state.modelName = saved.name;
       saveState();
@@ -865,12 +902,18 @@
     Python script that runs them, which says which of them are read, in what
     order, and for how long. Those are converted to one model text by
     RtmImport, which writes at the top of it everything skbrtm itself would
-    read differently. A .zip of any of these opens as its folder would.
+    read differently. A .zip of any of these opens as its folder would. An
+    input or a database of PHREEQC's goes where PHREEQC is asked: into the
+    panel a water is written from, or the Batch tab (rtm-ui-phreeqc.js
+    pqTakeFiles).
   */
-  async function fileChosen(ev) {
+  function fileChosen(ev) {
     const picked = Array.from((ev.target.files) || []);
     ev.target.value = '';
-    if (!picked.length) return;
+    if (picked.length) takeFiles(picked);
+  }
+  /** Files by themselves, each meant: chosen, or those the computer opened the page with. */
+  async function takeFiles(picked) {
     let read;
     try {
       read = await readFiles([], picked, true);
@@ -884,47 +927,78 @@
   /*
     DROPPED ON THE PAGE. A model text, skbrtm's files, the folder they are in
     -- an skbrtm example's own folder, script and databases/ together -- or a
-    .zip of either, opens as Open... would open it. What is read is what
-    either can use; a folder's or a .zip's notes, plots and results are
-    passed over, and a folder is not followed without end.
+    .zip of either, opens as Open... would open it; so does an input or a
+    database of PHREEQC's. What is read is what the page can use; a folder's
+    or a .zip's notes, plots and results are passed over, and a folder is not
+    followed without end. One file by itself, whatever it is called, is
+    looked at for what it holds: PHREEQC's inputs often have no ending.
   */
-  const READABLE = /\.(rtm|txt|in|py)$/i;
+  const READABLE = /\.(rtm|txt|in|py|pqi|phr|pqc|phrq)$/i;
   const ZIPPED = /\.zip$/i;
+  const TABLE = /\.(csv|tsv|xlsx?)$/i;
   const DROP_MAX_FILES = 200;
-  const DROP_MAX_BYTES = 20 * 1024 * 1024;
-  const NOTHING_TO_OPEN = 'Nothing here can be opened: a model text (.rtm, .txt), or skbrtm\'s databases and script '
-    + '(.in, .py), the folder they are in, or a .zip of either.';
+  const DROP_MAX_BYTES = 20e6;
+  const NOTHING_TO_OPEN = 'Nothing here can be opened: a model text (.rtm, .txt), an input or a database of PHREEQC\'s (.pqi, .dat), '
+    + 'skbrtm\'s databases and script (.in, .py), the folder they are in, or a .zip of any of these.';
 
   /*
-    The files under what was dropped or chosen, as {name, text, stood}: a
-    folder's, and a .zip's, by their paths in it, `stood` for those of a .zip
-    whose order means something (RtmLibrary.inOrder). A file chosen by name with Open… is
-    read whatever it is called; in a folder or a .zip, only what the page can
-    use, and not what a Mac adds to a .zip it makes -- under __MACOSX/, a ._
-    copy of each file's attributes named as the file is, which holds no text.
-    At most DROP_MAX_FILES files and DROP_MAX_BYTES in all, a .zip's entry
-    counted at the size it says it is before it is read out, and at the size
-    it was once it has been.
+    The files under what was dropped or chosen: { files, skipped, passed,
+    tables, refused, origin }.
+
+      files     those read, as { name, text, stood, older, phreeqc }: a
+                folder's, and a .zip's, by their paths in it, `stood` for
+                those of a .zip whose order means something
+                (RtmLibrary.inOrder), `older` for a text that is not UTF-8,
+                `phreeqc` its kind where it is PHREEQC's (RtmFiles), and
+                with a database its `bytes` and the file's `date`
+      skipped   those there was no room for, as { name, size }, null if none
+      passed    how many are of a kind that nothing here reads, `tables` of
+                them tables, which the Batch tab does
+      refused   what is said of those that hold no text
+
+    A file chosen by name with Open… is read whatever it is called; in a
+    folder or a .zip, only what the page can use, and not what a Mac adds to
+    a .zip it makes -- under __MACOSX/, a ._ copy of each file's attributes
+    named as the file is, which holds no text. At most DROP_MAX_FILES files
+    and DROP_MAX_BYTES in all, a .zip's entry counted at the size it says it
+    is before it is read out, and at the size it was once it has been.
   */
   async function readFiles(entries, plain, chosen) {
     const out = [];
+    const over = [];
+    const refused = [];
     let bytes = 0;
-    let skipped = 0;
     let passed = 0;
+    let tables = 0;
+    const baseOf = (name) => name.split('/').pop();
     // One of a kind that nothing here reads; what a system keeps for itself in a folder is not spoken of.
-    const pass = (base) => { if (!base.startsWith('.')) passed++; };
-    const add = async (name, size, read, stood = false) => {
-      if (out.length >= DROP_MAX_FILES || bytes + size > DROP_MAX_BYTES) { skipped++; return; }
-      const text = await read();
-      const used = Math.max(size, text.length);
-      if (bytes + used > DROP_MAX_BYTES) { skipped++; return; }
+    const pass = (base) => { if (!base.startsWith('.')) { passed++; if (TABLE.test(base)) tables++; } };
+    const add = async (name, size, read, { stood = false, sure = true, date = null } = {}) => {
+      if (out.length >= DROP_MAX_FILES || bytes + size > DROP_MAX_BYTES) { over.push({ name, size }); return; }
+      let got;
+      let holds;
+      try {
+        holds = await read();
+        got = RtmFiles.decode(holds, baseOf(name));
+      } catch (e) {
+        if (sure) refused.push(e.message); else pass(baseOf(name));
+        return;
+      }
+      const used = Math.max(size, got.text.length);
+      if (bytes + used > DROP_MAX_BYTES) { over.push({ name, size: used }); return; }
+      const model = RtmLibrary.isModel(got.text);
+      // Named as PHREEQC's inputs are, it is one, unless it is a model text; by any other name what it holds has to say so.
+      const phreeqc = model ? null : RtmFiles.phreeqcOf(got.text) || (/\.(pqi|phr|pqc|phrq)$/i.test(name) ? 'input' : null);
+      if (!sure && !model && !phreeqc) { pass(baseOf(name)); return; }
       bytes += used;
-      out.push({ name, text, stood });
+      out.push({ name, text: got.text, stood, older: got.older, phreeqc, ...(phreeqc === 'database' ? { bytes: holds, date } : {}) });
     };
     const unzip = async (file, folder) => {
-      if (typeof JSZip === 'undefined') {
-        throw new Error(`${file.name} is a .zip, and what reads one did not load with the page: unzip it, and open or drop `
-          + 'what it holds.');
+      let JSZip;
+      try {
+        JSZip = await need('jszip');
+      } catch (e) {
+        throw new Error(`${file.name} is a .zip, and ${e.message} Unzipped, what it holds can be opened as it is.`);
       }
       let zip;
       try {
@@ -941,16 +1015,19 @@
         // eslint-disable-next-line no-underscore-dangle
         const said = entry._data && Number.isFinite(entry._data.uncompressedSize) ? entry._data.uncompressedSize : 0;
         // eslint-disable-next-line no-await-in-loop
-        await add(folder + entry.name, said, () => entry.async('string'), stood);
+        await add(folder + entry.name, said, () => entry.async('uint8array'), { stood });
       }
     };
-    const take = async (file, name) => {
+    const bytesOf = async (file) => new Uint8Array(await file.arrayBuffer());
+    // `alone`, for a file that is not one of a folder's.
+    const take = async (file, name, alone) => {
       if (ZIPPED.test(file.name)) {
         await unzip(file, name.slice(0, name.length - file.name.length));
         return;
       }
-      if (!chosen && !READABLE.test(file.name)) { pass(file.name); return; }
-      await add(name, file.size, () => file.text());
+      const sure = chosen || READABLE.test(file.name);
+      if (!sure && (!alone || TABLE.test(file.name) || file.size > DROP_MAX_BYTES)) { pass(file.name); return; }
+      await add(name, file.size, () => bytesOf(file), { sure, date: file.lastModified || null });
     };
     // What was chosen or dropped, by name -- a .zip, a folder, a file -- for Save… to offer.
     const origin = (entries.find(Boolean) || {}).name || (plain[0] && plain[0].name) || '';
@@ -958,7 +1035,7 @@
       const walk = async (entry, prefix, depth) => {
         if (entry.isFile) {
           const file = await new Promise((res, rej) => entry.file(res, rej));
-          await take(file, prefix + entry.name);
+          await take(file, prefix + entry.name, !depth);
         } else if (entry.isDirectory && depth < 6) {
           const reader = entry.createReader();
           for (;;) {
@@ -972,9 +1049,9 @@
       };
       for (const e of entries) if (e) await walk(e, '', 0);
     } else {
-      for (const f of plain) await take(f, f.name);
+      for (const f of plain) await take(f, f.name, !f.webkitRelativePath);
     }
-    return { files: out, skipped, passed, origin };
+    return { files: out, skipped: over.length ? over : null, passed, tables, refused, origin };
   }
 
   /** Whether what was read is skbrtm's: its script, or one of its databases. */
@@ -1011,34 +1088,62 @@
       ev.preventDefault();
       done();
       // The browser takes the items back once this handler returns, so they
-      // are read out now and the files read later.
+      // are read out now and the files read later. A folder is gone through by
+      // its entry; without one the files are read as they came, which needs no
+      // place on the disk to find them at (what a program hands over may have none).
       const dt = ev.dataTransfer;
+      // A table by itself, where a table of waters belongs.
+      if (state.tab === 'batch' && !ui.galleryOpen() && dt.files && dt.files.length === 1 && TABLE.test(dt.files[0].name)) {
+        ui.pqBatchTakeTable(dt.files[0]);
+        return;
+      }
       const entries = Array.from(dt.items || [])
         .map((it) => (it.kind === 'file' && typeof it.webkitGetAsEntry === 'function' ? it.webkitGetAsEntry() : null));
       const plain = Array.from(dt.files || []);
-      readFiles(entries, plain, false).then(landFiles,
+      readFiles(entries.some((e) => e && e.isDirectory) ? entries : [], plain, false).then(landFiles,
         (e) => setStatus(`The drop could not be read: ${e.message}`, 'error'));
     });
     window.addEventListener('dragend', done);
   }
 
   /** What Open… or a drop read, opened; or what was not. */
-  function landFiles({ files, skipped, passed, origin }) {
+  function landFiles({ files, skipped, passed, tables, refused, origin }) {
     // Several models at once are kept, all of them, under Your models, and so is what comes while those are shown.
     const models = files.filter((f) => RtmLibrary.isModel(f.text));
-    if (models.length > 1 || (ui.galleryOpen() && !isSkbrtm(files))) {
-      ui.keepFiles(models, { others: files.length - models.length + passed, skipped });
+    const phreeqc = files.filter((f) => f.phreeqc);
+    const theirs = phreeqc.length > 0 && !models.length && !isSkbrtm(files);
+    if (models.length > 1 || (ui.galleryOpen() && files.length && !theirs && !isSkbrtm(files))) {
+      ui.keepFiles(models, { others: files.length - models.length + passed + refused.length, skipped });
       return;
     }
-    if (!files.length) {
-      setStatus(NOTHING_TO_OPEN, 'warn');
+    // What was not opened, and why; with a file that was, said after what is said of that.
+    const not = [...refused.slice(0, 3), refused.length > 3 ? `And ${howMany(refused.length - 3, 'file')} more.` : '', skipped ? leftOut(skipped) : ''].filter(Boolean);
+    const empty = files.length > 0 && files.every((f) => !f.text.trim());
+    if (!files.length || empty) {
+      const why = empty ? [`${files.length === 1 ? `${files[0].name} is` : 'These files are'} empty: nothing was opened.`, ...not] : not;
+      const said = (why.length ? why.join(' ') : NOTHING_TO_OPEN) + (tables ? ' A table of waters is opened on the Batch tab, or dropped there.' : '');
+      // Under a window the status line is not seen.
+      if (ui.galleryOpen()) ui.gallerySay(said); else setStatus(said, 'warn');
       return;
     }
     if (ui.galleryOpen()) $('rtmGallery').close();
-    if (skipped) state.textNote = leftOut(skipped);
+    const older = files.filter((f) => f.older).map((f) => f.name.split('/').pop());
+    const notes = [...(older.length ? [RtmFiles.olderSaid(older)] : []), ...not];
+    if (theirs) { ui.pqTakeFiles(phreeqc, notes); return; }
+    if (notes.length) {
+      state.textNote = notes.join(' ');
+      if (not.length) state.textNoteTone = 'warn';
+    }
     openFiles(files, origin);
   }
-  const leftOut = (n) => `${n} file${n === 1 ? ' was' : 's were'} left out: what is opened at once is ${DROP_MAX_FILES} files and 20 MB at most.`;
+  /** Of files there was no room for, [{ name, size }], what is said: the size is why, or how many they are. */
+  function leftOut(over) {
+    if (over.length === 1 && over[0].size > DROP_MAX_BYTES) return RtmFiles.tooLarge(over[0].name, over[0].size, DROP_MAX_BYTES);
+    const limit = `what is opened at once is ${DROP_MAX_FILES} files and ${RtmFiles.sizeSaid(DROP_MAX_BYTES)} at most`;
+    const [first] = [...over].sort((a, b) => b.size - a.size);
+    if (over.length === 1) return `${first.name}, ${RtmFiles.sizeSaid(first.size)}, was left out: ${limit}.`;
+    return `${over.length} files were left out, the largest ${first.name} with ${RtmFiles.sizeSaid(first.size)}: ${limit}.`;
+  }
 
   /** A model text, or skbrtm's files, however they arrived: [{name, text}], and what was chosen or dropped. */
   function openFiles(files, origin = '') {
@@ -1143,7 +1248,7 @@
       return;
     }
     if (e) { setStatus(`A link to the example “${e.label}” is on the clipboard.`, 'ok'); return; }
-    setStatus(`A link that carries the model text is on the clipboard: an address of ${url.length.toLocaleString()} characters.`
+    setStatus(`A link that carries the model text is on the clipboard: an address of ${url.length.toLocaleString('en')} characters.`
       + (url.length > LINK_LONG ? ' Some mail and chat programs cut an address that long; Save… and the file are the way round them.' : ''),
     'ok');
   }
@@ -1157,8 +1262,8 @@
     else {
       const title = asideTitle(linked);
       const lines = linked.split('\n').length;
-      $('rtmLinkText').textContent = `A link brought a model text, “${title}”: ${lines.toLocaleString()} line${lines === 1 ? '' : 's'}, `
-        + `${linked.length.toLocaleString()} characters. It is not in the page until you open it.`;
+      $('rtmLinkText').textContent = `A link brought a model text, “${title}”: ${lines.toLocaleString('en')} line${lines === 1 ? '' : 's'}, `
+        + `${linked.length.toLocaleString('en')} characters. It is not in the page until you open it.`;
     }
     $('rtmLinkOpen').hidden = !!failed;
     $('rtmLinkLeave').textContent = failed ? 'Close' : 'Leave it';
@@ -1257,9 +1362,9 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    EXAMPLES, renderExamples, chooseExample, takeText, anotherModel, openExampleView, renderLineNumbers, applyLineNumbers,
-    renderHighlight, applySyntaxMode, loadAside, asideWhen, putAside, showAside, bringBack, forgetAside, asideAgain,
+    EXAMPLES, renderExamples, chooseExample, takeText, anotherModel, clockBegins, openExampleView, colouredText, renderLineNumbers, applyLineNumbers,
+    renderHighlight, applySyntaxMode, loadAside, asideWhen, putAside, showAside, bringBack, forgetAside, asideAgain, worthKeeping, textTitle, asideTitle, changesCount, changeEl, toClipboard,
     leftOut, loadOpened, setOpened, openedIs, showChanges,
-    saveFile, DROP_MAX_FILES, DROP_MAX_BYTES, readFiles, initDrop, openLink,
+    saveFile, DROP_MAX_FILES, DROP_MAX_BYTES, readFiles, takeFiles, initDrop, openLink,
   });
 }(RtmUI));

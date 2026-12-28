@@ -41,7 +41,8 @@ FILE_URL = 'file://' + os.path.join(ROOT, 'rtm.html')
 # The browser's save dialog off, so that a file saved is downloaded and caught as the tests catch it.
 CLEAN = ("try{localStorage.removeItem('kvot-rtm-v1');localStorage.removeItem('kvot-rtm-phreeqc-v1');"
          "localStorage.removeItem('kvot.rtm.full');localStorage.removeItem('kvot-rtm-aside-v1');"
-         "localStorage.removeItem('kvot-rtm-opened-v1')}catch(e){}"
+         "localStorage.removeItem('kvot-rtm-opened-v1');localStorage.removeItem('kvot-rtm-compiling-v1');"
+         "localStorage.setItem('kvot.rtm.formulas','off');indexedDB.deleteDatabase('kvot-rtm-history')}catch(e){}"
          "window.showSaveFilePicker=undefined;")
 
 failures = []
@@ -312,19 +313,18 @@ async def main():
                   [chart[0], chart[1], round(chart[2], 6), chart[3], chart[4]],
                   ['pH, −log a(H+)', 0, 7.4, True, True])
             summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            check('the summary says what was supersaturated and how far the constants moved',
-                  isinstance(summary, str) and 'Supersaturated: ' in summary and 'Quartz, saturation index up to' in summary
-                  and 'The model works its activity coefficients out as the run goes (ACTIVITY = debye-huckel). '
-                      'PHREEQC\'s moved by up to ' in summary
-                  and re.search(r"the model's own are within [0-9.e−-]+ of PHREEQC's in log K", summary) is not None, True)
+            quartz = await page.ev("[...document.querySelectorAll('.rtm-pq-phases tr')].map((tr) => [...tr.cells].map((c) => c.textContent)).find((row) => row[0] === 'Quartz')")
+            check('the table under the chart says which phases are over saturation, and the lines under it whose activity coefficients the run has',
+                  [bool(quartz) and quartz[1], bool(quartz) and float(quartz[2]) > 0.01, isinstance(summary, str)
+                   and re.search(r'The model works them out as the run goes \(ACTIVITY = debye-huckel\), and they are PHREEQC’s to within [0-9.e-]+ in log K', summary) is not None],
+                  ['over saturation', True, True])
             check('at the temperature the model was written at, read from the top of its text',
-                  isinstance(summary, str) and 'at 15 °C, as the top of the model text has it' in summary
-                  and 'Counted (51)' in summary, True)
-            m_re = re.search(r'The electron e-, pe .+? over the waters\. Given each water at its pe, with ([A-Za-z, ]+) '
-                             r'each one total, PHREEQC shares the valence states out to within ([0-9.e+−-]+)', summary or '')
+                  isinstance(summary, str) and 'at 15 °C (as the top of the model text has it)' in summary
+                  and 'Counted, 51' in summary, True)
+            m_re = re.search(r'Given each water at its pe, PHREEQC shares ([A-Za-z, ]+) out between their valences as the run does, '
+                             r'to within ([0-9.e+-]+) of the element', summary or '')
             check('the electron is PHREEQC\'s pe, and PHREEQC shares each element out at it as the run has it',
-                  m_re is not None and m_re.group(1) == 'C, Fe, S'
-                  and float(m_re.group(2).replace('−', '-')) < 1e-6, True)
+                  m_re is not None and m_re.group(1) == 'C, Fe and S' and float(m_re.group(2)) < 1e-6, True)
 
             # Filled in from a water PHREEQC refuses (the bad one is still in the panel):
             # said, and the look goes on without it.
@@ -346,7 +346,7 @@ async def main():
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
             check('filled in from the water it was written from, nothing is missing to fill',
-                  isinstance(summary, str) and 'From the water' not in summary and 'the water’s' in summary
+                  isinstance(summary, str) and 'From the water' not in summary and '(as the water on the Model tab has it)' in summary
                   and 'would not take' not in summary, True)
 
             # The same run's last water listed on the Composition tab beside PHREEQC: given to PHREEQC as the PHREEQC tab gives
@@ -385,8 +385,8 @@ async def main():
             csv = await page.ev("window.__csv ? window.__csv.text() : null")
             lines = csv.strip().split('\n') if isinstance(csv, str) else []
             check('CSV: a row for each water, with the ionic strength and the saturation indices',
-                  [len(lines), lines[0].split(',')[:5] if lines else None, 'SI Calcite' in (lines[0] if lines else '')],
-                  [waters + 1, ['t (s)', 'cell', 'layer', 'ionic strength (mol/kgw)', 'pH (-log a H+)'], True])
+                  [len(lines), lines[0].split(',')[:5] if lines else None, 'SI(Calcite)' in (lines[0] if lines else '')],
+                  [waters + 1, ['time (s)', 'cell', 'layer', 'ionic strength (mol/kgw)', 'pH (-log a H+)'], True])
 
             # --- a run after the look: the look stays, and says it is the earlier one ---
             await page.ev(CLICK % json.dumps('#rtmRun'))
@@ -464,8 +464,7 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             ex_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_gap = re.search(r'The exchanger \(X\): loaded by PHREEQC from each water at the capacity the run has there, '
-                              r'every species on it is within ([0-9.e+-]+)', ex_summary or '')
+            m_gap = re.search(r'Exchanger X\s*As PHREEQC loads it from the same waters, every species on it to within ([0-9.e+-]+) of the sites', ex_summary or '')
             check('looked at through PHREEQC, the run\'s exchanger is the one PHREEQC loads from its water',
                   m_gap is not None and float(m_gap.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -635,7 +634,8 @@ async def main():
                           " b.dispatchEvent(new Event('change', { bubbles: true }));"
                           " document.getElementById('rtmPqReport').innerHTML = '';"
                           " document.getElementById('rtmPqWrite').click(); })()")
-            prep = await until(page, f"(() => {{ const t = {REPORT}; return t.startsWith('Written') || "
+            # The report begins with what PHREEQC warned of: gypsum with none of it, and no sulphur in the water.
+            prep = await until(page, f"(() => {{ const t = {REPORT}; return t.includes('Written into the text') || "
                                      f"t.startsWith('PHREEQC could not') ? t : ''; }})()", tries=240)
             ptext = await page.ev("document.getElementById('rtmText').value")
             await settle(page, f"{STATUS}.slice(0, 9)", 'Compiled:')
@@ -893,9 +893,8 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             sf_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_sf = re.search(r'The surface \(sites Hfo_sOH, Hfo_wOH\): loaded by PHREEQC from each water with the sites '
-                             r'the run has there, with its double layer, every species on it is within ([0-9.e+-]+).*'
-                             r'and the potential within ([0-9.e+-]+) mV', sf_summary or '')
+            m_sf = re.search(r'Surface Hfo_sOH, Hfo_wOH\s*As PHREEQC loads it from the same waters, with its double layer, every species on it '
+                             r'to within ([0-9.e+-]+) of the sites and the potential to within ([0-9.e+-]+) mV', sf_summary or '')
             check('looked at through PHREEQC, the run\'s surface and potential are the ones PHREEQC loads from its water',
                   m_sf is not None and float(m_sf.group(1)) < 1e-6 and float(m_sf.group(2)) < 1e-3, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -934,8 +933,7 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             sit_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_sit = re.search(r'\(ACTIVITY = sit\)\. PHREEQC\'s .*?, and the model\'s own are within ([0-9.e+-]+) of '
-                              r'PHREEQC\'s in log K', sit_summary or '')
+            m_sit = re.search(r'\(ACTIVITY = sit\), and they are PHREEQC’s to within ([0-9.e+-]+) in log K', sit_summary or '')
             check('looked at through PHREEQC on the same database, the model\'s own SIT coefficients are PHREEQC\'s',
                   m_sit is not None and float(m_sit.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -978,8 +976,7 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             pz_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_pz = re.search(r'\(ACTIVITY = pitzer\)\. PHREEQC\'s .*?, and the model\'s own are within ([0-9.e+-]+) of '
-                             r'PHREEQC\'s in log K', pz_summary or '')
+            m_pz = re.search(r'\(ACTIVITY = pitzer\), and they are PHREEQC’s to within ([0-9.e+-]+) in log K', pz_summary or '')
             check('looked at through PHREEQC on the same database, the model\'s own Pitzer coefficients are PHREEQC\'s',
                   m_pz is not None and float(m_pz.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -1027,8 +1024,7 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             ll_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_ll = re.search(r'\(ACTIVITY = llnl\)\. PHREEQC\'s .*?, and the model\'s own are within ([0-9.e+-]+) of '
-                             r'PHREEQC\'s in log K', ll_summary or '')
+            m_ll = re.search(r'\(ACTIVITY = llnl\), and they are PHREEQC’s to within ([0-9.e+-]+) in log K', ll_summary or '')
             check('looked at through PHREEQC on the same database, the model\'s own LLNL coefficients are PHREEQC\'s',
                   m_ll is not None and float(m_ll.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -1064,8 +1060,7 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             p_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_p = re.search(r'\(ACTIVITY = debye-huckel\)\. PHREEQC\'s .*?, and the model\'s own are within ([0-9.e+-]+) of '
-                            r'PHREEQC\'s in log K', p_summary or '')
+            m_p = re.search(r'\(ACTIVITY = debye-huckel\), and they are PHREEQC’s to within ([0-9.e+-]+) in log K', p_summary or '')
             check('looked at through PHREEQC at the model\'s pressure, the model\'s own coefficients and log K at 300 atm are '
                   'PHREEQC\'s', m_p is not None and float(m_p.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -1115,8 +1110,8 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             cd_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_cd = re.search(r'loaded by PHREEQC from each water with the sites the run has there, by CD-MUSIC, every species '
-                             r'on it is within ([0-9.e+-]+).*and every potential within ([0-9.e+-]+) mV', cd_summary or '')
+            m_cd = re.search(r'As PHREEQC loads it from the same waters, by CD-MUSIC, every species on it to within ([0-9.e+-]+) of the sites '
+                             r'and the potentials to within ([0-9.e+-]+) mV', cd_summary or '')
             check('looked at through PHREEQC, the run\'s CD-MUSIC surface and its three potentials are the ones PHREEQC loads '
                   'from its water', m_cd is not None and float(m_cd.group(1)) < 1e-6 and float(m_cd.group(2)) < 1e-3, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -1154,8 +1149,8 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             gas_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_gas = re.search(r"The gas phase \(CO2\(g\), in 0\.5 L per kgw\): each gas's partial pressure in the run is "
-                              r"within ([0-9.e+-]+) in log", gas_summary or '')
+            m_gas = re.search(r'CO2\(g\), in 0\.5 L per kgw: each is at the pressure that PHREEQC works out from the water, to within ([0-9.e+-]+) in log10',
+                              gas_summary or '')
             check('looked at through PHREEQC, the run\'s gas is at the pressure PHREEQC finds the water holds it at',
                   m_gas is not None and float(m_gas.group(1)) < 1e-4, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -1189,9 +1184,8 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             ss_summary = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_ss = re.search(r"The solid solution CaSrCO3 \(Aragonite, Strontianite\): each member's saturation index PHREEQC "
-                             r"finds in the water is log10 of its activity in the run's solid, its mole fraction times lambda, "
-                             r"to within ([0-9.e+-]+)", ss_summary or '')
+            m_ss = re.search(r'Solid solution CaSrCO3\s*Aragonite and Strontianite: the water holds each as its share of the solid asks for, with its '
+                             r'activity coefficient there, to within ([0-9.e+-]+) in its index', ss_summary or '')
             check('looked at through PHREEQC, each member\'s activity in the run\'s solid is the one PHREEQC finds the water '
                   'holds the pure member at', m_ss is not None and float(m_ss.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
@@ -1207,14 +1201,14 @@ async def main():
             onkin = await until(page, f"(() => {{ const t = {REPORT}; return t.startsWith('Written') || "
                                       f"t.startsWith('PHREEQC could not') ? t : ''; }})()")
             kin_text = await page.ev("document.getElementById('rtmText').value")
-            check('a kinetic reactant in the water is carried: calcite a mineral at its -m, its dissolution in <REACTIONS> at '
-                  'the rate its RATES program comes to, the program above it, the run as long as PHREEQC\'s steps, and the '
+            check('a kinetic reactant in the water is carried: calcite a mineral at its -m, with the room a mole of it takes up, its '
+                  'dissolution in <REACTIONS> at the rate its RATES program comes to, the program above it, the run as long as PHREEQC\'s steps, and the '
                   'report says so',
                   isinstance(onkin, str) and 'Kinetics: Calcite (0.001 mol/kgw)' in onkin and isinstance(kin_text, str)
                   and re.search(r'^Calcite => CO3-2 \+ Ca\+2, r = ', kin_text, re.M) is not None
                   and re.search(r'^#\s+130 moles = rate \* 0\.001 \* TIME', kin_text, re.M) is not None
                   and re.search(r'^TEND = 86400$', kin_text, re.M) is not None
-                  and re.search(r'^Calcite +0\.001 +mineral$', kin_text, re.M) is not None, True)
+                  and re.search(r'^Calcite +0\.001 +mineral +Vm=36\.9$', kin_text, re.M) is not None, True)
             await settle(page, f"{STATUS}.slice(0, 9)", 'Compiled:')
             await page.ev(CLICK % json.dumps('#rtmRun'))
             kin_done = await settle(page, f"{STATUS}.slice(0, 4)", 'Done', tries=600)
@@ -1337,11 +1331,11 @@ async def main():
             await until(page, f"(() => {{ const t = {STATUS}; return t.startsWith('PHREEQC looked at') "
                               f"|| t.startsWith('PHREEQC could not') ? t : ''; }})()")
             warm = await page.ev("document.getElementById('rtmPqSummary').textContent")
-            m_warm = re.search(r"the model's own are within ([0-9.e−+-]+) of PHREEQC's in log K", warm or '')
+            m_warm = re.search(r'they are PHREEQC’s to within ([0-9.e+-]+) in log K', warm or '')
             check('looked at through PHREEQC, each water at its own temperature in the run, 15 to 35 °C, and the model\'s '
                   'own activity coefficients PHREEQC\'s at it',
                   isinstance(warm, str) and 'each at its own temperature in the run, 15 to 35 °C' in warm
-                  and m_warm is not None and float(m_warm.group(1).replace('−', '-')) < 1e-6, True)
+                  and m_warm is not None and float(m_warm.group(1)) < 1e-6, True)
             await page.ev(CLICK % json.dumps('[data-tab="model"]'))
 
             # --- a column, looked at against distance ---
@@ -1367,13 +1361,13 @@ async def main():
                 "!document.getElementById('rtmPqModeWrap').hidden"), True)
             await page.ev("(() => { const s = document.getElementById('rtmPqMode'); s.value = 'distance';"
                           " s.dispatchEvent(new Event('change', { bubbles: true })); })()")
-            across = await page.ev("(() => { const d = document.getElementById('rtmChartPq').data || [];"
-                                   " return d.length ? [d[0].x.map((x) => +x.toFixed(4)),"
+            across = await page.ev("(() => { const { data: d = [], layout: l } = document.getElementById('rtmChartPq');"
+                                   " return d.length ? [d[0].x.map((x) => +x.toFixed(4)), / \\(mm\\), at /.test(l.xaxis.title.text),"
                                    " !document.getElementById('rtmPqTimeWrap').hidden,"
                                    " document.getElementById('rtmPqCellWrap').hidden,"
                                    " document.getElementById('rtmPqTime').options.length] : null; })()")
-            check('against distance: each cell at its centre down the column, at one of the times looked at',
-                  across, [[0.005, 0.015, 0.025, 0.035, 0.045], True, True, 4])
+            check('against distance: each cell at its centre down the column of 50 mm, at one of the times looked at',
+                  across, [[5, 15, 25, 35, 45], True, True, True, 4])
             # ---- a batch over a table of waters ----
             # A CSV of our own, semicolons and decimal commas, made in the page and handed to the file input: three waters,
             # the second with no number for its pH. Opened with the box empty, the input starts: a SOLUTION with pH, Na and
@@ -1392,7 +1386,7 @@ async def main():
                   [True, '__open', True, True, ['All of it', 'The numbers', 'The spread', 'Against a column']])
             FEED = """(async (name, text, sheets) => { const input = document.getElementById('rtmPqBatchFile');
               let data = text;
-              if (sheets) { const x = new XlsxWriter(name); for (const [nm, head, rows] of sheets) x.writeData(rows, nm, { header: head });
+              if (sheets) { const x = new (await RtmUI.need('excel'))(name); for (const [nm, head, rows] of sheets) x.writeData(rows, nm, { header: head });
                 data = await x.save(); }
               const dt = new DataTransfer(); dt.items.add(new File([data], name)); input.files = dt.files;
               input.dispatchEvent(new Event('change', { bubbles: true })); })(%s, %s, %s)"""
@@ -1502,7 +1496,8 @@ async def main():
             check('  run: each row with each solid; the lowest calcium Calcite\'s in the carbonate water and Gypsum\'s in the sulfate one, '
                   'the third refused with every solid; above them how each solid fared',
                   [no_solid, said.startswith('3 of 3 rows, each with 3 solids, run through PHREEQC') and said.endswith(
-                      '; 5 runs refused by PHREEQC, each with what it said.') if isinstance(said, str) else said, tables,
+                      '; 5 runs refused by PHREEQC, each with what it said. PHREEQC warned of 1 thing, said above the table.')
+                   if isinstance(said, str) else said, tables,
                    await page.ev("[...document.querySelectorAll('#rtmPqBatchOut table:last-child thead th')].map((th) => th.textContent)"),
                    await page.ev("document.querySelector('#rtmPqBatchOut th.rtm-pq-batch-key').textContent"),
                    await page.ev("document.getElementById('rtmPqBatchLowest').value"),
@@ -1858,8 +1853,8 @@ async def main():
                    await page.ev("document.getElementById('rtmPqBatchNote').textContent")],
                   [True, [[['Ba', 'Barite', '1 of 2 rows', '0 of 2 runs'], ['Ba', 'Witherite', '1 of 2 rows', '0 of 2 runs'],
                            ['Sr', 'Celestite', '1 of 2 rows', '0 of 2 runs'], ['Sr', 'Strontianite', '1 of 2 rows', '0 of 2 runs']],
-                          [['1', 'Barite', '1.418e-7', 'Celestite', '1.500e-4'], ['2', 'Witherite', '1.775e-5', 'Strontianite', '4.071e-5']]],
-                   ['row', 'Ba: solid', 'Ba(mol/kgw)', 'Sr: solid', 'Sr(mol/kgw)'], ['Ba(mol/kgw)', 'Sr(mol/kgw)'], 'Spread of',
+                          [['1', 'sulfate water', 'Barite', '1.418e-7', 'Celestite', '1.500e-4'], ['2', 'carbonate water', 'Witherite', '1.775e-5', 'Strontianite', '4.071e-5']]],
+                   ['row', 'name', 'Ba: solid', 'Ba(mol/kgw)', 'Sr: solid', 'Sr(mol/kgw)'], ['Ba(mol/kgw)', 'Sr(mol/kgw)'], 'Spread of',
                    'Ba(mol/kgw), the lowest of each row', '2 rows of basr.csv, each with 4 solids for Ba and Sr: 8 runs.'])
             # Every element at a glance: the box plot of both elements' lowest -- box from the 25th to the 75th percentile,
             # whiskers from the 5th to the 95th, as the two rows give them -- the line of the share above across it, and
@@ -1931,7 +1926,7 @@ async def main():
             await batch(BASR_IN)
             tables = await page.ev(SOLID_ROWS)
             check('  barium with witherite alone: its lowest is witherite\'s, not where the strontium solids leave it',
-                  tables[1][0] if tables else tables, ['1', 'Witherite', '2.769e-4', 'Celestite', '1.500e-4'])
+                  tables[1][0] if tables else tables, ['1', 'sulfate water', 'Witherite', '2.769e-4', 'Celestite', '1.500e-4'])
             await page.ev(SET_SOLIDS % json.dumps('Ba: Barite; Sr: Celestite'))
             await asyncio.sleep(0.1)
             missing = await batch(BASR_IN.replace(' -totals Ba Sr\n', ' -totals Ba\n'))

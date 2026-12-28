@@ -12,7 +12,7 @@ others. Each item keeps its own licence.
 | [Cytoscape.js](https://js.cytoscape.org/) | MIT | header in `vendors/js/cytoscape.umd.js` |
 | [jsTree](https://www.jstree.com/) | MIT | header in `vendors/js/jstree.min.js`; theme in `vendors/css/jstree/` |
 | [SheetJS Community Edition](https://sheetjs.com/) (`xlsx`) 0.20.3 | Apache-2.0 | `vendors/js/LICENSE-xlsx.txt`; header in `vendors/js/xlsx-0.20.3.full.min.js` |
-| [JSZip](https://stuk.github.io/jszip/) 3.10.1, its `dist/jszip.min.js` unmodified, for `zoterify.html` | MIT or GPLv3; used under MIT | `vendors/js/LICENSE-jszip.txt`; header in `vendors/js/jszip-3.10.1.min.js` |
+| [JSZip](https://stuk.github.io/jszip/) 3.10.1, its `dist/jszip.min.js` unmodified, for `rtm.html` and `zoterify.html` | MIT or GPLv3; used under MIT | `vendors/js/LICENSE-jszip.txt`; header in `vendors/js/jszip-3.10.1.min.js` |
 | [sql.js](https://github.com/sql-js/sql.js) 1.14.2, its `dist/sql-wasm.min.js` and `sql-wasm.wasm` unmodified, with [SQLite](https://sqlite.org/) in it, for `zoterify.html` and `skbref.html` | MIT; SQLite is in the public domain | `vendors/js/sql.js-1.14.2/LICENSE` |
 | [smol-toml](https://github.com/squirrelchat/smol-toml) 1.9.0 | BSD-3-Clause | `vendors/js/smol-toml-1.9.0/LICENSE`; headers in its files |
 | [FileSaver.js](https://github.com/eligrey/FileSaver.js) | MIT | `vendors/js/FileSaver.min.js` |

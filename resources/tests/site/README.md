@@ -191,8 +191,9 @@ waited for four seconds and then comes out of the copy that is kept, and the
 next time at once, for half a minute. A picture that comes at once in between,
 as one does that the browser has itself, is not taken for the network: the
 page is still not waited for again. No server and no browser: the clock and
-the network are the test's own. What else a worker does is tested in its
-tool's folder.
+the network are the test's own. Where the page begins the copy itself and the
+worker only adds to one that is there, as rtm's, the test has begun it. What
+else a worker does is tested in its tool's folder.
 
 ## test-tool-repos.py
 

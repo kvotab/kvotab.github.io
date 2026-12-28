@@ -1,11 +1,12 @@
 /* ==========================================================================
    RTM.HTML: FINDING WORDS IN THE HELP, THE RULES
 
-   The Help is some sixty sections and three hundred paragraphs, and its
-   contents name the sections, not what is said in them. So the Help tab has
-   a box: what is typed in it is looked for in every paragraph, list item,
-   table row, listing and heading -- a place each -- and every place that has
-   all of the words is listed under the section it is in, to go to.
+   The Help is a hundred sections and more, and its contents name the
+   sections, not what is said in them. So the Help tab has a box: what is
+   typed in it is looked for in every paragraph, list item, table row,
+   listing and heading, and in every (i) panel -- a place each -- and every
+   place that has all of the words is listed under the section it is in, to
+   go to.
 
    The rules are here, with no page in them (rtm-ui-help.js is the page's
    part, and rtm/tests/test-help-find.js runs these in Node):
@@ -14,8 +15,10 @@
      squeeze(raw)                 a place's text as it reads, and where each
                                   character of it stands in the markup's own
      queryTerms(query)            what a query asks for
+     formsOf(term)                a term and the other words for it
      indexOf(places)              the places, each under its headings
-     findPlaces(entries, terms)   the places that have every term
+     rankOf(folded, terms)        how well a place has them: as words, or as parts of words
+     findPlaces(entries, terms)   the places that have every term, the best first
      matchRanges(folded, terms)   where the terms stand in a place
      snippet(entry, terms)        a place cut to the words found in it
      pathLine(entry)              the headings a place is under, as a line
@@ -109,10 +112,65 @@
   /** How many of the places found are listed; every one is counted. */
   const MOST = 100;
 
+  /** The small words of a question, which every other paragraph has: left out of it where it has other words. */
+  const SMALL = new Set(['a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'can', 'do', 'does', 'for', 'from', 'get', 'getting', 'how', 'i', 'in', 'is', 'it', 'its',
+    'my', 'of', 'on', 'or', 'that', 'the', 'there', 'this', 'to', 'what', 'when', 'where', 'which', 'why', 'with', 'you', '?']);
+
+  /**
+   * Other words for a thing the Help calls by one name, folded: whoever looks
+   * for the first is shown the places that have any of the rest too.
+   */
+  const OTHER = {
+    arrow: ['=>'],
+    boundary: ['the end of the column', 'ends of the column'],
+    boundaries: ['the ends of the column', 'ends of the column'],
+    centre: ['center'],
+    center: ['centre'],
+    cite: ['citing'],
+    citation: ['citing'],
+    color: ['colour'],
+    colors: ['colours'],
+    contact: ['fault report'],
+    crash: ['stops', 'stopped'],
+    crashes: ['stops', 'stopped'],
+    converge: ['tolerances', 'stops'],
+    dispersivity: ['dispersion'],
+    error: ['wrong', 'refused'],
+    export: ['save'],
+    'half-life': ['ln(2)'],
+    halflife: ['half-life', 'ln(2)'],
+    inlet: ['left end'],
+    kinetics: ['rate law', 'rate laws', 'at a rate'],
+    kinetic: ['rate law', 'at a rate'],
+    legend: ['curves'],
+    license: ['licence'],
+    mesh: ['grid'],
+    molarity: ['mol/l'],
+    molality: ['mol/kgw'],
+    negative: ['below zero', 'below nought'],
+    outlet: ['right end'],
+    oxidation: ['redox'],
+    print: ['paper'],
+    reduction: ['redox'],
+    retardation: ['r='],
+    sorption: ['kd', 'surface complexation'],
+    started: ['first model', 'start here'],
+    sulfate: ['sulphate', 'so4'],
+    sulphate: ['sulfate', 'so4'],
+    timestep: ['step'],
+    troubleshooting: ['goes wrong'],
+    tutorial: ['first model'],
+    unit: ['units'],
+    validation: ['checked', 'compared with'],
+    verification: ['checked', 'compared with'],
+  };
+
   /**
    * What a query asks for: its words, folded, each to be found somewhere in
-   * a place, and what stands between double quotes as one run of text.
-   * Empty where there is too little to look for.
+   * a place, and what stands between double quotes as one run of text. The
+   * small words of a question are left out, "how do I hold the pH" asking for
+   * hold and ph; and so is a letter by itself, beside a longer word. Empty
+   * where there is too little to look for.
    */
   function queryTerms(query) {
     const q = fold(query).trim();
@@ -128,35 +186,80 @@
     }
     // A quote with no partner is not a word to look for.
     rest += q.slice(from).replace(/"/g, ' ');
-    for (const word of rest.split(/\s+/)) add(word);
+    // A question's own marks are none of its words: "how fast?", "Kd, R".
+    const words = rest.split(/\s+/).map((w) => w.replace(/^[(,;]+|[?!,;:]+$/g, '')).filter(Boolean);
+    const long = words.filter((w) => !SMALL.has(w) && w.length > 1);
+    for (const word of long.length || terms.length ? long : words) add(word);
     if (terms.join('').length < FEWEST) return [];
     return terms;
+  }
+
+  /** A term, and the other words for it. */
+  const formsOf = (term) => (Object.prototype.hasOwnProperty.call(OTHER, term) ? [term, ...OTHER[term]] : [term]);
+
+  /** Whether a character is part of a word: a letter or a digit. */
+  const inWord = (ch) => ch !== undefined && ch !== '' && /[a-z0-9\u00df-\uffff]/.test(ch);
+
+  /**
+   * How well one term stands in a folded text: 3 as a word of its own, 2 as
+   * the beginning of one, 1 inside one -- "mm" in "comments" -- and 0 where
+   * it is not there; half a step less for another word for it.
+   */
+  function termRank(folded, term) {
+    let best = 0;
+    formsOf(term).forEach((form, i) => {
+      for (let at = folded.indexOf(form); at >= 0 && best < 3; at = folded.indexOf(form, at + 1)) {
+        const opens = !inWord(folded[at - 1]) || !inWord(form[0]);
+        const closes = !inWord(folded[at + form.length]) || !inWord(form[form.length - 1]);
+        best = Math.max(best, (opens ? (closes ? 3 : 2) : 1) - (i ? 0.5 : 0));
+      }
+    });
+    return best;
+  }
+
+  /** How well a place has the terms: as well as it has the one it has least well; 0 where one is missing. */
+  function rankOf(folded, terms) {
+    let least = Infinity;
+    for (const term of terms) {
+      least = Math.min(least, termRank(folded, term));
+      if (!least) return 0;
+    }
+    return least === Infinity ? 0 : least;
   }
 
   /**
    * Every place that can be found, in the order it is read, from the places
    * as the page reads them off the Help: [{ kind, level, id, raw }], kind
-   * 'heading' (with its level, 2 to 4, and its id), 'text', 'item', 'row' or
-   * 'code'. Each comes back as { n, kind, level, id, text, at, folded, path }:
-   * n its number among those given, so that the page can go to it; text and
-   * at as squeeze has them; id the heading's own, or that of the heading the
-   * place is under; path the headings it is under, outermost first, the
-   * Help's title (level 2) aside. A place with no text is left out.
+   * 'heading' (with its level, 1 to 4, and its id), 'text', 'item', 'row',
+   * 'code', or 'panel' for an (i) panel, which is under no heading and has a
+   * name of its own. Each comes back as { n, kind, level, id, text, at,
+   * folded, path }: n its number among those given, so that the page can go
+   * to it; text and at as squeeze has them; id the heading's own, or that of
+   * the heading the place is under; path the headings it is under, outermost
+   * first, the Help's title aside. A place with no text is left out.
+   *
+   * title: the level of the Help's own title, 2 where nothing is said. The
+   * Help of rtm.html has its parts at that level and says 1; the other pages'
+   * have none.
    */
-  function indexOf(places) {
+  function indexOf(places, { title = 2 } = {}) {
     const out = [];
     const under = [];
     let id = '';
     places.forEach((p, n) => {
       const { text, at } = squeeze(p.raw);
       if (!text) return;
+      if (p.kind === 'panel') {
+        out.push({ n, kind: 'panel', level: 0, id: '', text, at, folded: fold(text), path: [p.name], named: fold(p.name), key: p.key });
+        return;
+      }
       if (p.kind === 'heading') {
         const level = p.level || 3;
         while (under.length && under[under.length - 1].level >= level) under.pop();
         id = p.id || '';
         // The heading's own path is what it is under: it is not under itself.
-        out.push({ n, kind: 'heading', level, id, text, at, folded: fold(text), path: under.map((h) => h.text) });
-        if (level > 2) under.push({ level, text });
+        out.push({ n, kind: 'heading', level, id, text, at, folded: fold(text), path: under.map((h) => h.text), title: level <= title });
+        if (level > title) under.push({ level, text });
         return;
       }
       out.push({ n, kind: p.kind, level: 0, id, text, at, folded: fold(text), path: under.map((h) => h.text) });
@@ -172,8 +275,10 @@
     const found = [];
     for (const term of terms) {
       if (!term) continue;
-      for (let at = folded.indexOf(term); at >= 0; at = folded.indexOf(term, at + term.length)) {
-        found.push([at, at + term.length]);
+      for (const form of formsOf(term)) {
+        for (let at = folded.indexOf(form); at >= 0; at = folded.indexOf(form, at + form.length)) {
+          found.push([at, at + form.length]);
+        }
       }
     }
     found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -187,24 +292,25 @@
   }
 
   /**
-   * The places of an index that have every term, the sections named after
-   * them first -- a search for `sweeps` is most often for the section called
-   * so -- and the rest in the order they are read: { hits, total }, the first
-   * `most` of them and how many there are.
+   * The places of an index that have every term: { hits, total }, the first
+   * `most` of them and how many there are. The sections named after the terms
+   * come first -- a search for `sweeps` is most often for the section called
+   * so -- and the (i) panels so named with them, then the rest. Among each,
+   * those that have the terms as words come before those that have them as
+   * the beginnings of words, and those before the ones that have them inside
+   * others; and the equal ones stand in the order they are read.
    */
   function findPlaces(entries, terms, { most = MOST } = {}) {
     if (!terms.length) return { hits: [], total: 0 };
-    const heads = [];
-    const rest = [];
-    for (const e of entries) {
-      let has = true;
-      for (const term of terms) {
-        if (!e.folded.includes(term)) { has = false; break; }
-      }
-      if (!has) continue;
-      (e.kind === 'heading' ? heads : rest).push(e);
-    }
-    return { hits: [...heads, ...rest].slice(0, most), total: heads.length + rest.length };
+    const found = [];
+    entries.forEach((e, i) => {
+      const rank = rankOf(e.folded, terms);
+      if (!rank) return;
+      const named = e.kind === 'heading' ? 2 : e.kind === 'panel' && rankOf(e.named, terms) ? 1 : 0;
+      found.push({ e, i, rank, named });
+    });
+    found.sort((a, b) => (b.named > 0) - (a.named > 0) || b.rank - a.rank || b.named - a.named || a.i - b.i);
+    return { hits: found.slice(0, most).map((f) => f.e), total: found.length };
   }
 
   /**
@@ -228,6 +334,9 @@
         if (space >= 0 && space - from < 16 && space < first) from = space + 1;
       }
       if (to < text.length) {
+        // Nor does it end within a word that was found: the window stops before it, unless it is the first.
+        const cut = ranges.find((r) => r[0] < to && r[1] > to && r[0] > first);
+        if (cut) to = text.lastIndexOf(' ', cut[0]) > from ? text.lastIndexOf(' ', cut[0]) : cut[0];
         const space = text.lastIndexOf(' ', to);
         const lastEnd = ranges.reduce((m, r) => (r[0] < to ? Math.max(m, Math.min(r[1], to)) : m), from);
         if (space > from && to - space < 16 && space >= lastEnd) to = space;
@@ -253,9 +362,9 @@
 
   /** The headings a place is under, as one line: The model text › <SPECIES>; a heading with itself last. */
   function pathLine(entry, title = '') {
-    const path = entry.kind === 'heading' && entry.level > 2 ? [...entry.path, entry.text] : entry.path;
+    const path = entry.kind === 'heading' && !entry.title ? [...entry.path, entry.text] : entry.path;
     return path.length ? path.join(' › ') : title;
   }
 
-  return { FEWEST, MOST, fold, squeeze, queryTerms, indexOf, matchRanges, findPlaces, snippet, pathLine };
+  return { FEWEST, MOST, SMALL, OTHER, fold, squeeze, queryTerms, formsOf, rankOf, indexOf, matchRanges, findPlaces, snippet, pathLine };
 }));

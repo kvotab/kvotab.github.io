@@ -43,7 +43,7 @@ function entries() {
   };
   for (const [k, e] of Object.entries(W.SECTIONS)) put(`<${k}>`, e);
   for (const [k, e] of Object.entries(W.SETTINGS)) put(k, e);
-  for (const table of ['WORDS', 'KEYS', 'READS']) {
+  for (const table of ['WORDS', 'KEYS', 'READS', 'PLACES']) {
     for (const [sec, words] of Object.entries(W[table])) for (const [k, e] of Object.entries(words)) put(`${table} ${sec} ${k}`, e);
   }
   for (const [k, e] of Object.entries(W.FUNCTIONS)) put(`${k}( )`, e);
@@ -82,7 +82,7 @@ console.log('\nthe sentences');
   check('each begins in lower case, but where a name does', all.filter(([, s]) => /^[A-Z]/.test(s) && !/^(Debye|Drummond)/.test(s)).map(([w]) => w), []);
   check('each points to a heading of the Help', all.filter(([, , h]) => !new RegExp(`<h[34] id="${h}"`).test(PAGE)).map(([w, , h]) => `${w}: ${h}`), []);
   const names = new Set(Object.keys(M.SETTINGS));
-  const said = all.flatMap(([w, s]) => (s.match(/\b[A-Z][A-Z]+(?:_[A-Z]+)*\b/g) || []).filter((n) => !names.has(n) && !['SI', 'SR', 'SIT', 'PITZER', 'LLNL', 'EQUILIBRIUM', 'VOLUMES', 'THETA', 'PHREEQC', 'FARFCOMP', 'FACES'].includes(n)).map((n) => `${w}: ${n}`));
+  const said = all.flatMap(([w, s]) => (s.match(/\b[A-Z][A-Z]+(?:_[A-Z]+)*\b/g) || []).filter((n) => !names.has(n) && !['SI', 'SR', 'NDF', 'BDF', 'SIT', 'PITZER', 'LLNL', 'EQUILIBRIUM', 'VOLUMES', 'THETA', 'PHREEQC', 'FARFCOMP', 'FACES'].includes(n)).map((n) => `${w}: ${n}`));
   check('a setting named in one is a setting', said, []);
 }
 
@@ -126,6 +126,8 @@ console.log('\nwhat stands at the cursor');
   check('  not a species that is called so, in brackets or in the equation', [at(R('A => B, r = [t|]')), at(R('t| => B, k = 1')), at(R('A => I|-, r = 2*[A]'))], [null, null, null]);
   check('the cell\'s own numbers in a parameter', [brief(at('<PARAMETERS>\nq all 2*x|\n')), brief(at('<PARAMETERS>\nq all w|/2\n')), brief(at('<PARAMETERS>\nq all i|+1\n'))], [['read', 'x'], ['read', 'w'], ['read', 'i']]);
   check('  i is the cell there, I the ionic strength in a law', [at('<PARAMETERS>\nq all i|\n').says, at(R('A => B, r = I|')).says], ['the number of the cell, from 0', 'how salt the water is: its ionic strength']);
+  check('cells given in metres: a part of the column, and one place in it', [brief(at('<PARAMETERS>\npor 0-0.3|5m 0.4\n')), brief(at('<INITIAL>\nA |1e-3-0.35m 2\n')), brief(at('<INITIAL>\nA 0.2m| 2 fixed\n'))], [['word', '0-0.35m'], ['word', '1e-3-0.35m'], ['word', '0.2m']]);
+  check('  not cells by their numbers, nor the value after them', [at('<PARAMETERS>\npor 0-|9 0.4\n'), at('<PARAMETERS>\npor 0-0.35m 0.|4\n')], [null, null]);
   check('a relation\'s log K, and a phase\'s', [at('<EQUILIBRIUM>\nA <=> B, lo|gK = 2\n').says === at('<PHASES>\nA <=> B, lo|gK = 2\n').says, brief(at('<PHASES>\nA <=> B, lo|gK = 2\n'))], [false, ['key', 'logK']]);
   check('the section is that of the heading above, comments and blank lines between', brief(at('<SPECIES>\nA 1\n\n# <REACTIONS> is below\n<REACTIONS>   # here\n\n\nA => B, k| = 2\n')), ['key', 'k']);
   check('a selection that is the word, and one that is more', [brief(W.wordAt('<SPECIES>\nA 1 fixed\n', 14, 19)), W.wordAt('<SPECIES>\nA 1 fixed\n', 12, 19)], [['word', 'fixed'], null]);

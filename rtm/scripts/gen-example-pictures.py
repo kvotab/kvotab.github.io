@@ -90,7 +90,7 @@ async def main():
                 await call('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False}, sid)
                 # Nothing kept from another example's visit is read, and nothing is left for the next.
                 await call('Page.addScriptToEvaluateOnNewDocument', {'source': (
-                    "for (const k of ['kvot-rtm-v1', 'kvot-rtm-aside-v1', 'kvot-rtm-opened-v1', 'kvot-rtm-phreeqc-v1', 'kvot-theme'])"
+                    "for (const k of ['kvot-rtm-v1', 'kvot-rtm-aside-v1', 'kvot-rtm-opened-v1', 'kvot-rtm-phreeqc-v1', 'kvot-theme', 'kvot.rtm.formulas'])"
                     " localStorage.removeItem(k); Storage.prototype.setItem = () => {};")}, sid)
                 await call('Page.navigate', {'url': PAGE}, sid)
                 if not await until("document.readyState === 'complete' && typeof RtmUI !== 'undefined'"

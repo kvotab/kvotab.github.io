@@ -3,15 +3,18 @@
 
 `resources/js/kvot-hdf5-write.js` writes the format by hand rather than
 pulling in h5wasm, so the question that matters is whether libhdf5 agrees that
-the result is an HDF5 file. This solves three models through the page's own
+the result is an HDF5 file. This solves a handful of models through the page's own
 worker handler, writes the file rtm.html hands the Data Browser, and opens it
 with h5py: the structure, the attributes, and the numbers themselves.
 
     python3 rtm/tests/test-hdf5.py
 
-The three are a batch (one cell), a column (cells, no rock) and a
-dual-porosity column with more cells than one file should hold datasets for,
-which is the case where the rock is deliberately left out.
+They are a batch (one cell), a column (cells, no rock), a dual-porosity column
+with more cells than one file should hold datasets for, which is the case where
+the rock is deliberately left out, a far-field path, a cylinder of two layers
+going on past its outer face, whose areas, volumes and waters are worked out
+here from its radii, a column whose water flowing in changes, one whose ions
+pull on one another through a held end, and a run that ended before its time.
 
 Needs h5py. Exit status is 0 when every check passes.
 """
@@ -198,6 +201,94 @@ def main():
             past = [k for k in f['/Cells'] if 'past the right-hand end' in str(attr(f[f'/Cells/{k}'], 'description'))]
             check('their groups say where they are', len(past) > 0)
             f.close()
+
+        # --- a cylinder of two layers, going on past its outer face ----------
+        model = os.path.join(tmp, 'round.rtm')
+        with open(model, 'w') as out:
+            out.write('<SETTINGS>\nMODE = transport\nGEOMETRY = cylinder\nINNER_RADIUS = 0.5\nLENGTH = 0.6\nCELLS = 12\n'
+                      'POROSITY = por\nADVECTION = 1\nVELOCITY = 0.05\nLEFT = dirichlet\nRIGHT = semi-infinite\nTEND = 3\n'
+                      '<PARAMETERS>\npor all 0.2\npor 0-0.2m 0.45\nDp all 0.02\nDp 0-0.2m 0.003\nRc all 1\nRc 0-0.2m 4\n'
+                      '<SPECIES>\nA 0 D=Dp left=1 R=Rc\nB 0 D=0.01 left=0.5\n<REACTIONS>\n')
+        report, f = case('a cylinder of two layers', os.path.join(tmp, 'round.h5'), '--text', model, '--cell', 'left')
+        if f:
+            common(report, f)
+            check('the file says what it is a cut through', [attr(f, 'geometry'), attr(f, 'inner_radius'), attr(f, 'amounts')],
+                  ['cylinder', 0.5, 'per metre of the cylinder'])
+            n = report['fracture'] + report['extra']
+            width = f['/Grid/width'][:]
+            edges = 0.5 + np.concatenate([[0], np.cumsum(width)])
+            check('it has cells past its outer face', report['extra'] > 0 and len(width) == n)
+            check('/Grid has the radii of the cells', bool(np.allclose(f['/Grid/radius'][:], 0.5 * (edges[1:] + edges[:-1]), rtol=1e-12)))
+            check('  and their distances from the inner face', bool(np.allclose(f['/Grid/x'][:], f['/Grid/radius'][:] - 0.5, atol=1e-12)))
+            check('  the areas of their faces, to each metre', bool(np.allclose(f['/Grid/area_left'][:], 2 * np.pi * edges[:-1], rtol=1e-12)
+                  and np.allclose(f['/Grid/area_right'][:], 2 * np.pi * edges[1:], rtol=1e-12)))
+            volume = np.pi * (edges[1:] ** 2 - edges[:-1] ** 2)
+            check('  their volumes', bool(np.allclose(f['/Grid/volume'][:], volume, rtol=1e-12)))
+            por = np.where(np.arange(n) < 4, 0.45, 0.2)
+            check('  and the water in them', bool(np.allclose(f['/Grid/water'][:], volume * por, rtol=1e-12)))
+            check('/Material has what is not the same in every cell', sorted(f['/Material'].keys()), ['Dp', 'Rc', 'porosity'])
+            check('  a value a cell of the column', [round(float(v), 6) for v in f['/Material/Dp'][:]], [0.003] * 4 + [0.02] * 8)
+            check('  and how many layers they make', attr(f['/Material'], 'layers'), 2)
+            unit = attr(f['/Ends/left/B'], 'unit')
+            check('what crosses an end is per metre of the cylinder, times m²', [unit, 'per metre of the cylinder' in attr(f['/Ends'], 'description')],
+                  ['concentration·m²/s', True])
+            check('  and is the inner face\'s, not the left end\'s', attr(f['/Ends/left/B'], 'description'), 'B through the inner face')
+            t = f['/time'][:]
+            for name, hold in (('A', np.where(np.arange(n) < 4, 4.0, 1.0)), ('B', np.ones(n))):
+                last = np.array([f[f'/Cells/cell_{c:03d}/{name}'][-1] for c in range(n)])
+                there = float(np.sum(last * hold * volume * por))
+                came = float(np.trapezoid(f[f'/Ends/left/{name}'][:], t) if hasattr(np, 'trapezoid') else np.trapz(f[f'/Ends/left/{name}'][:], t))
+                check(f'  what of {name} has come in by it is what the waters hold', abs(there / came - 1) < 2e-3)
+            f.close()
+
+        # --- the water at the left end changes, and is changed back ----------
+        model = os.path.join(tmp, 'pulse.rtm')
+        with open(model, 'w') as out:
+            out.write('<SETTINGS>\nMODE = transport\nLENGTH = 1\nCELLS = 10\nADVECTION = 1\nVELOCITY = 0.1\nPOROSITY = 0.5\n'
+                      'LEFT = robin\nRIGHT = free\nTEND = 10\n<SPECIES>\nA 0 D=1e-3 left=1\n<INFLOW>\nt 2 5\nA 3 0.25\n<REACTIONS>\n')
+        report, f = case('a pulse', os.path.join(tmp, 'pulse.h5'), '--text', model)
+        if f:
+            common(report, f)
+            t = f['/time'][:]
+            want = 0.2 * np.where(t <= 2, 1.0, np.where(t <= 5, 3.0, 0.25))
+            check('what flows in through the left end is the water of its time', bool(np.allclose(f['/Ends/left/A'][:], want, rtol=1e-12)))
+            check('a plane says so, and what its amounts are to', [attr(f, 'geometry'), attr(f, 'amounts')],
+                  ['plane', "per m² of the water's cross-section"])
+            check('  its waters are its cells\' widths', bool(np.array_equal(f['/Grid/water'][:], f['/Grid/width'][:])))
+            check('  and it has no volumes: they would be the solid\'s too', 'volume' not in f['/Grid'] and 'radius' not in f['/Grid'])
+            check('nor a material, being one', 'Material' not in f)
+            f.close()
+
+        # --- ions that pull on one another through a held end -----------------
+        model = os.path.join(tmp, 'ions.rtm')
+        with open(model, 'w') as out:
+            out.write('<SETTINGS>\nMODE = transport\nLENGTH = 0.02\nCELLS = 20\nDIFFUSION = nernst-planck\nLEFT = dirichlet\n'
+                      'RIGHT = neumann\nTEND = 5000\n<SPECIES>\nNa+ 1e-3 D=1.33e-9 left=1e-3\nH+ 1e-7 D=9.31e-9 left=1e-3\n'
+                      'Cl- 1.0001e-3 D=2.03e-9 left=2e-3\n<REACTIONS>\n')
+        report, f = case('ions through a held end', os.path.join(tmp, 'ions.h5'), '--text', model)
+        if f:
+            common(report, f)
+            t = f['/time'][:]
+            charge = f['/Ends/left/Na+'][1:] + f['/Ends/left/H+'][1:] - f['/Ends/left/Cl-'][1:]
+            most = float(np.max(np.abs(f['/Ends/left/Cl-'][1:])))
+            check('what crosses the end carries no current', bool(np.max(np.abs(charge)) < 1e-9 * most))
+            check('  though sodium, the same on both sides, is driven out by it', float(f['/Ends/left/Na+'][len(t) // 2]) < -0.01 * most)
+            f.close()
+
+        # --- a run that ended before its time --------------------------------
+        model = os.path.join(tmp, 'cut.rtm')
+        with open(model, 'w') as out:
+            out.write('## A to B\n# One reaction.\n\n<SETTINGS>\nMODE = batch\nTEND = 1000\n\n<SPECIES>\nA 1\nB 0\n\n<REACTIONS>\nA => B, k = 0.01\n')
+        counts = ('steps', 'failed_steps', 'function_evaluations', 'jacobians_formed', 'factorisations')
+        for label, more in (('a run that ended before its time', ['--steps', '40']), ('the same run whole', [])):
+            report, f = case(label, os.path.join(tmp, 'cut.h5'), '--text', model, *more)
+            if f:
+                common(report, f)
+                top = f['/']
+                end = float(f['/time'][-1])
+                check('whether it is whole is said, and how far it was to go' if more else '  says that it is', [attr(top, 'complete'), attr(top, 'time_asked_for'), end < 1000], ['FALSE' if more else 'TRUE', 1000 if more else None, bool(more)])
+                check('  and of its steps what was counted', [n for n in counts if n in top.attrs], list(counts[:1] if more else counts))
+                f.close()
 
     print(f'\n{checks - len(failures)} of {checks} checks passed')
     if failures:

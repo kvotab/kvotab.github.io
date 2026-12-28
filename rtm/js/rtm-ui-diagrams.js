@@ -10,9 +10,11 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, Plotly, esc, state, TABS, CHARTS, saveState, askAboutRun, infoRefresh, setStatus, setProgress, typedNumber,
+    $, Plotly, esc, listOf, howMany, state, TABS, CHARTS, saveState, askAboutRun, infoRefresh, setStatus, setProgress, fmtNumber, typedNumber,
     // rtm-ui-charts.js
-    speciesNames, quantityList, quantityOf, isQuantity, labelOf, pickerOptions, cellOptions, PLOT_CONFIG, themeColors, baseLayout, stretchOf,
+    speciesNames, quantityList, quantityOf, isQuantity, labelOf, withUnit, underPointer, cellPlace, placeOf, asCompiled, unitOf, ownUnit, titleOf, printedText,
+    pickerOptions, cellOptions, PLOT_CONFIG, chartTheme, themeColors, hue, curveLine,
+    measuredMark, colourBar, hueNumbers, boxHeight, baseLayout, stretchOf,
     // rtm-ui-composition.js
     WHERE_LABELS,
   } = ui;
@@ -36,11 +38,26 @@
   const dgLabel = (ax) => (ax.kind === 'pH' ? 'pH' : ax.kind === 'pe' ? 'pe' : ax.kind === 'Eh' ? 'Eh (V)'
     : ax.kind === 'la' ? `log a(${ax.species})`
     : ax.kind === 'ratio' ? `log a(${ax.species})/a(H+)${powerOf(RtmModel.chargeOf(ax.species))}`
-    : `log total ${ax.species} in the cell (mol/kgw)`);
+    : withUnit(`log total ${ax.species} in the cell`, ownUnit(dgModel()).text));
+  /** The model the diagram on show was worked out of, to be asked of its units; with none on show, the one compiled. */
+  const dgModel = () => (state.dgResult ? state.dgResult.of : asCompiled());
+  /** What a diagram calls a quantity or a species, with its unit: in the model's own. */
+  const dgNamed = (key) => withUnit(labelOf(key), unitOf(dgModel(), key, ownUnit(dgModel())));
+  // How the pointer says where it is on an axis: all but an Eh are logarithms.
+  const dgPoint = (ax, d) => `${esc(dgLabel(ax))} %{${d}:${ax.kind === 'Eh' ? RtmLook.FIGURES.volt : RtmLook.FIGURES.log}}`;
+  /** What a column of a diagram's table is headed: the thing and its unit, of the water of which cell, and when in the run that water is. */
+  const dgHead = (thing, unit = '') => RtmNames.head(thing, unit, placeOf(state.dgResult.of.model, state.dgResult.cell),
+    state.dgResult.at === 'end' ? 'the end of the run' : 'the start');
+  /** An axis as a part of a file's name: pH, a Ca+2, total Fe. */
+  const dgPart = (ax) => (ax.kind === 'la' ? `a ${ax.species}` : ax.kind === 'ratio' ? `a ${ax.species} over H+` : ax.kind === 'tot' ? `total ${ax.species}` : ax.kind);
   state.dgResult = null;
+  // What is drawn as a table, and as `file` what a file of it is of.
   let dgTableNow = null;
   TABS.diagram = { show: () => { renderDg(); renderDgShow(); drawDg(); } };
-  CHARTS.diagram = { plot: 'rtmChartDg', note: 'rtmDgNote', name: 'diagram', table: () => dgTableNow };
+  CHARTS.diagram = { plot: 'rtmChartDg', draw: () => drawDg(), note: 'rtmDgNote', name: 'diagram', table: () => dgTableNow,
+    file: () => ['diagram', ...(dgTableNow ? [...dgTableNow.file, ...state.dgResult.axes.map(dgPart)] : [])],
+    asked: () => (state.dgResult ? { asked: state.dgResult.asked, said: 'This diagram was worked out', again: ['Work it out again', 'rtm:dgGo'],
+      textIs: 'the model text the diagram was worked out from', about: 'about the diagram', rows: () => dgRecord(state.dgResult) } : null) };
   state.dgBusy = false;
   // The map whose boundaries the worker is finding, { res, sig }: one at a time; and the ladder whose couples it is placing.
   state.dgBoundsAsked = null;
@@ -206,25 +223,27 @@
     const r = state.result;
     if (d.at === 'end' && !r) { setStatus('Run the model first: the water as it ends the run is what the run leaves.', 'error'); return; }
     const text = d.at === 'end' ? ((state.ran && state.ran.text) || state.text) : state.text;
+    const of = asCompiled();
     const stride = (state.compiled && state.compiled.stride) || 1;
     // As it was asked for: the text and the cell can be changed while it is worked out.
-    const { composition } = state.compiled;
     const { at, cell } = d;
+    // The end of a run is of the text in the page that the run was of: a number on its slider is in the one and not yet in the other.
+    const asked = ui.askedNow(text, at === 'end' && state.ran ? { ran: state.ran.at, of: state.ran.of } : {});
     state.dgBusy = true;
     $('rtmDgGo').disabled = true;
     $('rtmStop').disabled = false;
     const started = Date.now();
-    setStatus(`Working out the diagram: ${(axes.reduce((n, ax) => n * ax.n, 1) * (sat ? sat.length : 1)).toLocaleString()} points…`);
+    setStatus(`Working out the diagram: ${RtmLook.count(axes.reduce((n, ax) => n * ax.n, 1) * (sat ? sat.length : 1))} points…`);
     try {
       const reply = await askAboutRun(r, { type: 'diagram', text, at, cell: cell * stride, axes,
         ...(held ? { pHAt } : {}), ...(sat ? { sat } : {}), ...(at === 'end' ? { runKey: r.runKey } : {}) },
-      (p) => { setProgress(p.frac); setStatus(`Working out the diagram: ${p.done.toLocaleString()} of ${p.npts.toLocaleString()} points…`); });
+      (p) => { setProgress(p.frac); setStatus(`Working out the diagram: ${RtmLook.count(p.done)} of ${RtmLook.count(p.npts)} points…`); });
       const said = `Diagram worked out in ${((Date.now() - started) / 1000).toFixed(2)} s: `
-        + `${(reply.n1 * reply.n2 * (reply.sat ? reply.sat.length : 1)).toLocaleString()} points`
-        + `${reply.failed ? `, ${reply.failed.toLocaleString()} of which did not settle and are left blank` : ''}.`;
+        + `${RtmLook.count(reply.n1 * reply.n2 * (reply.sat ? reply.sat.length : 1))} points`
+        + `${reply.failed ? `, ${RtmLook.count(reply.failed)} of which did not settle and are left blank` : ''}.`;
       // What the boundaries of a map are worked out from, and each map's once they are: null where they could not be.
-      state.dgResult = { reply, axes, composition, at, cell, text, cellIndex: cell * stride,
-        runKey: at === 'end' ? r.runKey : null, said, saidKind: reply.failed ? 'warn' : 'ok', bounds: new Map(), pHAt,
+      state.dgResult = { reply, of, axes, composition: of.model.composition, at, cell, text, cellIndex: cell * stride,
+        runKey: at === 'end' ? r.runKey : null, said, saidKind: reply.failed ? 'warn' : 'ok', bounds: new Map(), pHAt, asked,
         ladders: new Map(), couples: new Map() };
       // A saturation opens on what dissolves, its element's species ready for the other views.
       if (reply.sat) { d.show = 'solubility'; d.el = reply.sat[0].el; d.satAt = 0; }
@@ -240,7 +259,20 @@
       $('rtmDgGo').disabled = false;
       // The boundaries of the map drawn may be on their way already.
       $('rtmStop').disabled = !state.running && !state.dgBoundsAsked && !state.dgLadderAsked;
+      ui.tellRun();
     }
+  }
+
+  /** What was worked out, as the files saved of it have it: [[what, value]]. */
+  function dgRecord(r) {
+    const { reply, asked } = r;
+    const m = r.of.model;
+    return [
+      ['The water', `${m.fracture > 1 ? cellPlace(m, r.cell) : 'the model’s own'}, as it ${r.at === 'end' ? `ended the run${asked.ran ? ` of ${ui.moment(asked.ran)}` : ''}` : 'starts'}`],
+      ['Varied', r.axes.map((ax) => `${dgLabel(ax)} from ${fmtNumber(ax.from)} to ${fmtNumber(ax.to)}, ${howMany(ax.n, 'point')}`).join('; and ')],
+      ['Held', r.pHAt !== null ? `pH ${fmtNumber(r.pHAt)}` : reply.sat ? `at saturation with ${reply.sat.map(dgSatName).join(', ')}${reply.sat.length > 1 ? ', each by itself' : ''}` : ''],
+      ['Left blank', reply.failed ? `${howMany(reply.failed, 'point')} that did not settle` : ''],
+    ];
   }
 
   /** The phase a saturation's views are of, by name and, where it is not 0, its index. */
@@ -271,31 +303,34 @@
     return state.dg.in === 'all' ? e.terms : e.terms.filter((tm) => tm[2] === 'water');
   }
 
-  const DG_PALETTE = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
-    '#aec7e8', '#ffbb78', '#98df8a', '#ff9896', '#c5b0d5', '#c49c94', '#f7b6d2', '#c7c7c7', '#dbdb8d', '#9edae5'];
-
+  /** What an axis of a diagram varies, in words: its label without the unit. */
+  const dgSaid = (axis) => RtmFigure.unitless(dgLabel(axis));
   /** What an axis of a diagram is of (WHAT AN AXIS IS OF, rtm-ui-charts.js): what is varied, from where to where. */
   const dgStretch = (axis, at) => stretchOf(dgLabel(axis), at[at.length - 1], at[0]);
 
   function drawDg() {
-    if (typeof Plotly === 'undefined') return;
+    if (!Plotly.there) return;
     const plot = $('rtmChartDg');
     const empty = $('rtmDgEmpty');
     const note = $('rtmDgNote');
     dgTableNow = null;
     const fail = (text) => { Plotly.purge(plot); plot.hidden = true; empty.hidden = false; empty.textContent = text; note.textContent = ''; };
-    if (!state.dgResult) { fail('Choose what to vary and work it out: the water of a cell held at each value and speciated by the model\'s '
-      + 'own relations, as PhreePlot does with PHREEQC\'s.'); return; }
+    if (!state.dgResult) { fail('Here you see what is in the water as its pH, its pe or an amount in it changes. Choose what is to change, above, and press '
+      + 'Work it out. The model\'s own reactions decide; no time passes and nothing flows.'); return; }
     empty.hidden = true;
     plot.hidden = false;
+    boxHeight(plot);
     const rp = dgReply();
     const d = state.dg;
     const [ax, ay] = state.dgResult.axes;
     const sats = state.dgResult.reply.sat || null;
-    const where = `cell ${state.dgResult.cell} as it ${state.dgResult.at === 'end' ? 'ends the run' : 'starts'}`
-      + `${rp.pHHeld !== null && rp.pHHeld !== undefined ? `, its pH held at ${rp.pHHeld.toFixed(3)}` : ''}`
+    // (A pH typed to be held as it was typed; the water's own with two decimals.)
+    const where = `${placeOf(state.dgResult.of.model, state.dgResult.cell) || 'the water'} as it ${state.dgResult.at === 'end' ? 'ends the run' : 'starts'}`
+      + `${rp.pHHeld !== null && rp.pHHeld !== undefined ? `, its pH held at ${state.dgResult.pHAt !== null ? fmtNumber(rp.pHHeld) : RtmLook.inLogs(rp.pHHeld)}` : ''}`
       + `${rp.satOf && d.show !== 'solubility' ? `, at saturation with ${dgSatName(rp.satOf)}` : ''}`;
     const names = rp.species;
+    // A log of a concentration, in the model's own unit.
+    const logTitle = withUnit('log concentration', ownUnit(state.dgResult.of).text);
     const layout = baseLayout();
     layout.hovermode = 'closest';
     layout.xaxis.title = { text: dgLabel(ax), font: { size: 11 } };
@@ -304,6 +339,7 @@
     if (!rp.y && d.show === 'ladder') { drawDgLadder(plot, note, fail, where); return; }
     if (!rp.y) {
       const traces = [];
+      // Each curve: what the legend says, its values, how its line is drawn, and the species or quantity whose colour it has.
       const cols = [];
       if (d.show === 'solubility' && sats) {
         /*
@@ -321,15 +357,15 @@
         for (const sx of sats) {
           const terms = waterTerms(sx.el);
           cols.push([`${sx.el} dissolved, at saturation with ${dgSatName(sx)}`, xs.map((_, p) => logOf(terms.reduce(
-            (acc, [k, n]) => acc + n * sx.states[p * rp.ns + k], 0))), { width: 2.6 }]);
+            (acc, [k, n]) => acc + n * sx.states[p * rp.ns + k], 0))), { width: 2.6 }, dgSatName(sx)]);
         }
         if (sats.length === 1) {
           for (const [k, n] of waterTerms(sats[0].el)) {
             cols.push([`${n === 1 ? '' : `${n} `}${names[k]}`, xs.map((_, p) => logOf(n * sats[0].states[p * rp.ns + k])),
-              { width: 1.2, dash: 'dot' }]);
+              { width: 1.2, dash: 'dot' }, names[k]]);
           }
         }
-        layout.yaxis.title = { text: 'log concentration (mol/kgw)', font: { size: 11 } };
+        layout.yaxis.title = { text: logTitle, font: { size: 11 } };
       } else if (d.show === 'shares' || d.show === 'logc') {
         const terms = dgTerms(d.el);
         if (terms.length < 2) { fail(`No two species hold ${d.el || 'an element'} ${d.in === 'all' ? 'in the cell' : 'in the water'}.`); return; }
@@ -343,31 +379,32 @@
           });
           // A species never 1 % of the element is left off the shares; every one is on the logs.
           if (d.show === 'shares' && !y.some((v) => v !== null && v >= 1)) continue;
-          cols.push([label, y]);
+          cols.push([label, y, {}, names[k]]);
         }
         layout.yaxis.title = { text: d.show === 'shares' ? `share of the ${d.el} ${d.in === 'all' ? 'in the cell' : 'dissolved'} (%)`
-          : 'log concentration (mol/kgw)', font: { size: 11 } };
+          : logTitle, font: { size: 11 } };
         if (d.show === 'shares') layout.yaxis.range = [0, 102];
       } else if (d.show === 'si') {
         const keys = rp.keys.filter((key) => key.startsWith('SI('));
         if (!keys.length) { fail('The model has no phase to give a saturation index of: <PHASES>, or a mineral in <EQUILIBRIUM>.'); return; }
-        for (const key of keys) cols.push([key, xs.map((_, p) => { const v = dgValue(key, p); return Number.isFinite(v) ? v : null; })]);
+        for (const key of keys) cols.push([key, xs.map((_, p) => { const v = dgValue(key, p); return Number.isFinite(v) ? v : null; }), {}, key]);
         layout.yaxis.title = { text: 'saturation index', font: { size: 11 } };
         layout.shapes = [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: themeColors().text, width: 1, dash: 'dot' } }];
       } else {
         const key = d.q;
         const q = isQuantity(key) ? quantityOf(key) : null;
         const logged = !q || q.axis === 'conc';
-        cols.push([labelOf(key), xs.map((_, p) => { const v = dgValue(key, p); return Number.isFinite(v) && (!logged || v > 0) ? v : null; })]);
+        cols.push([labelOf(key), xs.map((_, p) => { const v = dgValue(key, p); return Number.isFinite(v) && (!logged || v > 0) ? v : null; }), {}, key]);
         layout.yaxis.type = logged ? 'log' : 'linear';
-        layout.yaxis.title = { text: q ? `${q.label}${q.unit && !q.label.includes(q.unit) ? ` (${q.unit})` : ''}` : `${key} (mol/kgw)`,
-          font: { size: 11 } };
+        layout.yaxis.title = { text: titleOf(state.dgResult.of, key, ownUnit(state.dgResult.of)), font: { size: 11 } };
       }
       // (A log concentration is one whichever element's it is.)
       layout.yaxis.uirevision = [d.show, d.el, d.in, d.q].join('|');
-      cols.forEach(([label, y, style], q) => traces.push({ type: 'scatter', mode: 'lines', name: label, x: xs, y,
-        line: { color: DG_PALETTE[q % DG_PALETTE.length], width: 1.8, ...(style || {}) },
-        hovertemplate: `${esc(label)}: %{y:.4g}<extra></extra>` }));
+      const numberOf = hueNumbers(cols.map(([, , , key]) => key));
+      const figures = d.show === 'shares' ? `:${RtmLook.FIGURES.amount}} %` : d.show === 'quantity' ? `:${underPointer(d.q).yhoverformat}}` : `:${RtmLook.FIGURES.log}}`;
+      cols.forEach(([label, y, style, key]) => traces.push({ type: 'scatter', mode: 'lines', name: label, x: xs, y,
+        line: { ...curveLine(numberOf(key)), width: 1.8, ...style },
+        hovertemplate: `${esc(label)}: %{y${figures}<extra></extra>` }));
       // What <DATA> measured of the quantity drawn, in a table against the same thing in the same cell's water: its points.
       let measured = 0;
       let ownWater = 0;
@@ -386,19 +423,25 @@
           // A total, measured in mol/kgw, where the diagram's axis is its log.
           traces.push({ type: 'scatter', mode: 'markers', name: `${labelOf(d.q)}, measured`,
             x: rows.map((row) => (ax.kind === 'tot' ? Math.log10(row[0]) : row[0])),
-            y: rows.map((row) => row[j + 1]), marker: { size: 8, symbol: 'circle-open', color: DG_PALETTE[0], line: { width: 1.6 } },
-            hovertemplate: `${esc(labelOf(d.q))}, measured: %{y:.4g}<extra></extra>` });
+            y: rows.map((row) => row[j + 1]), marker: measuredMark(numberOf(d.q)),
+            hovertemplate: `${esc(labelOf(d.q))}, measured: %{y${figures}<extra></extra>` });
         }
       }
+      const shown = d.show === 'solubility' && sats ? `What dissolves of ${listOf(sats.map(dgSatName))}` : d.show === 'si' ? 'Saturation indices'
+        : d.show === 'quantity' ? labelOf(d.q) : `The species of ${d.el}`;
+      layout.meta = { says: `${shown} against ${dgSaid(ax)}; ${where}` };
       Plotly.react(plot, traces, layout, PLOT_CONFIG);
-      dgTableNow = { head: [dgLabel(ax), ...cols.map(([label]) => label)], rows: xs.map((x, p) => [x, ...cols.map(([, y]) => y[p])]),
-        name: d.show === 'solubility' ? `rtm_solubility_${ax.kind}` : `rtm_diagram_${ax.kind}` };
+      const inWater = ownUnit(state.dgResult.of);
+      const headOf = ([label, , , key]) => (d.show === 'quantity' ? dgHead(labelOf(d.q), unitOf(state.dgResult.of, d.q, inWater)) : d.show === 'si' ? dgHead(labelOf(key))
+        : d.show === 'shares' ? dgHead(`${label}, share of the ${d.el} ${d.in === 'all' ? 'in the cell' : 'dissolved'}`, '%') : dgHead(`log concentration of ${label}`, inWater.text));
+      dgTableNow = { head: [dgLabel(ax), ...cols.map(headOf)], rows: xs.map((x, p) => [x, ...cols.map(([, y]) => y[p])]),
+        file: { solubility: ['solubility'], quantity: [d.q], si: ['SI'], shares: [d.el, 'shares'], logc: [d.el] }[d.show] };
       if (d.show === 'solubility' && sats) {
         const blank = sats.reduce((acc, sx) => acc + sx.failed, 0);
-        note.textContent = `${where}; ${xs.length} points, at each ${sats.map((sx) => `the ${sx.el} set by ${dgSatName(sx)}`).join(', ')}`
+        note.textContent = `${where}; ${howMany(xs.length, 'point')}, at each ${sats.map((sx) => `the ${sx.el} set by ${dgSatName(sx)}`).join(', ')}`
           + `${blank ? `; ${blank} left blank: they did not settle` : ''}`;
       } else {
-        note.textContent = `${where}; ${xs.length} points${rp.failed ? `, ${rp.failed} left blank: they did not settle` : ''}`
+        note.textContent = `${where}; ${howMany(xs.length, 'point')}${rp.failed ? `, ${rp.failed} left blank: they did not settle` : ''}`
           + `${measured ? `; ${measured} measured, from <DATA>` : ''}`
           + `${ownWater ? `; ${ownWater} table${ownWater === 1 ? '' : 's'} of a water of ${ownWater === 1 ? 'its' : 'their'} own left to the Fit tab` : ''}`;
       }
@@ -424,14 +467,15 @@
         const u = logged ? (v > 0 ? Math.log10(v) : null) : v;
         return u === null ? null : Math.round(u * 1e9) / 1e9 + 0;
       }));
-      const title = `${logged ? 'log₁₀ ' : ''}${labelOf(key)}`;
+      const title = `${logged ? 'log₁₀ ' : ''}${dgNamed(key)}`;
+      layout.meta = { says: `${labelOf(key)} by ${dgSaid(ax)} and ${dgSaid(ay)}; ${where}` };
       Plotly.react(plot, [{ type: 'contour', x: xs, y: ys, z, colorscale: 'Viridis', connectgaps: false,
         contours: { coloring: 'heatmap', showlabels: true, labelfont: { size: 10 } }, line: { width: 0.6 },
-        colorbar: { title: { text: title, side: 'right', font: { size: 11 } }, thickness: 14, outlinewidth: 0, tickfont: { size: 10 } },
-        hovertemplate: `${esc(dgLabel(ax))} %{x:.3g}<br>${esc(dgLabel(ay))} %{y:.3g}<br>${esc(title)} %{z:.4g}<extra></extra>` },
+        colorbar: colourBar(title),
+        hovertemplate: `${dgPoint(ax, 'x')}<br>${dgPoint(ay, 'y')}<br>${esc(title)} `
+          + `%{z:${logged ? RtmLook.FIGURES.log : underPointer(key).yhoverformat}}<extra></extra>` },
       ...dgWaterLines(ax, ay, xs, ys)], { ...layout, shapes }, PLOT_CONFIG);
-      dgTableNow = { head: [`${dgLabel(ay)} \\ ${dgLabel(ax)}: ${title}`, ...xs], rows: ys.map((y, j) => [y, ...z[j]]),
-        name: `rtm_diagram_${ax.kind}_${ay.kind}` };
+      dgTableNow = { head: [RtmNames.corner(dgHead(title), dgLabel(ay), dgLabel(ax)), ...xs], rows: ys.map((y, j) => [y, ...z[j]]), file: [key] };
       note.textContent = `${where}; ${n1} × ${n2} points${rp.failed ? `, ${rp.failed} left blank: they did not settle` : ''}`;
       return;
     }
@@ -441,6 +485,8 @@
     const share = new Array(n1 * n2).fill(null);
     let criterion;
     let nameOf;
+    // The species or the phase a field is of, whose colour it has: its name, but where that says where the element is too.
+    let keyOf = (nm) => nm;
     let satKeys = [];
     // Of species and phases, which fields are phases: their points read as an index per mole, the rest as a share.
     let solidNames = null;
@@ -468,6 +514,7 @@
       }
       criterion = { kind: 'predominance', terms: terms.map(([k, n]) => [k, n]) };
       nameOf = (lab) => termName(terms[lab]);
+      keyOf = (nm) => names[terms.find((term) => termName(term) === nm)[0]];
     } else if (d.show === 'mixed') {
       /*
         The species or the phase that holds most of the element: where the
@@ -594,16 +641,21 @@
     // A field found only between the points has a colour of its own too.
     if (bounds) for (const f of bounds.fields) if (!names2.includes(nameOf(f.label))) names2.push(nameOf(f.label));
     const m = names2.length;
-    const colors = names2.map((nm, c) => (nm === 'none over saturation' ? themeColors().grid : DG_PALETTE[c % DG_PALETTE.length]));
+    const none = 'none over saturation';
+    const numberOf = hueNumbers(names2.filter((nm) => nm !== none).map(keyOf));
+    const colors = names2.map((nm) => (nm === none ? themeColors().grid : RtmLook.field(numberOf(keyOf(nm)), chartTheme())));
     const scale = m === 1 ? [[0, colors[0]], [1, colors[0]]] : colors.flatMap((col, c) => [[c / m, col], [(c + 1) / m, col]]);
     const z = ys.map((_, j) => xs.map((_, i) => (at[j * n1 + i] >= 0 ? at[j * n1 + i] : null)));
+    // The names in the words of every point, as the chart's other words have them: too many to be gone over by asPrinted.
+    const inWords = names2.map(printedText);
     const text = ys.map((_, j) => xs.map((_, i) => {
       const p = j * n1 + i;
       if (at[p] < 0) return 'did not settle';
-      if (d.show === 'stable' || (solidNames && solidNames.has(names2[at[p]]))) return `${names2[at[p]]}, SI over its ${d.el} ${(share[p] + 0).toFixed(2)}`;
-      if (d.show === 'mixed') return `${names2[at[p]]}: ${share[p] === null ? '' : `${share[p].toFixed(1)} % of the ${d.el} dissolved`}`;
-      return d.show === 'predominance' ? `${names2[at[p]]}: ${share[p] === null ? '' : `${share[p].toFixed(1)} %`}`
-        : `${names2[at[p]]}${names2[at[p]] === 'none over saturation' ? `, the nearest SI ${share[p].toFixed(2)}` : `, SI ${(share[p] + 0).toFixed(2)}`}`;
+      const [nm, said] = [names2[at[p]], inWords[at[p]]];
+      if (d.show === 'stable' || (solidNames && solidNames.has(nm))) return `${said}, SI over its ${d.el} ${RtmLook.inLogs(share[p])}`;
+      if (d.show === 'mixed') return `${said}: ${share[p] === null ? '' : `${share[p].toFixed(1)} % of the ${d.el} dissolved`}`;
+      return d.show === 'predominance' ? `${said}: ${share[p] === null ? '' : `${share[p].toFixed(1)} %`}`
+        : `${said}, ${nm === none ? 'the nearest SI' : 'SI'} ${RtmLook.inLogs(share[p])}`;
     }));
     // Each field's name where it is: inside its outline, or else at the point of it nearest its middle.
     const gridSpot = (c) => {
@@ -627,10 +679,11 @@
       const f = bounds && bounds.fields.find((fd) => nameOf(fd.label) === nm);
       return (f && dgFieldSpot(f)) || gridSpot(c);
     });
+    const inks = themeColors();
     layout.annotations = names2.map((nm, c) => (spots[c] ? { x: spots[c][0], y: spots[c][1], text: esc(nm), showarrow: false,
-      font: { size: 11, color: '#111' }, bgcolor: 'rgba(255,255,255,0.7)', borderpad: 2 } : null)).filter(Boolean);
+      font: { size: 11, color: inks.text }, bgcolor: RtmLook.tint(RtmLook.GROUNDS[chartTheme()][0], 0.6), borderpad: 2 } : null)).filter(Boolean);
     const traces = [{ type: 'heatmap', x: xs, y: ys, z, text, zmin: -0.5, zmax: m - 0.5, colorscale: scale, showscale: false,
-      hovertemplate: `${esc(dgLabel(ax))} %{x:.3g}<br>${esc(dgLabel(ay))} %{y:.3g}<br>%{text}<extra></extra>` }];
+      hovertemplate: `${dgPoint(ax, 'x')}<br>${dgPoint(ay, 'y')}<br>%{text}<extra></extra>` }];
     if (bounds) {
       // Each field the shape its outlines bound, the largest first so that a field inside another is drawn over it; the
       // boundaries over them all. The points under them still answer the pointer.
@@ -679,15 +732,17 @@
         xshift: 3, font: { size: 10, color: themeColors().text } });
       lined.push(nm);
     }
+    const shown = d.show === 'predominance' ? `the species holding most of the ${d.el}`
+      : d.show === 'mixed' ? `the species or the phase holding most of the ${d.el}`
+        : d.show === 'stable' ? `the phase most stable per mole of ${d.el}` : 'the phase furthest over saturation, or at it';
+    layout.meta = { says: `${shown}, by ${dgSaid(ax)} and ${dgSaid(ay)}; ${where}` };
     Plotly.react(plot, [...traces, ...dgWaterLines(ax, ay, xs, ys)], layout, PLOT_CONFIG);
     const counts = names2.map((nm, c) => [nm, at.filter((v) => v === c).length]).filter(([, k]) => k > 0);
-    dgTableNow = { head: [dgLabel(ax), dgLabel(ay), d.show === 'predominance' ? `the species holding most of the ${d.el}`
-      : d.show === 'mixed' ? `the species or the phase holding most of the ${d.el}`
-        : d.show === 'stable' ? `the phase most stable per mole of ${d.el}` : 'the phase furthest over saturation, or at it',
+    dgTableNow = { head: [dgLabel(ax), dgLabel(ay), dgHead(shown),
     d.show === 'predominance' ? 'its share (%)' : d.show === 'mixed' ? `a species' share of the ${d.el} dissolved (%), or a phase's SI over its ${d.el}`
       : d.show === 'stable' ? `its SI over its ${d.el}` : 'its SI'],
     rows: at.map((c, p) => [xs[p % n1], ys[Math.floor(p / n1)], c >= 0 ? names2[c] : null, share[p]]),
-    name: `rtm_diagram_${d.show}` };
+    file: { predominance: [d.el, 'species'], mixed: [d.el, 'species and phases'], stable: [d.el, 'phases'] }[d.show] || ['phases'] };
     if (bounds) {
       // The Excel workbook's second sheet: each boundary's points, and where three fields meet.
       const rows = [];
@@ -696,7 +751,7 @@
       dgTableNow.extra = [{ name: 'boundaries', head: ['boundary', 'between', 'and', dgLabel(ax), dgLabel(ay)], rows }];
     }
     const meet = bounds ? bounds.junctions.filter((jn) => jn.solved).length : 0;
-    note.textContent = `${where}; ${n1} × ${n2} points: ${counts.map(([nm, k]) => `${nm} ${k}`).join(', ')}`
+    note.textContent = `${where}; ${n1} × ${n2} points: ${counts.map(([nm, k]) => `${nm} ${RtmLook.count(k)}`).join(', ')}`
       + `${rp.failed ? `; ${rp.failed} left blank: they did not settle` : ''}`
       + (bounds ? `; the boundaries between them found to 1e-10${meet ? `, and ${meet} point${meet === 1 ? '' : 's'} where three fields meet` : ''}`
         : state.dgBoundsAsked && state.dgBoundsAsked.res === state.dgResult && state.dgBoundsAsked.sig === sig ? '; finding the boundaries between them…' : '')
@@ -748,7 +803,7 @@
       grid: res.reply.states, ...more, ...(res.at === 'end' ? { runKey: res.runKey } : {}) },
     (p) => {
       setProgress(p.frac);
-      setStatus(`${doing}: ${p.done.toLocaleString()} of ${p.npts.toLocaleString()}${of}…`);
+      setStatus(`${doing}: ${RtmLook.count(p.done)} of ${RtmLook.count(p.npts)}${of}…`);
     });
   }
 
@@ -823,11 +878,11 @@
     const hi = Math.max(...xs);
     const peOf = (v) => (isEh ? v / L.ehPe : v);
     const ehOf = (v) => (isEh ? v : v * L.ehPe);
-    const said = (v) => (isEh ? `Eh ${v.toFixed(3)} V` : `pe ${v.toFixed(2)}`);
+    const said = (v) => (isEh ? `Eh ${RtmLook.inLogs(v, 3)} V` : `pe ${RtmLook.inLogs(v)}`);
     const nameOf = (cp) => `${cp.ox.join(' + ')}/${cp.red.join(' + ')}`;
     const stateName = (el, v) => `${el}(${Number(v.toFixed(3))})`;
     const els = [...new Set(C.couples.map((cp) => cp.el))];
-    const colourOf = (el) => DG_PALETTE[els.indexOf(el) % DG_PALETTE.length];
+    const colourOf = (el) => hue(els.indexOf(el));
     const rungs = [];
     const above = [];
     const below = [];
@@ -842,8 +897,28 @@
       else none.push(it);
     });
     rungs.sort((a, b) => a.v - b.v);
-    // The labels a line apart at least, pushed up from the lowest, then down from the top where they run past it.
-    const gap = (hi - lo) * 0.045;
+    const layout = baseLayout();
+    /*
+      The chart's own part in px, W by H, for its words to have room in: a
+      name takes a line of 15 px, and a letter some 0.56 of its size. A chart
+      too low for as many names as there are rungs, and for what is said of
+      the water, is made as high as they need.
+    */
+    const LINE = 15;
+    const { l, r, t, b } = layout.margin;
+    const least = LINE * (rungs.length + 3);
+    if (plot.clientHeight - t - b < least) boxHeight(plot, least + t + b);
+    const W = state.drawnWide ? state.drawnWide - 45 : plot.clientWidth - l - r;
+    const H = Math.max(least, state.drawnWide ? state.drawnWide * RtmFigure.HIGH : plot.clientHeight - t - b);
+    const long = (text, size = 11) => text.length * size * 0.56;
+    const names2 = [rungs.map(({ it }) => it.cp.ox.join(' + ')), rungs.map(({ it, v }) => `${it.cp.red.join(' + ')}   ${said(v)}`)];
+    // The rungs are as long as the names at both their ends leave them.
+    const [left, right] = names2.map((list) => (Math.max(0, ...list.map((text) => long(text))) + 16) / W);
+    let from = Math.max(0.3, left);
+    let to = Math.min(0.7, 1 - right);
+    if (to - from < 0.1) { from = left / (left + right) - 0.05; to = from + 0.1; }
+    // The names a line apart at least, pushed up from the lowest, then down from the top where they run past it.
+    const gap = (hi - lo) * (LINE / H);
     const pos = rungs.map((r) => r.v);
     for (let i = 1; i < pos.length; i++) if (pos[i] - pos[i - 1] < gap) pos[i] = pos[i - 1] + gap;
     if (pos.length && pos[pos.length - 1] > hi - gap / 2) {
@@ -853,55 +928,77 @@
     const c = themeColors();
     const traces = [];
     const annotations = [];
-    const label = (x, y, text, anchor, color) => annotations.push({ x, y, xref: 'x', yref: 'y', text: esc(text), showarrow: false,
-      xanchor: anchor, yanchor: 'middle', font: { size: 11, color } });
+    const label = (x, y, text, anchor) => annotations.push({ x, y, xref: 'x', yref: 'y', text: esc(text), showarrow: false,
+      xanchor: anchor, yanchor: 'middle', font: { size: 11, color: c.text } });
+    // Where something is drawn, in px from the lower left corner: what is said of the water goes where there is nothing.
+    const taken = [];
+    const up = (v) => ((v - lo) / (hi - lo)) * H;
     rungs.forEach(({ it, v }, i) => {
       const col = colourOf(it.cp.el);
       const hover = `${esc(nameOf(it.cp))}: ${stateName(it.cp.el, it.cp.hi)} over ${stateName(it.cp.el, it.cp.lo)}<br>`
-        + `pe ${peOf(v).toFixed(4)}, Eh ${ehOf(v).toFixed(4)} V, at pH ${L.pHHeld}<extra></extra>`;
-      traces.push({ type: 'scatter', mode: 'lines', x: [0.3, 0.7], y: [v, v], showlegend: false, line: { color: col, width: 2.4 },
+        + `pe ${RtmLook.inLogs(peOf(v))}, Eh ${RtmLook.inLogs(ehOf(v), 3)} V, at pH ${fmtNumber(L.pHHeld)}<extra></extra>`;
+      traces.push({ type: 'scatter', mode: 'lines', x: [from, to], y: [v, v], showlegend: false, line: { color: col, width: 2.4 },
         hovertemplate: hover });
-      // Where a label was moved off its rung, a short line from the rung to it.
-      if (Math.abs(pos[i] - v) > 1e-12) {
-        for (const [a, z] of [[0.3, 0.27], [0.7, 0.73]]) {
-          traces.push({ type: 'scatter', mode: 'lines', x: [a, z], y: [v, pos[i]], showlegend: false, hoverinfo: 'skip',
+      taken.push({ l: from * W, r: to * W, b: up(v) - 2, t: up(v) + 2 });
+      // Where a name was moved off its rung, a short line from the rung to it.
+      const moved = Math.abs(pos[i] - v) > 1e-12;
+      const off = (moved ? 14 : 5) / W;
+      for (const [k, x, side] of [[0, from, -1], [1, to, 1]]) {
+        if (moved) {
+          traces.push({ type: 'scatter', mode: 'lines', x: [x, x + (side * 11) / W], y: [v, pos[i]], showlegend: false, hoverinfo: 'skip',
             line: { color: col, width: 0.8 } });
         }
+        const at = x + side * off;
+        label(at, pos[i], names2[k][i], side < 0 ? 'right' : 'left');
+        const ends = [at * W, at * W + side * long(names2[k][i])].sort((p, q) => p - q);
+        taken.push({ l: ends[0], r: ends[1], b: up(pos[i]) - 6, t: up(pos[i]) + 6 });
       }
-      const off = Math.abs(pos[i] - v) > 1e-12 ? 0.03 : 0;
-      label(0.29 - off, pos[i], it.cp.ox.join(' + '), 'right', col);
-      label(0.71 + off, pos[i], `${it.cp.red.join(' + ')}   ${said(v)}`, 'left', col);
     });
+    // What is said of the water, each at a line across the chart: { v, text, hover, dash, width, first }, `first` where its words
+    // are if there is room for them.
+    const lines = [];
     // Where water gives way at 25 C, at the pH held: O2 above, H2 below, at 1 atm.
     const per25 = isEh ? RtmModel.ehPerPe(298.15) : 1;
     for (const [sum, text] of [[20.78, 'O₂ at 1 atm, 25 °C'], [0, 'H₂ at 1 atm, 25 °C']]) {
       const v = per25 * (sum - L.pHHeld);
-      if (!(v >= lo && v <= hi)) continue;
-      traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [v, v], showlegend: false, line: { color: c.text, width: 1.2, dash: 'dash' },
-        hovertemplate: `water gives way: ${text}, ${said(v)}<extra></extra>` });
-      annotations.push({ x: 1, y: v, xref: 'x', yref: 'y', text: `water and ${text}`, showarrow: false, xanchor: 'right',
-        yanchor: sum ? 'bottom' : 'top', font: { size: 10, color: c.text } });
+      lines.push({ v, text: `water and ${text}`, hover: `water gives way: ${text}, ${said(v)}`, dash: 'dash', width: 1.2, first: ['right', sum > 0] });
     }
     // The water itself, at its own pH.
     if (L.waterPe !== null && L.waterPe !== undefined) {
       const v = isEh ? L.waterPe * L.ehPe : L.waterPe;
-      if (v >= lo && v <= hi) {
-        const its = `this water, ${said(v)}${L.waterPH !== null ? ` at its own pH, ${L.waterPH.toFixed(2)}` : ''}`;
-        traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [v, v], showlegend: false, line: { color: c.text, width: 1, dash: 'dot' },
-          hovertemplate: `${esc(its)}<extra></extra>` });
-        annotations.push({ x: 0, y: v, xref: 'x', yref: 'y', text: esc(its), showarrow: false, xanchor: 'left', yanchor: 'bottom',
-          font: { size: 10, color: c.text } });
-      }
+      const its = esc(`this water, ${said(v)}${L.waterPH !== null ? ` at its own pH, ${L.waterPH.toFixed(2)}` : ''}`);
+      lines.push({ v, text: its, hover: its, dash: 'dot', width: 1, first: ['left', true] });
     }
-    const layout = baseLayout();
+    const told = lines.filter(({ v }) => v >= lo && v <= hi);
+    for (const { v } of told) taken.push({ l: 0, r: W, b: up(v) - 0.5, t: up(v) + 0.5 });
+    for (const { v, text, hover, dash, width, first: [side, above1] } of told) {
+      traces.push({ type: 'scatter', mode: 'lines', x: [0, 1], y: [v, v], showlegend: false, line: { color: c.text, width, dash },
+        hovertemplate: `${hover}<extra></extra>` });
+      // Above its line or below it, at one of its ends or between the names: the first place that is free, or the one most nearly so.
+      const size = 10;
+      const places = [side, side === 'left' ? 'right' : 'left', 'center'].flatMap((s) => [above1, !above1].map((over) => {
+        const x = s === 'left' ? 0 : s === 'right' ? 1 : (from + to) / 2;
+        const start = x * W - long(text, size) * x;
+        const foot = up(v) + (over ? 1 : -LINE);
+        return { s, over, x, l: start, r: start + long(text, size), b: foot, t: foot + LINE - 1 };
+      }));
+      const shared = (p, o) => Math.max(0, Math.min(p.r, o.r) - Math.max(p.l, o.l)) * Math.max(0, Math.min(p.t, o.t) - Math.max(p.b, o.b));
+      // (Past the chart's top or foot by a line is the margin's room.)
+      const covers = (p) => taken.reduce((sum, o) => sum + shared(p, o), (p.r - p.l) * (Math.max(0, -p.b) + Math.max(0, p.t - H)) * 0.1);
+      const place = places.reduce((best, p) => (covers(p) < covers(best) ? p : best));
+      taken.push(place);
+      annotations.push({ x: place.x, y: v, xref: 'x', yref: 'y', text, showarrow: false, xanchor: place.s, yanchor: place.over ? 'bottom' : 'top',
+        font: { size, color: c.text } });
+    }
     layout.hovermode = 'closest';
     layout.xaxis = { visible: false, range: [0, 1], fixedrange: true };
     layout.yaxis = { ...layout.yaxis, title: { text: dgLabel(ax), font: { size: 11 } }, range: [lo, hi], zeroline: false };
     layout.annotations = annotations;
+    layout.meta = { says: `The redox ladder; ${where}`, least };
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
-    dgTableNow = { head: ['couple', 'oxidised', 'reduced', 'pe', 'Eh (V)'],
+    dgTableNow = { head: ['couple', 'oxidised', 'reduced', dgHead('pe'), dgHead('Eh', 'V')],
       rows: rungs.slice().reverse().map(({ it, v }) => [nameOf(it.cp), stateName(it.cp.el, it.cp.hi), stateName(it.cp.el, it.cp.lo),
-        peOf(v), ehOf(v)]), name: `rtm_ladder_pH_${L.pHHeld}` };
+        peOf(v), ehOf(v)]), file: ['ladder', `pH ${L.pHHeld}`] };
     const parts = [`${where}; ${rungs.length} couple${rungs.length === 1 ? '' : 's'} turn${rungs.length === 1 ? 's' : ''} over here`];
     if (rungs.length === 1) parts[0] += `: ${nameOf(rungs[0].it.cp)} at ${said(rungs[0].v)}`;
     else if (rungs.length) parts[0] += `, from ${nameOf(rungs[rungs.length - 1].it.cp)} at ${said(rungs[rungs.length - 1].v)} down to `
@@ -963,7 +1060,7 @@
     const ys = Array.from(rp.y);
     const nameOf = (cp) => `${cp.ox.join(' + ')}/${cp.red.join(' + ')}`;
     const els = [...new Set(C.couples.map((cp) => cp.el))];
-    const colourOf = (el) => DG_PALETTE[els.indexOf(el) % DG_PALETTE.length];
+    const colourOf = (el) => hue(els.indexOf(el));
     const DASHES = ['solid', 'dash', 'dot', 'dashdot', 'longdash'];
     const seen = new Map();
     const traces = [];
@@ -985,7 +1082,7 @@
       c.lines.forEach((ln, j) => {
         traces.push({ type: 'scatter', mode: 'lines', x: ln.x, y: ln.y, name, legendgroup: name, showlegend: j === 0,
           line: { color: colourOf(el), width: 2, dash: DASHES[nth % DASHES.length] },
-          hovertemplate: `${esc(name)}, ${states}: as much in each<br>${esc(dgLabel(ax))} %{x:.4g}, ${esc(dgLabel(ay))} %{y:.4g}<extra></extra>` });
+          hovertemplate: `${esc(name)}, ${states}: as much in each<br>${dgPoint(ax, 'x')}, ${dgPoint(ay, 'y')}<extra></extra>` });
         ln.x.forEach((x, i) => rows.push([name, x, ln.y[i]]));
       });
     });
@@ -999,7 +1096,7 @@
       if (inside(wx, xs) && inside(wy, ys)) {
         traces.push({ type: 'scatter', mode: 'markers', x: [wx], y: [wy], name: 'this water',
           marker: { size: 10, symbol: 'circle-open', color: themeColors().text, line: { width: 2 } },
-          hovertemplate: `this water: pH ${R.waterPH.toFixed(2)}, pe ${R.waterPe.toFixed(2)}<extra></extra>` });
+          hovertemplate: `this water: pH ${RtmLook.inLogs(R.waterPH)}, pe ${RtmLook.inLogs(R.waterPe)}<extra></extra>` });
       }
     }
     const layout = baseLayout();
@@ -1007,8 +1104,9 @@
     layout.xaxis = { ...layout.xaxis, title: { text: dgLabel(ax), font: { size: 11 } }, range: [Math.min(...xs), Math.max(...xs)], uirevision: dgStretch(ax, xs) };
     layout.yaxis = { ...layout.yaxis, title: { text: dgLabel(ay), font: { size: 11 } }, range: [Math.min(...ys), Math.max(...ys)], uirevision: dgStretch(ay, ys) };
     layout.legend = { font: { size: 10 } };
+    layout.meta = { says: `Where the redox couples turn over, by ${dgSaid(ax)} and ${dgSaid(ay)}; ${where}` };
     Plotly.react(plot, traces, layout, PLOT_CONFIG);
-    dgTableNow = { head: ['couple', dgLabel(ax), dgLabel(ay)], rows, name: `rtm_couples_${ax.kind}_${ay.kind}` };
+    dgTableNow = { head: ['couple', dgLabel(ax), dgLabel(ay)], rows, file: ['couples'] };
     const parts = [`${where}; ${across.length} couple${across.length === 1 ? '' : 's'} turn${across.length === 1 ? 's' : ''} over on `
       + `this map, each where the water holds as much of its element in either state`];
     if (whole.length) parts.push(`not on it: ${whole.join('; ')}`);
@@ -1110,6 +1208,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    dgLabel, renderDg, dgGo, DG_PALETTE, dgCoupleItems,
+    dgLabel, renderDg, dgGo, dgCoupleItems,
   });
 }(RtmUI));

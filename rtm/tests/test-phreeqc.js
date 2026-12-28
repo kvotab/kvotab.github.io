@@ -46,6 +46,10 @@ global.FacsimileModel = require(path.join(facDir, 'facsimile-model.js'));
 global.FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 global.RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
 global.FacsimileOdeJulia = require(path.join(facDir, 'facsimile-ode-julia.js'));
+global.RtmAccount = require(path.join(rtmDir, 'rtm-account.js'));
+global.RtmEdit = require(path.join(rtmDir, 'rtm-edit.js'));
+global.RtmChecks = require(path.join(rtmDir, 'rtm-checks.js'));
+global.RtmProblems = require(path.join(rtmDir, 'rtm-problems.js'));
 const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
 const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
 const P = require(path.join(rtmDir, 'rtm-phreeqc.js'));
@@ -221,7 +225,7 @@ function againstRedox(engine) {
     const e = res.report.electron;
     check(`a water given as an analysis, ${activity ? 'with its activity coefficients' : 'conditional'}: written as `
       + 'PHREEQC\'s next step, its couples tied to the electron, and the page starts on that water and its pe',
-    /^e-\s+electron$/m.test(res.text) && /^Fe\+2 <=> Fe\+3 \+ e-,\s+logK = -1[0-9]\.[0-9]{10}/m.test(res.text)
+    /^e-\s+electron$/m.test(res.text) && /^Fe\+2 <=> Fe\+3 \+ e-,\s+logK = -1[0-9]\.[0-9]+(?![0-9])/m.test(res.text)
       && e && e.settled && e.settled.from === -3 && Math.abs(e.settled.to - res.water.pe) < 1e-12
       && ['HS-', 'CH4', 'H2', 'Fe+3'].every((n) => e.tied.includes(n))
       && s.worst < 1e-8 && Math.abs(s.pe - res.water.pe) < 1e-9,
@@ -238,7 +242,7 @@ function againstRedox(engine) {
   const ms = startOf(mres);
   check('  given valence states its pe does not hold, the water settles on one pe, as PHREEQC\'s next step has it',
     mres.report.electron.settled.from === 4 && mres.water.pe < -3 && ms.worst < 1e-8
-    && /^SO4-2 \+ 9 H\+ \+ 8 e- <=> HS- \+ 4 H2O,\s+logK = 33\.6500000000/m.test(mres.text),
+    && /^SO4-2 \+ 9 H\+ \+ 8 e- <=> HS- \+ 4 H2O,\s+logK = 33\.65(?!\d)/m.test(mres.text),
     `pe 4 given, ${mres.water.pe.toFixed(4)} settled; the start within ${ms.worst.toExponential(1)}`);
   // Not held exactly, no relation with electrons, as before.
   engine.load(dbText);
@@ -550,6 +554,17 @@ function withPhreeqc(engine) {
     && ph.report.phasesSkipped.length === 1 && ph.report.phasesSkipped[0].name === 'Pyrite'
     && /^Calcite +[0-9.e-]+ +mineral$/m.test(ph.text) && /^CO2\(g\) <=> CO2,/m.test(ph.text),
   `${worstP.toExponential(1)} (${whereP}); ${ph.report.minerals.map((mn) => `${mn.as} ${mn.amount.toExponential(3)}`).join(', ')}`);
+  // The room a mole of the mineral takes up goes with it, once: by <VOLUMES>, which the pressure needs too, where the
+  // activities are followed, and on its line where they are not. A CO2 pressure takes none.
+  const phLine = P.waterToModel({ engine, database, water: phaseWater, activity: false, exact: true, phases: true, redox: false });
+  const roomOf = ({ room, speciesNames }) => (room
+    ? JSON.stringify([room.terms.map(([k, v]) => [speciesNames[k], Number(v.toPrecision(12))]), room.without]) : 'none');
+  const calcite = JSON.stringify([[['Calcite', 0.0369]], []]);
+  check('  with the room that a mole of calcite takes up by the database, 36.9 cm3: in <VOLUMES> under ACTIVITY, on its line without',
+    !/Vm=/.test(ph.text) && /^<VOLUMES>\n(?:(?!<)[^\n]*\n)*Calcite +36\.9$/m.test(ph.text) && roomOf(mph) === calcite
+      && /^Calcite +[0-9.e-]+ +mineral +Vm=36\.9$/m.test(phLine.text) && !/<VOLUMES>/.test(phLine.text) && !/^CO2\(g\) .*Vm=/m.test(phLine.text)
+      && roomOf(RtmModel.compile(phLine.text)) === calcite,
+    `${roomOf(mph)} and ${roomOf(RtmModel.compile(phLine.text))}`);
   /*
     An input of several calculations: what the one the water is from holds is carried, and what the others hold
     made the water and is not. A water put at a CO2 pressure and calcite saturation, mixed with another, dolomite
@@ -700,7 +715,7 @@ function withPhreeqc(engine) {
     `${salt.report.drift[0].by.toFixed(3)} in log K (${salt.report.drift[0].rel}); ionic strength `
     + `${salt.report.ionicStrength.map((x) => x.toFixed(3)).join(' to ')}`);
 
-  // --- every stored time of every cell: 80 cells x 2,003 times -------------
+  // --- every stored time of every cell: 80 cells x some 2,000 times --------
   // A water a row, and the report's ranges were the rows spread into one call,
   // which runs past the stack at some 125,000. PHREEQC's answer for one water
   // stands in for every one: the report over them is what is checked.
@@ -716,8 +731,8 @@ function withPhreeqc(engine) {
     norm: 'max', maxSteps: 500000, maxPoints: 4000, hmax: 2e4 / 8000, nonNegative: true } }, (msg) => { if (msg.type === 'result') longRun = msg; });
   let everyTime;
   try { everyTime = P.viewRun({ engine: many, database, run: longRun, modelText: longText, unit: 's', times: 0 }); } catch (e) { everyTime = { error: e.message }; }
-  check('a run read at every stored time of every cell, 160,240 waters: the report over them',
-    !!everyTime.report && everyTime.report.waters === 160240 && everyTime.report.cells === 80,
+  check('a run read at every stored time of every cell, 160,000 waters and more: the report over them',
+    !!everyTime.report && everyTime.report.waters === longRun.n * 80 && longRun.n > 2000 && everyTime.report.cells === 80,
     everyTime.report ? `${everyTime.report.waters} waters, ${everyTime.report.cells} cells` : everyTime.error);
 
   // --- activity coefficients that follow the ionic strength -----------------
@@ -1278,7 +1293,7 @@ function againstExchange(engine) {
     let worst = 0;
     for (const [n, v] of res.amounts) worst = Math.max(worst, Math.abs(y[m.speciesNames.indexOf(n)] / v - 1));
     const lines = /^X-\s+exchanger$/m.test(res.text) && /^NaX\s+\S+\s+exchange(\s+a=4\.08\s+b=0\.082)?$/m.test(res.text)
-      && /^K\+ \+ X- <=> KX,\s+logK = 0\.7000000000/m.test(res.text);
+      && /^K\+ \+ X- <=> KX,\s+logK = 0\.7(?!\d)/m.test(res.text);
     check(`an exchanger in the water, ${activity ? 'with its activity coefficients' : 'conditional'}: written as an `
       + 'exchanger and the species on it, and the page starts from what PHREEQC put on it',
     lines && worst < 1e-12 && res.report.exchange && res.report.exchange.species.length === 3
@@ -1389,7 +1404,7 @@ function againstSurface(engine) {
     });
     const sf = res.report.surface;
     const lines = /^Hfo_wOH\s+\S+\s+surface$/m.test(res.text) && /^Hfo_sOZn\+\s+\S+\s+surface$/m.test(res.text)
-      && (activity ? /^Hfo_wOH \+ Zn\+2 <=> Hfo_wOZn\+ \+ H\+,\s+logK = -1\.9900000000/m.test(res.text)
+      && (activity ? /^Hfo_wOH \+ Zn\+2 <=> Hfo_wOZn\+ \+ H\+,\s+logK = -1\.99(?!\d)/m.test(res.text)
         : /^Hfo_wOH \+ Zn\+2 <=> Hfo_wOZn\+ \+ H\+,\s+logK = -2\.3\d+\s+# log K -1\.9900/m.test(res.text));
     check(`a surface in the water (-no_edl), ${activity ? 'with its activity coefficients' : 'conditional'}: the sites `
       + 'and the species on them written, and the page starts from what PHREEQC put there',
@@ -4362,7 +4377,13 @@ function againstQuantities(engine) {
     keys: ['pH', 'share(Hfo_wOH)', 'share(Hfo_wOH2+)', 'share(Hfo_wO-)', 'share(Hfo_wOZn+)'],
     punch: '-LA("H+"), MOL("Hfo_wOH")/2e-4, MOL("Hfo_wOH2+")/2e-4, MOL("Hfo_wO-")/2e-4, MOL("Hfo_wOZn+")/2e-4', tol: 1e-9 },
     { name: 'a gas phase of a fixed volume', water: 'SOLUTION 1\n units mmol/kgw\n pH 7\n Na 5\n Cl 2 charge\n C(4) 3\nGAS_PHASE 1\n'
-      + ' -fixed_volume\n -volume 1\n CO2(g) 0.01\nEND\n', keys: ['pH', 'p(CO2(g))'], punch: '-LA("H+"), 10^SI("CO2(g)")', tol: 1e-7 },
+      + ' -fixed_volume\n -volume 1\n CO2(g) 0.01\nEND\n', keys: ['pH', 'p(CO2(g))'], punch: '-LA("H+"), 10^SI("CO2(g)")/PR_PHI("CO2(g)")', tol: 1e-7 },
+    { name: 'two real gases in a fixed volume, at 60 atm between them', water: 'SOLUTION 1\n units mmol/kgw\n pH 5\n Na 5\n Cl 2 charge\n'
+      + ' C(4) 3\nGAS_PHASE 1\n -fixed_volume\n -volume 1\n CO2(g) 40\n Ntg(g) 30\nEND\n', keys: ['pH', 'p(CO2(g))', 'p(Ntg(g))', 'P(gas)'],
+    punch: '-LA("H+"), PR_P("CO2(g)"), PR_P("Ntg(g)"), GAS_P', tol: 1e-6 },
+    { name: 'a bubble of two real gases at 30 atm', water: 'SOLUTION 1\n units mmol/kgw\n pH 5\n Na 5\n Cl 2 charge\n C(4) 3\nGAS_PHASE 1\n'
+      + ' -fixed_pressure\n -pressure 30\n -volume 1\n CO2(g) 20\n Ntg(g) 10\nEND\n', keys: ['pH', 'p(CO2(g))', 'p(Ntg(g))', 'V(gas)'],
+    punch: '-LA("H+"), PR_P("CO2(g)"), PR_P("Ntg(g)"), (GAS("CO2(g)") + GAS("Ntg(g)"))*GAS_VM/TOT("water")', tol: 1e-6 },
   ];
   const results = cases.map((cs) => {
     engine.load(dbText);
@@ -4386,7 +4407,7 @@ function againstQuantities(engine) {
     return { cs, worst, where };
   });
   check('quantities of a water handed off, worked out by the model, against PHREEQC\'s for it: pH, I, a(H2O), the totals, '
-    + 'SI(Calcite), an exchanger\'s and a surface\'s shares, a gas\'s partial pressure',
+    + 'SI(Calcite), an exchanger\'s and a surface\'s shares, a gas\'s partial pressure, real gases\' pressures and a bubble\'s volume',
   results.every((x) => x.worst <= x.cs.tol),
   results.map((x) => (x.missing ? `${x.cs.name}: no ${x.missing.join(', ')}` : `${x.cs.name}: within ${x.worst.toExponential(1)} (${x.where})`))
     .join('; '));
@@ -5800,15 +5821,15 @@ function againstExchangeBeside(engine) {
 
 // Sulphate reduced at a rate in a column, beside PHREEQC's own: the built-in example 'sulphidebeside', our own numbers.
 const SULPHIDE_BESIDE_INPUT = `RATES
-Sulphate_reduction
-# Sulphate reduced by organic carbon in the rock, at a Monod rate in the sulphate:
+Sulfate_reduction
+# Sulfate reduced by organic carbon in the rock, at a Monod rate in the sulfate:
 # k [S(6)] / (Ks + [S(6)]), k = PARM(1) mol/kgw/s, Ks = PARM(2) mol/kgw.
 -start
 10 s = TOT("S(6)")
 20 rate = PARM(1) * s / (PARM(2) + s)
 30 SAVE rate * TIME
 -end
-SOLUTION 0  A sulphate water, flowing in
+SOLUTION 0  A sulfate water, flowing in
  units mmol/kgw
  pH 7.4
  Na 25
@@ -5825,7 +5846,7 @@ SOLUTION 1-20  The same water, in the column
  S(6) 2.5
  C(4) 3
 KINETICS 1-20
-Sulphate_reduction
+Sulfate_reduction
  -formula CH2O 2
  -m 1
  -parms 1e-10 1e-4
@@ -5845,12 +5866,12 @@ END
 `;
 
 /*
-  Sulphide made at a rate along a column, the redox carried: a sulphate water through 20 cells whose rock gives organic
-  carbon at k [S(6)]/(Ks + [S(6)]), RATES of our own. The water has no sulphide, and PHREEQC lists none of its
+  Sulfide made at a rate along a column, the redox carried: a sulfate water through 20 cells whose rock gives organic
+  carbon at k [S(6)]/(Ks + [S(6)]), RATES of our own. The water has no sulfide, and PHREEQC lists none of its
   species; the hand-off writes them at none, with the database's log K -- HS-, H2S, S-2 and methane -- so that the
   electrons the carbon brings have couples to go to, where before the electron was refused as in no relation.
   PHREEQC's column beside it: the totals of the valence states, tot(S(6)) and tot(S(-2)), which move, in place of
-  sulphur's, which does not; sodium, chloride and calcium, which PHREEQC's cells hold at one value, left out. Each
+  sulfur's, which does not; sodium, chloride and calcium, which PHREEQC's cells hold at one value, left out. Each
   cell at its downstream face at the shift: the page's run there at a Nash-Sutcliffe efficiency of 0.999 or more for
   the pH and every total, where at the cell's centre half a time step later -- carried as far, but reacted half a
   time step less -- the totals are at 0.995 at best. The built-in example carries the same tables.
@@ -5865,7 +5886,7 @@ function againstSulphideBeside(engine) {
   check('organic carbon given at a rate to a sulphate water, the redox carried: the sulphide\'s species and methane written at '
     + 'none, with the database\'s log K, the electron tied to sulphate by HS-; the rate written as a rate law',
   ['HS-', 'H2S', 'S-2', 'CH4'].every((n) => sp.includes(n)) && /^SO4-2 \+ 9 H\+ \+ 8 e- <=> HS- \+ 4 H2O/m.test(eq)
-    && /^Sulphate_reduction => 2 CO3-2 \+ 12 H\+ \+ 8 e-, r = rate/m.test(res.text) && /Written at none, PHREEQC finding less/.test(res.text),
+    && /^Sulfate_reduction => 2 CO3-2 \+ 12 H\+ \+ 8 e-, r = rate/m.test(res.text) && /Written at none, PHREEQC finding less/.test(res.text),
   `${sp.filter((n) => /S|CH4/.test(n)).join(' ')}`);
   const b = P.transportBeside({ engine, database, water, res });
   check('  PHREEQC\'s own column beside it: the pH and the totals of the valence states, the totals PHREEQC holds at one '
@@ -6509,7 +6530,7 @@ function againstKineticsHandOff(engine) {
   const calcite = runs[0].res.text;
   check('  the model written: the reactant a mineral at -m, its dissolution a reaction with PHREEQC\'s program above it, '
     + 'the phase its rate reads in <PHASES>, TEND PHREEQC\'s steps together',
-  /^Calcite\s+0\.001\s+mineral$/m.test(calcite) && /^#\s+20 IF \(M <= 0 and si_cc < 0\) THEN GOTO 200$/m.test(calcite)
+  /^Calcite\s+0\.001\s+mineral\s+Vm=36\.9$/m.test(calcite) && /^#\s+20 IF \(M <= 0 and si_cc < 0\) THEN GOTO 200$/m.test(calcite)
     && /^Calcite => CO3-2 \+ Ca\+2, r = /m.test(calcite) && /^<PHASES>\nCalcite <=> CO3-2 \+ Ca\+2, /m.test(calcite)
     && /^TEND = 36000$/m.test(calcite), calcite.split('\n').filter((l) => /=>/.test(l)).join(' | ').slice(0, 200));
 
@@ -6858,7 +6879,7 @@ function againstKineticsHandOff(engine) {
         water: { name: 'no couple', text: `${KIN}${rt}${sw}KINETICS 1\n${kin} -steps 1e5 in 10\nEND\n` },
         activity: true, exact: true, redox: true, floor: 1e-20 });
       const mdl = RtmModel.compile(res.text);
-      return { report: res.report, names: mdl.speciesNames, stuck: mdl.warnings.filter((x) => /did not converge/.test(x)) };
+      return { report: res.report, names: mdl.speciesNames, stuck: mdl.warnings.filter((x) => /could not be brought to equilibrium|start at 0/.test(x)) };
     };
     try { return { salt: hand(uptake), both: hand(`${uptake}${organic}`) }; } catch (e) { return { error: e.message }; }
   })();

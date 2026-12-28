@@ -38,11 +38,14 @@ function world(file) {
       put: async (key, res) => { m.set(at(key), res); }, delete: async key => m.delete(at(key)), keys: async () => [...m.keys()].map(url => ({ url })),
     };
   };
-  const caches = { open: async name => { if (!stores.has(name)) stores.set(name, store()); return stores.get(name); }, keys: async () => [...stores.keys()], delete: async name => stores.delete(name), match: async () => undefined };
+  const caches = { open: async name => { if (!stores.has(name)) stores.set(name, store()); return stores.get(name); }, has: async name => stores.has(name), keys: async () => [...stores.keys()], delete: async name => stores.delete(name), match: async () => undefined };
   const self = { location: new URL(HOME + file), addEventListener: (what, f) => { hears[what] = f; }, skipWaiting() {}, clients: { claim: async () => {} }, registration: {} };
   const D = class extends Date { static now() { return now; } };
   const set = (f, ms = 0, ...a) => { bells.set(++n, { at: now + ms, ring: () => f(...a) }); return n; }, clear = id => bells.delete(id);
-  new Function('self', 'caches', 'fetch', 'setTimeout', 'clearTimeout', 'Date', fs.readFileSync(path.join(SITE, file), 'utf8'))(self, caches, req => net(req), set, clear, D);
+  const text = fs.readFileSync(path.join(SITE, file), 'utf8');
+  // A copy that the page begins, and the worker only adds to when it is there, is begun.
+  if (text.includes('caches.has(COPY)')) stores.set(/^const COPY = '(.+?)'/m.exec(text)[1], store());
+  new Function('self', 'caches', 'fetch', 'setTimeout', 'clearTimeout', 'Date', text)(self, caches, req => net(req), set, clear, D);
   const still = () => new Promise(ok => setTimeout(ok, 5));
   return {
     net(f) { net = f; },

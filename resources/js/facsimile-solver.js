@@ -139,6 +139,8 @@
    *   matrix: 'auto'|'refactor'|'sparse'|'dense',
    *   events: {n, direction:Int8Array, enabled?:Uint8Array, fun(t,y,out)} or null (all terminal),
    *   tStart (segment start for events), saveAt (ascending times to read the solution at),
+   *   ownRows, gridTimes, ownGrid, onGrid (runModel's: its output times read off this method's
+   *   own polynomial and handed over as they are passed, see there),
    *   onAccepted(t, y), onStep(t, nsteps) -> false to abort, debug(info)
    * @returns {{t: number, y: Float64Array, stopped: object|null, series: object|null, stats: object}}
    */
@@ -160,6 +162,9 @@
       while (i < saveAt.length && tdir * (tfinal - saveAt[i]) > 0) inner.push(saveAt[i++]);
       while (i < saveAt.length && tdir * (tfinal - saveAt[i]) >= 0) atEnd.push(saveAt[i++]);
     }
+    // The driver's output times, where it asks for this method's own values at them.
+    const handsOver = !saveAt && !!opts.ownRows && !!opts.gridTimes && !!opts.ownGrid && opts.ownGrid(true);
+    if (handsOver) for (const tq of opts.gridTimes) if (tdir * (tq - t0) > 0 && tdir * (tfinal - tq) > 0) inner.push(tq);
     const nonNegative = [];
     if (opts.nonNegative) for (let i = 0; i < y0.length; i++) if (opts.nonNegative[i]) nonNegative.push(i);
     const absolute = [];
@@ -193,6 +198,8 @@
       events: opts.events || null,
       tStart: opts.tStart,
       onAccepted: opts.onAccepted,
+      onOutput: handsOver ? (tq, at) => opts.onGrid(tq, at) : undefined,
+      endsOnly: handsOver,
       onStep: opts.onStep,
       debug: opts.debug,
     });
@@ -256,7 +263,9 @@
       }
       // Dormand-Prince reads the output times off its own quartic, which on
       // its long steps beats the cubic the driver would draw between them;
-      // Rosenbrock 2-3's own is a quadratic, and it leaves them to the driver.
+      // Rosenbrock 2-3's own is a quadratic, and it leaves them to the driver:
+      // asked for its own values too (ownRows), since that quadratic begins
+      // with the equations' slope at the start, as the cubic does.
       let tspan = [t0, tfinal];
       let onOutput;
       if (id === 'dp45' && opts.gridTimes && opts.ownGrid && opts.ownGrid(true)) {
@@ -504,7 +513,18 @@
    *                         nonNegative (bool), matrix, jacobianMode ('analytic'|'numeric'),
    *                         maxOrder, onProgress(t, nsteps), maxPoints (how many
    *                         points to keep; the store is thinned to stay inside it),
+   *                         onKept(nsteps, kept) (after every step: what is kept of the
+   *                         run so far, { t, y, gridT, gridY }, the driver's own lists, to
+   *                         be read and not changed: a caller whose run may be ended from
+   *                         outside, a worker's, takes from them what is to be left of it),
    *                         outputTimes (seconds; defaults to the model's <TIMES> section),
+   *                         ownRows (the values at those times read off each method's own
+   *                         interpolant: see the output grid below),
+   *                         keepRow ((t, before, after) => bool: whether the row at an output
+   *                         time is worth keeping, `before` and `after` being the steps on
+   *                         either side of it; every one is, unless given. A model's own
+   *                         consistentInitial is told of such a row by `between`, and may
+   *                         leave one that is on its constraints already as it is),
    *                         maxEvents (how many events a run may apply before it is
    *                         stopped with an error; MAX_EVENTS unless given)
    * @returns {{t: Float64Array, y: Float64Array[], grid: object|null, events: object[], stats: object}}
@@ -688,24 +708,80 @@
       1e-8. It hands the rows over in order through `onGrid`, and the cubic
       takes over again from its last accepted step when it stops.
     */
+    /*
+      Every method but one does when `ownRows` is set. The cubic reads the
+      slope at both ends off the equations, and where two reactions run fast
+      against each other that slope is the difference of two large numbers:
+      what the step is allowed to be out by, times the fast constant, times a
+      step that by then is long. On rtm.html's own first model the cubic was
+      out by 70,000 times the most a species ever comes to, between two steps
+      that were right to seven digits; the NDF's polynomial through its last
+      points was as right as they are. That page asks for this; facsimile.html
+      does not, and has the numbers it had. The one is Rosenbrock 2-3, whose
+      own curve leans on such a slope as well: it has the cubic still, each
+      slope held so that the curve stays between the two ends.
+
+      The rows of a step come before the step's end is known, so they wait for
+      it (`waiting`), and `keepRow` is asked with both ends in hand.
+    */
     let solverGrid = false;
+    const keepRow = typeof opts.keepRow === 'function' ? opts.keepRow : null;
+    const waiting = [];
     const ownGrid = (on) => { solverGrid = !!on && !!wanted; return solverGrid; };
     const onGrid = (tq, yq) => {
       if (!solverGrid || gi >= wanted.length || wanted[gi] !== tq) return;
-      gridT.push(tq);
-      gridY.push(Float64Array.from(yq));
+      waiting.push([tq, Float64Array.from(yq)]);
       gi++;
+    };
+    const handOver = (t1) => {
+      for (const [tq, yq] of waiting) {
+        if (keepRow && !keepRow(tq, prevT, t1)) continue;
+        // An algebraic variable read off a polynomial is put back on its constraint, as below.
+        if (algMass) {
+          const put = settle(gridModel, tq, yq, { rtol: 1e-12, between: !!keepRow });
+          if (keepRow && put && put.solved === false) continue;
+        }
+        gridT.push(tq);
+        gridY.push(yq);
+      }
+      waiting.length = 0;
     };
     const fillGrid = (t1, y1) => {
       if (!wanted) return;
+      if (waiting.length) handOver(t1);
       if (solverGrid) { prevT = t1; prevY.set(y1); return; }
       if (!(t1 > prevT)) { prevT = t1; prevY.set(y1); return; }
       if (gi < wanted.length && wanted[gi] <= t1) {
         const h = t1 - prevT;
         model.rhs(prevT, prevY, fa);
         model.rhs(t1, y1, fb);
+        /*
+          A species kept from going below nought stands still where the
+          equations would take it further, and the solver took its slope for
+          nought there. The equations' own slope, down through nought, had the
+          cubic swing to either side of it between two steps at nought: a
+          sulphate used up read 3e-5 one way and the other, and so did the
+          comparison of two runs and the median of a hundred.
+        */
+        if (nonNegative) {
+          for (let i = 0; i < n; i++) {
+            if (!nonNegative[i]) continue;
+            if (prevY[i] <= 0 && fa[i] < 0) fa[i] = 0;
+            if (y1[i] <= 0 && fb[i] < 0) fb[i] = 0;
+          }
+        }
+        if (opts.ownRows) {
+          for (let i = 0; i < n; i++) {
+            const d = (y1[i] - prevY[i]) / h;
+            const least = Math.min(0, 3 * d);
+            const most = Math.max(0, 3 * d);
+            fa[i] = Math.min(most, Math.max(least, fa[i]));
+            fb[i] = Math.min(most, Math.max(least, fb[i]));
+          }
+        }
         while (gi < wanted.length && wanted[gi] <= t1) {
           const tq = wanted[gi];
+          if (keepRow && !keepRow(tq, prevT, t1)) { gi++; continue; }
           const u = Math.min(1, Math.max(0, (tq - prevT) / h));
           const u2 = u * u, u3 = u2 * u;
           const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u;
@@ -718,15 +794,20 @@
             yq[i] = (algMass && !algMass[i])
               ? h00 * prevY[i] + h01 * y1[i]
               : h00 * prevY[i] + h10 * h * fa[i] + h01 * y1[i] + h11 * h * fb[i];
+            // Nor below nought between two points that are not.
+            if (nonNegative && nonNegative[i] && yq[i] < 0 && prevY[i] >= 0 && y1[i] >= 0) yq[i] = 0;
           }
           // And then put back on its constraint. Interpolating between two
           // points that each satisfy g = 0 does not give a point that does:
           // on Robertson's problem the reported sum of the three species was
           // out by 3e-4 where the solver's own steps hold it to rounding.
-          if (algMass) settle(gridModel, tq, yq, { rtol: 1e-12 });
+          gi++;
+          if (algMass) {
+            const put = settle(gridModel, tq, yq, { rtol: 1e-12, between: !!keepRow });
+            if (keepRow && put && put.solved === false) continue;
+          }
           gridT.push(tq);
           gridY.push(yq);
-          gi++;
         }
       }
       prevT = t1;
@@ -757,10 +838,15 @@
       : baseAtol;
     let t0 = 0, y = y0, info = null, stoppedBy = null;
     const started = Date.now();
+    let accepted = 0;
+    const kept = { t: T, y: Y, gridT, gridY };
+    const { onKept } = opts;
     // What has been integrated so far, for a caller to show when a run fails.
     const partial = () => ({
       t: Float64Array.from(T), y: Y, events: eventLog,
       grid: wanted ? { t: Float64Array.from(gridT), y: gridY } : null,
+      // The steps taken; what the solver counted besides goes with the segment that failed.
+      stats: { ...total, nsteps: accepted, points: T.length, stride },
     });
     const maxEvents = opts.maxEvents ?? MAX_EVENTS;
     for (let seg = 0; ; seg++) {
@@ -793,7 +879,7 @@
         // form it every step. Never for a differenced one: a difference taken
         // once, where much of the state is zero, loses entries to rounding.
         jacobianConstant: analytic && !!model.jacobianConstant,
-        gridTimes: wanted, onGrid, ownGrid,
+        gridTimes: wanted, onGrid, ownGrid, ownRows: !!opts.ownRows,
         carry, tableCorners, hints: opts.hints,
         // Named one by one rather than spread, so that a solver can only be
         // handed what this driver knows it means. The cost of that is that a
@@ -802,7 +888,7 @@
         minOrder: opts.minOrder, kappa: opts.kappa, maxJacAge: opts.maxJacAge,
         smoothEst: opts.smoothEst, belowTolRun: opts.belowTolRun,
         autoAtol: opts.autoAtol,
-        onAccepted: (t, yy) => { fillGrid(t, yy); remember(t, yy); },
+        onAccepted: (t, yy) => { accepted++; fillGrid(t, yy); remember(t, yy); if (onKept) onKept(accepted, kept); },
         onStep: opts.onProgress ? (t, ns) => opts.onProgress(t, ns + total.nsteps, T.length) : null,
         });
       } catch (e) {

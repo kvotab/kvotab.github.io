@@ -929,11 +929,13 @@
               const f = unit.includes('cm3') ? 1 : unit.includes('dm3') ? 1e3 : unit.includes('m3') ? 1e6 : 1;
               this.phaseVm.set(phase, v[0] * f);
             }
-          } else if (phase && /^-(t_c|p_c|omega)$/i.test(tokens[0]) && tokens.length > 1) {
-            const v = Number(tokens[1]);
-            if (Number.isFinite(v)) {
+          } else if (phase && /^(?:t_c|p_c|omega)$/.test((lkOption(block, line) || {}).opt)) {
+            // A gas's critical constants, with the dash or without, as phreeqc.dat has Ntg(g)'s T_c.
+            const { opt, words } = lkOption(block, line);
+            const v = Number(words[0]);
+            if (words.length && Number.isFinite(v)) {
               const c = this.critical.get(phase) || { tc: 0, pc: 0, omega: 0 };
-              c[{ '-t_c': 'tc', '-p_c': 'pc', '-omega': 'omega' }[tokens[0].toLowerCase()]] = v;
+              c[{ t_c: 'tc', p_c: 'pc', omega: 'omega' }[opt]] = v;
               this.critical.set(phase, c);
             }
           } else if (last && line.includes('=') && !tokens[0].startsWith('-')) {
@@ -3164,9 +3166,9 @@
           const c = ctx.mol(sp);
           if (name === 'act') return a === null ? RL.num(0) : RL.atom(a, true, false);
           if (name === 'mol') return c === null ? RL.num(0) : RL.atom(c, true, false);
-          // PHREEQC's -999.999 for a species the water has none of.
-          if (name === 'la') return a === null ? RL.num(-999.999) : rlFn('log10', RL.atom(a, true, false));
-          if (name === 'lm') return c === null ? RL.num(-999.999) : rlFn('log10', RL.atom(c, true, false));
+          // PHREEQC's own number for a species the water has none of, as its BASIC gives it.
+          if (name === 'la') return a === null ? RL.num(-99.99) : rlFn('log10', RL.atom(a, true, false));
+          if (name === 'lm') return c === null ? RL.num(-99.99) : rlFn('log10', RL.atom(c, true, false));
           if (a === null || c === null) return RL.num(name === 'gamma' ? 0 : 0);
           const g = rlBin('/', RL.atom(a, true, false), RL.atom(c, true, false));
           return name === 'gamma' ? g : rlFn('log10', g);
@@ -5089,7 +5091,7 @@
     const out = [];
     out.push(path ? `# ${o.water.name || 'The water'} where PHREEQC's path starts (below), written on ${date}.`
       : `# ${o.water.name || 'The water'} as PHREEQC leaves it, written on ${date}.`);
-    out.push(`# Database: ${o.database.name || 'unnamed'}.`);
+    out.push(`# Database: ${o.database.said || o.database.name || 'unnamed'}.`);
     out.push(`# PHREEQC: ${fmtG(tc, 6)} C, ionic strength ${fmtG(w.mu, 4)} mol/kgw, pH ${w.pH.toFixed(4)} `
       + `(-log a), -log m(H+) ${(-log10(w.mH)).toFixed(4)}, pe ${w.pe.toFixed(3)}, `
       + `a(H2O) ${w.aw.toFixed(6)}, charge balance ${fmtG(w.cb, 3)} eq/kgw.`);
@@ -5624,22 +5626,29 @@
     if (eUsed) {
       out.push(`${'e-'.padEnd(width)}${''.padEnd(follow ? width2 : 0)}electron${holdPe ? `  pe=${fmtG(w.pe, 15)}  fixed` : ''}`);
     }
+    // The room a mole of a solid takes up, the database's -Vm: on its line, but where <VOLUMES> has it. An alternative
+    // reaction's amount is of another formula than its phase's, and a gas, CO2(g), is no solid.
+    const vmOnLine = (v) => (v > 0 ? `  Vm=${fmtG(v, 12)}` : '');
+    const vmSolid = (phase) => (/\(g\)$/.test(phase) ? NaN : db.phaseVm.get(phase));
+    const vmListed = (phase) => (volLines.length ? NaN : vmSolid(phase));
     for (const mn of minerals) {
       const amount = fmtG(mn.amount, 15);
       // PHREEQC's dissolve_only, precipitate_only, -force_equality.
-      const flags = `${mn.only ? `  ${mn.only}_only` : ''}${mn.forced ? '  force_equality' : ''}`;
+      const flags = `${mn.only ? `  ${mn.only}_only` : ''}${mn.forced ? '  force_equality' : ''}${mn.alt ? '' : vmOnLine(vmListed(mn.phase))}`;
       out.push(`${mn.name.padEnd(width)}${follow ? `${amount.padEnd(width2)}mineral` : `${amount}  mineral`}${flags}`);
     }
     for (const ss of solids) {
       for (const c of ss.comps) {
         const amount = fmtG(c.amount, 15);
-        out.push(`${c.name.padEnd(width)}${follow ? `${amount.padEnd(width2)}mineral` : `${amount}  mineral`}`);
+        out.push(`${c.name.padEnd(width)}${follow ? `${amount.padEnd(width2)}mineral` : `${amount}  mineral`}${vmOnLine(vmListed(c.phase))}`);
       }
     }
     // A kinetic reactant: what is left of it, which its rate takes and gives.
     for (const k of kinetics) {
       const amount = fmtG(k.amount, 15);
-      out.push(`${k.name.padEnd(width)}${follow ? `${amount.padEnd(width2)}mineral` : `${amount}  mineral`}`);
+      // As much of each phase as its formula has; of a formula that is no phase the database says nothing.
+      const vm = k.comp.formula.reduce((s, [f, coef]) => s + coef * (vmSolid(phaseKey.get(f.toLowerCase())) || NaN), 0);
+      out.push(`${k.name.padEnd(width)}${follow ? `${amount.padEnd(width2)}mineral` : `${amount}  mineral`}${vmOnLine(vm)}`);
     }
     for (const g of gases) {
       const amount = fmtG(g.amount, 15);
@@ -5745,10 +5754,20 @@
       none that goes with temperature.
     */
     const tkW = tc + 273.15;
+    // To ten decimals, and no more of them than it takes.
+    const ten = (v) => String(Number(v.toFixed(10)));
     const kText = (terms, here) => {
-      if (!terms || (terms[1] === 0 && terms.slice(2).every((v) => v === 0))) return `logK = ${here.toFixed(10)}`;
-      const off = here - kCalc(terms, tkW);
-      if (terms.slice(2).every((v) => v === 0)) return `logK = ${(terms[0] + off).toFixed(10)}, dH = ${fmtG(terms[1], 12)}`;
+      if (!terms || (terms[1] === 0 && terms.slice(2).every((v) => v === 0))) return `logK = ${ten(here)}`;
+      /*
+        What moves it, or nothing where the two are the same number but for
+        the last digit of the sum: 8.68, as the database has it, and not
+        8.679999999999964.
+      */
+      const sum = Math.abs(terms[0]) + Math.abs(terms[1]) + Math.abs(terms[2]) + Math.abs(terms[3] * tkW) + Math.abs(terms[4] / tkW)
+        + Math.abs(terms[5] * Math.log10(tkW)) + Math.abs(terms[6] / (tkW * tkW)) + Math.abs(terms[7] * tkW * tkW);
+      const moved = here - kCalc(terms, tkW);
+      const off = Math.abs(moved) > 1e-14 * sum ? moved : 0;
+      if (terms.slice(2).every((v) => v === 0)) return `logK = ${ten(terms[0] + off)}, dH = ${fmtG(terms[1], 12)}`;
       const a = terms.slice(2);
       a[0] += terms[0] + terms[1] / (Math.LN10 * R_KJ * 298.15) + off;
       a[2] -= terms[1] / (Math.LN10 * R_KJ);
@@ -7056,14 +7075,24 @@
     }
 
     // --- phases worth a column ----------------------------------------------
+    // Those asked for by name are found whatever their capitals, as PHREEQC finds them; one the database lacks is said.
     let phases;
-    if (o.phases && o.phases.length) phases = o.phases.slice();
-    else {
+    const unknownPhases = [];
+    // Of those not asked for by name, the ones this near saturation in some water, or nearer.
+    const floor = o.siFloor != null ? o.siFloor : -3;
+    if (o.phases && o.phases.length) {
+      const known = new Map(db.phases.map((ph) => [ph.toLowerCase(), ph]));
+      phases = [];
+      for (const p of o.phases) {
+        const ph = known.get(p.toLowerCase());
+        if (!ph) unknownPhases.push(p);
+        else if (!phases.includes(ph)) phases.push(ph);
+      }
+    } else {
       const best = new Map();
       for (const r of good) {
         for (const [p, si] of r.pq.phases) if (si > -990) best.set(p, Math.max(best.has(p) ? best.get(p) : -1e9, si));
       }
-      const floor = o.siFloor != null ? o.siFloor : -3;
       phases = [...best].sort((a, b) => b[1] - a[1]).filter(([, si]) => si >= floor).map(([p]) => p);
     }
     // The model's own minerals always: what it holds, PHREEQC can look at; and its gases.
@@ -7119,7 +7148,7 @@
         });
       }
       gas = { fixed: gasModel.fixed, volume: gasModel.volume, pressure: gasModel.pressure,
-        species: gasSpecies.map((g) => g.name), compared, gap: worst.by, worst: worst.name,
+        species: gasSpecies.map((g) => g.name), phases: gasSpecies.map((g) => g.phase), compared, gap: worst.by, worst: worst.name,
         t: worst.at ? worst.at.t : null, cell: worst.at ? worst.at.cell : null };
     }
 
@@ -7166,7 +7195,7 @@
             if (Math.abs(by) > Math.abs(worst.by)) worst = { by, at: r, name: n };
           });
         }
-        return { name: def.name, members: names, binary: def.coef === 'binary', compared, gap: worst.by, worst: worst.name,
+        return { name: def.name, members: names, phases: phase, binary: def.coef === 'binary', compared, gap: worst.by, worst: worst.name,
           t: worst.at ? worst.at.t : null, cell: worst.at ? worst.at.cell : null };
       });
     }
@@ -7214,13 +7243,15 @@
     const drift = [];
     const unchecked = [];
     const isWater = (t) => t.n === 'H2O' && !model.species.includes('H2O');
+    const byIndex = new Set([...minerals, ...gasSpecies].map((x) => x.name));
     for (const e of modelEquilibria(o.modelText)) {
       const reac = e.reac.filter((t) => !isWater(t));
       const prod = e.prod.filter((t) => !isWater(t));
       const all = [...reac, ...prod].every((t) => mapped.has(t.n));
-      // An exchanger's relations are looked at with the exchanger, whole; a surface's with the surface.
-      const onEx = (t) => exBack.has(t.n) || exMasterBack.has(t.n) || sfBack.has(t.n) || t.n === electron;
-      if (!all) { if (![...reac, ...prod].every((t) => mapped.has(t.n) || onEx(t))) unchecked.push(e.rel); continue; }
+      // An exchanger's relations are looked at with the exchanger, whole; a surface's with the surface; a mineral's and a
+      // gas's by its saturation index.
+      const apart = (t) => exBack.has(t.n) || exMasterBack.has(t.n) || sfBack.has(t.n) || t.n === electron || byIndex.has(t.n);
+      if (!all) { if (![...reac, ...prod].every((t) => mapped.has(t.n) || apart(t))) unchecked.push(e.rel); continue; }
       const conv = (terms) => terms.map((t) => ({ c: t.c, n: mapped.get(t.n).p }));
       const water = e.prod.filter(isWater).reduce((a, t) => a + t.c, 0) - e.reac.filter(isWater).reduce((a, t) => a + t.c, 0);
       drift.push({ rel: e.rel, reac: conv(reac), prod: conv(prod), water });
@@ -7345,12 +7376,18 @@
       solids: solidCheck,
       unchecked,
       phases,
+      floor: o.phases && o.phases.length ? null : floor,
+      // In how many of the waters looked at there is nothing to make a phase of, an element of it missing: no index there.
+      without: phases.map((p) => ({ phase: p, none: good.filter((r) => !r.pq.phases.has(p)).length, of: good.length }))
+        .filter((x) => x.none),
+      unknownPhases,
+      named: !!(o.phases && o.phases.length),
     };
 
     const unit = o.unit || 'model time unit';
     const csv = () => {
-      const head = [`t (${unit})`, 'cell', 'layer', 'ionic strength (mol/kgw)', 'pH (-log a H+)',
-        '-log m(H+)', 'charge balance (eq/kgw)', 'a(H2O)', ...phases.map((p) => `SI ${p}`)];
+      const head = [`time (${unit})`, 'cell', 'layer', 'ionic strength (mol/kgw)', 'pH (-log a H+)',
+        '-log m(H+)', 'charge balance (eq/kgw)', 'a(H2O)', ...phases.map((p) => `SI(${p})`)];
       const lines = [head.map(csvCell).join(',')];
       for (const r of rows) {
         const q = r.pq;
@@ -7478,7 +7515,7 @@
   }
 
   return {
-    readDatabase, readAssemblage, readSurfaces, Database, parseSide, normalise, countAtoms, rtmName, elementOf, normLabel,
+    KEYWORDS, KEYWORD_NAMES, readDatabase, readAssemblage, readSurfaces, Database, parseSide, normalise, countAtoms, rtmName, elementOf, normLabel,
     punchBlock, parseRows, modelEquilibria, modelElectron, modelPotentials, waterToModel, viewRun, fmtG, SEL, sitParam,
     readGasPhases, modelGas, kCalc, lkOption, readSolidSolutions, ssEnergies, readRates, readKinetics, withoutKinetics,
     rateLaw, readTransport, readInverse, inversePhases, transportBeside, readPath, pathStart, stepUnit, pathBeside,

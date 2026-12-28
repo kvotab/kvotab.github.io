@@ -39,6 +39,22 @@
   background: var(--bg-secondary);
 }
 
+/*
+  Until the page's last script has run (rtm.html's head, rtm-ui.js) what cannot
+  be used yet is inert, and looks as a control does that is switched off. Not
+  for the first moment: on a page that is there at once it would be a flash.
+*/
+.rtm-loading .rtm { cursor: progress; }
+.rtm-loading .rtm [inert] { animation: rtm-not-yet 0s 0.4s forwards; }
+@keyframes rtm-not-yet { to { opacity: 0.5; } }
+/* What there is to start from, whose cards are drawn by the page. */
+.rtm-loading .rtm-start { visibility: hidden; }
+/* What is missing of the page, said over it: the page takes what height that leaves, and the window does not scroll. */
+.content:has(> #rtmMissing) { display: flex; flex-direction: column; }
+#rtmMissing { flex: 0 0 auto; }
+#rtmMissing + .rtm { flex: 1 1 0; min-height: 0; height: auto; }
+#rtmMissing .rtm-btn { margin-left: 6px; }
+
 .rtm-resize {
   cursor: col-resize;
   touch-action: none; /* (else a finger that drags it is taken to scroll, and the drag ends) */
@@ -138,6 +154,7 @@
 .rtm-about .rtm-about-more { margin: 0; }
 .rtm-facts { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
 .rtm-facts p { margin: 0 0 4px; }
+.rtm-facts + .rtm-more { margin: 2px 0 0; font-size: 12px; }
 .rtm-about:not([hidden]) + .rtm-facts { padding-top: 8px; border-top: 1px solid var(--border-color); }
 .rtm-muted { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .rtm-muted[hidden] { display: none; }
@@ -156,6 +173,10 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.rtm-more[hidden] { display: none; }
+/* Under the Solver heading: what the reader has set there. */
+.rtm-solver-other { margin: 0 0 10px; }
+.rtm-solver-other .rtm-more { margin: 0; }
 #rtmAdvanced[hidden] { display: none; }
 
 /* ---- buttons ------------------------------------------------------------ */
@@ -165,8 +186,9 @@
 .rtm-keep label { display: inline-flex; align-items: center; gap: 4px; }
 .rtm-keep label[hidden] { display: none; }
 .rtm-keep select { max-width: 150px; }
+.rtm-keep .rtm-more { margin: 0; }
 /* Its (i) at the panel's right, as every other (i) of the panel is. */
-.rtm-keep .kvot-info-slot { margin-left: auto; }
+.rtm-actions .kvot-info-slot { align-self: center; margin-left: auto; }
 .rtm-btn {
   padding: 5px 14px;
   border: 1px solid transparent;
@@ -281,6 +303,21 @@
   margin-left: -8px;
   padding-left: 8px;
 }
+/* What is to be seen until it is over: a line under the tabs for each (rtm-ui-core.js notice). */
+.rtm-notices { flex: none; }
+.rtm-notice {
+  margin: 8px 14px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--input-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.rtm-notice.warn { border-left-color: var(--color-kvot-bright); }
+.rtm-notice.error { border-left-color: var(--color-kvot-accent); }
+.rtm-notice .rtm-more { margin: 0 0 0 6px; }
+
 /*
   The bar: the kvot mark (in the full window), the tabs, and the two buttons at
   its end. The tabs scroll sideways when they do not fit, and the buttons stay
@@ -404,6 +441,8 @@
 :root.rtm-full .rtm-tabbar .rtm-fullonly { display: inline-flex; }
 .rtm-fullbtn .rtm-full-in, :root.rtm-full .rtm-fullbtn .rtm-full-out { display: none; }
 :root.rtm-full .rtm-fullbtn .rtm-full-in { display: inline; }
+/* As an app the page has a window of its own, and stays without the site around it. */
+:root.rtm-app .rtm-tabbar :is(.rtm-homelink, .rtm-fullbtn) { display: none; }
 /*
   A pane keeps the room of a scroll bar whether it has one or not. Without
   it the bar that comes with a taller table narrows the row of settings over
@@ -516,6 +555,51 @@
 .rtm-menu-item:hover, .rtm-menu-item:focus-visible { background: var(--bg-surface); outline: none; }
 .rtm-menu-item:disabled { opacity: 0.5; cursor: not-allowed; }
 .rtm-menu-sep { height: 1px; margin: 4px 6px; background: var(--border-color); }
+/* Words offered at the cursor while the model text is typed (rtm-ui-offer.js puts the list in its place). */
+.rtm-offers {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  width: max-content;
+  min-width: 14rem;
+  max-width: min(36rem, calc(100vw - 16px));
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  overflow: visible;
+}
+.rtm-offers-list { position: relative; max-height: 15rem; overflow-y: auto; overscroll-behavior: contain; }
+.rtm-offer { display: flex; align-items: baseline; gap: 14px; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+/* The sentences one under the other, whatever the words before them. */
+@supports (grid-template-columns: subgrid) {
+  .rtm-offers-list { display: grid; grid-template-columns: fit-content(16rem) minmax(0, 1fr); }
+  .rtm-offer { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
+.rtm-offer b { flex: 0 0 auto; min-width: 5rem; font: 600 12px/1.45 var(--font-mono); overflow-wrap: anywhere; }
+.rtm-offer span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: 12px/1.45 var(--font-sans);
+}
+.rtm-offer:hover { background: var(--bg-surface); }
+.rtm-offer[aria-selected="true"] { background: var(--accent-fill); color: #fff; }
+.rtm-offer[aria-selected="true"] span { color: inherit; }
+.rtm-offers-foot { margin: 4px 6px 2px; padding-top: 5px; border-top: 1px solid var(--border-color); color: var(--text-muted); font-size: 11px; }
+@media (pointer: coarse) {
+  .rtm-offer { padding: 10px 8px; }
+  .rtm-offers-foot { display: none; }
+}
+/* What a screen reader is told of the list as it comes. */
+.rtm-offers-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A heading over a group of formats, where a menu has several (the batch's). */
 .rtm-menu-head { padding: 6px 10px 2px; color: var(--text-muted); font: 400 11px var(--font-sans); }
 .rtm-menu-head[hidden], .rtm-menu-sep[hidden] { display: none; }
@@ -832,6 +916,12 @@
 .rtm-fit-result th, .rtm-fit-result td { padding: 2px 10px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
 .rtm-fit-result th { font-weight: 600; border-bottom: 1px solid var(--border-color); }
 .rtm-fit-result p { margin: 4px 0; }
+/* What a fit has to say of itself: lines to be read, none longer than a line of the Help. */
+.rtm-fit-result p, .rtm-fit-result .rtm-notice { max-width: 100ch; }
+.rtm-fit-result .rtm-notice { margin: 6px 0; }
+.rtm-fit-result h4 { margin: 12px 0 2px; font-size: 12px; }
+.rtm-fit-visit td { vertical-align: top; }
+.rtm-fit-visit tr[aria-current] td { font-weight: 600; }
 /* Every species in numbers, under Against time: each species a button that ticks it, a ticked one in the accent. */
 .rtm-every { margin-top: 10px; }
 .rtm-every .rtm-every-name {
@@ -988,9 +1078,40 @@
 .rtm-change-out { background: color-mix(in srgb, var(--accent-fill) 24%, transparent); border-radius: 2px; }
 .rtm-change-in { background: color-mix(in srgb, var(--accent-success) 30%, transparent); border-radius: 2px; }
 
-/* The warnings under the model text, one a line. */
-.rtm-model-note { margin: 11px 0; padding: 0; list-style: none; }
-.rtm-model-note li + li { margin-top: 2px; }
+/* What is wrong with the model text, or may be (rtm-ui-problems.js): under the text, one a line behind a mark in its tone,
+   the list's own scroll bar where there are many; and the same places underlined in the text. */
+.rtm-problems {
+  flex: none;
+  margin: 6px 0 0;
+  max-height: min(11.5em, 30vh);
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--color-kvot-bright);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+.rtm-problems[hidden] { display: none; }
+.rtm-problems.errors { border-left-color: var(--accent-fill); }
+.rtm-problems-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  padding: 5px 10px 3px;
+  background: var(--bg-surface);
+}
+.rtm-problems-head[hidden], .rtm-problems-head [hidden] { display: none; }
+.rtm-problems-head .rtm-more { margin: 0; }
+.rtm-model-note { margin: 0; padding: 5px 10px 6px; list-style: none; }
+.rtm-problems-head:not([hidden]) + .rtm-model-note { padding-top: 0; }
+.rtm-model-note li + li { margin-top: 4px; }
+::highlight(rtm-bad) { text-decoration: underline wavy #e5484d; }
+::highlight(rtm-odd) { text-decoration: underline wavy #c98a00; }
 /* A line of the model text a warning or an error names: a link to it, in the accent as text. */
 .rtm-line-link {
   padding: 0;
@@ -1031,6 +1152,359 @@
 .rtm-save-ready .rtm-save-name { margin: 0 0 8px; font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
 .rtm-save-ready .rtm-muted { margin: 0 0 12px; }
 .rtm-save-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---- windows over the page ------------------------------------------------
+   A <dialog> each: a head with what it is and its cross, what it holds, and a
+   foot with its buttons, the one that does what the window is for last
+   (rtm-ui-panel.js openWindow).
+   ------------------------------------------------------------------------ */
+.rtm-win {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 13px/1.5 var(--font-sans);
+  overflow: hidden;
+}
+.rtm-win.wide {
+  width: min(1080px, calc(100vw - 32px));
+  height: min(720px, calc(100vh - 32px));
+  height: min(720px, calc(100dvh - 32px));
+}
+.rtm-win[open] { display: flex; flex-direction: column; }
+.rtm-win::backdrop { background: var(--menu-scrim, rgba(0, 0, 0, 0.45)); }
+.rtm-win-head {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+.rtm-win-head h2 { margin: 0; padding: 10px 16px; font: 600 14px/1.5 var(--font-sans); color: var(--text-primary); }
+.rtm-win-body { flex: 1 1 auto; min-height: 0; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.rtm-win-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-color);
+}
+.rtm-win-foot .rtm-more { margin: 0; font-size: 12px; }
+.rtm-win-foot .rtm-more[hidden] { display: none; }
+.rtm-win-said { flex: 1 1 12rem; min-width: 0; color: var(--text-secondary); font-size: 12px; }
+/* What is known of a thing, a line each: its name, and what it is. */
+.rtm-facts-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
+.rtm-facts-table th, .rtm-facts-table td { padding: 5px 0; border-top: 1px solid var(--border-color); text-align: left; vertical-align: baseline; }
+.rtm-facts-table tr:first-child > * { border-top: 0; padding-top: 0; }
+.rtm-facts-table th { width: 11rem; padding-right: 14px; color: var(--text-secondary); font-weight: 500; }
+.rtm-facts-table td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* The window that tells what of the page is kept in the browser: how much of each part, at the right. */
+.rtm-offline > p { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-primary); }
+.rtm-offline > p.rtm-muted { margin: 12px 0 0; font-size: 12px; color: var(--text-secondary); }
+.rtm-offline > p:empty { display: none; }
+.rtm-offline .rtm-facts-table th, .rtm-keeps .rtm-facts-table th { width: auto; }
+.rtm-offline .rtm-facts-table td, .rtm-keeps .rtm-facts-table td { text-align: right; white-space: nowrap; color: var(--text-secondary); }
+.rtm-keeps .rtm-facts-table td + td { width: 1%; padding-left: 16px; }
+.rtm-keeps .rtm-more { margin: 0; font-size: 12px; }
+.rtm-keeps p { margin: 14px 0 0; }
+/* The equations of a model: a part each, and in it a line for each reaction or species, its equations, what they have a value
+   for, and what else is to be known of them (rtm-equations.js writes what stands under a heading). */
+.rtm-win.rtm-equations { width: min(940px, calc(100vw - 32px)); height: min(820px, calc(100vh - 32px)); height: min(820px, calc(100dvh - 32px)); }
+.rtm-eq-parts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+.rtm-eq-parts .rtm-more { margin: 0; font-size: 12px; }
+.rtm-equations h3 { margin: 26px 0 8px; font: 600 15px/1.4 var(--font-sans); scroll-margin-top: 12px; }
+.rtm-equations section > p { max-width: 48rem; margin: 0 0 10px; }
+.eq { padding: 9px 0; border-top: 1px solid var(--border-color); }
+.eq p { margin: 0; }
+.eq .of { overflow-wrap: anywhere; }
+.eq .of b { display: inline-block; min-width: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.eq .of small { margin-left: 8px; font-size: 12px; color: var(--text-secondary); }
+.eq .is { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 28px; padding: 5px 0 5px 26px; overflow: auto hidden; }
+.eq .is math { font-size: calc(17px * var(--k, 1)); }
+/* One that goes on in the next line, between two of its pieces. */
+.eq .is.long { display: block; padding-left: 56px; line-height: 2; }
+.eq .is.long math:first-child { margin-left: -30px; }
+.eq .at { font-size: 12px; color: var(--text-secondary); }
+.eq .with, .rtm-equations section > .with { margin-top: 3px; padding-left: 26px; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
+.eq .with .v { white-space: nowrap; }
+.eq .with .v math { font-size: 14px; color: var(--text-primary); }
+.eq-table { margin: 12px 0 0; overflow-x: auto; }
+.eq-table table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.eq-table th, .eq-table td { padding: 4px 18px 4px 0; border-top: 1px solid var(--border-color); text-align: right; white-space: nowrap; }
+.eq-table thead th { border-top: 0; color: var(--text-secondary); font-weight: 600; vertical-align: bottom; }
+.eq-table th:first-child { font-weight: 500; text-align: left; }
+/* The runs kept to compare with: a line each, and under them all of them beside the run on show. */
+.rtm-win.rtm-kept-runs { width: min(820px, calc(100vw - 32px)); }
+.rtm-kept-run { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 9px 0; border-top: 1px solid var(--border-color); font-size: 12px; }
+.rtm-kept-run:first-child { padding-top: 0; border-top: 0; }
+.rtm-kept-run-call { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.rtm-kept-run-call input {
+  box-sizing: border-box;
+  width: 13rem;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: 13px var(--font-sans);
+}
+.rtm-kept-run-of { flex: 1 1 12rem; min-width: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.rtm-kept-run-does { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.rtm-kept-run-does .rtm-more { margin: 0; font-size: 12px; }
+.rtm-kept-run-does .rtm-more:disabled { color: var(--text-muted); text-decoration: none; cursor: default; }
+.rtm-kept-run-unkept { flex: 1 0 100%; margin: 0; padding-left: 8px; border-left: 3px solid var(--color-kvot-bright); }
+#rtmKeptRunsNote { margin: 12px 0 0; font-size: 12px; color: var(--text-secondary); }
+#rtmKeptRunsList:empty + #rtmKeptRunsNote { margin: 0; }
+.rtm-kept-runs-table { margin: 12px 0 0; overflow-x: auto; }
+.rtm-kept-runs-table:empty { display: none; }
+.rtm-kept-runs-table .rtm-table { width: 100%; margin: 0; line-height: 1.5; }
+.rtm-kept-runs-table .rtm-table th {
+  padding: 5px 16px 5px 0;
+  border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-align: left;
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
+}
+.rtm-kept-runs-table .rtm-table thead th, .rtm-kept-runs-table .rtm-table th[colspan] { color: var(--text-primary); font-weight: 600; }
+.rtm-kept-runs-table .rtm-table th[colspan] { padding-top: 14px; }
+.rtm-kept-runs-table .rtm-table td { vertical-align: baseline; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rtm-kept-runs-table .rtm-table td.same, .rtm-kept-runs-table .rtm-table td.other { color: var(--text-muted); }
+/* The problems whose answer is known: each with what it is, how far off the page is, and how far off it may be. */
+.rtm-cases > p { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-primary); }
+.rtm-cases .rtm-table { width: 100%; margin: 0; line-height: 1.5; }
+.rtm-cases .rtm-table th { padding: 6px 14px 6px 0; color: var(--text-secondary); font-weight: 600; text-align: left; }
+.rtm-cases .rtm-table th[colspan] { padding-top: 14px; color: var(--text-primary); }
+.rtm-cases .rtm-table td { vertical-align: baseline; font-variant-numeric: tabular-nums; }
+.rtm-cases .rtm-table td:first-child { max-width: none; }
+.rtm-cases .rtm-table td + td { min-width: 6.5rem; }
+.rtm-cases .rtm-table .rtm-more { display: block; margin: 0; padding: 0; font: inherit; font-weight: 600; text-align: left; }
+.rtm-cases-bad { color: var(--color-kvot-accent); }
+@media (max-width: 640px) {
+  .rtm-cases .rtm-table { table-layout: fixed; }
+  .rtm-cases .rtm-table th:first-child:not([colspan]) { width: 54%; }
+  .rtm-cases .rtm-table td + td { min-width: 0; padding-right: 8px; overflow-wrap: anywhere; }
+}
+/* One of a few, side by side, the one that is on filled. */
+.rtm-seg { display: inline-flex; border: 1px solid var(--input-border); border-radius: 6px; overflow: hidden; }
+.rtm-seg button {
+  padding: 4px 10px;
+  border: 0;
+  border-left: 1px solid var(--input-border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: 12px var(--font-sans);
+  cursor: pointer;
+}
+.rtm-seg button:first-child { border-left: 0; }
+.rtm-seg button[aria-pressed="true"] { background: var(--accent-fill); color: #fff; }
+.rtm-seg button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -3px; }
+.rtm-seg button[aria-pressed="true"]:focus-visible { outline-color: #fff; }
+
+/* The earlier versions of the text: the list, and beside it what there is to see of the one chosen. */
+.rtm-version-body { display: grid; flex: 1 1 auto; grid-template-columns: minmax(15rem, 21rem) minmax(0, 1fr); min-height: 0; }
+.rtm-version-body[hidden] { display: none; }
+.rtm-version-list { min-height: 0; padding: 8px; border-right: 1px solid var(--border-color); overflow-y: auto; overscroll-behavior: contain; }
+.rtm-version-row {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0 6px 6px 0;
+  background: none;
+  color: var(--text-primary);
+  font: 12px/1.45 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.rtm-version-row:hover { background: var(--bg-surface); }
+.rtm-version-row[aria-current] { border-left-color: var(--accent-line); background: var(--bg-secondary); }
+.rtm-version-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.rtm-version-row > span { display: block; overflow-wrap: anywhere; }
+.rtm-version-when { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rtm-version-why { color: var(--text-secondary); }
+.rtm-version-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 16px 0; }
+.rtm-version-side .rtm-seg { align-self: flex-start; flex: none; }
+.rtm-version-look { flex: 1 1 auto; min-height: 0; margin: 10px 0 0; padding: 0 0 12px; overflow: auto; overscroll-behavior: contain; font-size: 12px; }
+.rtm-version-look:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.rtm-version-said { margin: 0 0 8px; color: var(--text-secondary); }
+.rtm-version-text { margin: 0; font: 12px/1.5 var(--font-mono); white-space: pre; }
+@media (max-width: 700px) {
+  .rtm-version-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 40%) minmax(0, 1fr); }
+  .rtm-version-list { border-right: 0; border-bottom: 1px solid var(--border-color); }
+}
+
+/* A chart as a figure: what is chosen of it, and beside that the picture as it is saved, at its own size where there is room. */
+.rtm-figure { display: grid; flex: 1 1 auto; grid-template-columns: 20.5rem minmax(0, 1fr); min-height: 0; }
+.rtm-figure-how { min-height: 0; padding: 14px 16px; border-right: 1px solid var(--border-color); overflow-y: auto; overscroll-behavior: contain; }
+.rtm-figure-how .rtm-muted { margin: 12px 0 0; }
+.rtm-figure-row { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.rtm-figure-row[hidden] { display: none; }
+.rtm-figure-row > label { flex: 0 0 4.4rem; color: var(--text-secondary); }
+.rtm-figure-row > .rtm-seg { flex: none; }
+.rtm-figure-row input, .rtm-figure-row select {
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: 12px var(--font-sans);
+}
+.rtm-figure-row input { width: 5.2rem; }
+.rtm-figure-row select { flex: 1 1 auto; min-width: 0; }
+.rtm-figure-row input[aria-invalid="true"] { border-color: var(--color-kvot-accent); box-shadow: 0 0 0 1px var(--color-kvot-accent); }
+#rtmFigureWords { flex: 1 1 auto; width: 0; }
+.rtm-figure-look { display: flex; min-width: 0; min-height: 0; padding: 16px; background: var(--bg-surface); }
+.rtm-figure-look img { margin: auto; max-width: 100%; max-height: 100%; background: #fff; box-shadow: 0 0 0 1px var(--border-color); }
+.rtm-figure-look img:not([src]) { visibility: hidden; }
+/* A report: what is written over it and what it has, and beside that the document, which is on white whatever the page is. */
+.rtm-report-written { display: grid; gap: 3px; margin: 0 0 14px; }
+.rtm-report-written label { color: var(--text-secondary); font-size: 12px; }
+.rtm-report-written input, .rtm-report-written textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 7px;
+  padding: 4px 6px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: 12px/1.45 var(--font-sans);
+}
+.rtm-report-written textarea { resize: vertical; }
+.rtm-report-parts .rtm-check { align-items: flex-start; margin: 0 0 8px; line-height: 1.4; }
+.rtm-report-parts .rtm-check input { margin-top: 2px; }
+.rtm-report-parts small { display: block; color: var(--text-secondary); font-size: 11.5px; overflow-wrap: anywhere; }
+.rtm-report-parts small.wrong { color: var(--color-kvot-accent); }
+.rtm-report-look { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: #fff; color-scheme: light; }
+.rtm-win-said.error, .rtm-win-said.warn { padding-left: 8px; border-left: 3px solid var(--color-kvot-bright); color: var(--text-primary); }
+.rtm-win-said.error { border-left-color: var(--color-kvot-accent); }
+@media (max-width: 700px) {
+  .rtm-figure { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .rtm-figure-how { border-right: 0; border-bottom: 1px solid var(--border-color); overflow: visible; }
+  .rtm-figure-look img { max-height: none; }
+  .rtm-report-look { height: 75dvh; }
+}
+@media (pointer: coarse) {
+  .rtm-figure-row input, .rtm-figure-row select { height: 34px; font-size: 16px; }
+  .rtm-figure-row input { width: 6.2rem; }
+  .rtm-figure-row .rtm-seg button { min-height: 34px; padding: 0 12px; }
+  .rtm-report-written input, .rtm-report-written textarea { font-size: 16px; }
+  .rtm-kept-run-call input { height: 36px; font-size: 16px; }
+  #rtmFigure .rtm-win-foot .rtm-btn, #rtmReport .rtm-win-foot .rtm-btn { min-height: 34px; padding: 0 12px; font-size: 12px; }
+}
+
+/* ---- New model -------------------------------------------------------------
+   The ways to begin in a list at the left, each with a small drawing; at the
+   right the questions of the one chosen, over the text they come to
+   (rtm-ui-new.js). In a narrow window the one stands under the other.
+   ------------------------------------------------------------------------ */
+.rtm-new-body { display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); gap: 0 20px; padding: 0 16px; overflow: hidden; }
+.rtm-new-kinds { min-width: 0; margin: 0 -4px; padding: 14px 4px; border: 0; overflow-y: auto; overscroll-behavior: contain; }
+.rtm-new-kinds legend { float: left; width: 100%; margin: 0 0 8px; padding: 0; font-weight: 600; }
+.rtm-new-kind {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 0 12px;
+  clear: both;
+  position: relative;
+  margin: 0 0 6px;
+  padding: 7px 10px 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.rtm-new-kind:hover { background: var(--bg-surface); }
+.rtm-new-kind:has(input:checked) { border-color: var(--accent-line); background: var(--bg-surface); }
+.rtm-new-kind:has(input:focus-visible) { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.rtm-new-kind input { position: absolute; opacity: 0; pointer-events: none; }
+.rtm-new-pic { grid-row: 1 / span 2; align-self: center; color: var(--text-secondary); line-height: 0; }
+.rtm-new-pic .l { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.rtm-new-pic .w { fill: var(--c1); opacity: 0.2; }
+.rtm-new-pic .r { fill: currentColor; opacity: 0.2; }
+.rtm-new-pic .a { fill: var(--c1); }
+.rtm-new-pic .b { fill: var(--c2); }
+.rtm-new-pic .m { fill: var(--c3); fill-opacity: 0.35; stroke: var(--c3); stroke-width: 1.3; }
+.rtm-new-pic .c { fill: none; stroke: var(--c1); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.rtm-new-pic text { fill: currentColor; font: 600 11px var(--font-sans); text-anchor: middle; }
+.rtm-new-name { align-self: end; font-weight: 600; line-height: 1.35; }
+.rtm-new-says { color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
+
+.rtm-new-one { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin-right: -16px; padding: 14px 16px 14px 0; overflow-y: auto; overscroll-behavior: contain; }
+.rtm-new-one h3 { margin: 0; font: 600 15px/1.4 var(--font-sans); }
+.rtm-new-draws { max-width: 44rem; margin: 2px 0 12px; color: var(--text-secondary); }
+.rtm-new-needs { max-width: 44rem; }
+.rtm-new-needs p { margin: 0; }
+.rtm-new-asks { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 7px 10px; align-items: baseline; margin: 0 0 16px; }
+.rtm-new-asks[hidden], .rtm-new-needs[hidden], .rtm-new-gives[hidden] { display: none; }
+.rtm-new-ask { display: contents; }
+.rtm-new-answer { display: inline-flex; gap: 6px; }
+.rtm-new-answer input, .rtm-new-answer select {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 3px 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background-color: var(--input-bg);
+  color: var(--text-primary);
+  font: 13px var(--font-sans);
+}
+.rtm-new-answer input { width: 9rem; }
+.rtm-new-answer input.number { width: 6.5rem; font-variant-numeric: tabular-nums; }
+.rtm-new-answer input.wrong { border-color: var(--color-kvot-accent); }
+.rtm-new-hint { color: var(--text-muted); font-size: 12px; }
+.rtm-new-fault { grid-column: 2 / -1; margin-top: -4px; padding-left: 6px; border-left: 3px solid var(--color-kvot-accent); font-size: 12px; }
+.rtm-new-fault:empty { display: none; }
+.rtm-new-gives { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 180px; }
+.rtm-new-gives h4 { margin: 0 0 6px; font: 600 12px/1.5 var(--font-sans); color: var(--text-secondary); }
+.rtm-new-text {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font: 12px/1.55 var(--font-mono);
+  white-space: pre;
+  tab-size: 4;
+  overflow: auto;
+}
+.rtm-new-text:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -1px; }
+.rtm-new-text.waits { opacity: 0.45; }
+
+@media (max-width: 820px) {
+  .rtm-new-body { display: block; overflow-y: auto; }
+  .rtm-new-kinds { overflow: visible; padding-bottom: 6px; }
+  .rtm-new-one { margin: 0; padding: 12px 0 16px; border-top: 1px solid var(--border-color); overflow: visible; }
+  .rtm-new-text { flex: none; max-height: 60vh; }
+}
+@media (max-width: 560px) {
+  .rtm-win.rtm-new { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+  .rtm-new-asks { display: block; }
+  .rtm-new-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin: 0 0 12px; }
+  .rtm-new-fault { grid-column: auto; margin: 0; }
+  .rtm-win-foot .rtm-win-said:empty { display: none; }
+}
+@media (pointer: coarse) {
+  .rtm-new-answer input, .rtm-new-answer select { height: 36px; font-size: 16px; }
+}
 
 /* ---- the examples and the reader's own models ----------------------------
    A window over the page, two lists of cards in it (rtm-ui-gallery.js). The
@@ -1105,6 +1579,7 @@
   font: 13px var(--font-sans);
 }
 .rtm-gallery-what input { width: 17rem; }
+.rtm-gallery-new { margin-left: auto; }
 .rtm-gallery-note { flex: none; margin: 0; padding: 8px 16px 10px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
 .rtm-gallery-note .rtm-more { margin: 0 0 0 4px; font-size: 12px; }
 .rtm-gallery-note .rtm-more[hidden] { display: none; }
@@ -1165,6 +1640,11 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 }
 .rtm-card-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .rtm-card-pic.facts { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 12px; color: var(--text-muted); font: 11px/1.5 var(--font-mono); }
+/* A model of one's own to begin: a sheet with questions and answers on it. */
+.rtm-card-new svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rtm-card-new path { fill: none; stroke: var(--text-secondary); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.rtm-card-new .q { stroke: var(--text-muted); stroke-width: 2.4; }
+.rtm-card-new .t { stroke: var(--accent-line); stroke-width: 2.4; }
 /* The one that is in the page as it stands. */
 .rtm-card.open { border-color: var(--accent-line); }
 .rtm-card-open {
@@ -1300,9 +1780,9 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
   image-rendering: pixelated;
 }
 .rtm-jac-note { margin: 6px 0 0; font-size: 11px; line-height: 1.5; max-width: 620px; }
-.rtm-verify { margin: 10px 0 0; font-size: 12px; line-height: 1.6; }
-.rtm-verify table { border-collapse: collapse; margin: 6px 0 12px; font-size: 11px; }
-.rtm-verify td, .rtm-verify th {
+.rtm-cases { margin: 10px 0 0; font-size: 12px; line-height: 1.6; }
+.rtm-cases table { border-collapse: collapse; margin: 6px 0 12px; font-size: 11px; }
+.rtm-cases td, .rtm-cases th {
   padding: 2px 12px 2px 0;
   text-align: left;
   border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
@@ -1311,13 +1791,17 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 /* ---- help --------------------------------------------------------------- */
 /*
   The text is the article; beside it a column with the box that looks through
-  it and the list of its sections (rtm-ui-help.js). Each scrolls by itself, so
-  that the list stays beside whatever is read. Where the pane is too narrow
-  for the two -- the pane is the container that is measured -- the column goes
-  over the text, its list behind Sections. The column has the pane's own
-  ground, which is what the open tab stands on.
+  it and the list of its parts, the one being read open with its sections
+  (rtm-ui-help.js). Each scrolls by itself, so that the list stays beside
+  whatever is read. Where the pane is too narrow for the two -- the pane is
+  the container that is measured -- the column goes over the text, its list
+  behind Contents. The column has the pane's own ground, which is what the
+  open tab stands on.
+
+  The type is 15px and a line of running text some 88 characters: a page to
+  read, beside a page to work in. Tables and listings have more width.
 */
-.rtm-help { display: flex; padding: 0; overflow: hidden; scrollbar-gutter: auto; line-height: 1.65; container: rtmhelp / inline-size; }
+.rtm-help { display: flex; padding: 0; overflow: hidden; scrollbar-gutter: auto; line-height: 1.6; container: rtmhelp / inline-size; }
 .rtm-help[hidden] { display: none; }
 .rtm-help-cols {
   flex: 1 1 auto;
@@ -1339,19 +1823,37 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 .rtm-help-find { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
 .rtm-help-find .rtm-find-field { flex: 1 1 auto; width: auto; min-width: 0; font-family: var(--font-sans); }
 .rtm-help .rtm-help-said { min-height: 1.5em; margin: 4px 10px 0 0; }
+.rtm-help .rtm-help-said:empty { display: none; }
+.rtm-help-ways { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; margin: 4px 10px 2px 6px; }
+.rtm-help-ways .rtm-more { margin: 2px 0; text-align: left; }
+.rtm-help-ways .rtm-more[hidden] { display: none; }
+.rtm-help-ways .rtm-menu-btn { margin-left: auto; }
 .rtm-help-toc, .rtm-help-hits { flex: 1 1 auto; min-height: 0; overflow: auto; margin-top: 2px; padding: 0 8px 14px 0; }
-.rtm-help-toc[hidden], .rtm-help-hits[hidden] { display: none; }
+.rtm-help-toc[hidden], .rtm-help-hits[hidden], .rtm-help-list[hidden] { display: none; }
 .rtm-help-toc a, .rtm-help-hit {
   display: block;
-  padding: 2px 6px;
+  padding: 3px 6px;
   border-left: 2px solid transparent;
   border-radius: 0 4px 4px 0;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
   text-decoration: none;
 }
-.rtm-help-toc a.lvl3 { margin-top: 6px; color: var(--text-primary); font-weight: 600; }
-.rtm-help-toc a.lvl4 { padding-left: 16px; }
+.rtm-help-toc a.lvl2 { margin-top: 3px; color: var(--text-primary); font-size: 13px; font-weight: 600; }
+.rtm-help-toc a.lvl2::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 8px 2px 1px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  opacity: 0.6;
+  transform: rotate(45deg);
+}
+.rtm-help-toc a.lvl2[aria-expanded="true"]::before { transform: rotate(135deg); margin-bottom: 4px; }
+.rtm-help-list { margin: 0 0 6px 9px; }
+.rtm-help-toc a.lvl4 { padding-left: 18px; }
 .rtm-help-toc a:hover, .rtm-help-hit:hover { background: var(--bg-secondary); color: var(--text-primary); }
 .rtm-help-toc a[aria-current], .rtm-help-hit[aria-current] {
   border-left-color: var(--accent-line);
@@ -1360,51 +1862,106 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 }
 .rtm-help-toc a:focus-visible, .rtm-help-hit:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .rtm-help-toc-toggle, .rtm-help-toc-toggle[hidden] { display: none; }
-.rtm-help-hit { padding: 5px 6px; }
+/* The windows of what is kept, under the list of sections: for work without a network (rtm-ui-offline.js), and all of it (rtm-ui-keeps.js). */
+.rtm-help-doors { display: flex; flex: none; flex-wrap: wrap; gap: 0 14px; padding: 8px 6px 10px; }
+.rtm-help-doors .rtm-more { margin: 0; font-size: 12px; }
+.rtm-help-hit { width: 100%; padding: 5px 6px; border-width: 0 0 0 2px; background: none; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
 .rtm-help-hit + .rtm-help-hit { margin-top: 2px; }
-.rtm-help-path { display: block; color: var(--text-primary); font-size: 11px; font-weight: 600; }
-.rtm-help-hit.head .rtm-help-path { font-size: 12px; }
+.rtm-help-path { display: block; color: var(--text-primary); font-size: 11.5px; font-weight: 600; }
+.rtm-help-hit.head .rtm-help-path { font-size: 12.5px; }
 .rtm-help-snip { display: block; overflow-wrap: anywhere; }
 .rtm-help-snip mark { border-radius: 2px; background: color-mix(in srgb, var(--color-kvot-bright) 50%, transparent); color: inherit; }
-.rtm-help-text { min-width: 0; overflow: auto; padding: 10px 18px 28px; }
-.rtm-help-text > * { max-width: 62rem; }
+.rtm-help-text { min-width: 0; overflow: auto; padding: 14px 26px 40px; font-size: 15px; }
+.rtm-help-text > * { max-width: 41rem; }
+.rtm-help-text > table, .rtm-help-text > pre, .rtm-help-text > .rtm-help-try, .rtm-help-text > .rtm-fig, .rtm-help-text > .rtm-help-part { max-width: 60rem; }
 .rtm-help-text:focus { outline: none; }
 /* The words a search found, where they stand in the text (rtm-ui-help.js mark); those of the place gone to, stronger. */
 ::highlight(rtm-help-find) { background-color: color-mix(in srgb, var(--color-kvot-bright) 45%, transparent); }
 ::highlight(rtm-help-at) { background-color: var(--color-kvot-bright); color: var(--on-bright); }
-@container rtmhelp (max-width: 700px) {
-  /* The column takes what it needs and never more than 45 % of the pane's height, however short the pane: the text keeps the rest. */
-  .rtm-help-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(45%) minmax(0, 1fr); }
-  .rtm-help-side { padding: 8px 12px 6px; border-right: 0; border-bottom: 1px solid var(--border-color); }
-  .rtm-help-find, .rtm-help .rtm-help-said { margin-right: 0; }
-  .rtm-help .rtm-help-said:empty { display: none; }
-  .rtm-help-toc-toggle { display: inline-block; align-self: flex-start; margin: 4px 0 0; }
-  .rtm-help-side:not(.toc-open) .rtm-help-toc { display: none; }
-  .rtm-help-toc, .rtm-help-hits { padding-bottom: 4px; }
-  .rtm-help-text { padding: 8px 12px 24px; }
-}
-.rtm-help h2 { margin: 4px 0 10px; font: 700 1.3rem var(--font-sans); color: var(--text-primary); }
-.rtm-help h3 { margin: 22px 0 6px; font: 700 1.05rem var(--font-sans); color: var(--text-primary); }
-.rtm-help h4 { margin: 16px 0 4px; font: 700 0.95rem var(--font-mono); color: var(--color-kvot-accent); }
-.rtm-help p { margin: 0 0 10px; }
+.rtm-help h2 { margin: 4px 0 10px; font: 700 1.5rem/1.25 var(--font-sans); color: var(--text-primary); }
+.rtm-help .rtm-help-part { margin: 44px 0 12px; padding-top: 18px; border-top: 1px solid var(--border-color); font-size: 1.4rem; }
+.rtm-help h3 { margin: 30px 0 8px; font: 700 1.1rem/1.3 var(--font-sans); color: var(--text-primary); }
+.rtm-help .rtm-help-part + h3 { margin-top: 14px; }
+.rtm-help h4 { margin: 20px 0 6px; font: 600 1rem/1.35 var(--font-sans); color: var(--text-primary); }
+.rtm-help p { margin: 0 0 12px; }
+.rtm-help .rtm-help-lead { font-size: 16px; }
+.rtm-help-text a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2.5px; }
+.rtm-help-text ul, .rtm-help-text ol { margin: 0 0 14px; padding-left: 1.5rem; }
+.rtm-help-text li { margin: 0 0 7px; }
+.rtm-help-text ol > li::marker { color: var(--text-secondary); font-weight: 600; }
+.rtm-help-text li > pre { margin: 7px 0 4px; }
+.rtm-asks { margin: 0 0 18px; }
+.rtm-asks > div { margin: 0 0 14px; }
+.rtm-asks dt { margin: 0 0 2px; color: var(--text-primary); font-weight: 600; }
+.rtm-asks dd { margin: 0; }
+.rtm-asks dd > pre { margin: 7px 0 6px; }
 .rtm-help pre {
-  margin: 0 0 12px;
-  padding: 9px 12px;
+  margin: 0 0 14px;
+  padding: 10px 13px;
   border-radius: 6px;
   background: var(--code-bg);
   color: var(--code-text);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.55;
   overflow-x: auto;
 }
-.rtm-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.92em; }
-.rtm-help pre code { padding: 0; background: none; }
+/* A whole model text, with the button that puts it in the page over its corner. */
+.rtm-help-try { position: relative; margin: 0 0 14px; }
+.rtm-help-try pre { margin: 0; padding-right: 10.5rem; }
+.rtm-help-try .rtm-btn { position: absolute; top: 8px; right: 8px; }
+/*
+  The pictures of the Help, which rtm/scripts/gen-help-figures.js draws: one drawing or a few beside each other, and under them
+  what they show. Four colours for what is drawn, the charts' first four; the words in the page's own inks. A drawing is 320
+  units wide and is shown about as large on every screen, so that its letters are as the text's.
+*/
+.rtm-fig, .rtm-new { --c1: #196ea8; --c2: #e96700; --c3: #3d8e61; --c4: #d01820; }
+.rtm-fig { margin: 12px 0 20px; }
+:root[data-theme="dark"] :is(.rtm-fig, .rtm-new) { --c1: #348ac4; --c2: #fa7d0c; --c3: #4fa271; --c4: #e11825; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.rtm-fig, .rtm-new) { --c1: #348ac4; --c2: #fa7d0c; --c3: #4fa271; --c4: #e11825; }
+}
+.rtm-fig-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 30px; }
+.rtm-fig svg { flex: 1 1 260px; min-width: 0; height: auto; overflow: visible; }
+.rtm-fig text { fill: var(--text-secondary); font: 12px var(--font-sans); }
+.rtm-fig .nm { fill: var(--text-primary); }
+.rtm-fig path { fill: none; stroke: var(--text-secondary); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.rtm-fig path.thin { stroke-width: 1; }
+.rtm-fig path.gr { stroke: var(--border-color); stroke-width: 1; }
+.rtm-fig path.ax { stroke: var(--text-secondary); stroke-width: 1; }
+.rtm-fig .c1 { stroke: var(--c1); stroke-width: 2; }
+.rtm-fig .c2 { stroke: var(--c2); stroke-width: 2; }
+.rtm-fig .c3 { stroke: var(--c3); stroke-width: 2; }
+.rtm-fig .c4 { stroke: var(--c4); stroke-width: 2; }
+.rtm-fig .kept { stroke-dasharray: 6 4; }
+.rtm-fig .faint { stroke-width: 1; opacity: 0.4; }
+.rtm-fig .f1 { fill: var(--c1); }
+.rtm-fig .f2 { fill: var(--c2); }
+.rtm-fig .f3 { fill: var(--c3); }
+.rtm-fig .f4 { fill: var(--c4); }
+.rtm-fig .solid { fill: var(--border-color); }
+.rtm-fig circle { fill: none; stroke: var(--text-secondary); stroke-width: 1.4; }
+.rtm-fig circle.thin { stroke-width: 1; }
+.rtm-fig circle.c1 { stroke: var(--c1); }
+.rtm-fig circle.c2 { stroke: var(--c2); stroke-width: 2; }
+.rtm-fig circle.ring { fill: var(--bg-primary); }
+.rtm-fig circle.hole { fill: var(--bg-primary); stroke: none; }
+.rtm-fig circle.dot { fill: var(--text-secondary); }
+.rtm-fig circle.veil { fill: var(--c1); fill-opacity: 0.16; stroke: none; }
+.rtm-fig path.band { fill: var(--c1); fill-opacity: 0.2; stroke: none; }
+.rtm-fig path.wall { stroke: var(--text-primary); stroke-width: 5; stroke-linecap: butt; }
+.rtm-fig figcaption { margin-top: 8px; color: var(--text-secondary); font-size: 13.5px; line-height: 1.5; max-width: 41rem; }
+.rtm-help code { padding: 1px 4px; border-radius: 3px; background: var(--code-bg); font-size: 0.88em; }
+.rtm-help pre code { padding: 0; background: none; font-size: inherit; }
+.rtm-help h3 code, .rtm-help h4 code { padding: 0; background: none; }
+.rtm-help .rtm-table { margin: 6px 0 16px; font-size: 13.5px; line-height: 1.5; }
 .rtm-table { border-collapse: collapse; margin: 4px 0 14px; font-size: 12px; }
-.rtm-table td {
-  padding: 4px 16px 4px 0;
+.rtm-table td, .rtm-help .rtm-table th {
+  padding: 5px 16px 5px 0;
   vertical-align: top;
   border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
 }
+.rtm-help .rtm-table th { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; text-align: left; }
+.rtm-help .rtm-table th[colspan] { padding-top: 16px; color: var(--text-primary); font-size: 13.5px; }
 /*
   A setting's name must not break mid-word, but a cell naming six of them has
   to be able to break BETWEEN them. `nowrap` on the whole cell could not, and
@@ -1415,6 +1972,72 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 */
 .rtm-table td:first-child { max-width: 15rem; }
 .rtm-table td:first-child code { white-space: nowrap; }
+.rtm-help .rtm-units td:first-child { max-width: 27rem; }
+.rtm-help .rtm-help-unit, .rtm-help .rtm-help-def { max-width: 10rem; color: var(--text-secondary); }
+.rtm-help .rtm-help-unit { min-width: 4.7rem; }
+.rtm-help .rtm-table .rtm-more { margin: 0; padding: 0; font: inherit; text-align: left; }
+@container rtmhelp (max-width: 700px) {
+  /* The column takes what it needs and never more than 45 % of the pane's height, however short the pane: the text keeps the rest. */
+  .rtm-help-cols { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(45%) minmax(0, 1fr); }
+  .rtm-help-side {
+    display: grid;
+    grid-template: 'find' auto 'said' auto 'ways' auto 'list' minmax(0, 1fr) 'doors' auto / minmax(0, 1fr);
+    padding: 8px 12px 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+  .rtm-help-find { grid-area: find; }
+  .rtm-help .rtm-help-said { grid-area: said; }
+  .rtm-help-find, .rtm-help .rtm-help-said { margin-right: 0; }
+  .rtm-help-ways { grid-area: ways; margin: 2px 0 0; }
+  .rtm-help-doors { grid-area: doors; gap: 2px 14px; margin: 6px 0 2px; padding: 0; }
+  .rtm-help-toc, .rtm-help-hits { grid-area: list; }
+  .rtm-help-toc-toggle { display: inline-block; align-self: flex-start; margin: 4px 0 0; }
+  /* The windows stand under the list here too, and come and go with it: the line over the text has no room for them. */
+  .rtm-help-side:not(.toc-open) :is(.rtm-help-toc, .rtm-help-doors) { display: none; }
+  .rtm-help-toc, .rtm-help-hits { padding-bottom: 4px; }
+  .rtm-help-text { padding: 10px 14px 24px; }
+  .rtm-help-text > table, .rtm-help-text dd > table { display: block; overflow-x: auto; }
+  .rtm-help-try pre { padding-top: 44px; padding-right: 13px; }
+}
+
+/*
+  THE HELP ON PAPER (rtm-ui-help.js toPaper): the text alone, over the whole
+  sheet, black on white, a heading kept with what it is a heading of. The
+  class is on the root only while the paper is made.
+*/
+@media print {
+  .rtm-print-help, .rtm-print-help body { height: auto; overflow: visible; background: #fff; }
+  .rtm-print-help * { transition: none !important; }
+  .rtm-print-help body > :not(.content), .rtm-print-help .rtm > :not(.rtm-main), .rtm-print-help .rtm-main > :not(.rtm-help),
+  .rtm-print-help .rtm-help-side, .rtm-print-help .rtm-noprint, .rtm-print-help .rtm-help-try .rtm-btn { display: none !important; }
+  .rtm-print-help .content, .rtm-print-help .rtm, .rtm-print-help .rtm-main, .rtm-print-help .rtm-help, .rtm-print-help .rtm-help-cols, .rtm-print-help .rtm-help-text {
+    display: block;
+    position: static;
+    width: auto;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: none;
+    container-type: normal;
+  }
+  .rtm-print-help .rtm-help-text { color: #000; font-size: 10.5pt; }
+  .rtm-print-help .rtm-help-text * { color: #000; }
+  .rtm-print-help .rtm-help-text > * { max-width: none; }
+  .rtm-print-help .rtm-help-text pre, .rtm-print-help .rtm-help-text code { background: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .rtm-print-help .rtm-help-text pre { padding: 6px 10px; border: 1px solid #bbb; font-size: 9pt; break-inside: avoid; }
+  .rtm-print-help .rtm-help-text .rtm-table { display: table; font-size: 9pt; }
+  .rtm-print-help .rtm-help-text h2, .rtm-print-help .rtm-help-text h3, .rtm-print-help .rtm-help-text h4 { break-after: avoid; }
+  .rtm-print-help .rtm-help-text tr, .rtm-print-help .rtm-help-text li { break-inside: avoid; }
+  .rtm-print-help .rtm-help-text p { orphans: 3; widows: 3; }
+  .rtm-print-help .rtm-help-text .rtm-help-part { margin-top: 0; border: 0; break-before: page; }
+  .rtm-print-help .rtm-help-text .rtm-noprint + .rtm-help-part { break-before: auto; }
+}
 
 /* ---- narrow screens ----------------------------------------------------- */
 @media (max-width: 860px) {
@@ -1528,6 +2151,11 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 .rtm-pq-field > input[type="text"], .rtm-pq-field > select { width: 100%; }
 .rtm-pq-field input[type="text"], .rtm-pq-sub input { font-family: var(--font-mono); }
 .rtm-pq-field [aria-invalid="true"] { border-color: var(--color-kvot-accent); }
+/* A database of the reader's own, under each of the pickers: the tick that keeps it in this browser, which file it is, and the way to be rid of it. */
+.rtm-pq-own { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.rtm-pq-own[hidden] { display: none; }
+.rtm-pq-own .rtm-check { margin: 0; font-size: 12px; }
+.rtm-pq-field > .rtm-pq-own { margin: 5px 0 0; }
 .rtm-pq-sub { margin: 4px 0 0 22px; }
 .rtm-pq-sub[hidden] { display: none; }
 .rtm-pq-sub label { display: block; margin: 0 0 2px; color: var(--text-secondary); font-size: 11px; }
@@ -1541,18 +2169,58 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 .rtm-pq-report .warn, .rtm-pq-summary .warn { border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; }
 .rtm-pq-report .error { border-left: 3px solid var(--color-kvot-accent); padding-left: 6px; }
 .rtm-pq-summary { margin: 4px 0 12px; }
+/* What PHREEQC finds in a run: the phases, those over saturation or at it first; then how the run compares, a line each. */
+.rtm-pq-wide { margin: 8px 0; overflow-x: auto; }
+.rtm-pq-phases { margin: 0; line-height: 1.45; }
+.rtm-pq-phases th { padding: 2px 16px 4px 0; border-bottom: 1px solid var(--border-color); color: var(--text-secondary); font-weight: 600; text-align: left; vertical-align: bottom; }
+.rtm-pq-phases td { padding: 3px 16px 3px 0; }
+.rtm-pq-phases td:first-child { font-weight: 600; }
+.rtm-pq-phases th:nth-child(3), .rtm-pq-phases td:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rtm-pq-phases .under td, .rtm-pq-phases .none td { color: var(--text-secondary); }
+.rtm-pq-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 16px; margin: 10px 0; }
+.rtm-pq-lines dt { max-width: 14rem; color: var(--text-secondary); }
+.rtm-pq-lines dd { margin: 0; overflow-wrap: anywhere; }
+.rtm-pq-given > summary { width: max-content; cursor: pointer; }
+@media (max-width: 700px) {
+  .rtm-pq-phases th, .rtm-pq-phases td { padding-right: 10px; }
+  /* What each line is about, over it: beside it, it would take a third of the width. */
+  .rtm-pq-lines { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .rtm-pq-lines dt { max-width: none; }
+  .rtm-pq-lines dd { margin: 0 0 8px; }
+}
 /* Inverse models, below the look through PHREEQC. */
 .rtm-pq-inv { margin-top: 22px; }
 /* A batch over a table of waters: a box of its own under the inverse models, what it found under it. */
 .rtm-pq-batch-table { margin: 0; }
+#rtmPqBatchNone { margin: 0 0 8px; }
+/* A heading that puts the rows in order by what is under it, and a row's name, which opens its water: a button that looks
+   as the table's own text does. */
+.rtm-cell-btn { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+.rtm-cell-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
+th[aria-sort] > .rtm-cell-btn::after { content: "\00a0\2191"; }
+th[aria-sort="descending"] > .rtm-cell-btn::after { content: "\00a0\2193"; }
+/* The rows in a frame that scrolls, the headings and the name of each water in sight. (A heading's line is drawn as a
+   shadow: the border of a collapsed table does not come along.) */
+.rtm-pq-batch-scroll { max-height: min(60vh, 32rem); overflow: auto; }
+.rtm-pq-batch-out table + .rtm-pq-batch-scroll { margin-top: 10px; }
+.rtm-pq-batch-scroll th { position: sticky; top: 0; z-index: 1; background: var(--bg-primary); border-bottom: 0; box-shadow: inset 0 -1px var(--border-color); }
+.rtm-pq-batch-scroll .rtm-pq-batch-who { position: sticky; left: 0; background: var(--bg-primary); }
+.rtm-pq-batch-scroll th.rtm-pq-batch-who { z-index: 2; }
+.rtm-pq-batch-scroll tr.rtm-pq-batch-pick:hover td.rtm-pq-batch-who { background: var(--bg-surface); }
 .rtm-pq-batch-out td.rtm-pq-batch-error { color: var(--text-primary); border-left: 3px solid var(--color-kvot-bright); padding-left: 6px; }
+/* A dash where PHREEQC has no number to give: the water has none of the mineral or the species. */
+.rtm-pq-batch-out td.rtm-pq-none { color: var(--text-muted); }
 /* With solids: the column whose lowest each row shows, and what each solid said first, quieter. */
-.rtm-pq-batch-out th.rtm-pq-batch-key { border-bottom: 2px solid var(--color-kvot-bright); }
+.rtm-pq-batch-out th.rtm-pq-batch-key { box-shadow: inset 0 -2px var(--color-kvot-bright); }
 .rtm-pq-batch-solids td.rtm-pq-said { color: var(--text-muted); }
 /* The solids a batch tries, as wide as the list where field-sizing is known. */
 .rtm-toolbar input.rtm-pq-solids { width: 15rem; }
 @supports (field-sizing: content) {
   .rtm-toolbar input.rtm-pq-solids { field-sizing: content; width: auto; min-width: 15rem; max-width: 36rem; }
+}
+/* The input as tall as what is written in it, up to some twenty lines, where that is known. */
+@supports (field-sizing: content) {
+  #rtmPqBatchText { field-sizing: content; min-height: 9.5lh; max-height: 21lh; }
 }
 /* The spread of a batch's values over the waters: the chart, and its numbers beside it (under it where narrow). */
 .rtm-pq-batch-spread { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 28px; margin: 0 0 12px; }
@@ -1597,6 +2265,7 @@ button.rtm-card:focus-visible, .rtm-card-press:focus-visible { outline: 2px soli
 .rtm-pq-batch-stats td { text-align: right; font-variant-numeric: tabular-nums; padding: 2px 0 2px 14px; }
 .rtm-pq-models { font-size: 12px; margin: 4px 0 12px; }
 .rtm-pq-models td { vertical-align: top; }
+.rtm-pq-models th { padding: 2px 16px 4px 0; border-bottom: 1px solid var(--border-color); color: var(--text-secondary); font-weight: 600; text-align: left; vertical-align: bottom; }
 .rtm-pq-stale {
   margin: 0 0 8px;
   padding: 4px 8px;

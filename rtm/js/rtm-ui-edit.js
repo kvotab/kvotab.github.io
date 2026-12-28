@@ -13,7 +13,7 @@
   // What this file uses of the files before it.
   const {
     // rtm-ui-core.js
-    $, keyboardWas, state, saveState, setStatus,
+    $, listOf, howMany, keyboardWas, state, saveState, setStatus,
     // rtm-ui-panel.js
     showTab,
     // rtm-ui-text.js
@@ -58,8 +58,8 @@
    * Characters from to to of the model text replaced by `insert`: typed,
    * where it is a few lines and `byPage` does not ask otherwise, and else
    * set by the page, which keeps the way back with `tag` -- { label, the
-   * words the status line says it by; rename, the species a renaming took
-   * from and to }. The page sets it too where the text is on a tab that is
+   * words the status line says it by; renames, the species it gave another
+   * name, [{ from, to }] }. The page sets it too where the text is on a tab that is
    * not shown: there the browser types nothing, or types it into whatever
    * has the keyboard. The keyboard is left where it was, or where the press
    * of a button has just taken it from.
@@ -99,7 +99,7 @@
     // Said with what the page says of the text when it has compiled it again (rtm-ui-run.js compile).
     state.textNote = back ? `${label} was taken back. Redo in the model text does it again.` : `${label} was done again.`;
     setOver(e.from, e.to, e.insert);
-    if (tag.rename) renamePicks(back ? tag.rename.to : tag.rename.from, back ? tag.rename.from : tag.rename.to);
+    if (tag.renames) renamePicks(tag.renames, back);
     // Back: the cursor where it was before the edit. Again: at the start of what the edit changed.
     if (back && tag.sel) ta.setSelectionRange(tag.sel[0], tag.sel[1]); else ta.setSelectionRange(e.from, e.from);
     lineSeen(lineOf(lineStarts(ta.value), ta.selectionStart));
@@ -211,8 +211,8 @@
     else if (!what) said = '';
     else if (!n) said = 'None';
     else {
-      said = find.at >= 0 ? `${(find.at + 1).toLocaleString()} of ${n.toLocaleString()}` : `${n.toLocaleString()} found`;
-      if (n > find.ranges.length) said += ` (${find.ranges.length.toLocaleString()} marked)`;
+      said = find.at >= 0 ? `${(find.at + 1).toLocaleString('en')} of ${n.toLocaleString('en')}` : `${n.toLocaleString('en')} found`;
+      if (n > find.ranges.length) said += ` (${find.ranges.length.toLocaleString('en')} marked)`;
     }
     $('rtmFindCount').textContent = said;
     // Marked as not found, but not while the bar says what Replace all did: nothing is left to find because it worked.
@@ -358,10 +358,10 @@
     const edit = RtmEdit.replaceAllEdit(ta.value, all.ranges, by);
     if (!edit) return;
     // Said with what the page says of the text when it has compiled it again (rtm-ui-run.js compile).
-    state.textNote = `Replace all: “${what}” ${by ? `is “${by}”` : 'was taken out'} at ${edit.count.toLocaleString()} `
+    state.textNote = `Replace all: “${what}” ${by ? `is “${by}”` : 'was taken out'} at ${edit.count.toLocaleString('en')} `
       + `place${edit.count === 1 ? '' : 's'}. Undo in the model text takes it back.`;
     typeOver(edit.from, edit.to, edit.insert, { byPage: true, tag: { label: 'Replace all' } });
-    find.note = `${edit.count.toLocaleString()} replaced`;
+    find.note = `${edit.count.toLocaleString('en')} replaced`;
     find.noteText = ta.value;
     findSay();
   }
@@ -418,12 +418,15 @@
     box.select();
   }
 
-  /** What the page draws by the species `from`, drawn by `to`. */
-  function renamePicks(from, to) {
-    state.picked = state.picked.map((key) => (key === from ? to : key));
-    if (state.profileSpecies === from) state.profileSpecies = to;
-    if (state.gradSpecies === from) state.gradSpecies = to;
-    if (state.compBudgetOf === `species:${from}`) state.compBudgetOf = `species:${to}`;
+  /** What the page draws by the species of `names`, [{ from, to }], drawn by their other names; `back`, by those they had. */
+  function renamePicks(names, back = false) {
+    const other = new Map(names.map(({ from, to }) => (back ? [to, from] : [from, to])));
+    const now = (key) => (other.has(key) ? other.get(key) : key);
+    state.picked = state.picked.map(now);
+    state.profileSpecies = now(state.profileSpecies);
+    state.gradSpecies = now(state.gradSpecies);
+    const budget = /^species:(.*)$/.exec(state.compBudgetOf);
+    if (budget) state.compBudgetOf = `species:${now(budget[1])}`;
     saveState();
   }
 
@@ -447,15 +450,26 @@
     const at = uses.places.map((p) => starts[p.line - 1] + p.start).sort((a, b) => a - b);
     const k = Math.max(at.findIndex((a) => caret >= a && caret <= a + name.length), 0);
     renameClose(false);
-    state.textNote = `${name} is ${to} at ${edit.count} place${edit.count === 1 ? '' : 's'} on ${edit.lines} `
-      + `line${edit.lines === 1 ? '' : 's'}. Undo in the model text takes it back.`;
-    typeOver(edit.from, edit.to, edit.insert, { byPage: true,
-      tag: { label: `The renaming of ${name}`, rename: kind === 'species' ? { from: name, to } : null } });
-    if (kind === 'species') renamePicks(name, to);
+    renamed([{ from: name, to }], kind, edit);
     const now = at[k] + k * (to.length - name.length);
+    showChanged(now, now + to.length);
+  }
+
+  /** Names changed wherever they stand, [{ from, to }], by RtmEdit.renameEdit's one edit, and what the charts show of a species with them. */
+  function renamed(names, kind, edit) {
+    state.textNote = `${listOf(names.map(({ from, to }) => `${from} is ${to}`))}${names.length > 1 ? ',' : ''} at ${
+      howMany(edit.count, 'place')} on ${howMany(edit.lines, 'line')}. Undo in the model text takes it back.`;
+    typeOver(edit.from, edit.to, edit.insert, { byPage: true,
+      tag: { label: `The renaming of ${listOf(names.map((n) => n.from))}`, renames: kind === 'species' ? names : null } });
+    if (kind === 'species') renamePicks(names);
+  }
+
+  /** What an edit has put into the text, selected and in sight, the keyboard in it. */
+  function showChanged(from, to) {
+    const ta = $('rtmText');
     ta.focus({ preventScroll: true });
-    ta.setSelectionRange(now, now + to.length);
-    lineSeen(lineOf(lineStarts(ta.value), now));
+    ta.setSelectionRange(from, to);
+    lineSeen(lineOf(lineStarts(ta.value), from));
     scheduleUses();
   }
 
@@ -480,8 +494,9 @@
     the model text or on the Model tab in no field, opens Find -- in Find's
     own box the browser's Find is let through, so that it is never out of
     reach; with / comments lines of the text out; F2 renames the name the
-    cursor is on; F3 steps Find; Esc closes Find from the text; and /, on
-    the Help tab with the keyboard in no field, goes to the Help's search.
+    cursor is on; F3 steps Find; F8 goes to the next thing said of the text
+    (rtm-ui-problems.js); Esc closes Find from the text; and /, on the Help
+    tab with the keyboard in no field, goes to the Help's search.
     With Z, in the model text, it is the page's own step back where the
     text is as an edit the page set itself left it (ownStep), and with
     Shift and Z, or with Y, that edit again; any other undo is the
@@ -525,6 +540,8 @@
     } else if (key === 'F3' && state.findOpen && (inText || inFind) && !mod && !ev.altKey) {
       ev.preventDefault();
       findStep(ev.shiftKey ? -1 : 1);
+    } else if (key === 'F8' && !mod && !ev.altKey) {
+      if (ui.stepProblem(ev.shiftKey ? -1 : 1)) ev.preventDefault();
     } else if (key === 'Escape' && state.findOpen && inText) {
       ev.preventDefault();
       findClose();
@@ -591,6 +608,6 @@
 
   // What the files after this one use of it.
   Object.assign(ui, {
-    typeOver, findRefresh, initKeys,
+    typeOver, renamed, showChanged, findRefresh, initKeys,
   });
 }(RtmUI));

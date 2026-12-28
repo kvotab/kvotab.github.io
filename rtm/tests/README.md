@@ -1,16 +1,41 @@
 # Tests for rtm.html
 
-Fifteen of them:
+What each of them is:
 
 - `test-model.js` is the mathematics and needs only Node.
+- `test-cases.js` is the mathematics against answers that owe the page nothing (`rtm-cases.js`): formulas, published numbers and PHREEQC, each with how far off the page may be, and each shown to go over that when a single number of its text is a little wrong. It needs only Node. `test-ui-cases.py` is the window that solves them in the reader's browser: as far off there as Node finds them, stopped half way, solved where there is no worker, one opened as a model, the table saved.
+- `test-running.js` is one run from its settings to its answer, through the worker's own handler: the solver, the tolerances, the points between the steps, and a run that is cut short, of which what it had handed over is drawn. It needs only Node; `test-ui-running.py` is the same in the page, with the solver's panel, which goes before the text, and *Stop*.
+- `test-lanes.js` is many runs of the model shared between several workers (`rtm-lanes.js`), by a clock of its own and workers that do as they are told: when more of them are worth starting, how long is left, Stop, a worker that breaks down, one that never comes up, and a run that none gets through. It needs only Node; `test-ui-lanes.py` is the same in the page, on *Sweeps* and *Uncertainty*: the same numbers to the last bit however many share the runs, what Stop keeps, and a list of values as it is typed.
+- `test-account.js` is what is said of a run that is not one to rely on (`rtm-account.js`): matter from nothing, a sum that does not close, pores filled by minerals, why a run came no further -- and that nothing is said of any example. It needs only Node; `test-ui-account.py` is the same in the page, with the window that says how a run was made; and that what a tab has worked out by runs of its own -- a sweep, a fit, an uncertainty, a diagram, a look through PHREEQC -- is saved with its own text and settings after the text has been changed and run again, and says so on the tab.
 - `test-hdf5.py` is the file the page writes and needs Node and `h5py`.
 - `test-ui.py` is the page and needs the server and browser of `../../rb/tests/README.md`.
 - `test-phreeqc.js` is the hand-off to and from PHREEQC, on the page's own PHREEQC (`vendors/phreeqc`, compiled to WebAssembly), in Node.
 - `test-phreeqc-ui.py` is that hand-off in the page, with the same server and browser as `test-ui.py`.
 - `test-sf-phreeqc.js` is the Simple Functions on PHREEQC (`rtm-sf-phreeqc.js`), on the same PHREEQC, in Node.
 - `test-ui-files.js` is the page script's own files (`rtm-ui-core.js` to `rtm-ui.js`) read against the rules they share, and needs only Node.
-- `test-edit.js`, `test-link.js`, `test-help-find.js`, `test-library.js`, `test-tune.js`, `test-view.js` and `test-words.js` are the rules of the page's aids, which have no page in them (`rtm-edit.js`, `rtm-link.js`, `rtm-help-find.js`, `rtm-library.js`, `rtm-tune.js`, `rtm-view.js`, `rtm-words.js`), and need only Node.
-- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, the Help's contents and search, a model in a link, the menus, the window of the examples and of the reader's own models, the texts put aside, a number of the model on a slider, a part of a chart kept as it is drawn again, what a word of the text means, no press lost and nothing typed into nowhere where the page draws something anew meanwhile, and an answer that comes late being of what was asked -- with the same server and browser as `test-ui.py`.
+- `test-edit.js`, `test-link.js`, `test-help-find.js`, `test-library.js`, `test-near.js`, `test-tune.js`, `test-view.js` and `test-words.js` are the rules of the page's aids, which have no page in them (`rtm-edit.js`, `rtm-link.js`, `rtm-help-find.js`, `rtm-library.js`, `rtm-near.js`, `rtm-tune.js`, `rtm-view.js`, `rtm-words.js`), and need only Node.
+- `test-offer.js` is the words offered while a model text is typed (`rtm-offer.js`): what may stand where the cursor is, in every section, and what is put in for the letters begun. Every word that the examples use and the page can know is typed again by its first letter and by its first two, and has to be offered; and every value offered for a setting is one the model reads. It needs only Node; `test-ui-offer.py` is the list at the cursor in the page: that Enter is a new line until a word has been gone to, that one undo takes a word back, where the list stands, and what a screen reader is told.
+- `test-near.js` is what is said of a fit (`rtm-near.js`), of fits that the worker makes: one that went well, one started a hundred million times too small, a number that nothing measured depends on, two and three that cannot be told apart, one that is over before the first measurement, and a wrong kind of reaction. It needs only Node; `test-ui-fit.py` is the same in the page, with the fits of a visit side by side.
+- `test-checks.js` is what is said of a model text, before it is run: everything wrong with one that does not compile (`rtm-problems.js`), and what one that does may not have meant (`rtm-checks.js`), each on its line and each edit offered putting it right -- and not a word of any example. `test-notation.js` is what print and other programs write, as the model text has it (`rtm-notation.js`). Both need only Node; `test-ui-problems.py` is the list under the text in the page, and its buttons.
+- `test-templates.js` is the models that *New…* makes (`rtm-templates.js`), each with the answers its boxes begin with and with others, held against what is known of it without the page. It needs only Node; `test-ui-new.py` is the window in the page.
+- `test-examples.js` is every number that the examples say of themselves, worked out from the example's own text. It needs only Node.
+- `test-help.js` is the Help held against the page: every link, every setting with its unit and its value when left out, every limit it names, and every model text in it, run. It needs only Node; `test-ui-help.py` is the Help in the page, narrow and on paper too.
+- `test-beside.js` is two runs set beside each other (`rtm-beside.js`): what differs between their texts and their settings, whatever order the lines are in, in full and in the few words that a chart has room for; which of them are another model; and what a kept run is called. It needs only Node; `test-ui-kept-runs.py` is the kept runs in the page: on the charts, in the window *Kept runs…*, in what is saved and in a report, and there with their numbers when the page is opened again.
+- `test-history.js` is the earlier versions of the text, the last run and the runs kept to compare with, in the browser (`rtm-history.js`), on a stand-in for its store. It needs only Node; `test-ui-kept.py` is the page where something is missing or breaks down -- the chart library, a script, the worker, the store -- and with two tabs of one visitor.
+- `test-store.js` is all of that forgotten at once (`rtm-store.js`), on a stand-in for a browser, and looks through the page's scripts for a name that something is kept under and that would be missed. It needs only Node; `test-ui-keeps.py` is the window that lists what is kept, and what is left in the browser afterwards: nothing; and how long it stays, as the page says it in each kind of browser: when the browser is asked for its promise to keep it, and that Safari forgets after seven days (its answers are stand-ins).
+- `test-look.js` is what the charts are drawn with (`rtm-look.js`), measured: every colour's contrast with its ground, how far apart any two are to the usual eye and to one that misses the cones for red or for green, and which colour each species has from chart to chart. It needs only Node.
+- `test-ui-charts.py` is how the page's charts are drawn, with the same server and browser as `test-ui.py`: one species one colour from tab to tab and in both themes, the unit on an axis where the model names one, formulas as print has them, numbers written one way, the charts on show drawn again as the page goes to its other theme, and what a first run is shown as: what `<DATA>` has measured ticked, a clock that counts no time on a linear axis.
+- `test-figure.js` is a chart as a picture of a size and a type that are chosen (`rtm-figure.js`): what fits in it, what gives way, and the picture's own say of its size. It needs only Node.
+- `test-ui-figure.py` is that picture out of the page, as SVG, as PNG and on the clipboard, read again part by part, with the same server and browser as `test-ui.py`.
+- `test-names.js` is what every file that the page saves is called, and how each column in it is headed (`rtm-names.js`), the species and quantities of every example among them. It needs only Node.
+- `test-ui-saved.py` is that the page goes by it, with the same server and browser as `test-ui.py`: one name for a chart whatever it is saved as, headings that say the thing, its unit, where and when, and one number read out of three tables by what is written over it.
+- `test-report.js` is a report of a model (`rtm-report.js`): what a text says as tables, each kind of line it can have; the numbers of a chart cut to what a sheet holds, a row here and there, with what all its headings end in said once; and the document, its figures and tables numbered, in which nothing that a text, a name or a comment holds is read as markup or as style. It needs only Node; `test-ui-report.py` is the window *Report…* in the page: what is offered and ticked, the document held against the run it is of, what is written over it and kept, a short column in the unit of its figures, a text changed since, a sweep of another text, the file with its typeface in it, the print, and a phone. (A cell's middle and a point measured there are one row of a table, of the CSV too: it is proved there.)
+- `test-equations.js` is the equations of a model as they are written out (`rtm-equations.js`). Each is worked out here sign by sign as it stands, with numbers of the suite's own for every species, and set beside what the compiled model gives the solver: of every example, of models made for what no example has, and of columns, layers, cylinders, spheres and rock whose water is another one from place to place, where the two come closer the finer the cells are. Then that what is written closes all that it opens, in MathML and in LaTeX, that an equation which goes on in the next line has lost nothing, and which words stand by the sums. It needs only Node; `test-ui-equations.py` is their window in the page.
+- `test-ui-aids.py` is those aids in the page -- the row of tabs, Find and Replace, a name changed everywhere, the keys, a model in a link, the menus, the window of the examples and of the reader's own models, the texts put aside, a number of the model on a slider, a part of a chart kept as it is drawn again, what the distances along a column are written in and what the charts along it open on, what a word of the text means, no press lost and nothing typed into nowhere where the page draws something anew meanwhile, and an answer that comes late being of what was asked -- with the same server and browser as `test-ui.py`.
+- `test-geometry.js`, `test-grid.js` and `test-column.js` are columns that are not one plane of one material: layers, cylinders and spheres against closed answers, what is said of a grid too coarse for its model, and what the page works out of a column to draw it. They need only Node.
+- `test-ui-geometry.py` is those columns in the page, by the shared runner `rtm_parts.py`, with the same server and browser as `test-ui.py`.
+- `test-pqmarks.js`, `test-pqwaters.js`, `test-pqcheck.js`, `test-pqlanes.js`, `test-pqview.js`, `test-files.js`, `test-databases.js`, `test-pqbatch.js` and `test-parts.js` are the rules around PHREEQC, files and what the browser keeps, with no page in them. They need only Node; where one asks PHREEQC, it is the page's own copy.
+- `test-ui-marks.py`, `test-ui-pqstop.py`, `test-ui-pqslips.py`, `test-ui-pqview.py`, `test-ui-filekinds.py`, `test-ui-early.py`, `test-ui-databases.py`, `test-ui-lastbatch.py` and `test-ui-waters.py` are those in the page, by `rtm_parts.py`, with the same server and browser as `test-ui.py`; `test-ui-offline.py` needs the browser alone, as it serves the site itself (`rtm_net.py`), in order to cut it off. `rtm_between.py` stands between a page and the server for the suites that hold a file back or let it never come.
 
 ```sh
 node rtm/tests/test-model.js [--verbose]
@@ -24,17 +49,76 @@ node rtm/tests/test-edit.js
 node rtm/tests/test-link.js
 node rtm/tests/test-help-find.js
 node rtm/tests/test-library.js
+node rtm/tests/test-near.js
+python3 rtm/tests/test-ui-fit.py [words] [doubts] [several] [visit] [phone] [--together N]
 node rtm/tests/test-tune.js
 node rtm/tests/test-view.js
 node rtm/tests/test-words.js
-python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [help] [links] [small] [menus] [start] [gallery] [examples] [choices] [times] [mine] [earlier] [tune] [view] [axes] [words] [press] [late] [phreeqc]
+node rtm/tests/test-cases.js [-v] [--numbers]
+node rtm/tests/test-running.js [-v]
+python3 rtm/tests/test-ui-running.py [panel] [visit] [cut] [--together N]
+node rtm/tests/test-lanes.js
+python3 rtm/tests/test-ui-lanes.py [same] [stop] [breaks] [uncertainty] [each] [alone] [lists] [--together N]
+node rtm/tests/test-account.js [-v]
+python3 rtm/tests/test-ui-account.py [nothing] [stopped] [sum] [about] [files] [sweep] [fit] [others] [--together N]
+node rtm/tests/test-checks.js [-v]
+node rtm/tests/test-notation.js [-v]
+python3 rtm/tests/test-ui-problems.py [wrong] [slips] [pasted] [odd] [names] [facts] [lines] [settings] [large] [tolerances] [room] [phone] [--together N]
+node rtm/tests/test-templates.js
+python3 rtm/tests/test-ui-new.py [window] [each] [aside] [phreeqc] [start] [keys] [phone] [dark] [--together N]
+node rtm/tests/test-examples.js [example ...]
+node rtm/tests/test-help.js
+python3 rtm/tests/test-ui-help.py [contents] [search] [links] [filled] [narrow] [paper] [--together N]
+node rtm/tests/test-history.js [-v]
+node rtm/tests/test-beside.js [-v]
+node rtm/tests/test-offer.js [-v]
+python3 rtm/tests/test-ui-offer.py [typing] [aside] [told] [place] [mouse] [phone] [--together N]
+python3 rtm/tests/test-ui-kept-runs.py [first] [names] [files] [units] [away] [again] [stop] [fifth] [another] [build] [unkept] [tabs] [phone] [--together N]
+python3 rtm/tests/test-ui-kept.py [charts] [missing] [worker] [inline] [slow] [start] [run] [versions] [tabs] [nostore] [leaving] [phone] [--together N]
+node rtm/tests/test-geometry.js [-v]
+node rtm/tests/test-grid.js [-v]
+node rtm/tests/test-column.js [-v]
+python3 rtm/tests/test-ui-geometry.py [layers] [round] [fronts] [solid] [beside] [measured] [since] [edge] [coarse] [room] [one] [phone] [--together N]
+node rtm/tests/test-pqmarks.js [-v]
+node rtm/tests/test-pqwaters.js [-v]
+node rtm/tests/test-pqcheck.js [-v]
+node rtm/tests/test-pqlanes.js
+node rtm/tests/test-pqview.js [-v]
+node rtm/tests/test-files.js
+node rtm/tests/test-databases.js
+node rtm/tests/test-pqbatch.js
+node rtm/tests/test-parts.js
+python3 rtm/tests/test-ui-marks.py [batch] [again] [solids] [none] [tab] [phone] [--together N]
+python3 rtm/tests/test-ui-pqstop.py [--together N]
+python3 rtm/tests/test-ui-pqslips.py [--together N]
+python3 rtm/tests/test-ui-pqview.py [look] [every] [saved] [inverse] [phone] [light] [--together N]
+python3 rtm/tests/test-ui-filekinds.py [--together N]
+python3 rtm/tests/test-ui-early.py [--together N]
+python3 rtm/tests/test-ui-databases.py [--together N]
+python3 rtm/tests/test-ui-lastbatch.py [back] [table] [input] [forget] [after] [tabs] [large] [refused] [lost] [late] [keys] [phone] [light] [--together N]
+python3 rtm/tests/test-ui-offline.py [--together N]
+node rtm/tests/test-store.js
+python3 rtm/tests/test-ui-keeps.py [list] [all] [going_on] [phone] [long] [--together N]
+python3 rtm/tests/test-ui-waters.py [example] [names] [warned] [order] [files] [solids] [many] [phone] [--together N]
+python3 rtm/tests/test-ui-cases.py [run] [wrong] [stop] [alone] [open] [phone] [--together N]
+node rtm/tests/test-look.js [-v]
+python3 rtm/tests/test-ui-charts.py [begins] [colours] [tabs] [dark] [units] [numbers] [formulas] [theme]
+node rtm/tests/test-figure.js [-v]
+python3 rtm/tests/test-ui-figure.py [part ...] [--together N]
+node rtm/tests/test-names.js [-v]
+python3 rtm/tests/test-ui-saved.py [part ...] [--together N]
+node rtm/tests/test-report.js
+python3 rtm/tests/test-ui-report.py [whole] [short] [written] [other] [listed] [one_row] [safe] [file] [little] [phone] [--together N]
+node rtm/tests/test-equations.js [-v]
+python3 rtm/tests/test-ui-equations.py [window] [goes] [latex] [follows] [busy] [inline] [report] [phone] [--together N]
+python3 rtm/tests/test-ui-aids.py [tabs] [find] [edit] [keys] [links] [small] [menus] [start] [gallery] [examples] [choices] [times] [mine] [earlier] [tune] [view] [axes] [along] [words] [press] [late] [phreeqc]
 ```
 
-Each exits 0 when every check passes. The three browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`. Two runs at once need a server port each: what the page keeps, the browser keeps by the address, so that two runs at one address clear and read each other's. And start their Chrome with `--disable-renderer-backgrounding --disable-background-timer-throttling`: without them every tab but the one in front is held back. On a busy machine `RTM_PATIENCE=3` makes every pause of `test-ui.py` and `test-phreeqc-ui.py`, and the limit of every wait, three times as long; `test-ui-aids.py` has `RTM_WAIT`, the seconds it waits at most. `test-ui.py` is run whole, or in order: some of its sections go on from what the one before left chosen.
+Each exits 0 when every check passes. The browser tests expect the server on 8765 and Chrome on 9222. When another session has those, start yours on other ports and name them: `RTM_HTTP_PORT=8811 RTM_CDP_PORT=9311 python3 …`. Two runs at once need a server port each: what the page keeps, the browser keeps by the address, so that two runs at one address clear and read each other's. And start their Chrome with `--disable-renderer-backgrounding --disable-background-timer-throttling`: without them every tab but the one in front is held back. On a busy machine `RTM_PATIENCE=3` makes every pause of `test-ui.py` and `test-phreeqc-ui.py`, and the limit of every wait, three times as long; `test-ui-aids.py` has `RTM_WAIT`, the seconds it waits at most. `test-ui.py` is run whole, or in order: some of its sections go on from what the one before left chosen.
 
 ## What test-ui-files.js checks
 
-The page script is twenty-one files, loaded one after another by rtm.html, that
+The page script is some thirty files, loaded one after another by rtm.html, that
 share one object, `RtmUI`. `rtm-ui-core.js` lists them at its top and says how
 a file gets at another's names: those of a file before it, it takes from `ui`
 by name at its top, under a comment naming the file; those of a file after it,
@@ -1551,7 +1635,16 @@ Water taken away (since 2026-11-17): a salt water of the test's own with `EVAPOR
 
 A clock that is no time (since 2026-11-17): `CLOCK = reaction added (mmol)` in a model of the test's own adding A at 1e-3 to each 1 on the clock to 80. test-model.js: CLOCK read as its words and the unit in its brackets (`heated (°C above 25 °C)` too, words with no brackets no unit, none without it) and converting nothing, A 0.08 at 80. test-ui.py: Against time titled `reaction added (mmol)`, Time in greyed with that one choice, the from in mmol, Simulated time asking for mmol on the model's clock, the run 80 on it with A at 0.08. The hand-off writes it for a path (test-phreeqc.js: `reaction added (mmol)`, `heated (°C above 25 °C)`, `cooled (°C below 60 °C)`).
 
-Two runs side by side (since 2026-11-10), on the salinisation example at cell 19, Na+ and pH ticked: Keep this run keeps it, chosen to be drawn beside the next and named by the time it was kept and its example. Run again with the water twice as fast: against time each line ticked again for the kept run, dashed in its colour, its values the first run's to the last digit, pH on its own axis, this run's not; against distance each profile again for it, dashed; on Gradient its own map under this one, on one colour scale; on the Piper diagram its path through all three panels; beside it nothing, the run alone again. A decay run kept in seconds beside the same decay in minutes: its times drawn in minutes, 600 s at 10, the same end to 1e-3; both kept runs on the menu. The test then clears what it ticked.
+Two runs side by side (since 2026-11-10), on the salinisation example at cell 19, Na+ and pH ticked: Keep this run keeps it, chosen to be drawn beside the next and named by the time it was kept. Run again with the water twice as fast: against time each line ticked again for the kept run, dashed in its colour, its values the first run's to the last digit, pH on its own axis, this run's not; against distance each profile again for it, dashed; on Gradient its own map under this one, on one colour scale; on the Piper diagram its path through all three panels; beside it nothing, the run alone again. A decay run kept in seconds beside the same decay in minutes: its times drawn in minutes, 600 s at 10, the same end to 1e-3; both kept runs on the menu. The test then clears what it ticked.
+
+The runs that are kept (since 2026-12-27), in test-ui-kept-runs.py, on a decay of two species in a stirred water, its rate constant changed between the runs:
+
+- What was done differently is said over the chart, `(B: 0.0 at the start, here 0.25; A => B: k = 0.5, here 2)`, and in the window with its two numbers in two columns; a time given in the settings column differs as one in the text does.
+- A name typed in the window is the run's on the charts, on the menu, in the headings of a CSV, on a workbook's own sheet `kept run` and in a report; the same name is not given twice, and none typed gives back the time.
+- A run in seconds beside one in minutes, its two reactions in the other order: each rate is drawn beside that of the same equation, and per minute in both, and so is what flows out of a column. A kept run's rate was drawn sixty times too low, and beside whichever reaction had its place in the text. An output in g/m3 is not drawn beside one in kg/m3, and the line over the chart says so.
+- After Stop, which starts another worker, and after a reload, a kept run's pH is still its own. Each worker counted its runs from 1, and one asked for a curve of the first run kept could give that of the first run it had made itself: a run's key now has the worker's own mark in it (test-running.js).
+- The page loaded again has them, named, with their numbers to the last digit; one that is too large, or that the browser has no room for, says that it goes with the page. A run kept in one tab is in another's window when that is opened.
+- Four at the most: the oldest goes for a fifth, and its text is under Earlier versions. Two that go at once are two versions there.
 
 A Pourbaix map with its solids (since 2026-11-11). In test-model.js, the iron of the map tests at 1e-6 without activity coefficients, with hematite and an iron(2) hydroxide of the test's own (FeOH2s, log K 11.85), mapped over pH 0 to 14 and pe -16 to 20 as the species or the phase that holds most of the iron: every point of the five boundaries is where its two fields' measures are equal by the closed form -- two species' amounts C(Fe+2) 10^(a + b pH + c pe) at the total, two phases' indices per mole, or a phase's index zero -- to 1e-9 (1.3e-10), the two solids' boundary on pe = -0.834 - pH to 1e-12 (8.5e-15), both points where three meet solved. The hydroxide's log K is chosen so that its saturation line (pH 8.9) keeps clear of the FeOH+/Fe+2 boundary (pH 9.5): with 12.85 the two fell in one square of the grid with four fields, which the boundaries' tracing does not solve. In test-ui.py the iron and carbonate example opens on the map over pH 0 to 14 and Eh, Fe+3, Fe+2, hematite and siderite each a field, a solid's points read as its index per mole of iron and a species' as its share of the iron dissolved.
 
@@ -1763,13 +1856,14 @@ cannot leave the next one without the site's header.
 
 ## What the tests of the aids' rules check
 
-The rules of the page's aids are seven files with no page in them, so that
+The rules of the page's aids are eight files with no page in them, so that
 Node can run them: `rtm-edit.js` (what Find finds; what a Replace all, a
 commenting-out and a renaming make of a text; which names are refused; and the
 page's own step back), `rtm-link.js` (a model text as an address carries it),
 `rtm-help-find.js` (the Help read as places, and a search of them),
 `rtm-library.js` (the reader's own models: what is taken for one, its name, and
-the browser's store), `rtm-tune.js` (where each number of a text stands, and
+the browser's store), `rtm-near.js` (how near a fit came to what was measured,
+in words, and what to know before its numbers are used), `rtm-tune.js` (where each number of a text stands, and
 how far a slider moves it), `rtm-view.js` (what has been done to a chart by
 hand, and what of it the next drawing has) and `rtm-words.js` (a sentence for
 each word of a model text). The page's part is to hand a rule the text and put
@@ -1799,7 +1893,7 @@ what it answers on the screen, which is `test-ui-aids.py`'s to prove.
 - **A name changed everywhere.** `H2O2` of the built-in model at every place
   the line under the text counts and nowhere else, the names it is part of
   or that are part of it (`HO2-`, `H2O`, `O2`, `O2-`, `H2`) left alone. Every name of the built-in model and of
-  the 42 examples, renamed by itself: the new name stands where the old one
+  the 44 examples, renamed by itself: the new name stands where the old one
   did, there are as many names of each kind, used on the same lines, and
   renamed back the text is what it was to the character. A species and a
   parameter of each, renamed and compiled again, give as many species,
@@ -1818,7 +1912,7 @@ what it answers on the screen, which is `test-ui-aids.py`'s to prove.
   further than asked, which is how an edit is found to be one the browser
   types (eight line breaks at the most) or one the page sets.
 
-**test-link.js**, 27 checks. The built-in model and the 42 examples, each
+**test-link.js**, 27 checks. The built-in model and the 44 examples, each
 packed and read back to the character, in the 64 characters an address takes
 as they are; other alphabets, a letter outside the first plane, tabs and both
 line ends; what is packed is the text deflated, as Node's zlib inflates it,
@@ -1862,10 +1956,11 @@ next needed; with no room for them none is kept, what was there still is, and
 that is said; and a browser that opens no store, or has none, holds them for
 the visit and says so.
 
-**test-tune.js**, 35 checks. Where a number stands: a setting, a time with the
-unit left where it is, a parameter of two lines, a species at the start and
-flowing in, a reaction's constant, a relation's log K; an expression has none.
-In the built-in model and the examples each of the 1,270 numbers a text gives
+**test-tune.js**, 37 checks. Where a number stands: a setting, a time with the
+unit left where it is, a parameter of two lines, each line's own by the cells it
+is for, a species at the start and flowing in, a reaction's constant, a
+relation's log K; an expression has none.
+In the built-in model and the examples each of the 1,297 numbers a text gives
 is found, and put back as it was written the text is the same; the list read
 off a text in one go has those and no others; one of each moved changes its own
 line alone and compiles; and the cursor in each is on it, and on none where it
@@ -1885,15 +1980,16 @@ its last, numbers and powers of ten. What Plotly says of a zoom, a pan and the
 whole chart given back. And the curves put out, the pan chosen for the mouse,
 the way a surface is turned; and what the page hands over is not written in.
 
-**test-words.js**, 39 checks, against the compiler itself: a sentence for every
+**test-words.js**, 41 checks, against the compiler itself: a sentence for every
 section, every setting, every word a setting may take and none it may not,
 every key and word a species' line may carry (read off the model's own reader
-of that line). The 243 sentences: none empty, none longer than a line and a
+of that line). The 254 sentences: none empty, none longer than a line and a
 half, each pointing to a heading the Help has. What stands at the cursor: a
 setting wherever on its line, with the value it has and the others it might
-have; a key, a word, a function, the cell's own numbers; and nothing on a
-number, a name or a comment. Each setting, heading, key and word of the
-built-in model and the examples is explained (1,443 of them in 43 texts).
+have; a key, a word, a function, the cell's own numbers, cells given in
+metres; and nothing on a number, a name or a comment. Each setting, heading,
+key and word of the built-in model and the examples is explained (1,483 of
+them in 45 texts).
 
 Of 92 faults put into a copy of these files on purpose, one at a time -- the
 first three rule files, and the Help, the (i) topics and the key handler where
@@ -1909,12 +2005,122 @@ files. Of 28 more, in the three later files and in how the compiler's reader
 finds a name (2026-12-23), 23 were caught as the tests first stood and all 28
 with a check added for each of the others.
 
+## What the tests of layers, cylinders and spheres check
+
+A column is a row of cells between faces. Each face has an area and each cell a
+volume with so much water in it (`columnShape` in `rtm-model.js`), and in a
+plane of one porosity all of them fall away: that column goes the way it always
+went, number for number, which `test-model.js` and the examples hold.
+
+**test-geometry.js**, 189 checks, against closed answers and against what every
+column must keep.
+
+- **Layers.** Two held at 1 and 0 let through 1 over their resistances in a
+  row, whatever the number of cells; a front through one layer into the next
+  is its series of images, four times nearer on half the cells' width; what
+  decays on its way; the water's own front, which is half-way through as the
+  last of the old water leaves; a salt, neutral in every cell.
+- **A cylinder and a sphere.** Held at both faces, the flux over the way
+  between and the profile of ln r or 1/r in every cell, exact however coarse
+  the cells are. A solid one held at its surface against its series (Crank's)
+  at four times, what it takes up and where, the error a quarter on half the
+  cells' width. A ball and a rod that use up what comes in, and what a ball
+  gives off decaying round it, by the square of the cells' width. A flow out
+  through one against diffusion from its far side, and inwards. The travel
+  time.
+- **What every one of them keeps**, seventeen ways of layers and fourteen each
+  of cylinders and spheres: at a state chosen to be far from any balance, what
+  a column holds changes by what crosses its ends and by its reactions and by
+  nothing else, to round-off; its Jacobian is that of its derivative
+  (`verifyJacobian`; but for what spreads down its activity, where the
+  Jacobian leaves out how the coefficients change with the water, by
+  intention); and over a run the account closes.
+- **Limits.** A great radius gives the plane's numbers, a semi-infinite end
+  those of a longer column, and layers of one material those of a column with
+  no layers, to the last bit.
+- **Metres.** `0-0.35m` is the cells whose middle lies there; an edge inside a
+  cell is said once, with where the run has it and the grid that has a side
+  there.
+- **The two examples** give what their texts say, and nothing is said of
+  either. And each thing that is refused, by its words.
+
+**test-grid.js**, 66 checks. What is said of a grid too coarse for its model is
+true and does what it says: how much of a column a front takes up, how far in a
+species reaches from an end that is held, and how much of what should come in
+does, each against a run of the same model on that grid and against a closed
+answer; each button's settings put in, after which 95 % comes in at least and
+nothing is said; and fourteen models where it could not be certain, of which
+it says nothing.
+
+**test-column.js**, 52 checks: the axis, the ends' names, what an amount is
+counted to, how much water lies before a place, how far a front has come that
+has cleared so much, the layers in a sentence, the thin lines; what distances are
+written in, by how far the column goes, a depth into the rock by the rock's own,
+and a table put in that unit; and which species a chart along the column opens on.
+
+**test-ui-geometry.py**, in parts that can be run alone: what the panel says a
+column is, the axis and the thin lines on each chart along it (`layers`,
+`round`, `solid`), the minerals' fronts by the water behind them (`fronts`), a
+plane kept beside a cylinder (`beside`), what was measured by its radius
+(`measured`), a fit, a sweep and draws that stay with the column they were made
+in when the text has become another (`since`), the button that puts a cell's
+side at a layer's edge (`edge`), a grid that is too coarse, said under the text
+and over the charts (`coarse`), the room that minerals take (`room`), one
+layer's number varied by itself (`one`), and a phone (`phone`).
+
+## What the tests of PHREEQC's part, of files and of what is kept check
+
+Each file of rules has a suite of its own in Node, and the page another on the
+shared runner. What they are held against is never what the page gave the day
+before:
+
+- **PHREEQC's marks for what is not there** (`test-pqmarks.js`,
+  `test-ui-marks.py`): PHREEQC is run on waters without an element, and every
+  number it writes of what they cannot have is known by its heading; the spread,
+  the percentiles and the counts of a batch are worked out again in Python from
+  the rows that have a number.
+- **The waters of a table by name** (`test-pqwaters.js`, `test-ui-waters.py`):
+  tables as they come, with names under every kind of heading and with columns
+  that only look like names. The Help's own twelve wells are run as its example,
+  and the numbers are held against what the Help says of them.
+- **A slip in an input** (`test-pqcheck.js`, `test-ui-pqslips.py`): PHREEQC is
+  asked about each: that it reads the line as the page says, and as it was meant
+  once the button has put it right. The PHREEQC of the tests is that of the page.
+- **PHREEQC stopped, or broken down** (`test-pqlanes.js`, `test-ui-pqstop.py`):
+  a worker of the suite's own stands in where one has to hang or fall, so that
+  the moment is chosen and not waited for.
+- **What PHREEQC finds in a run, in words** (`test-pqview.js`,
+  `test-ui-pqview.py`): small models are run by the page's solver; the saturation
+  index that the text gives is worked out from PHREEQC's activities and the
+  database's log K, the pressure of a gas by Henry's law. What no small model
+  comes to is a report made up for it.
+- **Files** (`test-files.js`, `test-ui-filekinds.py`): the same text in each way
+  it may be written, texts that are none, PHREEQC's inputs and databases among
+  model texts, one at a time and many together, chosen and dropped.
+- **A database and the last batch kept in the browser** (`test-databases.js`,
+  `test-pqbatch.js`, `test-ui-databases.py`, `test-ui-lastbatch.py`): in Node on a
+  stand-in for IndexedDB (`stand-in-store.js`) that can refuse, be full or lose
+  something; in the page on the browser's own, with what it throws put in where a
+  check wants it. A file's sum is worked out by Node and by Python as well. A
+  batch that is brought back is compared number for number, chart for chart and
+  file for file with what it was before the page was loaded again.
+- **The page without a network** (`test-parts.js`, `test-ui-offline.py`): every
+  file that the page's sources name is there, and none is missed that a script
+  has in quotes. The site is served by the suite, which cuts it off, lets it go
+  silent, or puts a new version in its place half way through; nothing of one
+  version may be found in the copy of another.
+- **The page while it loads** (`test-ui-early.py`): a script held back, one that
+  never comes, one that comes empty; what is pressed meanwhile.
+
+Faults were put into copies of the page, one at a time, to see that these suites
+catch them.
+
 ## What test-ui-aids.py checks
 
 That the rules reach the page: the key pressed is the one answered, what a
 rule answers is what the text box then holds and what is marked, and one undo
 takes an edit back. Real keys and a real mouse (`Input.dispatchKeyEvent`,
-`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 498
+`Input.dispatchMouseEvent`, and `Input.insertText` for what is typed), 485
 checks: twenty-two parts, each in a tab of its own and runnable by name, each
 ending with a check that the page raised no error and wrote nothing on the
 console, and one check after them all, that no box of the browser's own was
@@ -1950,11 +2156,6 @@ opened.
   the browser's own Save does not open; Ctrl+F is the page's where the model
   text is and the browser's elsewhere, and in the page's own Find box; `/` on
   the Help tab.
-- **help**, 30: a section listed for each heading; the one being read marked
-  as the text moves, and the list moved to show the one marked; the search,
-  its list, its marks and its keys; a section found by its own name, and a
-  table's row by words of two of its cells; what the line under the box says;
-  the (i) and its *Read more*; a window 700 px wide.
 - **links**, 26: an example by its address; a model text carried in an
   address offered and never opened by itself, opened by *Open it* with the
   text that was there put aside, and later changes counted from the link's
@@ -1963,7 +2164,7 @@ opened.
   Windows ends them; a section of the Help by its address; *Copy link*, whose
   address Python unpacks to the text, for an example, for a long text, from
   an address that ends with a section's, and with a clipboard that refuses.
-- **small**, 14: the species the charts start on; the Model tab's bar by
+- **small**, 13: the Model tab's bar by
   role; no tooltip on anything added; the browser tab's title while a run is
   on and when one ends or is stopped out of sight; what one text is warned of
   not said of the next, which does not compile; a phone 390 px wide.
@@ -2030,6 +2231,13 @@ opened.
   a map after a longer run, sweeps, how many runs came to what, a fit made
   again, PHREEQC's view along the column. A part dragged over, something
   changed, and the axis still there or whole again.
+- **along**, 19: a film of 200 µm in micrometres, on the axes of Against
+  distance and Gradient, a surface's too, in the list of cells and in the notes,
+  and in metres in what is saved; 5 mm, 99.9 mm, 0.1 m and 20 m; a part zoomed in
+  on kept in that unit. And what those two charts open on: something that is not
+  the same all along the column, kept at the next run, the reader's own choice
+  kept in another model and over a visit, the page's chosen again, what has been
+  measured along the column first.
 - **words**, 22: the line under the text on a setting, a value, a key and a
   section; one of its values pressed and put into the text; its links to the
   Help, and to the slider for a number.
@@ -2204,6 +2412,19 @@ in 21 minutes, and with 60 ms added to every request.
   never worked there), and a button pressed with the mouse does not get the
   keyboard. And what a window on a Mac is told of in one turn of its loop is one
   step to undo: a word typed and Enter pressed at once were taken back together.
+- **In Firefox** they run as they are too, on `rb/tests/firefox.py`, which says
+  in its head how, with a copy of Firefox in any folder. It showed what a Chrome
+  in English does not: counts were written by the computer's own language, so that
+  a German one had "138.240 steps" (`test-ui-files.js` holds the page's files to one
+  way now); its key Tab goes on out of the page after the last button of a window;
+  and its letters are a little wider, so that a small figure may have no room for
+  the legend that it has in Chrome, which the window *Figure* says. What fails there
+  fails for the sake of the stand-in: it holds back no file (`charts` and `missing` in
+  `test-ui-kept.py`, a database that does not come in `test-ui-pqslips.py`, nearly
+  all of `test-ui-early.py`), it has
+  no theme of the computer's to change (`test-ui-charts.py`), and Firefox itself
+  writes of a missing worker on the console (`test-ui-kept.py`, `test-ui-cases.py`).
+  Only one page of a Firefox has the keyboard, so each run has a Firefox of its own.
 
 ### Faults put in on purpose
 

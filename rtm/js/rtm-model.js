@@ -37,17 +37,27 @@
 (function (root, factory) {
   const fac = root.FacsimileModel
     || (typeof require === 'function' ? require('../../facsimile/js/facsimile-model.js') : null);
-  const api = factory(fac);
+  const api = factory(fac, root.RtmNotation || require('./rtm-notation.js'));
   root.RtmModel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-}(typeof self !== 'undefined' ? self : this, function (FacsimileModel) {
+}(typeof self !== 'undefined' ? self : this, function (FacsimileModel, notation) {
   'use strict';
 
+  /**
+   * What the compiler cannot read, or will not take, and the line it stands
+   * on. `about` says it once more for whoever offers a way to put it right
+   * (rtm-problems.js): { twice: ['k', '0.5', '5'] }, { equations: true };
+   * of a name that is none, { unknown: 'TENDD', of: 'setting' }, what kind
+   * of name was looked for; { on: 'X-' }, the species it is about, whose
+   * line it is given where it has none (compileText).
+   */
   class RtmError extends Error {
-    constructor(message, line) {
-      super(line ? `Line ${line}: ${message}` : message);
+    constructor(message, line, about = null) {
+      // What it quotes is the line as it is read (textLines), whose exponents may be filled up: 1.0e-003.
+      super(notation.shown(line ? `Line ${line}: ${message}` : message));
       this.name = 'RtmError';
       this.line = line;
+      this.about = about;
     }
   }
 
@@ -62,7 +72,25 @@
   const SECTIONS = ['SETTINGS', 'SPECIES', 'REACTIONS', 'INITIAL', 'INFLOW', 'PARAMETERS', 'EQUILIBRIUM', 'PHASES', 'SIT',
     'GAS_PAIRS', 'SOLID_SOLUTIONS', 'PITZER', 'LLNL', 'VOLUMES', 'CONDUCTANCE', 'OUTPUT', 'DATA'];
 
-  /** Settings, their defaults and how each is read. */
+  /**
+   * The solvers METHOD can ask for, by the names a text gives them: the
+   * page's own name of each, and whether it is the one with the BDF formulas.
+   * The first five are the solver core's (ode-core.js), the others the ports
+   * from Julia (ode-julia.js).
+   */
+  const METHODS = {
+    ndf: ['ndf'], bdf: ['ndf', true], auto: ['auto'], ros23: ['ros23'], dp45: ['dp45'],
+    fbdf: ['julia_fbdf'], 'fbdf-gmres': ['julia_fbdf_krylov'], qndf: ['julia_qndf'], qbdf: ['julia_qndf', true], kencarp4: ['julia_kencarp4'],
+    radauiia5: ['julia_radau5'], rodas5p: ['julia_rodas5p'], rosenbrock23: ['julia_rosenbrock23'], trbdf2: ['julia_trbdf2'],
+    tsit5: ['julia_tsit5'], vern7: ['julia_vern7'], defaultodealgorithm: ['julia_auto'],
+  };
+
+  /**
+   * Settings, their defaults and how each is read; and what a number can be:
+   * `least` is the lowest there is, `over` what it must be above, `most` the
+   * highest, a fraction where it is 1, and `under` what it must be below;
+   * `bounds` says them where they need words of their own.
+   */
   const SETTINGS = {
     MODE: { def: 'batch', kind: 'word', of: ['batch', 'transport'] },
     CELLS: { def: 20, kind: 'int' },
@@ -81,7 +109,19 @@
     GRID_RATIO: { def: 1000, kind: 'number' },
     GRID_POWER: { def: 3, kind: 'number' },
     FACES: { def: '', kind: 'text' },
-    SURFACE_LAYER: { def: 0, kind: 'number' },
+    SURFACE_LAYER: { def: 0, kind: 'number', least: 0 },
+    /*
+      What the column is a cut through. plane: a slab, or a pipe, of the same
+      cross-section all along. cylinder: what lies round a rod or a hole, cut
+      from its surface straight outwards; sphere: what lies round a ball, or a
+      grain itself. LENGTH is the thickness from INNER_RADIUS outwards, and x
+      the distance from there, in all of them; INNER_RADIUS = 0 is solid, its
+      left end the axis or the middle, through which nothing passes. The
+      faces grow outwards, and what crosses them and what a cell holds go by
+      their areas and volumes (columnShape).
+    */
+    GEOMETRY: { def: 'plane', kind: 'word', of: ['plane', 'cylinder', 'sphere', 'cylindrical', 'radial', 'spherical'] },
+    INNER_RADIUS: { def: 0, kind: 'number' },
     /*
       1 is each species diffusing at its own D; nernst-planck couples the ions
       so that no current flows: a fast ion drags its slow partner along and
@@ -106,7 +146,14 @@
     */
     ADVECTION_SCHEME: { def: 'upwind', kind: 'word', of: ['upwind', 'limited'] },
     VELOCITY: { def: 0, kind: 'number' },
-    POROSITY: { def: 1, kind: 'number' },
+    /*
+      How much of a cell is water: a number, or the name of a parameter given
+      by cell, for a column of layers (byCell). VELOCITY is the flow through
+      the whole of the cross-section, solids and all, and the water moves at
+      VELOCITY/POROSITY; a species' D is that of the water in the pores, so
+      that POROSITY times D is what a layer lets through (columnShape).
+    */
+    POROSITY: { def: 1, kind: 'number', cells: true, over: 0, most: 1 },
     /*
       The kinds a face can be, under the names the transport literature gives
       them. `cauchy` and `robin` are the same third-type condition and
@@ -125,7 +172,7 @@
     // How many cells past a semi-infinite right-hand end; worked out unless given.
     EXTRA_CELLS: { def: 0, kind: 'int' },
     // How long to run. Like MAX_STEP and TRAVEL_TIME, a time that may carry a unit of its own: TEND = 1890 days.
-    TEND: { def: 1, kind: 'time' },
+    TEND: { def: 1, kind: 'time', over: 0, what: 'how long the run goes on' },
     /*
       The longest step the solver takes, in the model's time unit, where the
       panel's Maximum step is 0: a chart draws the steps a run takes, and a
@@ -134,7 +181,20 @@
       otherwise drawn from steps a tenth of the run long, across its turns.
       0, the default, leaves it to the solver.
     */
-    MAX_STEP: { def: 0, kind: 'time' },
+    MAX_STEP: { def: 0, kind: 'time', least: 0 },
+    /*
+      The solver the model is to be run with, and how closely: what each step
+      may be wrong by, as a share of what there is (RTOL) and as an amount
+      (ATOL). They are what the panel's Method and tolerances are where the
+      reader has set none there; '' and 0 are not given, and leave them the
+      page's own (solverOf). A tolerance is no number of the model, and is
+      not among those that a sweep or a slider can change.
+    */
+    METHOD: { def: '', kind: 'word', of: Object.keys(METHODS),
+      said: 'ndf, bdf, auto, ros23 or dp45, or one of the ports from Julia: fbdf, fbdf-gmres, qndf, qbdf, kencarp4, radauiia5, rodas5p, '
+        + 'rosenbrock23, trbdf2, tsit5, vern7 or defaultodealgorithm' },
+    RTOL: { def: 0, kind: 'tolerance', least: 1e-13, under: 1, bounds: '1e-13 or more, and below 1: it is the share of an amount that a step may be wrong by' },
+    ATOL: { def: 0, kind: 'tolerance', over: 0, bounds: 'above 0: it is the amount that a step may be wrong by, where there is next to nothing' },
     /*
       The unit every time in the model is written in. It converts NOTHING: the
       solver integrates whatever numbers it is given, so a model in years has
@@ -247,18 +307,20 @@
       TRAVEL_TIME gives the flow as the time the water takes to cross the
       column, which is how a far-field path is described.
     */
-    MATRIX_CELLS: { def: 0, kind: 'number' },
-    MATRIX_DEPTH: { def: 0, kind: 'number' },
-    MATRIX_FIRST: { def: 0, kind: 'number' },
+    MATRIX_CELLS: { def: 0, kind: 'number', least: 0 },
+    MATRIX_DEPTH: { def: 0, kind: 'number', least: 0 },
+    MATRIX_FIRST: { def: 0, kind: 'number', least: 0 },
     MATRIX_GRID: { def: 'matched', kind: 'word', of: ['matched', 'reference'] },
-    MATRIX_POROSITY: { def: 0, kind: 'number' },
-    MATRIX_DENSITY: { def: 2700, kind: 'number' },
-    WETTED_SURFACE: { def: 0, kind: 'number' },
-    APERTURE: { def: 0, kind: 'number' },
-    TRANSPORT_RESISTANCE: { def: 0, kind: 'number' },
+    MATRIX_POROSITY: { def: 0, kind: 'number', least: 0, most: 1 },
+    MATRIX_DENSITY: { def: 2700, kind: 'number', least: 0 },
+    WETTED_SURFACE: { def: 0, kind: 'number', least: 0 },
+    APERTURE: { def: 0, kind: 'number', least: 0 },
+    TRANSPORT_RESISTANCE: { def: 0, kind: 'number', least: 0 },
     TRAVEL_TIME: { def: 0, kind: 'time' },
-    PECLET: { def: 0, kind: 'number' },
+    PECLET: { def: 0, kind: 'number', least: 0 },
   };
+
+  const isSetting = (name) => Object.prototype.hasOwnProperty.call(SETTINGS, name);
 
   /** How many matrix layers a rock matrix has when the text does not say: Kompartment's far-field default. */
   const DEFAULT_MATRIX_CELLS = 12;
@@ -270,10 +332,6 @@
   /** The settings that describe a rock matrix: any of them, and there is one. */
   const MATRIX_KEYS = ['MATRIX_DEPTH', 'MATRIX_FIRST', 'MATRIX_GRID', 'MATRIX_POROSITY', 'MATRIX_DENSITY'];
 
-  /**
-   * Split the text into its sections, dropping comments and blank lines but
-   * keeping the line number of everything so that an error can point at it.
-   */
   /**
    * The time units a model may be written in: the name to print, and how many
    * seconds one of them is, for the page's own formatting. A year is the
@@ -295,52 +353,58 @@
     return out;
   })();
 
+  /**
+   * Split the text into its sections, without its comments and blank lines,
+   * each line as it is read (textLines) and with its number, so that an error
+   * can point at it; `written` is the line as the text has it, for what is
+   * shown of it.
+   */
   function readSections(text) {
     const out = {};
     for (const name of SECTIONS) out[name] = [];
     // <TABLE name> may appear any number of times, one named table each.
     out.TABLES = [];
-    let current = null;
     let table = null;
-    String(text).split(/\r?\n/).forEach((raw, i) => {
-      const line = raw.replace(/(^|\s)#.*$/, '').trim();
-      if (!line) return;
-      const header = /^<\s*([A-Za-z_]+)((?:\s+[^\s<>]+)*)\s*>$/.exec(line);
+    for (const { line, section, header, code, raw } of textLines(text)) {
+      if (!code.trim()) continue;
       if (header) {
-        const name = header[1].toUpperCase();
-        const args = header[2].trim().split(/\s+/).filter(Boolean);
-        if (name === 'TABLE') {
-          if (!args.length || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(args[0])) {
-            throw new RtmError('<TABLE name> needs a name, for example <TABLE dose_alpha>, '
-              + 'and "log" or "loglog" after it to interpolate the logarithm of the values.', i + 1);
-          }
-          const how = (args[1] || 'linear').toLowerCase();
-          if (!TABLE_MODES.includes(how) || args.length > 2) {
-            throw new RtmError(`<TABLE ${args.join(' ')}>: after the name comes "linear", "log" or `
-              + '"loglog", or nothing.', i + 1);
-          }
-          if (out.TABLES.some((t) => t.name === args[0])) {
-            throw new RtmError(`There are two tables called ${args[0]}.`, i + 1);
-          }
-          table = { name: args[0], mode: how, rows: [], line: i + 1 };
-          out.TABLES.push(table);
-          current = 'TABLE';
-          return;
-        }
-        if (!SECTIONS.includes(name)) {
-          throw new RtmError(`"${name}" is not a section. Use ${SECTIONS.map((s) => `<${s}>`).join(', ')}, `
-            + 'or <TABLE name>.', i + 1);
-        }
-        if (args.length) throw new RtmError(`<${name}> takes no name; only <TABLE name> does.`, i + 1);
-        current = name;
         table = null;
-        return;
+        if (section === 'TABLE') {
+          if (!header.length || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(header[0])) {
+            throw new RtmError('<TABLE name> needs a name, for example <TABLE dose_alpha>, '
+              + 'and "log" or "loglog" after it to interpolate the logarithm of the values.', line);
+          }
+          const how = (header[1] || 'linear').toLowerCase();
+          if (!TABLE_MODES.includes(how) || header.length > 2) {
+            throw new RtmError(`<TABLE ${header.join(' ')}>: after the name comes "linear", "log" or `
+              + '"loglog", or nothing.', line);
+          }
+          if (out.TABLES.some((t) => t.name === header[0])) {
+            throw new RtmError(`There are two tables called ${header[0]}.`, line);
+          }
+          table = { name: header[0], mode: how, rows: [], line };
+          out.TABLES.push(table);
+        } else if (!SECTIONS.includes(section)) {
+          throw new RtmError(`"${section}" is not a section. Use ${SECTIONS.map((s) => `<${s}>`).join(', ')}, `
+            + 'or <TABLE name>.', line, { unknown: section, of: 'section' });
+        } else if (header.length) throw new RtmError(`<${section}> takes no name; only <TABLE name> does.`, line);
+        continue;
       }
-      if (!current) throw new RtmError('Text before the first section; start with <SETTINGS>.', i + 1);
-      if (current === 'TABLE') table.rows.push({ text: line, line: i + 1 });
-      else out[current].push({ text: line, line: i + 1 });
-    });
+      if (!section) throw new RtmError('Text before the first section; start with <SETTINGS>.', line);
+      const from = code.length - code.trimStart().length;
+      (table ? table.rows : out[section]).push({ text: code.trim(), line, written: raw.slice(from, code.trimEnd().length) });
+    }
     return out;
+  }
+
+  /** A cell that a line names and the column does not have. */
+  const pastTheLast = (cell, cells, line) => new RtmError(`Cell ${cell} is past the last one, ${cells - 1}: ${
+    cells > 1 ? `the ${cells} cells are counted from 0` : 'this is one well-mixed water, and has a single cell'}.`, line, { last: cells - 1 });
+
+  /** What an expression's error says of a name it could not work out, for RtmError's about: a name of `kind`, or a function. */
+  function unknownIn(e, kind) {
+    const m = /(?:"([^"]+)" is not defined here|Unknown function "([^"]+)")$/.exec(e.message);
+    return m ? { unknown: m[1] || m[2], of: m[1] ? kind : 'function' } : null;
   }
 
   /**
@@ -358,7 +422,7 @@
       v = FacsimileModel.evalAst(FacsimileModel.parseExpression(s, line), lookup, {}, line);
     } catch (e) {
       throw new RtmError(`${what} = "${s}" is not a number, or arithmetic on numbers `
-        + `(${e.message.replace(/^Line \d+: /, '')}).`, line);
+        + `(${e.message.replace(/^Line \d+: /, '')}).`, line, unknownIn(e, 'number'));
     }
     if (!Number.isFinite(v)) throw new RtmError(`${what} = "${s}" does not come to a finite number.`, line);
     return v;
@@ -391,6 +455,20 @@
     return seconds === null ? v : (v * seconds) / ownSeconds;
   }
 
+  /** A setting's number held to what it can be (SETTINGS), `raw` as the text has it. 30 for a fraction is 30 %, 0.30. */
+  function inRange(name, v, raw, line) {
+    const { least = -Infinity, over = -Infinity, most = Infinity, under = Infinity, what = '', bounds = '' } = SETTINGS[name];
+    if (v >= least && v > over && v <= most && v < under) return;
+    if (bounds) throw new RtmError(`${name} = ${raw} must be ${bounds}.`, line);
+    if (most === 1) {
+      const share = String(Number((v / 100).toPrecision(12))).replace(/^\d\.\d$/, '$&0');
+      const percent = v > 1 && v <= 100;
+      throw new RtmError(`${name} is a fraction between 0 and 1, not ${raw}${percent ? `: ${v} % is ${share}` : ''}.`, line,
+        percent ? { instead: [raw, share] } : null);
+    }
+    throw new RtmError(over === 0 ? `${name} = ${raw} must be above 0${what ? `: it is ${what}` : ''}.` : `${name} = ${raw} cannot be below 0.`, line);
+  }
+
   /** `NAME = value` lines, read against the table above. */
   function readSettings(lines) {
     const out = {};
@@ -399,6 +477,9 @@
     // CELLS and LENGTH, and only a CELLS the text wrote can disagree with it.
     const given = new Set();
     Object.defineProperty(out, 'given', { value: given, enumerable: false });
+    // The line of each that is given, for what is wrong with it, by itself or beside another, once all are read.
+    const lineOf = new Map();
+    Object.defineProperty(out, 'lineOf', { value: lineOf, enumerable: false });
     // Times written with a unit of their own, put into the model's once TIME_UNIT, which may come after them, is known.
     const inUnits = [];
     for (const { text, line } of lines) {
@@ -407,28 +488,32 @@
       const name = m[1].toUpperCase();
       const spec = SETTINGS[name];
       if (!spec) {
-        throw new RtmError(`"${name}" is not a setting. Known: ${Object.keys(SETTINGS).join(', ')}.`, line);
+        throw new RtmError(`"${name}" is not a setting. Known: ${Object.keys(SETTINGS).join(', ')}.`, line, { unknown: name, of: 'setting' });
       }
       const raw = m[2].trim();
       given.add(name);
+      lineOf.set(name, line);
       if (spec.kind === 'word') {
         const word = raw.toLowerCase();
         if (!spec.of.includes(word)) {
-          throw new RtmError(`${name} must be ${spec.said || `one of ${spec.of.join(', ')}`}, not "${raw}".`, line);
+          throw new RtmError(`${name} must be ${spec.said || `one of ${spec.of.join(', ')}`}, not "${raw}".`, line, { unknown: raw, of: 'value', setting: name });
         }
-        out[name] = { cauchy: 'robin', outflow: 'free', 'debye-hückel': 'debye-huckel' }[word] || word;
+        out[name] = { cauchy: 'robin', outflow: 'free', 'debye-hückel': 'debye-huckel',
+          cylindrical: 'cylinder', radial: 'cylinder', spherical: 'sphere' }[word] || word;
         if (name === 'TIME_UNIT') out[name] = TIME_UNITS[out[name]].name;
         if (name === 'CONC_UNIT') out[name] = /kg|molal/.test(word) ? 'mol/kgw' : 'mol/L';
       } else if (spec.kind === 'flag') {
         const word = raw.toLowerCase();
+        const yes = /^(?:\+?1(?:\.0*)?|yes|true|on)$/.test(word);
         if (spec.words && Object.prototype.hasOwnProperty.call(spec.words, word)) {
           out[name] = spec.words[word];
-        } else if (spec.words && !/^(1|yes|true|on|0|no|false|off)$/.test(word)) {
-          // A setting with words of its own says so rather than reading an
-          // unknown one as "no": EQUILIBRATE = alway would otherwise be 0.
-          throw new RtmError(`${name} is 0, 1, ${Object.keys(spec.words).join(' or ')}, not "${raw}".`, line);
+        } else if (!yes && !/^(?:0(?:\.0*)?|no|false|off)$/.test(word)) {
+          // An unknown word is said to be one rather than read as "no":
+          // EQUILIBRATE = alway or ADVECTION = ja would otherwise be 0.
+          throw new RtmError(spec.words ? `${name} is 0, 1, ${Object.keys(spec.words).join(' or ')}, not "${raw}".`
+            : `${name} is 1 or 0, on or off, not "${raw}".`, line, { oneOf: ['1', '0', ...Object.keys(spec.words || {})] });
         } else {
-          out[name] = /^(1|yes|true|on)$/i.test(raw) ? 1 : 0;
+          out[name] = yes ? 1 : 0;
         }
       } else if (spec.kind === 'text') {
         out[name] = raw;
@@ -442,9 +527,15 @@
       } else if (spec.kind === 'time') {
         const { text: num, seconds } = splitTime(raw, name, line);
         out[name] = constValue(num, line, name);
+        inRange(name, out[name], raw, line);
         if (seconds !== null) inUnits.push([name, seconds]);
+      } else if (spec.cells && WORD_NAME.test(raw)) {
+        // A parameter given by cell, looked up once the parameters are read.
+        out[name] = raw;
+        Object.defineProperty(out, `${name}_line`, { value: line, enumerable: false });
       } else {
         const v = constValue(raw, line, name);
+        inRange(name, v, raw, line);
         out[name] = spec.kind === 'int' ? Math.round(v) : v;
       }
     }
@@ -466,6 +557,33 @@
     return out;
   }
 
+  /**
+   * The solver a model asks for, given its settings or its text: { method, bdf, rtol, atol }, by the page's own names, and
+   * only what it gives. Of a text nothing but these lines is read, and one that cannot be read gives nothing: what is
+   * wrong with it is the compiler's to say.
+   */
+  function solverOf(model) {
+    const s = typeof model === 'string' ? {} : model || {};
+    if (typeof model === 'string' && /\b(?:METHOD|RTOL|ATOL)\b/i.test(model)) {
+      for (const { section, header, code } of textLines(model)) {
+        const m = section === 'SETTINGS' && !header ? /^\s*(METHOD|RTOL|ATOL)\s*=\s*(\S.*?)\s*$/i.exec(code) : null;
+        if (!m) continue;
+        const name = m[1].toUpperCase();
+        try {
+          const v = name === 'METHOD' ? m[2].toLowerCase() : constValue(m[2], undefined, name);
+          if (name !== 'METHOD') inRange(name, v, m[2]);
+          s[name] = v;
+        } catch (e) { /* said by compile */ }
+      }
+    }
+    const out = {};
+    const method = Object.prototype.hasOwnProperty.call(METHODS, s.METHOD) ? METHODS[s.METHOD] : null;
+    if (method) { [out.method] = method; out.bdf = !!method[1]; }
+    if (s.RTOL > 0) out.rtol = s.RTOL;
+    if (s.ATOL > 0) out.atol = s.ATOL;
+    return out;
+  }
+
   /*
     A species name is a chemical formula, not a programming identifier: e-, H+,
     OH-, C2O4-2, UO2+2, U_site. It must therefore never be read as arithmetic,
@@ -476,35 +594,53 @@
     round a name, so a name cannot contain them.
   */
   const SPECIES_NAME = /^[A-Za-z](?:[A-Za-z0-9_]|\([A-Za-z0-9_]+\))*(?:[+-][0-9]*)?$/;
+  // What is a gas by its name, as PHREEQC has it: CO2(g).
+  const GAS_NAME = /\(g\)$/;
   const NAME_RULE = 'Letters, digits and _ , groups in round brackets such as (OH)3, and '
     + 'optionally a charge at the end such as + , - , +2 or -2.';
+  /** What a species' line gives by name, D=1e-9, each as it is written in the texts; read in capitals or not. */
+  const SPECIES_KEYS = ['D', 'left', 'right', 'mass', 'R', 'Dm', 'De', 'Rm', 'Kd', 'Kdf', 'z', 'a', 'b', 'pe', 'sites', 'per', 'dz0', 'dz1', 'dz2',
+    'area', 'grams', 'c0', 'c1', 'Tc', 'Pc', 'omega'];
 
   /**
    * One line of <SPECIES>: a name, a concentration, then any of the flags.
    *
    *   H2O   55.56  fixed
    *   H+    1e-7   D=9.3e-9  left=1e-7
+   *
+   * An = may stand after the name, H+ = 1e-7 (withoutEquals).
    */
   function readSpecies(lines) {
     const list = [];
     const seen = new Map();
     for (const { text, line } of lines) {
+      const own = /^([^\s,;=]+)\s*=\s*(.*)$/.exec(text);
+      if (own) {
+        const [, key, value] = own;
+        throw new RtmError(SPECIES_KEYS.includes(key) ? `${key} = ${value} is said of a species, and stands on its line: A 1 ${key}=${value}. A species called ${key} is written ${key} ${value}.`
+          : `"${text}" is no species and the amount it starts with: A = 1.`, line, { own: key, value });
+      }
       const parts = text.split(/[\s,;]+/).filter(Boolean);
       const name = parts.shift();
       if (!SPECIES_NAME.test(name)) {
-        throw new RtmError(`"${name}" is not a species name. ${NAME_RULE}`, line);
+        throw new RtmError(`"${name}" is not a species name. ${NAME_RULE}`, line, { unknown: name, of: 'name' });
       }
-      if (seen.has(name)) throw new RtmError(`Species "${name}" is given twice.`, line);
-      const entry = { name, initial: 0, fixed: false, D: 0, left: null, right: null,
+      if (seen.has(name)) {
+        const first = list[seen.get(name)].line;
+        throw new RtmError(`${name} is a species already, on line ${first}: one line says all there is to say of it.`, line, { again: first });
+      }
+      const entry = { name, initial: 0, fixed: false, D: 0, Dname: null, left: null, right: null,
         mass: null, Dm: 0, Rm: null, Kd: null, Kdf: null, z: null, dha: null, dhb: null, pe: null, sites: null,
-        area: null, grams: null, per: null, dz: null, c0: null, c1: null, tc: null, pc: null, omega: null,
+        area: null, grams: null, per: null, dz: null, c0: null, c1: null, tc: null, pc: null, omega: null, Vm: null,
         mineral: false, immobile: false, exchange: false, exchanger: false, electron: false, surface: false,
         potential: false, gas: false, drummond: false, asWater: false, line };
       let first = true;
+      const said = new Map();
       for (const part of parts) {
         const kv = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(part);
         if (kv) {
           const key = kv[1].toLowerCase();
+          sayOnce(said, { r: 'mass', de: 'dm' }[key] || key, kv[1], kv[2].trim(), line);
           /*
             mass (or R, its name in the transport literature) is the coefficient
             on the left of M dC/dt = f: a retardation factor, a porosity, a
@@ -518,6 +654,13 @@
           if (key === 'rm') { entry.Rm = kv[2].trim(); continue; }
           // A surface's sites, or its potential's area, to each mole of a mineral (surfaceSetup, potentialSetup).
           if (key === 'per') { entry.per = kv[2].trim(); continue; }
+          // D may name a parameter too, one number for each layer of a column (byCell). The rock's may not: its layers are
+          // laid out once for the whole column.
+          if (WORD_NAME.test(kv[2].trim()) && (key === 'd' || key === 'dm' || key === 'de')) {
+            if (key === 'd') { entry.Dname = kv[2].trim(); continue; }
+            throw new RtmError(`${kv[1]} = "${kv[2].trim()}" for ${name}: ${kv[1]} is how fast it spreads in the rock beside the column, `
+              + 'one number for the whole of it. Along the column that is D, which may name a parameter given by cell.', line);
+          }
           const value = constValue(kv[2], line, kv[1]);
           if (key === 'd') entry.D = value;
           // De is what the SKB reports call the matrix diffusivity, and
@@ -567,10 +710,15 @@
             if (!(value > 0)) throw new RtmError(`${kv[1]} = ${value} for ${name}: a critical ${key === 'tc' ? 'temperature' : 'pressure'} is above zero.`, line);
             entry[key] = value;
           } else if (key === 'omega') entry.omega = value;
+          // A solid's: the room a mole of it takes up, cm3 (QUANTITIES' vol(minerals)).
+          else if (key === 'vm') {
+            if (!(value > 0)) throw new RtmError(`Vm = ${value} for ${name}: the room a mole of it takes up, in cm3, is above zero.`, line);
+            entry.Vm = value;
+          }
           else throw new RtmError(`"${kv[1]}" is not a species property. Use D, left, right, `
             + 'mass or R; with a rock matrix Dm (or De), Rm, Kd or Kdf; for ACTIVITY z, a and b; for '
             + 'the electron pe; for a surface sites, per and, under CD-MUSIC, dz0, dz1 and dz2; for its potential area, '
-            + 'grams, per, c0 and c1; and for a real gas Tc, Pc and omega.', line);
+            + 'grams, per, c0 and c1; for a real gas Tc, Pc and omega; and for a solid Vm.', line, { unknown: kv[1], of: 'property' });
           continue;
         }
         if (/^fixed$/i.test(part)) { entry.fixed = true; continue; }
@@ -613,13 +761,17 @@
           first = false;
           continue;
         }
-        throw new RtmError(`"${part}" is not understood on a species line.`, line);
+        throw new RtmError(`"${part}" is not understood on a species line.`, line, { unknown: part, of: 'word' });
       }
       const kinds = ['mineral', 'exchange', 'exchanger', 'electron', 'surface', 'potential', 'gas'].filter((k) => entry[k]);
       if (kinds.length > 1) throw new RtmError(`${name} is given as ${kinds.join(' and ')}: it is one of them.`, line);
       if ((entry.only !== undefined || entry.forced) && !entry.mineral) {
         throw new RtmError(`${name} is given ${entry.forced ? 'force_equality' : `${entry.only}_only`}, which is a mineral's held `
           + 'at saturation: Calcite 0.01 mineral dissolve_only.', line);
+      }
+      if (entry.Vm !== null && (!(entry.immobile && kinds.every((k) => k === 'mineral')) || GAS_NAME.test(name))) {
+        throw new RtmError(`Vm is given to ${name}, ${kinds.length ? 'which is no solid' : 'which is in the water'}. It is the room that a `
+          + 'mole of a solid takes up, in cm3, for a species that is mineral or immobile: Calcite 0.01 mineral Vm=36.9.', line);
       }
       if (entry.pe !== null && !entry.electron) {
         throw new RtmError(`pe = ${entry.pe} for ${name}: pe is the electron's, e- electron pe=4.`, line);
@@ -678,7 +830,7 @@
           activity, 10^-pe, which the start is speciated at. It may be fixed:
           the pe held from outside, a redox buffer.
         */
-        const moves = [['D', entry.D > 0], ['Dm', entry.Dm > 0], ['R', entry.mass !== null], ['Rm', entry.Rm !== null],
+        const moves = [['D', entry.D > 0 || entry.Dname !== null], ['Dm', entry.Dm > 0], ['R', entry.mass !== null], ['Rm', entry.Rm !== null],
           ['Kd', entry.Kd !== null], ['Kdf', entry.Kdf !== null], ['left', entry.left !== null],
           ['right', entry.right !== null]].filter(([, given]) => given).map(([k]) => k);
         if (moves.length) {
@@ -707,7 +859,7 @@
           is given is its activity, exp(-F psi/RT), where the start's
           speciation begins, 1 -- no potential -- if nothing is given.
         */
-        const moves = [['D', entry.D > 0], ['Dm', entry.Dm > 0], ['R', entry.mass !== null], ['Rm', entry.Rm !== null],
+        const moves = [['D', entry.D > 0 || entry.Dname !== null], ['Dm', entry.Dm > 0], ['R', entry.mass !== null], ['Rm', entry.Rm !== null],
           ['Kd', entry.Kd !== null], ['Kdf', entry.Kdf !== null], ['left', entry.left !== null],
           ['right', entry.right !== null], ['fixed', entry.fixed]].filter(([, given]) => given).map(([k]) => k);
         if (moves.length) {
@@ -734,7 +886,7 @@
         const kind = kinds[0];
         const what = { mineral: 'a mineral', exchange: 'on an exchanger', exchanger: 'an exchanger',
           surface: 'on a surface', gas: 'a gas' }[kind];
-        const moves = [['D', entry.D > 0], ['Dm', entry.Dm > 0], ['R', entry.mass !== null], ['Rm', entry.Rm !== null],
+        const moves = [['D', entry.D > 0 || entry.Dname !== null], ['Dm', entry.Dm > 0], ['R', entry.mass !== null], ['Rm', entry.Rm !== null],
           ['Kd', entry.Kd !== null], ['Kdf', entry.Kdf !== null], ['left', entry.left !== null],
           ['right', entry.right !== null], ['fixed', entry.fixed]].filter(([, given]) => given).map(([k]) => k);
         if (moves.length) {
@@ -770,10 +922,9 @@
         throw new RtmError(`${name} has both Kdf and R: R is the retardation Kdf gives, `
           + '1 + Kdf*aw with aw the wetted surface. Give one of them.', line);
       }
-      for (const [key, v] of [['Kd', entry.Kd], ['Kdf', entry.Kdf], ['Dm', entry.Dm]]) {
+      for (const [key, v] of [['Kd', entry.Kd], ['Kdf', entry.Kdf], ['Dm', entry.Dm], ['D', entry.D]]) {
         if (v !== null && v < 0) {
-          throw new RtmError(`${key} = ${v} for ${name}: a sorption coefficient or a diffusivity `
-            + 'is zero or more.', line);
+          throw new RtmError(`${key} = ${v} for ${name}: a ${key.startsWith('D') ? 'diffusivity' : 'sorption coefficient'} is zero or more.`, line);
         }
       }
       seen.set(name, list.length);
@@ -783,11 +934,99 @@
     return list;
   }
 
+  /*
+    WHICH CELLS A LINE MEANS, as <INITIAL>, <PARAMETERS> and <DATA> give them:
+    by their numbers, 5 or 0-9; every one, all; or by where they are, in
+    metres along the column, 0-0.35m, which is every cell whose centre lies
+    between the two -- the same layer, however finely the column is cut --
+    and 0.2m, the cell that place is in. A layer's edge that falls inside a
+    cell goes to the nearer side of it: that cell is of one material or the
+    other, not of both (edgesInside).
+  */
+  const NUMBER_TEXT = '(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?';
+  const PLACES = new RegExp(`^(${NUMBER_TEXT})(?:m?-(${NUMBER_TEXT}))?m$`);
+  const PLACES_TEXT = `${NUMBER_TEXT}(?:m?-${NUMBER_TEXT})?m`;
+  /** The word that says which cells a line of <INITIAL> is of, as the text of a pattern. */
+  const CELLS_WORD = `(?:all|left|right|\\d+(?:-\\d+)?|${PLACES_TEXT})`;
+
+  /** The places in metres a line gives in place of cells, 0-0.35m: [from, to], or the one place twice; null for anything else. */
+  function placesIn(where) {
+    const m = PLACES.exec(where);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] === undefined ? a : Number(m[2]);
+    return a <= b ? [a, b] : [b, a];
+  }
+
+  /** The first and the last cell a line means, { from, to }, of the column's own; null where it gives no cells. */
+  function cellsMeant(where, grid, line) {
+    const cells = grid.n;
+    if (/^all$/i.test(where)) return { from: 0, to: cells - 1 };
+    const places = placesIn(where);
+    if (places) {
+      const [a, b] = places;
+      if (b > grid.L * (1 + 1e-9)) {
+        throw new RtmError(`${where}: ${b} m is past the end of the column, which is ${Number(grid.L.toPrecision(9))} m long.`, line);
+      }
+      if (a === b) {
+        let i = 0;
+        while (i < cells - 1 && grid.faces[i + 1] <= a) i++;
+        return { from: i, to: i };
+      }
+      let from = -1;
+      let to = -1;
+      for (let i = 0; i < cells; i++) {
+        if (grid.centres[i] < a || grid.centres[i] > b) continue;
+        if (from < 0) from = i;
+        to = i;
+      }
+      if (from < 0) {
+        let i = 0;
+        while (i < cells - 1 && grid.faces[i + 1] <= a) i++;
+        throw new RtmError(`${where} is no cell: the centre of none lies there. Cell ${i} goes from ${Number(grid.faces[i].toPrecision(4))} to `
+          + `${Number(grid.faces[i + 1].toPrecision(4))} m: a layer that thin needs thinner cells.`, line);
+      }
+      return { from, to };
+    }
+    const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(where);
+    if (!m) return null;
+    let from = Number(m[1]);
+    let to = m[2] === undefined ? from : Number(m[2]);
+    if (from > to) { const t = from; from = to; to = t; }
+    if (to >= cells) throw pastTheLast(to, cells, line);
+    return { from, to };
+  }
+
+  /**
+   * The edges the text gives in metres that fall inside a cell of the grid, each once, in the order of the text:
+   * [{ line, at, cell, side }], `side` the side of the cell the edge is taken at, in metres.
+   */
+  function edgesInside(sections, grid) {
+    const out = [];
+    for (const lines of [sections.PARAMETERS, sections.INITIAL]) {
+      for (const { text, line } of lines) {
+        const where = text.trim().split(/[\s,;]+/)[1] || '';
+        const places = placesIn(where);
+        if (!places || places[0] === places[1]) continue;
+        for (const at of places) {
+          if (!(at > 0) || at >= grid.L || out.some((e) => e.at === at)) continue;
+          let i = 0;
+          while (i < grid.n - 1 && grid.faces[i + 1] <= at) i++;
+          const near = Math.min(at - grid.faces[i], grid.faces[i + 1] - at);
+          if (near <= 1e-6 * grid.width[i]) continue;
+          out.push({ line, at, cell: i, side: grid.centres[i] <= at ? grid.faces[i + 1] : grid.faces[i] });
+        }
+      }
+    }
+    return out.sort((p, q) => p.line - q.line || p.at - q.at);
+  }
+
   /**
    * One line of the optional <INITIAL> section: a species, which cells, and
    * what to put there.
    *
    *   X       0-9    1.0            the first ten cells
+   *   X       0-0.2m 1.0            the cells of the first 0.2 m (cellsMeant)
    *   O2      all    2.1e-4         every cell, the same as writing it in <SPECIES>
    *   Fe      20     0.5            one cell
    *   U_site  0      2.1e-4/w/1000  per m2 of surface: w is the cell's width
@@ -803,7 +1042,7 @@
    * `right` in place of the cells names the reservoir at that end, which an
    * expression reads as the cell beside it.
    */
-  function readInitial(lines, index, cells) {
+  function readInitial(lines, index, grid) {
     const out = [];
     for (const { text, line } of lines) {
       // Commas and semicolons outside brackets separate as spaces do, so that
@@ -829,7 +1068,7 @@
       }
       const [name, where] = parts;
       const raw = parts.slice(2).join(' ');
-      if (!index.has(name)) throw new RtmError(`"${name}" is not in <SPECIES>.`, line);
+      if (!index.has(name)) throw new RtmError(`"${name}" is not in <SPECIES>.`, line, { unknown: name, of: 'species' });
       // A plain number is kept as one; anything else is parsed now, so that a
       // typing error is reported by line, and worked out per cell later.
       let value = keep ? null : Number(raw);
@@ -852,20 +1091,12 @@
           matrix: false, fixed, line });
         continue;
       }
-      let from;
-      let to;
-      if (/^all$/i.test(where)) { from = 0; to = cells - 1; } else {
-        const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(where);
-        if (!m) {
-          throw new RtmError(`"${where}" is not a cell or a range such as 0-9, "all", or left or right for the `
-            + 'reservoir at that end.', line);
-        }
-        from = Number(m[1]);
-        to = m[2] === undefined ? from : Number(m[2]);
+      const meant = cellsMeant(where, grid, line);
+      if (!meant) {
+        throw new RtmError(`"${where}" is not a cell or a range such as 0-9, a part of the column in metres such as 0-0.35m, "all", `
+          + 'or left or right for the reservoir at that end.', line, { cellsLike: where });
       }
-      if (from > to) { const t = from; from = to; to = t; }
-      if (to >= cells) throw new RtmError(`Cell ${to} is past the last one (${cells - 1}).`, line);
-      out.push({ si: index.get(name), from, to, reservoir: null, value, ast, src: raw, matrix, fixed, line });
+      out.push({ si: index.get(name), from: meant.from, to: meant.to, reservoir: null, value, ast, src: raw, matrix, fixed, line });
     }
     return out;
   }
@@ -979,7 +1210,8 @@
     if (extra.type === 'id' && tab.names && tab.names.includes(extra.name)) return tab.names.indexOf(extra.name);
     throw new RtmError(`The table ${tab.name} has no column ${extra.type === 'id' ? `"${extra.name}"`
       : (extra.type === 'num' ? extra.v : 'like that')}: its columns are `
-      + `${tab.names ? tab.names.join(', ') : `1 to ${ncol}`}${tab.names ? `, or 1 to ${ncol}` : ''}.`, line);
+      + `${tab.names ? tab.names.join(', ') : `1 to ${ncol}`}${tab.names ? `, or 1 to ${ncol}` : ''}.`, line,
+    extra.type === 'id' ? { unknown: extra.name, of: 'column', among: tab.names || [] } : null);
   }
 
   /**
@@ -1271,9 +1503,9 @@
    * along the column, which F is divided by: TRAVEL_TIME when given, else the
    * length over the pore-water speed.
    */
-  function wettedSurface(settings, grid) {
-    const u = settings.ADVECTION ? Math.abs(settings.VELOCITY) / (settings.POROSITY > 0 ? settings.POROSITY : 1) : 0;
-    const tw = settings.TRAVEL_TIME > 0 ? settings.TRAVEL_TIME : (u > 0 ? grid.L / u : Infinity);
+  function wettedSurface(settings, shape) {
+    const flow = Math.abs(shape.flow);
+    const tw = settings.TRAVEL_TIME > 0 ? settings.TRAVEL_TIME : (flow > 0 ? shape.held / flow : Infinity);
     const said = [];
     if (settings.WETTED_SURFACE > 0) said.push(['WETTED_SURFACE', settings.WETTED_SURFACE]);
     if (settings.APERTURE > 0) said.push(['APERTURE', 2 / settings.APERTURE]);
@@ -1283,9 +1515,6 @@
           + 'needs a travel time to be divided by: give TRAVEL_TIME, or ADVECTION and a VELOCITY.');
       }
       said.push(['TRANSPORT_RESISTANCE', settings.TRANSPORT_RESISTANCE / tw]);
-    }
-    for (const key of ['WETTED_SURFACE', 'APERTURE', 'TRANSPORT_RESISTANCE']) {
-      if (settings[key] < 0) throw new RtmError(`${key} = ${settings[key]} must be above zero.`);
     }
     const aw = said.length ? said[0][1] : 0;
     for (const [key, v] of said.slice(1)) {
@@ -1301,10 +1530,11 @@
    * TRAVEL_TIME gives the flow as the time the water takes to cross the
    * column, t_w, which is how a far-field path is described: the pore-water
    * speed is LENGTH/t_w, and VELOCITY, a Darcy flux, is that times the
-   * POROSITY. It turns ADVECTION on. A VELOCITY given as well has to say the
-   * same thing.
+   * POROSITY -- the water there is in the column over the time and, where the
+   * porosity is given by cell, over the face it comes in by. It turns
+   * ADVECTION on. A VELOCITY given as well has to say the same thing.
    */
-  function flowFromTravelTime(settings, grid) {
+  function flowFromTravelTime(settings, grid, shape) {
     const given = settings.given || new Set();
     if (!given.has('TRAVEL_TIME')) return;
     const tw = settings.TRAVEL_TIME;
@@ -1318,11 +1548,11 @@
         + 'Leave ADVECTION out: TRAVEL_TIME turns it on.');
     }
     const por = settings.POROSITY > 0 ? settings.POROSITY : 1;
-    const v = (por * grid.L) / tw;
+    const v = shape.plain ? (por * grid.L) / tw : shape.held / (tw * shape.area[0]);
     if (given.has('VELOCITY')) {
       if (!(Math.abs(settings.VELOCITY - v) <= 1e-9 * v)) {
         throw new RtmError(`VELOCITY = ${settings.VELOCITY} and TRAVEL_TIME = ${tw} disagree: water `
-          + `crossing ${grid.L} m in ${tw} is a VELOCITY of POROSITY*LENGTH/TRAVEL_TIME = ${v}. `
+          + `crossing ${grid.L} m in ${tw} is a VELOCITY of ${shape.plain ? 'POROSITY*LENGTH/TRAVEL_TIME = ' : ''}${v}. `
           + 'Give one of them.');
       }
     } else settings.VELOCITY = v;
@@ -1382,31 +1612,26 @@
     if (!Number.isInteger(nm)) throw new RtmError(`MATRIX_CELLS must be a whole number, not ${nm}.`);
     // What the model compiled with, said where the settings are read back.
     settings.MATRIX_CELLS = nm;
+    // What is missing of a rock is said where the text speaks of one.
+    const line = settings.lineOf && settings.lineOf.get(MATRIX_KEYS.concat('MATRIX_CELLS').find((k) => given.has(k)));
     if (settings.MODE !== 'transport') {
       throw new RtmError('A rock matrix needs MODE = transport: it sits beside a column, and a batch '
-        + 'has none.');
+        + 'has none.', line);
     }
     if (!(settings.MATRIX_DEPTH > 0)) {
       throw new RtmError('A rock matrix needs MATRIX_DEPTH: how far into the rock, in metres, the '
-        + 'layers reach.');
+        + 'layers reach.', line);
     }
     if (!(settings.MATRIX_POROSITY > 0)) {
       throw new RtmError('A rock matrix needs MATRIX_POROSITY: the pore-water fraction of the rock, '
         + 'which scales what the reactions do there and is the capacity Rm of a species that '
-        + 'does not sorb.');
-    }
-    if (!(settings.MATRIX_DENSITY >= 0)) {
-      throw new RtmError(`MATRIX_DENSITY = ${settings.MATRIX_DENSITY} must be zero or more.`);
-    }
-    if (!(settings.MATRIX_FIRST >= 0)) {
-      throw new RtmError(`MATRIX_FIRST = ${settings.MATRIX_FIRST} must be a thickness, or 0 to have `
-        + 'it worked out.');
+        + 'does not sorb.', line);
     }
     if (!(aw > 0)) {
       throw new RtmError('A rock matrix needs the fracture surface a unit volume of water is in '
         + 'contact with: WETTED_SURFACE in m2/m3, APERTURE (2b) in m, from which it is 2/aperture, '
         + 'or TRANSPORT_RESISTANCE, the F of the SKB parameterisation, from which it is F divided '
-        + 'by the travel time.');
+        + 'by the travel time.', line);
     }
     return { n: nm, depth: settings.MATRIX_DEPTH, porosity: settings.MATRIX_POROSITY,
       density: settings.MATRIX_DENSITY, aw, grid: settings.MATRIX_GRID,
@@ -1504,9 +1729,11 @@
    * Kompartment's (2*N - Pe)/(2*N + Pe). The far end of the last cell is
    * closed by linear extrapolation, itself a second-order guess at what lies
    * beyond, and a tenth of its error is what is left. The most dispersive
-   * species decides, since the cells are shared.
+   * species decides, since the cells are shared. In a cylinder or a sphere the
+   * guess is a poorer one, the faces growing past it, and there are twice as
+   * many cells.
    */
-  function extraCellCount(settings, grid, species, mobile, peclet) {
+  function extraCellCount(settings, grid, species, mobile, peclet, shape) {
     const given = settings.given || new Set();
     if (given.has('EXTRA_CELLS')) {
       const nb = settings.EXTRA_CELLS;
@@ -1515,25 +1742,40 @@
       }
       return nb;
     }
-    const u = Math.abs(settings.VELOCITY) / (settings.POROSITY > 0 ? settings.POROSITY : 1);
-    const w = grid.width[grid.n - 1];
-    let rho = 0;
-    species.forEach((s, si) => {
-      if (!mobile[si]) return;
-      const D = (settings.DIFFUSION ? s.D : 0)
-        + (peclet > 0 ? Math.max(0, (u * grid.L) / peclet - (u * w) / 2) : 0);
-      if (D > 0) rho = Math.max(rho, D / (D + u * w));
-    });
+    const last = grid.n - 1;
+    const w = grid.width[last];
+    // The flow and what disperses against it, both through one m2 of the k-th extra cell's near face: in a column of
+    // layers by its last cell's material, and in a cylinder or a sphere ever less of the flow, as the faces grow.
+    const rhoAt = (k) => {
+      const u = Math.abs(shape.flow) / (faceArea(settings, grid.L + k * w) * shape.share[last]);
+      let rho = 0;
+      species.forEach((s, si) => {
+        if (!mobile[si]) return;
+        const D = (settings.DIFFUSION ? (s.Dcell ? s.Dcell[last] : s.D) : 0)
+          + (peclet > 0 ? Math.max(0, (u * grid.L) / peclet - (u * w) / 2) : 0);
+        if (D > 0) rho = Math.max(rho, D / (D + u * w));
+      });
+      return rho;
+    };
+    let rho = rhoAt(0);
     if (!(rho > 0)) return 0;
     let k = 0;
     let left = 1;
-    while (left > 0.1 && k < 10000) { left *= rho; k++; }
-    if (left > 0.1) {
-      throw new RtmError(`The dispersion reaches so far upstream that more than ${k} cells past the `
-        + 'right-hand end would be needed for RIGHT = semi-infinite: give EXTRA_CELLS, or check D '
-        + 'and PECLET against the VELOCITY.');
+    while (left > 0.1 && k < 10000) {
+      left *= rho;
+      k++;
+      if (shape.geometry !== 'plane') rho = rhoAt(k);
     }
-    return k;
+    if (left > 0.1) {
+      throw new RtmError(shape.geometry === 'plane'
+        ? `The dispersion reaches so far upstream that more than ${k} cells past the `
+          + 'right-hand end would be needed for RIGHT = semi-infinite: give EXTRA_CELLS, or check D '
+          + 'and PECLET against the VELOCITY.'
+        : `The flow through the ${shape.geometry} thins out so fast that what diffuses against it reaches back from beyond ${k} cells `
+          + 'past the right-hand end, which RIGHT = semi-infinite would need: give a longer LENGTH with RIGHT = free, or EXTRA_CELLS.',
+      settings.lineOf ? settings.lineOf.get('RIGHT') : undefined);
+    }
+    return shape.geometry === 'plane' ? k : 2 * k;
   }
 
   /**
@@ -1563,8 +1805,9 @@
    * The optional <PARAMETERS> section: a named number that any rate law may
    * use, and that may differ from cell to cell.
    *
-   *   DOSE  all  0.64                     the same everywhere
-   *   DOSE  all  0.64*exp(-x/3.0e-5)      x is the cell centre, in metres
+   *   DOSE = 0.64                         the same everywhere, as DOSE 0.64
+   *                                       and DOSE all 0.64 are
+   *   DOSE = 0.64*exp(-x/3.0e-5)          x is the cell centre, in metres
    *   DOSE  0-4  1.2                      and a later line overrides an earlier
    *
    * The expression is worked out once per cell when the model is compiled, so
@@ -1576,7 +1819,8 @@
   /**
    * What a cell is, by the names a per-cell expression may use: x its centre,
    * w its width, xl and xr its faces, i its index -- all of the column cell,
-   * in a matrix layer too -- and j and xm the layer and its depth.
+   * in a matrix layer too -- and j and xm the layer and its depth. In a
+   * cylinder or a sphere r is the radius at its centre, INNER_RADIUS + x.
    */
   function placeValue(id, grid, g) {
     const i = g.i;
@@ -1588,56 +1832,82 @@
       case 'i': return i;
       case 'j': return g.j;
       case 'xm': return g.xm;
+      case 'r': return grid.inner === undefined ? undefined : grid.inner + grid.centres[i];
       default: return undefined;
     }
   }
 
-  function readParameters(lines, grid, geom, tables = new Map()) {
+  // The cells a line gives before its value -- 5, 0-9, 0-0.35m, all -- and what gives some and no value.
+  const CELLS_TEXT = `all|${PLACES_TEXT}|\\d+(?:-\\d+)?`;
+  const SOME_CELLS = new RegExp(`^(${CELLS_TEXT})(\\s*=\\s*|\\s+)(?![*/^@,)])(\\S.*)$`, 'i');
+  const NO_VALUE = new RegExp(`^(?:all|fracture|matrix|${PLACES_TEXT}|\\d+-\\d+)$`, 'i');
+  const AFTER_EQUALS = new RegExp(`^(?:${CELLS_TEXT})(?=\\s+[^\\s*/^@,)])`, 'i');
+
+  /**
+   * A line of <PARAMETERS> as it is read: { name, cells, value, from, to,
+   * scope }, the columns of its value, or null for what is none. kmax = 0.2 and
+   * kmax 0.2 give every cell its value, and `cells` is ''; kmax 0-9 0.2 and
+   * kmax 0-0.35m 0.2 those they name (cellsMeant), which are cells only with a
+   * value after them: kmax 5 is the number, kmax 5 * 2 the product. `value` is
+   * '' where there are cells and no value.
+   *
+   * A trailing "fracture" or "matrix" confines the line to the flowing water
+   * or to the rock behind it. Without either it applies to both, which is
+   * right for a property of the place -- a temperature, a dose rate -- and
+   * wrong for a source into the water, which would otherwise also feed every
+   * layer of rock behind that cell: with 500 m2 of rock per m3 of water and
+   * five metres of it, that made a unit source into a column deliver 5.5
+   * units.
+   */
+  function parameterLine(code) {
+    const m = /^(\s*([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*|\s+))(\S.*?)(?:\s+(fracture|matrix))?\s*$/i.exec(code);
+    if (!m) return null;
+    const [, lead, name, between, rest] = m;
+    const scope = (m[5] || 'both').toLowerCase();
+    // What cells stand before, and what goes on with a number: 5 * 2, but 5 -2 is cell 5.
+    const some = between.includes('=') ? null : SOME_CELLS.exec(rest);
+    const none = !some && NO_VALUE.test(rest) && !(between.includes('=') && /^\d/.test(rest));
+    const value = some ? some[3] : none ? '' : rest;
+    const to = lead.length + rest.length;
+    return { name, cells: some ? some[1] : none ? rest : '', value, from: to - value.length, to, scope };
+  }
+
+  function readParameters(lines, grid, geom, tables = new Map(), told = null) {
     const order = [];
     const index = new Map();
     const values = [];              // one Float64Array(cells) per parameter
     const cells = grid.n;           // the cells a line may name: those of the column
     const total = geom.length;      // the cells a value is held for: matrix included
     for (const { text, line } of lines) {
-      /*
-        A trailing "fracture" or "matrix" confines the line to the flowing
-        water or to the rock behind it. Without either it applies to both,
-        which is right for a property of the place -- a temperature, a dose
-        rate -- and wrong for a source into the water, which would otherwise
-        also feed every layer of rock behind that cell: with 500 m2 of rock
-        per m3 of water and five metres of it, that made a unit source into a
-        column deliver 5.5 units.
-      */
-      let scope = 'both';
-      let body = text;
-      const sm = /^(.*\S)\s+(fracture|matrix)$/i.exec(text);
-      if (sm) { body = sm[1]; scope = sm[2].toLowerCase(); }
-      const m = /^([A-Za-z_][A-Za-z0-9_]*)\s+(\S+)\s+(.+)$/.exec(body);
-      if (!m) {
-        throw new RtmError(`"${text}" is not "name cells value" -- for example "DOSE all 0.64", `
-          + 'with "fracture" or "matrix" after it to confine it to one or the other.', line);
+      const p = parameterLine(text);
+      if (!p) {
+        throw new RtmError(`"${text}" is no parameter and its value: kmax = 0.2 for the whole column, or kmax 0-9 0.2 for some of `
+          + 'its cells, with "fracture" or "matrix" after it to confine it to one or the other.', line, /^\w+\s*=?$/.test(text) ? { empty: text.split(/[\s=]/)[0] } : null);
       }
-      const [, name, where, src] = m;
+      const { name, scope, value: src } = p;
+      if (!src) {
+        throw new RtmError(`${name} has no value: it is written ${name} = 0.2 for the whole column${/^\d/.test(p.cells) ? `, and ${name} ${p.cells} 0.2 for those cells` : ''}.`, line, { empty: name });
+      }
+      // A setting's name, on a line that a setting might stand on: nothing would read it here.
+      if (!p.cells && isSetting(name)) {
+        throw new RtmError(`${name} is a setting, and its line goes under <SETTINGS>. A parameter called so is written ${name} all ${src}.`, line, { setting: name, value: src });
+      }
       if (name === 't') {
         throw new RtmError('"t" is the time in a rate law, and cannot be a parameter too: give the '
           + 'parameter another name.', line);
       }
-      let from;
-      let to;
-      if (/^all$/i.test(where)) { from = 0; to = cells - 1; } else {
-        const r = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(where);
-        if (!r) throw new RtmError(`"${where}" is not a cell, a range such as 0-9, or "all".`, line);
-        from = Number(r[1]);
-        to = r[2] === undefined ? from : Number(r[2]);
-      }
-      if (from > to) { const t = from; from = to; to = t; }
-      if (to >= cells) throw new RtmError(`Cell ${to} is past the last one (${cells - 1}).`, line);
+      const { from, to } = cellsMeant(p.cells || 'all', grid, line);
 
       let parsed;
       try {
         parsed = FacsimileModel.parseExpression(src, line);
       } catch (e) {
-        throw new RtmError(`In "${src}": ${e.message.replace(/^Line \d+: /, '')}`, line);
+        // kmax = 0-9 0.2, cells after an =; and kmax 0-35cm 0.2, what is none.
+        const some = p.cells ? null : AFTER_EQUALS.exec(src);
+        const [, where] = (!p.cells && !some && /^(\d\S*[A-Za-z-]\S*)\s+[\w.(+-]/.exec(src)) || [];
+        throw new RtmError(some ? `A value for some of the cells has no = before them: ${name} ${src}.`
+          : where ? `"${where}" is not a cell, a range such as 0-9, a part of the column in metres such as 0-0.35m, or "all".`
+            : `In "${src}": ${e.message.replace(/^Line \d+: /, '')}`, line, some ? { cellsOf: name } : where ? { cellsLike: where } : null);
       }
       const bound = bindTables(parsed, tables, line);
       const ast = bound.ast;
@@ -1670,14 +1940,232 @@
           v = FacsimileModel.evalAst(ast, lookup, {}, line);
         } catch (e) {
           throw new RtmError(`In "${src}": ${e.message.replace(/^Line \d+: /, '')}. A parameter may `
-            + 'use x (the cell centre, m), w (its width), xl and xr (its faces), i (its index), '
-            + 'the tables and the parameters named above it.', line);
+            + `use x (the cell centre, m), w (its width), xl and xr (its faces), i (its index), ${
+              grid.inner === undefined ? '' : 'r (the radius at its centre), '}`
+            + 'the tables and the parameters named above it.', line, unknownIn(e, 'place'));
         }
         if (!Number.isFinite(v)) throw new RtmError(`"${src}" is not a number in cell ${g.i}.`, line);
         into[c] = v;
+        if (told) told.add(`${name} ${c}`);
       }
     }
     return { order, index, values };
+  }
+
+  /**
+   * What the text gives by the name of a parameter, in each cell of the
+   * column: { porosity, D }, the porosity a number a cell, or null where
+   * POROSITY is one number, and D, by species, the same of its D -- kept as
+   * the species' Dcell too, its D then the largest of them. A name that
+   * comes to one number all along is that number: a column of two layers of
+   * the same material is the column of one, to the last bit. The rock beside
+   * a column, and what a semi-infinite end stands for, have no cells of
+   * their own here: past the end the column goes on as its last cell.
+   */
+  function byCell(settings, species, sections, grid) {
+    const named = species.filter((s) => s.Dname !== null);
+    const por = typeof settings.POROSITY === 'string' ? settings.POROSITY : null;
+    if (!named.length && !por) return { porosity: null };
+    const cells = Array.from({ length: grid.n }, (_, i) => ({ i, j: 0, x: grid.centres[i], xm: 0 }));
+    const told = new Set();
+    const params = readParameters(sections.PARAMETERS, grid, cells, readTables(sections.TABLES), told);
+    const inCells = (list) => (list.length === 1 ? `cell ${list[0]}`
+      : list[list.length - 1] - list[0] === list.length - 1 ? `cells ${list[0]} to ${list[list.length - 1]}`
+        : `cells ${list.slice(0, 6).join(', ')}${list.length > 6 ? ' and more' : ''}`);
+    const read = (name, what, line, fits, needs) => {
+      if (!params.index.has(name)) {
+        throw new RtmError(`${what} is neither a number nor a parameter in <PARAMETERS>.`, line);
+      }
+      const none = cells.filter((_, c) => !told.has(`${name} ${c}`)).map((g) => g.i);
+      if (none.length) throw new RtmError(`${what}: no line of <PARAMETERS> gives ${name} in ${inCells(none)}.`, line);
+      const v = params.values[params.index.get(name)];
+      const bad = v.findIndex((x) => !fits(x));
+      if (bad >= 0) throw new RtmError(`${what} is ${Number(v[bad].toPrecision(4))} in cell ${bad}: ${needs}.`, line);
+      return v.every((x) => x === v[0]) ? v[0] : Float64Array.from(v);
+    };
+    for (const s of named) {
+      const v = read(s.Dname, `D = ${s.Dname} for ${s.name}`, s.line, (x) => x >= 0, 'a diffusivity is zero or more');
+      if (typeof v === 'number') s.D = v;
+      else { s.Dcell = v; s.D = v.reduce((a, b) => Math.max(a, b), 0); }
+    }
+    if (!por) return { porosity: null };
+    const v = read(por, `POROSITY = ${por}`, settings.POROSITY_line, (x) => x > 0 && x <= 1,
+      'a porosity is the share of a cell that is water, above 0 and no more than 1');
+    if (typeof v === 'number') settings.POROSITY = v;
+    return { porosity: typeof v === 'number' ? null : v };
+  }
+
+  /*
+    THE COLUMN'S SHAPE, AND HOW MUCH OF IT IS WATER.
+
+    What crosses a face is told by the face's area, and what a cell holds by
+    its volume and the water in it; both are here, for every cell of the
+    column and those past a semi-infinite end:
+
+      area     each face's, the inner end's first
+      volume   each cell's
+      share    how much of a cell is water
+      water    volume times share: a concentration there times this is an
+               amount
+      flow     the water through every face in a unit of time -- one number,
+               whatever the areas and the shares are: what goes in at one end
+               comes out at the other
+      held     the water in the column
+
+    `per` says what they are counted to. In a plane column of one porosity
+    that is each m2 of its water's own cross-section ('water'), which leaves
+    the porosity out of everything but the speed: share is 1, area 1, water a
+    cell's width and flow the speed, VELOCITY/POROSITY (plain). With a
+    porosity given by cell the water's cross-section is another in each layer,
+    and they are to each m2 of the column, solids and all ('column'). A
+    cylinder's are to each metre of its length ('metre'), an area 2 pi r and a
+    volume pi (b2 - a2), and a sphere's are the whole of it ('sphere'), 4 pi
+    r2 and 4/3 pi (b3 - a3). VELOCITY is there the flow through the inner
+    face, and falls outwards as the faces grow.
+
+    A species' D is that of the water in the pores. What a layer lets
+    through is its porosity times D over its thickness, its capacity the
+    porosity times R; and between two cells that differ the flux is that
+    through half of one and half of the other in a row, the harmonic mean of
+    the two by their distances to the face -- so a tight layer beside an open
+    one is as tight as it is by itself. In a column of one material D is all
+    there is, and none of this changes a bit of its answer.
+
+    `before` and `after` are those two ways, for each face: from the node
+    before it to the face, and from the face to the node after it. Round a
+    hole or a rod they are not the distances. What diffuses there steadily is
+    a straight line in ln r, or in 1/r for a ball, and the way is what gives
+    that line its flux through the face: rf ln(rb/ra), or rf2 (1/ra - 1/rb).
+    A steady flux is then right however coarse the cells are beside the
+    radius -- by the distances alone, half a metre of cell round a borehole of
+    5 cm lets through a third of what it should. In a solid one the profile is
+    level in the middle and goes as r2, for which the distance is the way.
+  */
+  function columnShape(settings, grid, porosity) {
+    const n = grid.width.length;
+    const round = settings.MODE === 'transport' && settings.GEOMETRY !== 'plane' ? settings.GEOMETRY : null;
+    const plain = !porosity && !round;
+    const r0 = settings.INNER_RADIUS;
+    const area = new Float64Array(n + 1).fill(1);
+    const volume = Float64Array.from(grid.width);
+    const share = new Float64Array(n).fill(1);
+    const before = new Float64Array(n + 1);
+    const after = new Float64Array(n + 1);
+    if (porosity) for (let i = 0; i < n; i++) share[i] = porosity[Math.min(i, grid.n - 1)];
+    else if (round) share.fill(settings.POROSITY > 0 ? settings.POROSITY : 1);
+    if (round) {
+      for (let f = 0; f <= n; f++) area[f] = faceArea(settings, grid.faces[f]);
+      for (let i = 0; i < n; i++) {
+        const a = r0 + grid.faces[i];
+        const b = r0 + grid.faces[i + 1];
+        volume[i] = round === 'cylinder' ? Math.PI * grid.width[i] * (a + b) : (4 / 3) * Math.PI * grid.width[i] * (a * a + a * b + b * b);
+      }
+    }
+    // The way between two places, x below y, that counts at the face f of theirs.
+    const way = (x, y, f) => {
+      if (!round || !(r0 > 0)) return y - x;
+      const a = r0 + x;
+      const b = r0 + y;
+      const rf = r0 + f;
+      return round === 'cylinder' ? rf * Math.log1p((y - x) / a) : (rf * rf * (y - x)) / (a * b);
+    };
+    for (let f = 0; f <= n; f++) {
+      const at = grid.faces[f];
+      if (f > 0) before[f] = way(grid.centres[f - 1], at, at);
+      if (f < n) after[f] = way(at, grid.centres[f], at);
+    }
+    const water = Float64Array.from(volume, (v, i) => v * share[i]);
+    let held = 0;
+    if (plain) held = grid.L;
+    else for (let i = 0; i < grid.n; i++) held += water[i];
+    const per = round === 'cylinder' ? 'metre' : round === 'sphere' ? 'sphere' : plain ? 'water' : 'column';
+    return { plain, per, geometry: round || 'plane', inner: round ? r0 : 0, area, volume, share, before, after, water, held, flow: 0 };
+  }
+
+  /**
+   * What the amounts in a column of each `per` (columnShape) are counted to, for whoever writes one: a concentration
+   * times `times`, `per` what; and `unit`, what that comes to, for a flux: concentration x unit per unit of time.
+   */
+  const COUNTED = {
+    water: { times: 'm', unit: 'm', per: "per m² of the water's cross-section" },
+    column: { times: 'm', unit: 'm', per: 'per m² of the column' },
+    metre: { times: 'm³', unit: 'm²', per: 'per metre of the cylinder' },
+    sphere: { times: 'm³', unit: 'm³', per: 'for the whole sphere' },
+  };
+
+  /**
+   * The layers of a column: where what is not the same in every cell --
+   * `props`, [name, a number a cell] each -- steps from one value to
+   * another, { from, to, values: [[name, value], ...] } from the left end
+   * outwards. Null where there is nothing, and where a thing goes on
+   * changing from cell to cell, a gradient rather than layers.
+   */
+  function layersOf(n, props) {
+    if (!props.length) return null;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      if (i && props.every(([, v]) => v[i] === v[i - 1])) { out[out.length - 1].to = i; continue; }
+      out.push({ from: i, to: i, values: props.map(([name, v]) => [name, v[i]]) });
+    }
+    return out.length <= 12 && out.length < n ? out : null;
+  }
+
+  /** The area of a face at a distance x along the column: what of it there is to each metre of a cylinder, or in a whole sphere; 1 in a plane. */
+  function faceArea(settings, x) {
+    if (settings.MODE !== 'transport' || settings.GEOMETRY === 'plane') return 1;
+    const r = settings.INNER_RADIUS + x;
+    return settings.GEOMETRY === 'cylinder' ? 2 * Math.PI * r : 4 * Math.PI * r * r;
+  }
+
+  /**
+   * What a cylinder or a sphere is given that only a straight column has,
+   * refused with the reason; and the inner end of a solid one, its axis or
+   * its middle, closed: no area, nothing through it.
+   */
+  function checkGeometry(settings) {
+    const given = settings.given || new Set();
+    const line = (name) => (settings.lineOf ? settings.lineOf.get(name) : undefined);
+    if (settings.MODE !== 'transport') return;
+    const shape = settings.GEOMETRY;
+    if (shape === 'plane') {
+      if (given.has('INNER_RADIUS')) {
+        throw new RtmError('INNER_RADIUS is where a cylinder or a sphere begins, and GEOMETRY is plane, which has none: '
+          + 'give GEOMETRY = cylinder or sphere, or leave INNER_RADIUS out.', line('INNER_RADIUS'));
+      }
+      return;
+    }
+    if (!(settings.INNER_RADIUS >= 0)) {
+      throw new RtmError(`INNER_RADIUS = ${settings.INNER_RADIUS} must be zero, for a solid ${shape}, or more.`, line('INNER_RADIUS'));
+    }
+    const rock = [...MATRIX_KEYS, 'MATRIX_CELLS'].find((k) => given.has(k) && !(k === 'MATRIX_CELLS' && settings.MATRIX_CELLS === 0));
+    if (rock) {
+      throw new RtmError(`${rock} describes a rock matrix, the rock on both sides of a straight fracture that the water runs along: `
+        + `it goes with GEOMETRY = plane alone. In a ${shape} the rock can be a layer of the column itself, with a D and a POROSITY of its own.`,
+      line(rock));
+    }
+    if (settings.INNER_RADIUS > 0) return;
+    const middle = shape === 'cylinder' ? 'its axis' : 'its middle';
+    const hollow = `give the INNER_RADIUS of ${shape === 'cylinder' ? 'the rod or the hole' : 'the ball'} it lies round`;
+    if (given.has('LEFT') && settings.LEFT !== 'neumann') {
+      throw new RtmError(`LEFT = ${settings.LEFT}: with INNER_RADIUS = 0 the ${shape} is solid and its left end is ${middle}, which has `
+        + `no area for anything to pass through. Leave LEFT out, or ${hollow}.`, line('LEFT'));
+    }
+    settings.LEFT = 'neumann';
+    const flows = given.has('TRAVEL_TIME') ? 'TRAVEL_TIME' : settings.ADVECTION && settings.VELOCITY !== 0 ? 'VELOCITY' : null;
+    if (flows) {
+      throw new RtmError(`${flows}: with INNER_RADIUS = 0 the ${shape} is solid, and no water comes out of ${middle}. `
+        + `Leave ${flows} out, or ${hollow}.`, line(flows));
+    }
+    if (settings.SURFACE_LAYER > 0) {
+      throw new RtmError(`SURFACE_LAYER makes the first cell thin, and in a solid ${shape} that cell is ${middle}: its surface is the other `
+        + 'end. GRID = powerlaw with a GRID_POWER below 1 makes the cells thin there.', line('SURFACE_LAYER'));
+    }
+  }
+
+  /** The water through each face of a shape in a unit of time, to the right above nought. */
+  function flowThrough(settings, shape) {
+    if (!settings.ADVECTION) return 0;
+    return shape.plain ? settings.VELOCITY / (settings.POROSITY > 0 ? settings.POROSITY : 1) : settings.VELOCITY * shape.area[0];
   }
 
   /* ======================================================================
@@ -1690,7 +2178,7 @@
     if (!m) throw new RtmError(`"${term}" is not a species with an optional coefficient.`, line);
     const name = m[2].trim();
     if (!SPECIES_NAME.test(name)) {
-      throw new RtmError(`"${name}" is not a species name. ${NAME_RULE}`, line);
+      throw new RtmError(`"${name}" is not a species name. ${NAME_RULE}`, line, { unknown: name, of: 'name' });
     }
     return [m[1] ? Number(m[1]) : 1, name];
   }
@@ -1700,6 +2188,76 @@
     const text = side.trim();
     if (!text) return [];
     return text.split(/\s\+\s/).map((t) => parseTerm(t, line));
+  }
+
+  /** Two values written for the same thing, 0.5 and 5e-1, that are one. */
+  const sameValue = (a, b) => a === b || (a !== '' && b !== '' && Number(a) === Number(b));
+
+  /**
+   * What a line says of one thing kept in `said`, a Map of key to [key as
+   * written, value]: refused where it says another value of it already,
+   * since only one of the two would be used and nobody could tell which.
+   */
+  function sayOnce(said, key, written, value, line) {
+    const before = said.get(key);
+    if (before && !sameValue(before[1], value)) {
+      const both = before[0] === written ? `${written} is given twice on this line, ${before[1]} and ${value}`
+        : `${before[0]} = ${before[1]} and ${written} = ${value} on this line say two things of one`;
+      throw new RtmError(`${both}: keep one.`, line, { twice: [[before[0], before[1]], [written, value]] });
+    }
+    said.set(key, [written, value]);
+  }
+
+  /** What an equation's line gives by name, for one that stands there with no comma before it. */
+  const GIVEN_WORDS = /^(?:k|kf|kb|r|rb|K|log_?k|dH|analytic|on|order|rate)$/i;
+
+  /**
+   * Where a comma is missing on an equation's line before NAME = value: A =>
+   * B k = 0.5, A => B; k = 1, k = 1 kb = 2. [{ from, to, name }], the columns
+   * of what stands in its place. Not at the C = D of A => B + C = D, which is
+   * another equation, nor after an operator or a coefficient.
+   */
+  function commasMissing(code) {
+    const arrow = /<=>|=>|<=|=/.exec(code);
+    if (!arrow) return [];
+    const end = equationEnd(code);
+    const out = [];
+    const at = /(\s*[;:]\s*|\s+)((?:log\s+)?[A-Za-z_][A-Za-z0-9_]*)\s*=(?![=>])\s*(?=(\S?))/g;
+    at.lastIndex = arrow.index + arrow[0].length;
+    for (let m = at.exec(code); m; m = at.exec(code)) {
+      const before = code.slice(0, m.index).trimEnd();
+      const number = /[-+.\d]/.test(m[3]);
+      const given = GIVEN_WORDS.test(m[2]);
+      const last = /\S*$/.exec(before)[0];
+      const missing = m.index >= end ? !/[-+*/^(,=]$/.test(before)
+        : /[=>]$/.test(before) ? given && number : last !== '+' && !/^\d+(?:\.\d+)?$/.test(last) && (given || number);
+      if (missing) out.push({ from: m.index, to: m.index + m[1].length, name: m[2] });
+    }
+    return out;
+  }
+
+  /**
+   * One equation to a line: a second arrow in it, A => B => C, or another
+   * equation among the values after it, would be dropped without a word.
+   * `what` is what the section's lines are.
+   */
+  function oneEquation(equation, parts, line, what) {
+    const [missing] = commasMissing([equation, ...parts].join(', '));
+    if (missing) {
+      throw new RtmError(`A comma is missing before ${missing.name}: one stands between the equation and each value after it.`, line, { comma: missing.name });
+    }
+    const arrow = /<=>|=>|<=|=/g;
+    const sides = equation.split(arrow).map((s) => s.trim());
+    const arrows = equation.match(arrow) || [];
+    // B B between two arrows is the end of one equation and the start of the next.
+    const twoSides = (s) => s.split(/\s\+\s/).some((t) => /[^\s\d.]\s+\S/.test(t.trim()));
+    if (parts.some((p) => /<=>|=>|<=/.test(p)) || (arrows.length > 1 && sides.some(twoSides))) {
+      throw new RtmError(`There is more than one ${what} on this line: each goes on a line of its own.`, line, { equations: true });
+    }
+    if (arrows.length > 1) {
+      const each = arrows.map((a, i) => `${sides[i]} ${a} ${sides[i + 1]}`.trim());
+      throw new RtmError(`Two arrows in one ${what}: write ${each.slice(0, -1).join(', ')} and ${each[each.length - 1]} on lines of their own.`, line);
+    }
   }
 
   /**
@@ -1716,12 +2274,15 @@
     const parts = splitTop(text).map((p) => p.trim()).filter(Boolean);
     if (!parts.length) throw new RtmError('Empty reaction.', line);
     const equation = parts.shift();
+    oneEquation(equation, parts, line, 'reaction');
 
     let arrow = null;
     for (const a of ['<=>', '=>', '<=', '=']) {
       if (equation.includes(a)) { arrow = a; break; }
     }
-    if (!arrow) throw new RtmError(`"${equation}" has no =>, <=> or = in it.`, line);
+    if (!arrow) {
+      throw new RtmError(`"${equation}" has no arrow in it. A reaction is written A + B => C, k = 0.5, and <=> goes both ways.`, line);
+    }
     let [lhs, rhs] = equation.split(arrow).map((s) => s.trim());
     if (arrow === '<=') { const t = lhs; lhs = rhs; rhs = t; }
 
@@ -1750,6 +2311,7 @@
     const rateKeys = explicit ? ['r', 'rb'] : ['k', 'kf', 'kb'];
     const params = new Map();
     const rates = {};
+    const said = new Map();
     /*
       What the rate acts on. `on = water`, the default, is a rate per unit of
       pore water, which is what a rate law written in concentrations is; in a
@@ -1780,6 +2342,8 @@
     const readsWater = (value) => /[[{]/.test(value) || /\b(SI|SR)\s*\(/.test(value) || /\b(I|TK|TC|t)\b/.test(value)
       || [...exprs.keys(), ...aliases.keys()].some((k) => new RegExp(`(^|[^A-Za-z0-9_])${k}([^A-Za-z0-9_(]|$)`).test(value));
     for (const [key, value] of assigned) {
+      // k and kf are one constant of a reaction that goes one way.
+      sayOnce(said, !explicit && key === 'kf' && arrow !== '<=>' ? 'k' : key, key, value, line);
       if (key === 'on') {
         if (/^inventory$/i.test(value)) whole = true;
         else if (!/^water$/i.test(value)) {
@@ -1790,9 +2354,6 @@
       if (rateKeys.includes(key)) {
         rates[key] = { src: value, line };
         continue;
-      }
-      if (params.has(key) || aliases.has(key) || exprs.has(key)) {
-        throw new RtmError(`${key} is given twice on the line.`, line);
       }
       const alias = /^\[\s*([^\]]+?)\s*\]$/.exec(value);
       // An alias or an expression may not take the name of what a rate law reads (a constant may: TK = 298).
@@ -1823,10 +2384,11 @@
 
     const reversible = arrow === '<=>';
     if (reversible && !(rates.kf || rates.r) ) {
-      throw new RtmError('A reversible reaction needs kf (and kb), or r (and rb).', line);
+      throw new RtmError(rates.k ? 'k is the constant of a reaction that goes one way, =>. One that goes both ways, <=>, has kf, and kb for the way back.'
+        : 'A reversible reaction needs kf (and kb), or r (and rb).', line, { oneWay: !!rates.k, rate: ['kf', 'kb'] });
     }
     if (!reversible && !(rates.k || rates.r || rates.kf)) {
-      throw new RtmError('A reaction needs k = ... (mass action) or r = ... (a rate law of your own).', line);
+      throw new RtmError('A reaction needs k = ... (mass action) or r = ... (a rate law of your own).', line, { rate: ['k'] });
     }
     return { reactants, products, params, aliases, exprs, rates, reversible, whole, line, text };
   }
@@ -1923,20 +2485,43 @@
   */
   const WORD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-  /** The text a line at a time: { line, section, header (a heading's words after its name, else null), code }. */
+  /**
+   * The text a line at a time: { line, section, header (a heading's words
+   * after its name, else null), code, raw }. code is the line without its
+   * comment, as it is read: what print writes otherwise as it is written here
+   * (RtmNotation.evened), and A = 1 of a species as A 1. Its columns are the
+   * text's, whose own line is raw.
+   */
   function textLines(text) {
     const out = [];
     let section = '';
     String(text).split('\n').forEach((raw0, i) => {
       const raw = raw0.endsWith('\r') ? raw0.slice(0, -1) : raw0;
       const at = /(^|\s)#/.exec(raw);
-      const code = at ? raw.slice(0, at.index + at[1].length) : raw;
+      const code = notation.evened(at ? raw.slice(0, at.index + at[1].length) : raw, section);
       const head = /^<\s*([A-Za-z_]+)((?:\s+[^\s<>]+)*)\s*>$/.exec(code.trim());
       if (head) section = head[1].toUpperCase();
-      out.push({ line: i + 1, section, header: head ? head[2].trim().split(/\s+/).filter(Boolean) : null, code });
+      out.push({ line: i + 1, section, header: head ? head[2].trim().split(/\s+/).filter(Boolean) : null, code, raw });
     });
+    const inAnEquation = (name) => out.some((l) => EQUATION_LINES.has(l.section) && !l.header && speciesPlaces(l.code.slice(0, equationEnd(l.code)), name).length > 0);
+    for (const l of out) if (l.section === 'SPECIES' && !l.header && l.code.includes('=')) l.code = withoutEquals(l.code, inAnEquation);
     return out;
   }
+
+  /**
+   * A line of <SPECIES> with an = after its name, A = 1, a blank in its place.
+   * Left as it is where the name is none a species can have here: a setting's,
+   * TEND = 10; a water's pH or pe; and what a line says of its species, D =
+   * 1e-9, unless there is an equation (`used`) with a species called so.
+   */
+  function withoutEquals(code, used) {
+    const m = /^(\s*([^\s,;=]+)\s*)=(?=\s*[-+.\d(])/.exec(code);
+    if (!m || !SPECIES_NAME.test(m[2]) || isSetting(m[2].toUpperCase()) || /^(?:pH|pe|Eh|temp)$/i.test(m[2]) || (SPECIES_KEYS.includes(m[2]) && !used(m[2]))) return code;
+    return `${m[1]} ${code.slice(m[0].length)}`;
+  }
+
+  /** The name a line begins with: up to a blank, a comma or a semicolon, and a parameter's up to its = as well. */
+  const firstName = (section, code) => code.trim().split(section === 'PARAMETERS' ? /[\s,;=]+/ : /[\s,;]+/)[0];
 
   /** The names a text gives: its species, from <SPECIES>; its parameters, from <PARAMETERS>; its tables. */
   function namesOf(text) {
@@ -1948,8 +2533,7 @@
         if (l.section === 'TABLE' && l.header.length) tables.add(l.header[0]);
         continue;
       }
-      const first = l.code.trim().split(/[\s,;]+/)[0];
-      if (!first) continue;
+      const first = firstName(l.section, l.code);
       if (l.section === 'SPECIES' && SPECIES_NAME.test(first)) species.add(first);
       else if (l.section === 'PARAMETERS' && WORD_NAME.test(first)) parameters.add(first);
     }
@@ -2094,7 +2678,7 @@
       for (const [start, end] of found) places.push({ line, start, end });
       if (kind === 'table') { add(header ? 'table' : 'used', line); continue; }
       const lead = code.length - code.trimStart().length;
-      const first = found[0][0] === lead && code.slice(lead).split(/[\s,;]+/)[0] === name;
+      const first = found[0][0] === lead && firstName(section, code) === name;
       if (kind === 'parameter') { add(section === 'PARAMETERS' && first ? 'set' : 'used', line); continue; }
       if (section === 'SPECIES') add(first ? 'listed' : 'other', line);
       else if (section === 'INITIAL') add(first ? 'start' : 'other', line);
@@ -2138,7 +2722,7 @@
     let raw = s.slice(from, to);
     if (raw.endsWith('\r')) raw = raw.slice(0, -1);
     const at = /(^|\s)#/.exec(raw);
-    const code = at ? raw.slice(0, at.index + at[1].length) : raw;
+    const code = notation.evened(at ? raw.slice(0, at.index + at[1].length) : raw);
     const a = start - from;
     const b = end - from;
     if (b > code.length) return null;
@@ -2283,9 +2867,11 @@
    * What a species' name is made of, PHREEQC's way of writing a formula, its
    * charge left off: Ca+2 one Ca; CaHCO3+ one each of Ca, H and C and three
    * O; (UO2)2(OH)2+2 -- UO2_2(OH)2+2 as From PHREEQC renames it -- two U and
-   * six O; Ca0.5X half a Ca and an X; CaSO4:2H2O the water too; Hfo_wOH one
+   * six O; Ca0.5X half a Ca and an X; CaSO4:2H2O, and CaSO4_2H2O as From
+   * PHREEQC renames it, the water too; Hfo_wOH one
    * Hfo_w, a surface's sites, as PHREEQC counts it. A Map of symbol to
-   * count, or null where the name cannot be read as one -- e-, (Ca. A
+   * count, or null where the name cannot be read as one -- e-, (Ca, and
+   * HC_18O_3-, From PHREEQC's name for HC[18O]3-, an isotope in it. A
    * symbol that is no element (X, Hfo_w, Tracer) is kept: what it counts in
    * is for the caller to say.
    *
@@ -2299,6 +2885,8 @@
     if (!s || !/^[A-Z(]/.test(s)) return null;
     const nuclide = nuclideOf(name);
     if (nuclide) return new Map([[nuclide[0], 1]]);
+    s = s.replace(/_(\d+)(?:_(\d+))?H2O$/, (_, n, part) => `:${n}${part ? `.${part}` : ''}H2O`);
+    if ([...s.matchAll(/_(\d+)([A-Z][a-z]?)/g)].some((m) => nuclideOf(m[2] + m[1]))) return null;
     const total = new Map();
     const addTo = (m, el, n) => m.set(el, (m.get(el) || 0) + n);
     for (const piece of s.split(':')) {
@@ -2430,13 +3018,16 @@
    * first time or distance, the rest species or the names the page gives its
    * quantities -- pH, SI(Calcite), tot(Ca), an <OUTPUT> -- with where the
    * table belongs on the same line: cell = 19 for one in time (the column's
-   * cell, from 0; the first unless said), layer = 2 for the rock behind it,
+   * cell, from 0; the first unless said), or cell = 0.35m for the one at that
+   * place, layer = 2 for the rock behind it,
    * at = 3600 for one in distance (in the model's time unit; the end of the
    * run unless said). A table whose first column is depth is into the rock
    * behind a cell, cell = 0 the first, at a time, at = 3600, the end of the
    * run unless said, its depths in metres from the fracture's wall, nought
    * the fracture's own water: a profile of the rock's pore water, measured
-   * in a drill core or worked out by another code. A table whose first column is pH, pe or Eh is of a
+   * in a drill core or worked out by another code. A table whose first column is radius, or r, is along
+   * the column of a cylinder or a sphere, its places the radii they are at (compile makes distances of them,
+   * from the inner face). A table whose first column is pH, pe or Eh is of a
    * water held there rather than of a run -- a sorption edge -- the water
    * of cell = 0 unless said, as the model starts it, speciated at each value
    * as the Diagrams tab speciates it: kind 'speciation', its axis that
@@ -2464,7 +3055,8 @@
       const first = tokens[0].toLowerCase();
       // An element in the system, sys(Zn): all of it in the cell, as PHREEQC's SYS("Zn").
       const sys = /^sys\(([^()\s]+)\)$/i.exec(tokens[0]);
-      if (['time', 't', 'distance', 'x', 'depth', 'ph', 'pe', 'eh'].includes(first) || sys) {
+      const radius = first === 'radius' || first === 'r';
+      if (['time', 't', 'distance', 'x', 'depth', 'ph', 'pe', 'eh'].includes(first) || radius || sys) {
         const quals = {};
         const water = [];
         const rest = text.slice(text.indexOf(tokens[0]) + tokens[0].length)
@@ -2472,7 +3064,7 @@
           // Any other name = number: a species started there in the table's own water.
           .replace(/(^|\s)([^\s=]+)\s*=\s*(\S+)/g, (_, sp, name, v) => { water.push([name, v]); return ' '; });
         const columns = rest.split(/\s+/).filter(Boolean);
-        const kind = first === 'time' || first === 't' ? 'time' : first === 'distance' || first === 'x' ? 'distance'
+        const kind = first === 'time' || first === 't' ? 'time' : first === 'distance' || first === 'x' || radius ? 'distance'
           : first === 'depth' ? 'depth' : 'speciation';
         const axis = kind === 'speciation' ? (sys ? 'tot' : { ph: 'pH', pe: 'pe', eh: 'Eh' }[first]) : null;
         if (!columns.length) {
@@ -2507,23 +3099,35 @@
           throw new RtmError(`"${text}": a table in depth runs through the rock's layers, behind a cell, cell = 0, at a time, `
             + 'at = 3600; layer = is for one in time or in distance.', line);
         }
+        // Where a cell is given in metres, which one that is waits for the grid (compile).
+        const place = quals.cell !== undefined ? placesIn(quals.cell) : null;
+        if (place && place[0] !== place[1]) {
+          throw new RtmError(`"${text}": cell = is one cell, by its number, cell = 19, or by a place in it, cell = 0.35m.`, line);
+        }
         cur = { kind, axis, species: sys ? sys[1] : null, pH: held.length ? constValue(held[0][1], line, 'pH') : null, columns,
           water: water.filter(([name]) => name.toLowerCase() !== 'ph').map(([name, v]) => [name, constValue(v, line, name)]),
-          cell: quals.cell !== undefined ? whole('cell') : null,
+          cell: quals.cell !== undefined && !place ? whole('cell') : null,
           layer: quals.layer !== undefined ? whole('layer') : 0,
-          at: quals.at !== undefined ? constValue(quals.at, line, 'at') : null, rows: [], line };
+          at: quals.at !== undefined ? constValue(quals.at, line, 'at') : null, rows: [], line, ...(place ? { place: place[0] } : {}),
+          ...(radius ? { radius } : {}), ...(/^(?: *\t *\S+)+\s*$/.test(rest) ? { tabs: true } : {}) };
         tables.push(cur);
         continue;
       }
       if (!cur) {
         throw new RtmError('<DATA> begins with a line naming the columns of a table: time  Ca+2  pH  cell = 19, '
           + 'distance  Ca+2  at = 3600, depth  Ca+2  cell = 0  at = 3600 into the rock, or pH  Zn_sorbed  cell = 0 for a water '
-          + 'held at each pH.', line);
+          + 'held at each pH.', line, { columns: true });
       }
-      const xName = cur.axis === 'tot' ? `sys(${cur.species})` : cur.axis || cur.kind;
+      const xName = cur.axis === 'tot' ? `sys(${cur.species})` : cur.axis || (cur.radius ? 'radius' : cur.kind);
       if (tokens.length !== cur.columns.length + 1) {
         throw new RtmError(`"${text}": the table on line ${cur.line} has ${cur.columns.length + 1} columns, `
           + `${xName} and ${cur.columns.join(', ')}; a dash for a value not measured.`, line);
+      }
+      // Out of a spreadsheet, tabs between the columns: 1 000 and an empty cell make a row as long as it should be, and wrong.
+      const parted = cur.tabs && text.includes('\t') && text.split('\t').find((c) => /^\s*\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?\s*$/.test(c));
+      if (parted) {
+        throw new RtmError(`"${text}": ${parted.trim()} is one number, of a table with tabs between its columns, and is written `
+          + `${parted.replace(/\s/g, '')}; a dash for a value not measured.`, line);
       }
       const row = tokens.map((v) => (v === '-' ? null : Number(v)));
       if (row[0] === null || row.some((v) => v !== null && !Number.isFinite(v))) {
@@ -2570,7 +3174,7 @@
     for (const { text, line } of rest) {
       const tk = text.split(/\s+/).filter(Boolean);
       const s = index.get(tk[0]);
-      if (s === undefined) throw new RtmError(`<INFLOW>: "${tk[0]}" is no species of <SPECIES>.`, line);
+      if (s === undefined) throw new RtmError(`<INFLOW>: "${tk[0]}" is no species of <SPECIES>.`, line, { unknown: tk[0], of: 'species' });
       if (rows.some((r) => r.s === s)) throw new RtmError(`<INFLOW>: ${tk[0]} is on two lines; one is enough.`, line);
       if (tk.length - 1 !== times.length) {
         throw new RtmError(`<INFLOW>: ${tk[0]} has ${tk.length - 1} concentration${tk.length === 2 ? '' : 's'} and the `
@@ -2587,8 +3191,30 @@
     return { times, rows, line: head.line };
   }
 
-  /** A relation's or a reaction's equation as a sweep or a fit names it: what comes before its first comma, spaces collapsed. */
-  const equationOf = (code) => splitTop(code)[0].trim().replace(/\s+/g, ' ');
+  /** A line's parts between the commas outside its brackets, as splitTop has them: [{ text, from, to }], the columns without the blanks round them. */
+  function partsAt(code) {
+    let at = 0;
+    return splitTop(code).map((part) => {
+      const from = at + part.length - part.trimStart().length;
+      at += part.length + 1;
+      return { text: part.trim(), from, to: Math.max(from, at - 1 - (part.length - part.trimEnd().length)) };
+    });
+  }
+
+  /**
+   * A relation's or a reaction's equation as a sweep or a fit names it: what
+   * comes before the first comma of its line, as the text has it, its blanks
+   * as one.
+   */
+  const equationOf = (l) => writtenEquation(l.code, l.raw).replace(/\s+/g, ' ');
+  /** A line's equation as the text has it, A → B, by the line as it is read. */
+  const writtenEquation = (code, raw) => { const [{ from, to }] = partsAt(code); return raw.slice(from, to); };
+
+  /** What a part of a line gives by name, k = 0.5: { key, value, from, to }, the columns of the value; or null. */
+  function valueAfter(part) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?![=>\s])(.+)$/.exec(part.text);
+    return m ? { key: m[1], value: m[2], from: part.to - m[2].length, to: part.to } : null;
+  }
 
   /**
    * What a sweep or a fit can change besides a setting, a parameter and a
@@ -2601,26 +3227,41 @@
    */
   function tunables(text) {
     const out = [];
-    let current = null;
-    for (const raw of String(text).split(/\r?\n/)) {
-      const cm = /(^|\s)#.*$/.exec(raw);
-      const body = (cm ? raw.slice(0, cm.index + cm[1].length) : raw).trim();
-      if (!body) continue;
-      const header = /^<\s*([A-Za-z_]+)((?:\s+[^\s<>]+)*)\s*>$/.exec(body);
-      if (header) { current = header[1].toUpperCase(); continue; }
-      if (current !== 'EQUILIBRIUM' && current !== 'PHASES' && current !== 'REACTIONS') continue;
-      const parts = splitTop(body).map((p) => p.trim());
-      const eq = parts[0].replace(/\s+/g, ' ');
-      for (const part of parts.slice(1)) {
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(part);
-        if (!m || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(m[2].trim())) continue;
-        const value = Number(m[2]);
-        if (current !== 'REACTIONS') {
-          if (m[1] === 'logK') out.push({ kind: 'logK', name: eq, value });
-        } else if (!['r', 'rb', 'on'].includes(m[1])) out.push({ kind: 'rate', name: `${eq} | ${m[1]}`, value });
+    for (const l of textLines(text)) {
+      if (l.header || !EQUATION_LINES.has(l.section) || !l.code.trim()) continue;
+      const eq = equationOf(l);
+      for (const part of partsAt(l.code).slice(1)) {
+        const g = valueAfter(part);
+        if (!g || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(g.value)) continue;
+        const value = Number(g.value);
+        if (l.section !== 'REACTIONS') {
+          if (g.key === 'logK') out.push({ kind: 'logK', name: eq, value });
+        } else if (!['r', 'rb', 'on'].includes(g.key)) out.push({ kind: 'rate', name: `${eq} | ${g.key}`, value });
       }
     }
     return out;
+  }
+
+  /** What a line of <PARAMETERS> (parameterLine) is called beside the others of its parameter: "Dp 0-0.35m", or "kd all matrix". */
+  const lineName = (p) => `${p.name} ${p.cells || 'all'}${p.scope === 'both' ? '' : ` ${p.scope}`}`;
+  // As many lines as a parameter's are told apart; more is a number for each cell, not a layer each.
+  const LINES_APART = 12;
+  /**
+   * What <PARAMETERS> gives, as a sweep varies it: [{ of, name, value }]. A parameter given on one line goes by its own
+   * name; one given on several -- a layer or a stretch of cells each -- line by line, "Dp 0-0.35m", so that one of them can
+   * be varied and the others left; and one with a number for each cell under its own name again, one number for them all.
+   * `value` is null where a line has no number but an expression, or a table.
+   */
+  function parameterLines(text) {
+    const of = new Map();
+    for (const l of textLines(text)) {
+      const p = l.section === 'PARAMETERS' && !l.header ? parameterLine(l.code) : null;
+      if (!p || !p.value) continue;
+      if (!of.has(p.name)) of.set(p.name, []);
+      of.get(p.name).push({ of: p.name, name: lineName(p), value: /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(p.value) ? Number(p.value) : null });
+    }
+    return [...of.values()].flatMap((lines) => (lines.length > 1 && lines.length <= LINES_APART ? lines
+      : [{ of: lines[0].of, name: lines[0].of, value: lines.some((x) => x.value === null) ? null : lines[0].value }]));
   }
 
   // The words a species line may carry besides its numbers and key=value pairs (readSpecies).
@@ -2628,73 +3269,67 @@
     'gas', 'drummond', 'activity_water', 'dissolve_only', 'precipitate_only', 'force_equality']);
 
   /**
+   * Where a line has the value that `vary` names (withValue): { from, to,
+   * value }, the columns it stands in and the value as it is read. A species
+   * whose line has none has a place for one, with `before` and `after`, the
+   * blanks and the left= that go with it, and the `value` it has without.
+   * Null on any other line.
+   */
+  function valueOn(l, vary) {
+    if (l.header || !l.code.trim()) return null;
+    const { kind, name } = vary;
+    if (kind === 'setting' && l.section === 'SETTINGS') {
+      const m = /^(\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*)(.*?)\s*$/.exec(l.code);
+      return m && m[2].toUpperCase() === name ? { from: m[1].length, to: m[1].length + m[3].length, value: m[3] } : null;
+    }
+    if (kind === 'parameter' && l.section === 'PARAMETERS') {
+      const p = parameterLine(l.code);
+      return p && p.value && (p.name === name || lineName(p) === name) ? p : null;
+    }
+    // A relation's or a phase's logK, the line found by its equation; a number a reaction's line names, by its
+    // equation and the name: 'S => P | vmax'.
+    if (kind === 'logK' ? l.section === 'EQUILIBRIUM' || l.section === 'PHASES' : kind === 'rate' && l.section === 'REACTIONS') {
+      const bar = kind === 'rate' ? name.lastIndexOf(' | ') : name.length;
+      if (bar < 0 || equationOf(l) !== name.slice(0, bar)) return null;
+      const key = kind === 'rate' ? name.slice(bar + 3) : 'logK';
+      return partsAt(l.code).slice(1).map(valueAfter).find((g) => g && g.key === key) || null;
+    }
+    if ((kind !== 'initial' && kind !== 'left') || l.section !== 'SPECIES') return null;
+    const words = [...l.code.matchAll(/[^\s,;]+/g)].map((m) => ({ text: m[0], from: m.index, to: m.index + m[0].length }));
+    if (!words.length || words[0].text !== name) return null;
+    if (kind === 'left') {
+      const left = words.map((w) => ({ ...w, m: /^left\s*=\s*/i.exec(w.text) })).find((w) => w.m);
+      if (left) return { from: left.from + left.m[0].length, to: left.to, value: left.text.slice(left.m[0].length) };
+      const end = l.code.trimEnd().length;
+      return { from: end, to: l.code.length, value: null, before: '  left=', after: l.raw.length > l.code.length ? ' ' : '' };
+    }
+    const amount = words.slice(1).find((w) => !w.text.includes('=') && !SPECIES_WORDS.has(w.text.toLowerCase()));
+    return amount ? { ...amount, value: amount.text } : { from: words[0].to, to: words[0].to, value: '0', before: '  ' };
+  }
+
+  /**
    * The model text with one number changed, as a sweep varies it: a
    * setting's value, its line added to <SETTINGS> where the text has none;
    * every value a parameter of <PARAMETERS> is given, its cells and scope
-   * kept; a species' starting concentration on its line; or what flows in
+   * kept, or the one on a line named with its cells (parameterLines); a
+   * species' starting concentration on its line; or what flows in
    * at the left, its left=. The rest of the text is as it was, comments and
    * spacing too. vary is { kind: 'setting' | 'parameter' | 'initial' |
-   * 'left', name }.
+   * 'left' | 'logK' | 'rate', name }, the last two as tunables names them.
    */
   function withValue(text, vary, value) {
     const v = String(Number(value));
-    const lines = String(text).split(/\r?\n/);
-    let current = null;
-    let settingsAt = -1;
+    const lines = textLines(text);
     let hit = 0;
-    const out = lines.map((raw, i) => {
-      const cm = /(^|\s)#.*$/.exec(raw);
-      const code = cm ? raw.slice(0, cm.index + cm[1].length) : raw;
-      const comment = cm ? raw.slice(cm.index + cm[1].length) : '';
-      const body = code.trim();
-      if (!body) return raw;
-      const header = /^<\s*([A-Za-z_]+)((?:\s+[^\s<>]+)*)\s*>$/.exec(body);
-      if (header) {
-        current = header[1].toUpperCase();
-        if (current === 'SETTINGS' && settingsAt < 0) settingsAt = i;
-        return raw;
-      }
-      if (vary.kind === 'setting' && current === 'SETTINGS') {
-        const m = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.*?)(\s*)$/.exec(code);
-        if (m && m[2].toUpperCase() === vary.name) { hit++; return `${m[1]}${m[2]}${m[3]}${v}${m[5]}${comment}`; }
-      }
-      if (vary.kind === 'parameter' && current === 'PARAMETERS') {
-        const m = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s+)(\S+)(\s+)(.+?)(\s+(?:fracture|matrix))?(\s*)$/i.exec(code);
-        if (m && m[2] === vary.name) { hit++; return `${m[1]}${m[2]}${m[3]}${m[4]}${m[5]}${v}${m[7] || ''}${m[8]}${comment}`; }
-      }
-      // A relation's or a phase's logK, the line found by its equation; a number a reaction's line names, by its
-      // equation and the name: 'S => P | vmax'.
-      if (vary.kind === 'logK' && (current === 'EQUILIBRIUM' || current === 'PHASES')
-        && equationOf(code) === vary.name && /(^|,)\s*logK\s*=/.test(code)) {
-        hit++;
-        return `${code.replace(/((?:^|,)\s*logK\s*=\s*)([^,]*?)(\s*(?=,|$))/, `$1${v}$3`)}${comment}`;
-      }
-      if (vary.kind === 'rate' && current === 'REACTIONS') {
-        const bar = vary.name.lastIndexOf(' | ');
-        const key = vary.name.slice(bar + 3);
-        if (bar > 0 && equationOf(code) === vary.name.slice(0, bar) && new RegExp(`,\\s*${key}\\s*=`).test(code)) {
-          hit++;
-          return `${code.replace(new RegExp(`(,\\s*${key}\\s*=\\s*)([^,]*?)(\\s*(?=,|$))`), `$1${v}$3`)}${comment}`;
-        }
-      }
-      if ((vary.kind === 'initial' || vary.kind === 'left') && current === 'SPECIES') {
-        const toks = [...code.matchAll(/[^\s,;]+/g)];
-        if (!toks.length || toks[0][0] !== vary.name) return raw;
-        hit++;
-        const put = (tok, word) => `${code.slice(0, tok.index)}${word}${code.slice(tok.index + tok[0].length)}${comment}`;
-        if (vary.kind === 'left') {
-          const tok = toks.find((x) => /^left\s*=/i.test(x[0]));
-          return tok ? put(tok, `left=${v}`) : `${code.replace(/\s*$/, '')}  left=${v}${comment ? ` ${comment}` : ''}`;
-        }
-        const tok = toks.slice(1).find((x) => !x[0].includes('=') && !SPECIES_WORDS.has(x[0].toLowerCase()));
-        if (tok) return put(tok, v);
-        const after = toks[0].index + toks[0][0].length;
-        return `${code.slice(0, after)}  ${v}${code.slice(after)}${comment}`;
-      }
-      return raw;
+    const out = lines.map((l) => {
+      const at = valueOn(l, vary);
+      if (!at) return l.raw;
+      hit += 1;
+      return `${l.raw.slice(0, at.from)}${at.before || ''}${v}${at.after || ''}${l.raw.slice(at.to)}`;
     });
     if (!hit) {
       if (vary.kind === 'setting') {
+        const settingsAt = lines.findIndex((l) => l.header && l.section === 'SETTINGS');
         if (settingsAt >= 0) out.splice(settingsAt + 1, 0, `${vary.name} = ${v}`);
         else out.unshift('<SETTINGS>', `${vary.name} = ${v}`, '');
       } else {
@@ -2707,46 +3342,23 @@
     return out.join('\n');
   }
 
+  /** Every value the text gives what `vary` names, in its order: a number, or null for an expression, or for a left= a species has not. */
+  function valuesIn(text, vary) {
+    return textLines(text).map((l) => valueOn(l, vary)).filter(Boolean)
+      .map(({ value }) => (value !== null && value.trim() && Number.isFinite(Number(value)) ? Number(value) : null));
+  }
+
   /**
    * The number a sweep would change (withValue), as the text gives it: a
-   * setting's, a parameter's on its first line, a species' start on its line
-   * (0 where the line has none), or its left=. Null where the text gives no
-   * number there -- an expression, or nothing.
+   * setting's, the last where it is given twice; a parameter's on its first
+   * line; a species' start on its line, 0 where the line has none, or its
+   * left=. Null where the text gives no number there -- an expression, or
+   * nothing.
    */
   function valueIn(text, vary) {
-    let current = null;
-    let found = null;
-    for (const raw of String(text).split(/\r?\n/)) {
-      const cm = /(^|\s)#.*$/.exec(raw);
-      const body = (cm ? raw.slice(0, cm.index + cm[1].length) : raw).trim();
-      if (!body) continue;
-      const header = /^<\s*([A-Za-z_]+)((?:\s+[^\s<>]+)*)\s*>$/.exec(body);
-      if (header) { current = header[1].toUpperCase(); continue; }
-      if (vary.kind === 'setting' && current === 'SETTINGS') {
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)$/.exec(body);
-        if (m && m[1].toUpperCase() === vary.name) found = m[2];
-      } else if (vary.kind === 'parameter' && current === 'PARAMETERS') {
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)\s+(\S+)\s+(.+?)(\s+(?:fracture|matrix))?$/i.exec(body);
-        if (m && m[1] === vary.name && found === null) found = m[3];
-      } else if (vary.kind === 'logK' && (current === 'EQUILIBRIUM' || current === 'PHASES')) {
-        const m = /(?:^|,)\s*logK\s*=\s*([^,]*?)\s*(?=,|$)/.exec(body);
-        if (m && found === null && equationOf(body) === vary.name) found = m[1];
-      } else if (vary.kind === 'rate' && current === 'REACTIONS') {
-        const bar = vary.name.lastIndexOf(' | ');
-        if (bar < 0 || equationOf(body) !== vary.name.slice(0, bar)) continue;
-        const m = new RegExp(`,\\s*${vary.name.slice(bar + 3)}\\s*=\\s*([^,]*?)\\s*(?=,|$)`).exec(body);
-        if (m && found === null) found = m[1];
-      } else if ((vary.kind === 'initial' || vary.kind === 'left') && current === 'SPECIES') {
-        const toks = body.split(/[\s,;]+/).filter(Boolean);
-        if (toks[0] !== vary.name) continue;
-        if (vary.kind === 'left') {
-          const tok = toks.find((x) => /^left\s*=/i.test(x));
-          found = tok ? tok.replace(/^left\s*=\s*/i, '') : null;
-        } else found = toks.slice(1).find((x) => !x.includes('=') && !SPECIES_WORDS.has(x.toLowerCase())) || '0';
-      }
-    }
-    const v = found === null ? NaN : Number(found);
-    return Number.isFinite(v) ? v : null;
+    const values = valuesIn(text, vary);
+    const v = ['setting', 'initial', 'left'].includes(vary.kind) ? values[values.length - 1] : values[0];
+    return v === undefined ? null : v;
   }
 
   /**
@@ -4049,7 +4661,7 @@
       }
       const [n1, n2, raw] = plain;
       const ks = [n1, n2].map((name) => {
-        if (!index.has(name)) throw new RtmError(`"${name}" in <SIT> is not in <SPECIES>.`, line);
+        if (!index.has(name)) throw new RtmError(`"${name}" in <SIT> is not in <SPECIES>.`, line, { unknown: name, of: 'species' });
         const k = index.get(name);
         if (!solute[k]) {
           throw new RtmError(`${name} is no solute -- the water, a mineral, an exchanger or what is on one, a surface, `
@@ -4503,7 +5115,7 @@
         return virtual.get(name);
       }
       throw new RtmError(`"${name}" in <PITZER> is not in <SPECIES> (only K+ and Cl-, which the MacInnes scaling reads, `
-        + 'may be named without being species).', line);
+        + 'may be named without being species).', line, { unknown: name, of: 'species' });
     };
     const params = [];
     const seen = new Map();
@@ -6168,6 +6780,29 @@
   }
   const ONE_3 = 0.33333333333333333;
 
+  /** Each real gas's share of the gases in the cell at `off` of C into pr.x, at the cell's temperature; their sum. */
+  function realShares(act, C, off, cell) {
+    const { list, pr } = act.gas;
+    let N = 0;
+    for (const k of list) N += Math.max(C[off + k], 0);
+    if (act.tk) prAt(pr, act.tk[cell]);
+    list.forEach((k, q) => { pr.x[q] = N > 0 ? Math.max(C[off + k], 0) / N : 0; });
+    return N;
+  }
+
+  /** The pressure of the real gases in a fixed volume, atm: Peng and Robinson's P at V/N; none with no gas. */
+  function realGasPressure(act, C, off, cell) {
+    const N = realShares(act, C, off, cell);
+    return N > 0 ? prState(act.gas.pr, act.gas.pr.x, 0, act.gas.volume / N).P : 0;
+  }
+
+  /** The litres a mole of a bubble takes at its pressure: R T/P, or of real gases Peng and Robinson's. */
+  function bubbleVolume(act, C, off, cell) {
+    const { gas } = act;
+    if (gas.pr) { realShares(act, C, off, cell); return prState(gas.pr, gas.pr.x, gas.pressure, 0).Vm; }
+    return (act.tk ? R_LITER_ATM * act.tk[cell] : gas.RT) / gas.pressure;
+  }
+
   /**
    * Peng and Robinson's a alpha of each gas and R T at tk kelvin, into pr
    * (gasSetup), where they are not for tk already: a cell's temperature
@@ -6366,7 +7001,7 @@
         ? 'GAS_VOLUME and GAS_PRESSURE are both given: a gas phase is held at a fixed volume or at a fixed total '
           + 'pressure, not both.'
         : `${names.join(', ')} ${names.length === 1 ? 'is a gas' : 'are gases'}: give the gas phase GAS_VOLUME, `
-          + 'litres to each kilogram of water, or GAS_PRESSURE, its total pressure in atm.');
+          + 'litres to each kilogram of water, or GAS_PRESSURE, its total pressure in atm.', undefined, hasV ? null : { on: names[0] });
     }
     if (hasV && !(V > 0)) throw new RtmError(`GAS_VOLUME = ${V}: a gas phase's volume is above zero.`);
     if (hasP && !(P > 0)) throw new RtmError(`GAS_PRESSURE = ${P}: a gas phase's pressure is above zero.`);
@@ -6564,7 +7199,7 @@
           + 'Strontianite.', line);
       }
       const ks = members.map((m) => {
-        if (!index.has(m)) throw new RtmError(`"${m}" in <SOLID_SOLUTIONS> is not in <SPECIES>.`, line);
+        if (!index.has(m)) throw new RtmError(`"${m}" in <SOLID_SOLUTIONS> is not in <SPECIES>.`, line, { unknown: m, of: 'species' });
         const k = index.get(m);
         if (!species[k].mineral) {
           throw new RtmError(`${m} is an end member of the solid solution ${name}, and an end member is a mineral: `
@@ -7089,9 +7724,11 @@
     let dH = null;
     let a = null;
     let kf = null;
+    const said = new Map();
     for (const part of parts) {
       const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(part);
       if (!m) throw new RtmError(`"${part}" is not NAME = value.`, line);
+      sayOnce(said, m[1], m[1], m[2].trim(), line);
       if (m[1] === 'analytic') {
         const terms = m[2].trim().split(/\s+/);
         if (terms.length > 6) {
@@ -7103,9 +7740,13 @@
         continue;
       }
       const v = constValue(m[2], line, m[1]);
+      if ((m[1] === 'logK' || m[1] === 'K') && said.has('K') && said.has('logK') && !(Math.abs(logK - (m[1] === 'K' ? Math.log10(v) : v)) < 0.01)) {
+        const both = [...said.values()].filter(([k]) => k === 'K' || k === 'logK');
+        throw new RtmError(`${both.map(([k, x]) => `${k} = ${x}`).join(' and ')} on this line do not agree: keep one.`, line, { twice: both });
+      }
       if (m[1] === 'logK') { lnK = v * Math.LN10; logK = v; }
       else if (m[1] === 'K') {
-        if (!(v > 0)) throw new RtmError('K must be greater than zero; use logK for a small one.', line);
+        if (!(v > 0)) throw new RtmError(`K = ${m[2].trim()}: K is above 0, and its logarithm is logK.`, line, v < 0 ? { key: ['K', 'logK'] } : null);
         lnK = Math.log(v);
         logK = Math.log10(v);
       } else if (m[1] === 'dH') dH = v;
@@ -7114,7 +7755,7 @@
         kf = v;
       } else {
         throw new RtmError(kfToo ? `"${m[1]}" is not K, logK, dH, analytic or kf.`
-          : `"${m[1]}" is not K, logK, dH or analytic: a phase is held by nothing, so it has no kf.`, line);
+          : `"${m[1]}" is not K, logK, dH or analytic: a phase is held by nothing, so it has no kf.`, line, { unknown: m[1], of: 'constant' });
       }
     }
     // PHREEQC's rule: an expression is there where one of its terms is not zero, and then it is log K.
@@ -7132,12 +7773,13 @@
   }
 
   function readEquilibria(lines, index) {
-    return lines.map(({ text, line }) => {
+    return lines.map(({ text, line, written }) => {
       const parts = splitTop(text).map((p) => p.trim()).filter(Boolean);
       const equation = parts.shift();
       if (!equation || !/<=>|=>|=/.test(equation)) {
         throw new RtmError(`"${text}" needs an equation with <=> in it.`, line);
       }
+      oneEquation(equation, parts, line, 'relation');
       const arrow = equation.includes('<=>') ? '<=>' : (equation.includes('=>') ? '=>' : '=');
       const [lhs, rhs] = equation.split(arrow).map((x) => x.trim());
       const reactants = parseSide(lhs, line);
@@ -7174,7 +7816,7 @@
       const bump = (name, c) => {
         if (solvent && name === 'H2O') { water += c; return; }
         if (!index.has(name)) {
-          throw new RtmError(`"${name}" is used by an equilibrium but is not in <SPECIES>.`, line);
+          throw new RtmError(`"${name}" is used by an equilibrium but is not in <SPECIES>.`, line, { unknown: name, of: 'species' });
         }
         const si = index.get(name);
         stoich.set(si, (stoich.get(si) || 0) + c);
@@ -7185,8 +7827,8 @@
       if (!net.length) throw new RtmError('The equilibrium changes nothing.', line);
       const species = (side) => (solvent ? side.filter(([, name]) => name !== 'H2O') : side);
       // lnKc: ln K cell by cell, where the temperature differs between cells or goes with time (compile).
-      return { net, lnK, kf, th, lnKc: null, line, text, reactants: species(reactants), products: species(products), water,
-        siOf };
+      return { net, lnK, kf, th, lnKc: null, line, text, eqn: writtenEquation(text, written), reactants: species(reactants), products: species(products), water,
+        siOf, sides: [reactants, products] };
     });
   }
 
@@ -7369,6 +8011,47 @@
   }
 
   /**
+   * Relations that leave no answer, as the refusal that says why, on the line
+   * of the first of them that is at fault: one whose species are all `held`,
+   * so that nothing can move to meet it, or one that says no more than those
+   * before it do. Null where it is neither.
+   */
+  function repeatedRelation(eqs, held, names) {
+    const rows = [];
+    for (const [j, eq] of eqs.entries()) {
+      const free = new Map(eq.net.filter(([s]) => !held[s]));
+      const from = new Map([[j, 1]]);      // the relations it is put together of, and how much of each
+      if (!free.size) {
+        return new RtmError(`All species of this relation are fixed (${eq.net.map(([s]) => names[s]).join(', ')}), and nothing is free to move to meet it: `
+          + 'leave one of them free, or the relation out.', eq.line);
+      }
+      const less = (map, other, f) => { for (const [s, v] of other) { const x = (map.get(s) || 0) - f * v; if (Math.abs(x) < 1e-9) map.delete(s); else map.set(s, x); } };
+      for (const row of rows) {
+        const f = (free.get(row.pivot) || 0) / row.free.get(row.pivot);
+        if (f) { less(free, row.free, f); less(from, row.from, f); }
+      }
+      if (free.size) {
+        rows.push({ free, from, pivot: [...free].reduce((a, b) => (Math.abs(b[1]) > Math.abs(a[1]) ? b : a))[0] });
+        continue;
+      }
+      const others = [...from.keys()].filter((i) => i !== j).sort((a, b) => a - b);
+      const fixed = [...new Set([j, ...others].flatMap((i) => eqs[i].net.map(([s]) => s)).filter((s) => held[s]))].map((s) => names[s]);
+      const given = fixed.length ? `With ${fixed.join(' and ')} fixed, ` : '';
+      if (others.length === 1) {
+        const other = eqs[others[0]];
+        return new RtmError(`${given}${given ? 'lines' : 'Lines'} ${other.line} and ${eq.line} are the same relation${Math.abs(eq.lnK + from.get(others[0]) * other.lnK) > 0.02
+          ? ', with constants that do not agree' : ''}: keep one.`, eq.line, { repeats: [other.line, eq.line] });
+      }
+      return new RtmError(`${given}${given ? 'this' : 'This'} relation follows from those on lines ${others.slice(0, -1).map((i) => eqs[i].line).join(', ')} and `
+        + `${eqs[others[others.length - 1]].line}: leave one of them out.`, eq.line, { repeats: [eq.line] });
+    }
+    return null;
+  }
+
+  /** The largest `what` of the cells, one by one: a call takes some 100,000 arguments at the most, and a column may be longer. */
+  const worstOf = (cells, what) => cells.reduce((most, c) => Math.max(most, c[what]), 0);
+
+  /**
    * Equilibrate a state: the concentrations that satisfy every equilibrium
    * while conserving every total the equilibria leave alone.
    *
@@ -7416,7 +8099,7 @@
     const npot = part.filter((si) => site && site[si] === 3).length;
     if (ne + nb + npot !== na) {
       const nheld = equilibriumSpecies(eqs).length - na;
-      throw new RtmError(`The equilibria give ${ne} equations and ${nb} conserved totals, which is `
+      throw repeatedRelation(eqs, held, model.speciesNames) || new RtmError(`The equilibria give ${ne} equations and ${nb} conserved totals, which is `
         + `${ne + nb} for the ${na} species they are free to move`
         + (nheld ? ` (${nheld} more of them are fixed)` : '')
         + '. Fixing one species of an equilibrium leaves it solvable; fixing two of the same one '
@@ -7466,6 +8149,11 @@
       // Of the species to add it as, those free to move here.
       via = (opts.total.via || []).map((si) => part.indexOf(si)).filter((k) => k >= 0 && w[k] > 0 && wEl[k] > 0);
     }
+    /** The species of a total that is nothing, every one of them at none, whose logarithms are no numbers; null where no total is. */
+    const nothingIn = (totals) => {
+      const none = sys.U.findIndex((row, q) => totals[q] === 0 && row.every((v, k) => v >= 0 || !w[k]));
+      return none < 0 ? null : part.filter((si, k) => sys.U[none][k] && w[k]);
+    };
     // opts.cells: these cells only, the rest left as they are -- one water of a column, as a diagram asks.
     // Every cell the state has, a reservoir's included: its water is speciated as a cell's is.
     for (const cell of opts.cells || Array.from({ length: model.allCells || model.cells }, (_, c) => c)) {
@@ -7502,15 +8190,31 @@
       }
       const res = speciateCell(sys, out, b, totals, w, present,
         { tol: opts.tol, maxIter: opts.maxIter, floor: opts.floor, activeSet: true, cell });
-      if (res.why === 'singular') throw new RtmError(`The speciation matrix is singular in cell ${cell}.`);
-      if (res.why === 'unsettled') {
-        throw new RtmError(`The speciation does not settle in cell ${cell}, neither with the minerals it starts with nor with any `
+      if (res.why) {
+        const where = (model.allCells || model.cells) > 1 ? ` in cell ${cell}` : '';
+        const none = nothingIn(totals);
+        if (none) {
+          throw new RtmError(`${startAtNone(none, model.speciesNames)}${where}, and a relation cannot hold among species there is none of: give ${
+            none.length > 1 ? 'one of them' : 'it'} an amount.`, undefined, { on: model.speciesNames[none[0]] });
+        }
+        if (res.why === 'singular') {
+          throw new RtmError(`The relations cannot be put into balance${where} from the amounts the species start with: their equations have no one answer there.`);
+        }
+        throw new RtmError(`The speciation does not settle${where}, neither with the minerals it starts with nor with any `
           + `one of them gone (residual ${res.residual.toExponential(2)}).`);
       }
       cells.push({ cell, converged: res.converged, iterations: res.iterations, residual: res.residual,
-        minerals: sys.minOf.reduce((n, k, j) => n + (k >= 0 && present[j] ? 1 : 0), 0) });
+        minerals: sys.minOf.reduce((n, k, j) => n + (k >= 0 && present[j] ? 1 : 0), 0),
+        // Off by the whole of a total that is nothing, and by no more than that.
+        ...(res.converged || Math.abs(res.residual - 1) > 1e-6 ? {} : { none: nothingIn(totals) }) });
     }
     return { y: out, cells };
+  }
+
+  /** CO2, HCO3- and CO3-2 all start at 0, by their indices. */
+  function startAtNone(which, names) {
+    const of = which.map((si) => names[si]);
+    return `${of.length > 1 ? `${of.slice(0, -1).join(', ')} and ${of[of.length - 1]} ${of.length > 2 ? 'all' : 'both'} start` : `${of[0]} starts`} at 0`;
   }
 
   /**
@@ -7542,7 +8246,7 @@
       if (eqs.length !== on.length) {
         throw new RtmError(`${name} has ${on.length} species on it and ${eqs.length} relations for them: each `
           + 'species on an exchanger is formed in one relation of its own, and then the load a water gives it '
-          + 'is settled.');
+          + 'is settled.', undefined, { on: name });
       }
       // The order the relations form the species in, from the exchanger out.
       const known = new Set([k]);
@@ -7600,7 +8304,7 @@
         }
         if (!ok) {
           throw new RtmError(`${name} could not be loaded from the water${model.cells > 1 ? ` of cell ${c}` : ''}: `
-            + 'it has none of the ions that go on it.');
+            + 'it has none of the ions that go on it.', undefined, { on: name });
         }
         for (const j of on) y[b + j] = Math.exp(lnA[j] - lnG[j] + slope[j] * u);
         y[b + k] = Math.exp(u);
@@ -7637,7 +8341,7 @@
       if (eqs.length !== t.members.length - 1) {
         throw new RtmError(`The surface of ${model.speciesNames[k0]} has ${t.members.length} species and ${eqs.length} `
           + 'relations for them: each species on it but one is formed in one relation of its own, and then the load a '
-          + 'water gives it is settled.');
+          + 'water gives it is settled.', undefined, { on: model.speciesNames[k0] });
       }
       const known = new Set([k0]);
       const order = [];
@@ -7932,6 +8636,29 @@
   }
 
   /**
+   * How far a total is from what it is to be, r, as a part of its size:
+   * `scale`, the total and what goes into it. A total of exactly nought --
+   * a column with no calcium in it yet, whose exchanger is to take it up --
+   * has no size of its own, and what is there of it, ln C at a part in 1e12
+   * of the largest total and an e-fold less with every step, is all of that
+   * size at every step: it is met where what is there is nothing beside the
+   * cell's largest total. Nothing is a part in 1e20, 1e-23 M in a water of
+   * some mM: far below what any run holds its amounts to, and not so far that
+   * ln C, at the first of it to come in, moves faster than a run can follow.
+   */
+  const NONE_OF_IT = 1e-20;
+  /** A cell's largest total, which the others may be nothing beside: 1, a mole a litre, where the cell has nothing in it at all. */
+  function largestOf(totals, n) {
+    let big = 0;
+    for (let q = 0; q < n; q++) big = Math.max(big, Math.abs(totals[q]));
+    return big || 1;
+  }
+  function totalOff(total, r, scale, big) {
+    if (total === 0 && Math.abs(r) <= NONE_OF_IT * big) return 0;
+    return Math.abs(r) / Math.max(scale, 1e-300);
+  }
+
+  /**
    * One cell's speciation: the unknowns of sys.part such that every relation
    * holds -- a mineral's saturation only while `present` says there is some
    * of it, and its amount zero while there is none -- and every total is
@@ -7941,8 +8668,8 @@
    *
    * Converged when every relation is met to `tol` in ln K and every total to
    * `tol` of its size -- relative, so that a trace total of 1e-9 is held as
-   * closely as one of 1e-3 -- and then given one more Newton step, which from
-   * there takes the residual to rounding.
+   * closely as one of 1e-3; one of nought by totalOff -- and then given one
+   * more Newton step, which from there takes the residual to rounding.
    *
    * With opts.activeSet it also finds which minerals are there, as PHREEQC
    * does: one that would have to be less than none of dissolves away, one the
@@ -7972,8 +8699,7 @@
     const loOf = (j) => (eqs[j].bounds ? eqs[j].bounds.lo[cell] : 0);
     const hiOf = (j) => (eqs[j].bounds ? eqs[j].bounds.hi[cell] : Infinity);
     const boundOf = (j) => { if (present[j] === 4) return hiOf(j); const lo = loOf(j); return Number.isFinite(lo) ? lo : 0; };
-    let big = 0;
-    for (let q = 0; q < nb; q++) big = Math.max(big, Math.abs(totals[q]));
+    const big = largestOf(totals, nb);
     // The system's own scratch, refilled at every iteration: a held run
     // speciates every cell at every evaluation, and allocating these each time
     // was most of what that cost.
@@ -8078,6 +8804,7 @@
       let converged = false;
       let normPrev = Infinity;
       let halvings = 0;
+      let even = false;
       pin();
       for (let it = 0; it < maxIter; it++) {
         iterations++;
@@ -8120,7 +8847,7 @@
             J[row][k] = lin[k] ? uw : v;
           }
           F[row] = r;
-          norm = Math.max(norm, Math.abs(r) / Math.max(scale, 1e-300));
+          norm = Math.max(norm, totalOff(totals[q], r, scale, big));
         }
         // Each surface's potential: Gouy and Chapman, its error measured as one in ln a.
         for (let p = 0; p < sys.np; p++) {
@@ -8169,9 +8896,12 @@
         // run's projection, at an iterate that is already its speciation.
         if (converged && it === 0 && opts.asStarted) break;
         // J and F are made afresh at every iteration, so the elimination may use them up.
+        if (even) evenRows(J, F, na);
         const step = solveInPlace(J, F, na);
         if (!step) {
           if (converged) break;
+          // The same round again: the row of a total that is next to nothing is no smaller than the others then.
+          if (!even) { even = true; continue; }
           why = 'singular';
           return false;
         }
@@ -8913,10 +9643,9 @@
         if (J) J[q][nK + p] += f;
       }
     }
-    for (let q = 0; q < nb; q++) norm = Math.max(norm, Math.abs(F[q]) / Math.max(scale[q], 1e-300));
+    const big = largestOf(totals, nb);
+    for (let q = 0; q < nb; q++) norm = Math.max(norm, totalOff(totals[q], F[q], scale[q], big));
     // The minerals, and a bubble.
-    let big = 0;
-    for (let q = 0; q < nb; q++) big = Math.max(big, Math.abs(totals[q]));
     for (const Gq of rs.groups) if (present[mins[Gq.ps[0]].j]) bubbleScratch(Gq, sc.nx);
     for (let p = 0; p < nm; p++) {
       const row = nb + p;
@@ -9226,10 +9955,9 @@
         if (J) J[q][nK + p] += f;
       }
     }
-    for (let q = 0; q < nb; q++) norm = Math.max(norm, Math.abs(F[q]) / Math.max(scale[q], 1e-300));
+    const big = largestOf(totals, nb);
+    for (let q = 0; q < nb; q++) norm = Math.max(norm, totalOff(totals[q], F[q], scale[q], big));
     // The minerals: saturation while there is some, none while there is none.
-    let big = 0;
-    for (let q = 0; q < nb; q++) big = Math.max(big, Math.abs(totals[q]));
     if (J) for (const Gq of rs.groups) if (present[mins[Gq.ps[0]].j]) bubbleScratch(Gq, nz);
     for (let p = 0; p < nm; p++) {
       const row = nb + p;
@@ -9356,8 +10084,7 @@
     const J = rs.J || (rs.J = Array.from({ length: nz }, () => new Float64Array(nz)));
     const lnG = new Float64Array(ns);
     const dG = new Float64Array(ns);
-    let big = 0;
-    for (let q = 0; q < totals.length; q++) big = Math.max(big, Math.abs(totals[q]));
+    const big = largestOf(totals, totals.length);
     // The start, from C: the components' ln a, the amounts, I and the water.
     let lnAw = 0;
     let I0 = 1e-10;
@@ -9769,6 +10496,17 @@
     return b;
   }
 
+  /** Each equation divided by its largest coefficient, for an elimination that would else take a pivot among those far larger than it. */
+  function evenRows(M, x, n) {
+    for (let r = 0; r < n; r++) {
+      let most = 0;
+      for (let c = 0; c < n; c++) most = Math.max(most, Math.abs(M[r][c]));
+      if (!(most > 0)) continue;
+      for (let c = 0; c < n; c++) M[r][c] /= most;
+      x[r] /= most;
+    }
+  }
+
   /** solveDense on A and rhs themselves, both spoilt; the solution is rhs. */
   function solveInPlace(M, x, n) {
     for (let col = 0; col < n; col++) {
@@ -9813,7 +10551,7 @@
     const masked = String(src).replace(/\[([^\]]*)\]/g, (_, inner) => {
       const name = inner.trim();
       if (!SPECIES_NAME.test(name)) {
-        throw new RtmError(`"[${inner}]" is not a species name. ${NAME_RULE}`, line);
+        throw new RtmError(`"[${inner}]" is not a species name. ${NAME_RULE}`, line, { unknown: name, of: 'name' });
       }
       const id = `S_${names.size}__`;
       names.set(id, name);
@@ -9857,13 +10595,57 @@
     }
     out = out.replace(/\{([^}]*)\}/g, (_, inner) => {
       const name = inner.trim();
-      if (!SPECIES_NAME.test(name)) throw new RtmError(`"{${inner}}" is not a species name. ${NAME_RULE}`, line);
+      if (!SPECIES_NAME.test(name)) throw new RtmError(`"{${inner}}" is not a species name. ${NAME_RULE}`, line, { unknown: name, of: 'name' });
       const id = `A_${acts.size}__`;
       acts.set(id, name);
       return id;
     });
     const { masked, names } = maskSpecies(out, line);
     return { masked, names, acts, sats };
+  }
+
+  /** The names maskRate gave what a rate law reads, put back as the line has them, in what is said of it: k[A], not kS_0__. */
+  function unmasked(said, { names, acts, sats }) {
+    return String(said).replace(/(?:SI|SR|S|A)_\d+__/g, (id) => (names.has(id) ? `[${names.get(id)}]` : acts.has(id) ? `{${acts.get(id)}}`
+      : sats.has(id) ? `${sats.get(id).kind}(${sats.get(id).name})` : id));
+  }
+
+  /**
+   * A rate law as the compiler reads it, for whoever writes it out (rtm-equations.js): the parser's tree, { type: 'num', v },
+   * { type: 'id', name }, 'neg', 'bin' and 'call', and in it { type: 'conc', name } of [name], { type: 'act', name } of {name}
+   * and { type: 'sat', kind, name } of SI(name) and SR(name).
+   */
+  function rateTree(src, line) {
+    const { masked, names, acts, sats } = maskRate(src, line);
+    const put = (node) => {
+      switch (node.type) {
+        case 'id': return names.has(node.name) ? { type: 'conc', name: names.get(node.name) } : acts.has(node.name) ? { type: 'act', name: acts.get(node.name) }
+          : sats.has(node.name) ? { type: 'sat', ...sats.get(node.name) } : node;
+        case 'neg': return { ...node, a: put(node.a) };
+        case 'bin': return { ...node, l: put(node.l), r: put(node.r) };
+        case 'call': return { ...node, args: node.args.map(put) };
+        default: return node;
+      }
+    };
+    return put(FacsimileModel.parseExpression(masked, line));
+  }
+
+  /** What the parser says of a masked expression, in the words of the text: "src" is quoted by the caller, and once is enough. */
+  const parserSaid = (e, src, mask) => unmasked(e.message.replace(/^Line \d+: /, ''), mask).replace(` in "${src}"`, '');
+
+  /** The functions a rate law may call; the others of the parser have no derivative here (derivative). */
+  const RATE_FUNCTIONS = ['exp', 'log', 'ln', 'log10', 'sqrt', 'abs', 'sign', 'step', 'ramp', 'min', 'max', 'pow', 'interp'];
+
+  /** A call of what is not `known`, a function or a table, refused before its arguments are blamed for it: rlease(t, I129). */
+  function knownCalls(node, line, known) {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'call' && !known(node.name)) {
+      throw new RtmError(Object.keys(FacsimileModel.FUNCTIONS).includes(node.name)
+        ? `"${node.name}" works in <PARAMETERS>, and not in a rate law, which has exp, ln, log, log10, sqrt, abs, sign, step and ramp. A rate that follows `
+          + 'a curve of its own in time reads it from a <TABLE>.'
+        : `"${node.name}" is not a function, and no <TABLE> has that name.`, line, { unknown: node.name, of: 'function' });
+    }
+    for (const x of [node.l, node.r, node.a, ...(node.args || [])]) knownCalls(x, line, known);
   }
 
   /**
@@ -9877,8 +10659,9 @@
     for (const { text, line } of lines) {
       const parts = splitTop(text).map((x) => x.trim()).filter(Boolean);
       const equation = parts.shift() || '';
-      const arrow = equation.includes('<=>') ? '<=>' : (equation.includes('=') ? '=' : null);
+      const arrow = ['<=>', '=>', '='].find((a) => equation.includes(a));
       if (!arrow) throw new RtmError(`"${text}" needs a dissolution, the phase first: Calcite <=> Ca+2 + CO3-2.`, line);
+      oneEquation(equation, parts, line, 'phase');
       const [lhs, rhs] = equation.split(arrow).map((x) => x.trim());
       const left = parseSide(lhs, line);
       const right = parseSide(rhs, line);
@@ -9891,12 +10674,13 @@
       const solvent = !index.has('H2O');
       const bump = (n, c) => {
         if (solvent && n === 'H2O') { water += c; return; }
-        if (!index.has(n)) throw new RtmError(`"${n}" is in the phase ${name} but is not in <SPECIES>.`, line);
+        if (!index.has(n)) throw new RtmError(`"${n}" is in the phase ${name} but is not in <SPECIES>.`, line, { unknown: n, of: 'species' });
         net.set(index.get(n), (net.get(index.get(n)) || 0) + c);
       };
       for (const [c, n] of left.slice(1)) bump(n, -c);
       for (const [c, n] of right) bump(n, c);
-      out.set(name, { name, c0, net: [...net].filter(([, c]) => c !== 0), water, lnK, th, lnKc: null, sign: 1, line, text });
+      out.set(name, { name, c0, net: [...net].filter(([, c]) => c !== 0), water, lnK, th, lnKc: null, sign: 1, line, text,
+        sides: [left, right] });
     }
     return out;
   }
@@ -10267,9 +11051,154 @@
     return fromFaces(faces, 0);
   }
 
+  /**
+   * The settings that put a side of a cell at each of `places`, in metres,
+   * as [[name, value], ...]: more CELLS, the fewest up to four times what
+   * there are, where the cells are alike and the text gives none of them by
+   * its number (byNumber), which would then be another; or FACES, the grid
+   * as it is with the side nearest to each place moved to it. Null where
+   * neither can: the cells are too coarse for the places, or a surface layer
+   * says where the first side is.
+   */
+  function gridWithSides(settings, grid, places, byNumber) {
+    const n = grid.n;
+    const onSides = (g) => places.every((at) => {
+      let i = 0;
+      while (i < g.n && g.faces[i] < at) i++;
+      const w = grid.L / g.n;
+      return Math.abs(g.faces[i] - at) <= 1e-6 * w || (i > 0 && Math.abs(at - g.faces[i - 1]) <= 1e-6 * w);
+    });
+    if (settings.GRID === 'linear' && !byNumber) {
+      for (let m = n + 1; m <= Math.max(4 * n, 60); m++) {
+        if (onSides(makeGrid({ ...settings, CELLS: m }))) return [['CELLS', m]];
+      }
+    }
+    if (settings.SURFACE_LAYER > 0) return null;
+    const faces = Array.from(grid.faces);
+    const taken = new Set([0, n]);
+    for (const at of places) {
+      let k = -1;
+      for (let i = 1; i < n; i++) if (!taken.has(i) && (k < 0 || Math.abs(grid.faces[i] - at) < Math.abs(grid.faces[k] - at))) k = i;
+      if (k < 0) return null;
+      faces[k] = at;
+      taken.add(k);
+    }
+    // No cell squeezed to less than a third of what it was, and none turned about.
+    for (let i = 0; i < n; i++) if (!(faces[i + 1] - faces[i] >= grid.width[i] / 3)) return null;
+    const text = faces.map((f, i) => (taken.has(i) ? f : Number(f.toPrecision(6)))).join(', ');
+    return [...(settings.GRID === 'faces' ? [] : [['GRID', 'faces']]), ['FACES', text]];
+  }
+
+  /* The weights of Stehfest's sum of twelve terms, f(t) = ln 2/t * sum of V[i] F(i ln 2/t): a function of time from its Laplace transform. */
+  const STEHFEST = (() => {
+    const f = [1];
+    for (let i = 1; i <= 12; i++) f[i] = f[i - 1] * i;
+    return Array.from({ length: 12 }, (_, q) => {
+      const i = q + 1;
+      let v = 0;
+      for (let k = Math.floor((i + 1) / 2); k <= Math.min(i, 6); k++) {
+        v += (k ** 6 * f[2 * k]) / (f[6 - k] * f[k] * f[k - 1] * f[i - k] * f[2 * k - i]);
+      }
+      return i % 2 ? -v : v;
+    });
+  })();
+
+  /**
+   * What cells `widths` wide, from a held end inwards, take in through it,
+   * as a share of what goes in there: of a species with diffusivity D and
+   * capacity R that is held at `held`, 0 inside at the start, by the time T.
+   * What is lost of it goes at the share k of it a unit of time; or at
+   * rate(C), any rate that grows with C, and then the share is that of
+   * `flux`, what goes in steadily.
+   *
+   * A cell has one concentration, at its centre, and what goes in at the end
+   * goes over half the first cell. Where the loss is a share, both sides are
+   * known as Laplace transforms: sqrt(D(k + sR))/s2 a unit of concentration
+   * of a column that goes on, and of the cells the same with their
+   * resistances and losses in a row, from the far end back. For any other
+   * rate the first cell's concentration is looked for at which nothing is
+   * left over at the far end.
+   */
+  function gridTakesIn(widths, { D, R, k, T, rate, held, flux: goesIn }) {
+    const n = widths.length;
+    if (rate) {
+      let lo = 0;
+      let hi = held;
+      for (let q = 0; q < 50; q++) {
+        const first = (lo + hi) / 2;
+        let c = first;
+        let flux = (2 * D * (held - c)) / widths[0];
+        for (let i = 0; ; i++) {
+          flux -= widths[i] * rate(c);
+          if (flux < 0) { hi = first; break; }
+          if (i === n - 1) { lo = first; break; }
+          c -= (flux * (widths[i] + widths[i + 1])) / (2 * D);
+          if (!(c > 0)) { lo = first; break; }
+        }
+      }
+      return (2 * D * (held - lo)) / widths[0] / goesIn;
+    }
+    const cells = (loss) => {
+      let y = loss * widths[n - 1];
+      for (let i = n - 2; i >= 0; i--) y = loss * widths[i] + 1 / ((widths[i] + widths[i + 1]) / (2 * D) + 1 / y);
+      return 1 / (widths[0] / (2 * D) + 1 / y);
+    };
+    let grid = 0;
+    let column = 0;
+    for (let i = 0; i < 12; i++) {
+      const s = ((i + 1) * Math.LN2) / T;
+      grid += (STEHFEST[i] * cells(k + s * R)) / (s * s);
+      column += (STEHFEST[i] * Math.sqrt(D * (k + s * R))) / (s * s);
+    }
+    return grid / column;
+  }
+
   /* ======================================================================
      5. Compiling
      ====================================================================== */
+
+  /*
+    HOW MANY EQUATIONS. One for each species in each cell, known as soon as
+    the settings and the species are read. A nought too many in CELLS asks for
+    more memory than there is, and a browser says no more of it than that its
+    worker is gone: a model of more than mostEquations is refused before
+    anything of its size is made. There is no such number here until one is
+    set; the page's worker sets it with every message (handleRtmMessage).
+  */
+  let mostEquations = Infinity;
+  /** The memory an equation takes to build, in bytes: 2000 as it was measured without activities, up to four times that with them. */
+  const EQUATION_BYTES = 2000;
+
+  /** At most n equations to a model from here on; Infinity for any number. */
+  function allowEquations(n) {
+    mostEquations = n > 0 ? n : Infinity;
+  }
+
+  /** Refuse a model of more equations than are allowed, on the line that makes it so large. `past` cells stand behind its outlet. */
+  function checkSize(settings, species, past = 0) {
+    if (settings.MODE !== 'transport') return;
+    const { given, lineOf } = settings;
+    // A list of FACES says how many cells there are where CELLS does not.
+    const cells = given.has('CELLS') || !settings.FACES ? settings.CELLS : Math.max(settings.CELLS, splitTop(settings.FACES).length - 1);
+    const layers = given.has('MATRIX_CELLS') ? settings.MATRIX_CELLS
+      : MATRIX_KEYS.some((k) => given.has(k)) ? DEFAULT_MATRIX_CELLS : 0;
+    const each = species.length * (1 + layers);
+    const n = (cells + past) * each;
+    if (!(n > mostEquations)) return;
+    const many = (x) => x.toLocaleString('en');
+    const memory = n * EQUATION_BYTES;
+    // Two figures, downwards: 14,285 cells are 14,000.
+    const fit = Math.floor(mostEquations / each) - past;
+    const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(fit, 1))) - 1);
+    const largest = [['CELLS', cells], ['MATRIX_CELLS', layers], ['EXTRA_CELLS', past]]
+      .filter(([k]) => lineOf.has(k)).sort((a, b) => b[1] - a[1])[0];
+    throw new RtmError(`${many(cells)} cell${cells === 1 ? '' : 's'}${past ? ` and ${many(past)} past the right-hand end` : ''}`
+      + `${layers ? `, each with ${many(layers)} of rock behind it,` : ''} of ${species.length} species are `
+      + `${n >= 1e6 ? `${many(Number((n / 1e6).toPrecision(2)))} million` : many(n)} equations, and would take some `
+      + `${memory >= 9.5e8 ? `${many(Number((memory / 1e9).toPrecision(memory < 9.5e9 ? 1 : 2)))} GB` : `${Math.max(1, Math.round(memory / 1e8))}00 MB`} of memory or more.`
+      + `${fit > 0 ? ` Up to ${many(Math.floor(fit / step) * step)} cells are built without asking.` : ''}`,
+    lineOf.get(largest ? largest[0] : settings.RIGHT === 'semi-infinite' ? 'RIGHT' : 'MODE'), { tooMany: n });
+  }
 
   /**
    * Compile a model text.
@@ -10288,11 +11217,16 @@
         + 'mol/kgw: leave CONC_UNIT out, or write mol/kgw.', at ? at.line : undefined);
     }
     const species = readSpecies(sections.SPECIES);
-    const reactions = sections.REACTIONS.map(({ text: t, line }) => parseReaction(t, line));
+    checkSize(settings, species, settings.EXTRA_CELLS);
+    const reactions = sections.REACTIONS.map(({ text: t, line, written }) => ({ ...parseReaction(t, line), eqn: writtenEquation(t, written) }));
 
+    checkGeometry(settings);
     const grid = makeGrid(settings);
+    if (settings.MODE === 'transport' && settings.GEOMETRY !== 'plane') grid.inner = settings.INNER_RADIUS;
     const warnings = [];
-    // A name a warning thinks mistyped, and what it may have meant: { line, name, meant: [names] }, for the page to offer.
+    // What the page can offer to put a warning right: { line, name, meant: [names] }, a name the warning thinks mistyped and
+    // what it may have meant; or { said, ofRun, set }, the warning's own words, what it means for a run in a few of them, and
+    // the settings that would do, [[name, value], ...] for each way there is.
     const fixes = [];
     // Null unless ACTIVITY asks for one (activityModel), or there is an
     // exchanger (exchangeSetup, once the relations are read).
@@ -10310,8 +11244,12 @@
       }
     }
     const transport = settings.MODE === 'transport';
-    flowFromTravelTime(settings, grid);
-    const surface = wettedSurface(settings, grid);
+    // The layers of the column, where the text gives any, and its shape: of its own cells, and further on with those past its end.
+    const { porosity } = byCell(settings, species, sections, grid);
+    const own = columnShape(settings, grid, porosity);
+    flowFromTravelTime(settings, grid, own);
+    own.flow = flowThrough(settings, own);
+    const surface = wettedSurface(settings, own);
     const matrix = makeMatrix(settings, surface.aw, warnings);
     sorptionCapacities(species, settings, matrix, surface.aw, warnings);
 
@@ -10368,8 +11306,8 @@
     const enters = species.map((s) => !!matrix && !s.fixed && !s.immobile && s.Dm > 0);
     // The ions Nernst-Planck couples: mobile, charged, and diffusing.
     const npIons = transport && settings.DIFFUSION === 2
-      ? species.map((sp, k) => ({ s: k, z: sp.z !== null ? sp.z : chargeOf(sp.name), D: sp.D }))
-        .filter((x) => mobile[x.s] && x.z !== 0 && x.D > 0)
+      ? species.map((sp, k) => ({ s: k, z: sp.z !== null ? sp.z : chargeOf(sp.name) }))
+        .filter((x) => mobile[x.s] && x.z !== 0 && species[x.s].D > 0)
       : [];
     // Down its activity: every solute that diffuses at a D of its own (DIFFUSION_GRADIENT, npFaces).
     const actGrad = transport && !!settings.DIFFUSION && settings.DIFFUSION_GRADIENT === 'activity';
@@ -10407,11 +11345,33 @@
       throw new RtmError('EXTRA_CELLS is how many cells stand for the column past a semi-infinite '
         + 'right-hand end, and needs RIGHT = semi-infinite.');
     }
-    const nb = semi ? extraCellCount(settings, grid, species, mobile, peclet) : 0;
-    if (semi) settings.EXTRA_CELLS = nb;
+    const nb = semi ? extraCellCount(settings, grid, species, mobile, peclet, own) : 0;
+    if (semi) {
+      settings.EXTRA_CELLS = nb;
+      checkSize(settings, species, nb);
+    }
     const ncol = nf + nb;
     const last = ncol - 1;          // the column's last cell, past the end or not
     const col = withExtraCells(grid, nb);
+    const shape = nb ? { ...columnShape(settings, col, porosity), flow: own.flow } : own;
+    /*
+      What one species spreads at through one m2 of a face, f from 0, the
+      inner end's, to ncol, the outer end's: the cells' share of water times
+      its D there, and between two cells that differ the two in a row
+      (columnShape).
+    */
+    const spreadsAt = (s, i) => shape.share[i] * (species[s].Dcell ? species[s].Dcell[Math.min(i, nf - 1)] : species[s].D);
+    const spreadsThrough = (s, f) => {
+      if (f === 0) return spreadsAt(s, 0);
+      if (f === ncol) return spreadsAt(s, last);
+      const a = spreadsAt(s, f - 1);
+      const b = spreadsAt(s, f);
+      if (a === b) return a;
+      if (!(a > 0 && b > 0)) return 0;
+      const da = shape.before[f];
+      const db = shape.after[f];
+      return (da + db) / (da / a + db / b);
+    };
     /*
       THE CELLS. A plain column has grid.n of them, and a semi-infinite one
       its extra cells after those. With a rock matrix each of them -- a
@@ -10476,11 +11436,11 @@
     const nameOf = species.map((s) => s.name);
     // Read now, applied at the end: a line may hold a species in some cells,
     // and the transport and the pattern below have to know which.
-    const patches = readInitial(sections.INITIAL, index, nf);
+    const patches = readInitial(sections.INITIAL, index, grid);
 
     const needSpecies = (name, line) => {
       if (!index.has(name)) {
-        throw new RtmError(`"${name}" is used by a reaction but is not in <SPECIES>.`, line);
+        throw new RtmError(`"${name}" is used by a reaction but is not in <SPECIES>.`, line, { unknown: name, of: 'species' });
       }
       return index.get(name);
     };
@@ -10550,13 +11510,15 @@
         }
         // The names the line gives expressions, put in.
         src = expandNames(src, rx.exprs);
-        const { masked, names, acts, sats } = maskRate(src, rx.line);
+        const mask = maskRate(src, rx.line);
+        const { masked, names, acts, sats } = mask;
         let ast;
         try {
           ast = FacsimileModel.parseExpression(masked, rx.line);
         } catch (e) {
-          throw new RtmError(`In the rate "${src}": ${e.message.replace(/^Line \d+: /, '')}`, rx.line);
+          throw new RtmError(`In the rate "${src}": ${parserSaid(e, src, mask)}.`, rx.line);
         }
+        knownCalls(ast, rx.line, (name) => tables.has(name) || RATE_FUNCTIONS.includes(name));
         // An alias on the line -- c = [Fe+2] -- is that species wherever the
         // law names it, exactly as if [Fe+2] had been written there.
         if (rx.aliases && rx.aliases.size) {
@@ -10632,9 +11594,9 @@
             // The cell's temperature, in kelvin or C, unless the text has a parameter or constant of that name.
             aq.push({ id, q: registerAQ({ kind: id }, rx.line) });
           } else if (!rx.params.has(id) && !params.index.has(id) && id !== 't' && !/^__tv\d+__$/.test(id)) {
-            throw new RtmError(`"${id}" in a rate law is not a parameter of this reaction, a `
+            throw new RtmError(`"${unmasked(id, mask)}" in a rate law is not a parameter of this reaction, a `
               + 'parameter in <PARAMETERS>, the time t, a species in brackets, an activity in braces, '
-              + 'I, TK or TC, or SI(phase) or SR(phase). Write a concentration as [name].', rx.line);
+              + 'I, TK or TC, or SI(phase) or SR(phase). Write a concentration as [name].', rx.line, { unknown: id, of: 'rate' });
           }
         }
         deps.sort((a, b) => a.si - b.si);
@@ -10668,10 +11630,15 @@
         };
       };
 
+      /** kf or kb of a line: worked out from the other one, kb = kf/50, it has that put in, unless a parameter is called so. */
+      const beside = (key, other) => {
+        const { src } = rx.rates[key];
+        return rx.rates[other] && !rx.params.has(other) && !params.index.has(other) ? expandNames(src, new Map([[other, rx.rates[other].src]])) : src;
+      };
       if (rx.reversible) {
-        const f = rx.rates.kf ? { kind: 'k', src: rx.rates.kf.src } : { kind: 'r', src: rx.rates.r.src };
+        const f = rx.rates.kf ? { kind: 'k', src: beside('kf', 'kb') } : { kind: 'r', src: rx.rates.r.src };
         channels.push(build(f, rx.reactants, +1));
-        const bspec = rx.rates.kb ? { kind: 'k', src: rx.rates.kb.src }
+        const bspec = rx.rates.kb ? { kind: 'k', src: beside('kb', 'kf') }
           : (rx.rates.rb ? { kind: 'r', src: rx.rates.rb.src } : null);
         if (bspec) channels.push(build(bspec, rx.products, -1));
         else warnings.push(`Line ${rx.line}: <=> with no backward rate runs forwards only.`);
@@ -10758,8 +11725,6 @@
       not. Without a kf an equilibrium is used for speciation and nothing else.
     */
     const equilibria = readEquilibria(sections.EQUILIBRIUM, index);
-    // Each relation by its equation, as the budget by each reaction names it.
-    for (const eq of equilibria) eq.eqn = eq.text ? splitTop(eq.text)[0].trim() : '';
     checkReactionLines(species, index, nameOf, reactions, channels, aqList, equilibria, patches, warnings, fixes, inflow);
     atFixedTemperature(equilibria);
     /*
@@ -10820,7 +11785,7 @@
       const ph = siPhases.get(phase);
       if (!ph) {
         throw new RtmError(`SI(${phase}): there is no phase ${phase} in <PHASES> -- give its dissolution there, `
-          + `${phase} <=> H+, logK = 0.`, eq.line);
+          + `${phase} <=> H+, logK = 0.`, eq.line, { unknown: phase, of: 'phase' });
       }
       const f = -eq.mineralNu;
       const written = new Map(eq.net);
@@ -10978,12 +11943,13 @@
 
     /* ---- what the rate laws read besides concentrations ---------------- */
     const phases = readPhases(sections.PHASES, index);
+    checkRelations([...equilibria, ...phases.values()], species, index, warnings);
     atFixedTemperature(phases.values());
     // A phase's molar volume, from <VOLUMES>, for its log K at the pressure.
     if (act && act.vol) {
       for (const [name, { v, line }] of act.vol.phases) {
         if (!phases.has(name)) {
-          throw new RtmError(`"${name}" in <VOLUMES> is not in <SPECIES> or <PHASES>.`, line);
+          throw new RtmError(`"${name}" in <VOLUMES> is not in <SPECIES> or <PHASES>.`, line, { unknown: name, of: 'species' });
         }
         phases.get(name).vm0 = v;
       }
@@ -11008,7 +11974,7 @@
       if (!ph) {
         throw new RtmError(`${e.kind}(${e.name}): "${e.name}" is no phase. Give its dissolution in <PHASES> -- `
           + 'Calcite <=> Ca+2 + CO3-2, logK = -8.48 -- or make it a mineral with its relation in <EQUILIBRIUM>.',
-        e.line);
+        e.line, { unknown: e.name, of: 'phase' });
       }
       e.phase = ph;
     }
@@ -11289,7 +12255,7 @@
           for (let s = 0; s < ns; s++) if (here[s] > lam[s]) lam[s] = here[s];
         }
       }
-      const uPore = settings.ADVECTION ? Math.abs(settings.VELOCITY) / (settings.POROSITY > 0 ? settings.POROSITY : 1) : 0;
+      const uPore = shape.plain ? Math.abs(shape.flow) : (Math.abs(shape.flow) * grid.L) / shape.held;
       // Each species' own Peclet number: the Peclet setting when it has no D
       // of its own, which is Kompartment's path exactly. Without flow there
       // is no travel time for one to be a share of.
@@ -11316,7 +12282,8 @@
     const nc = ncCol + resSides.length;   // and the reservoirs after them: see THE RESERVOIRS
     // Diffusion into the rock is movement too: a fracture held fixed with the rock behind it moves nothing along the column.
     if (transport && !mobile.some(Boolean) && !enters.some(Boolean)) {
-      warnings.push('Transport is on but nothing moves: give a species D = ... , or set a VELOCITY.');
+      warnings.push(`Transport is on but nothing moves: give a species D = ... , or ${settings.VELOCITY !== 0 && !settings.ADVECTION
+        ? 'ADVECTION = 1 for the VELOCITY to be used' : 'set a VELOCITY'}.`);
     }
     if (matrix && !enters.some(Boolean)) {
       warnings.push('There is a rock matrix but nothing diffuses into it: give a species Dm = ..., '
@@ -11338,8 +12305,12 @@
         without it    each species has its own D, and the same u*dz/2 is added
                       to it by the scheme. Where that is an appreciable part
                       of D -- a grid Peclet number u*dz/D above about 2 -- the
-                      answer is more dispersive than the D says, and the fix
-                      is the same: more cells.
+                      answer is more dispersive than the D says.
+
+      The limited scheme mends both on the same cells, so it is offered first,
+      and then the cells that would do with upwinding. A front of what has no
+      D at all is spread by the grid alone: see A FRONT OF WHAT DOES NOT
+      DIFFUSE, once the starting state is known.
     */
     // The limited scheme spreads a front by far less than v*dz/2: what follows
     // is about upwinding, and only about it.
@@ -11348,31 +12319,47 @@
     if (settings.ADVECTION_SCHEME === 'limited' && !limited && settings.given && settings.given.has('ADVECTION_SCHEME')) {
       warnings.push('ADVECTION_SCHEME = limited, and nothing is advected here: it does nothing.');
     }
+    // A warning of upwinding, with the scheme and then the cells that would put it right: a grid whose sides the text gives has no CELLS to set.
+    const upwindSpreads = (ofRun, said, cells) => {
+      warnings.push(said);
+      fixes.push({ said, ofRun, set: [[['ADVECTION_SCHEME', 'limited']], ...(settings.GRID === 'faces' ? [] : [[['CELLS', cells]]])] });
+    };
+    // How many cells are `times` as fine, laid out as these are: in a column whose cells are alike, that many times as many; else about that.
+    const asFine = (times) => Math.ceil(nf * times * (settings.GRID === 'linear' && shape.plain ? 1 - 1e-12 : 1.1));
     if (!limited && peclet > 0 && 2 * nf < peclet) {
-      warnings.push(`${nf} cells disperse as a Peclet number of ${2 * nf} would, and PECLET = ${peclet} `
+      upwindSpreads(`The grid spreads what flows more than PECLET = ${peclet} asks for.`, `${nf} cells disperse as a Peclet number of ${2 * nf} would, and PECLET = ${peclet} `
         + 'was asked for: the upwind scheme spreads a front by v*dz/2 on its own, more than the '
-        + `setting wants, and the correction that would sharpen it cannot be negative. ${Math.ceil(peclet / 2)} `
-        + 'cells (Pe/2) is the fewest that reaches it.');
+        + 'setting wants, and the correction that would sharpen it cannot be negative. ADVECTION_SCHEME = limited spreads it far '
+        + `less on the same cells; with upwind, ${Math.ceil(peclet / 2)} cells (Pe/2) is the fewest that reaches it.`, Math.ceil(peclet / 2));
     }
+    // What the upwind scheme adds to every D in cell i: the speed of the water there times half the cell.
+    const upwindAdds = (i) => ((shape.plain ? Math.abs(shape.flow) : (Math.abs(shape.flow) * grid.width[i]) / shape.water[i]) * grid.width[i]) / 2;
+    let gridSpreads = false;
     if (!limited && transport && !peclet && settings.ADVECTION && settings.VELOCITY !== 0 && settings.DIFFUSION) {
-      const u = Math.abs(settings.VELOCITY) / (settings.POROSITY > 0 ? settings.POROSITY : 1);
       // The coarsest cell is where the scheme disperses most; on an even grid
-      // that is every cell.
-      const dz = Math.max(...grid.width);
-      const added = (u * dz) / 2;
-      // The worst offender: the mobile species whose own D is smallest beside
-      // what the grid adds. One line however many species are in that state.
+      // that is every cell. In a column of layers, the one where it is most
+      // beside the D there. The worst offender: the mobile species whose own D
+      // is smallest beside what the grid adds. One line however many species
+      // are in that state.
       let worst = null;
-      for (let si = 0; si < ns; si++) {
-        if (!mobile[si] || !(species[si].D > 0)) continue;
-        if (!worst || species[si].D < worst.D) worst = species[si];
+      let added = 0;
+      for (let i = 0; i < nf; i++) {
+        for (let si = 0; si < ns; si++) {
+          const D = species[si].Dcell ? species[si].Dcell[i] : species[si].D;
+          if (!mobile[si] || !(D > 0)) continue;
+          if (!worst || upwindAdds(i) / D > added / worst.D) {
+            worst = { name: species[si].name, D };
+            added = upwindAdds(i);
+          }
+        }
       }
       if (worst && added > worst.D) {
-        const need = Math.ceil((u * grid.L) / (2 * worst.D));
-        warnings.push(`The grid disperses more than ${worst.name} does: upwinding adds v*dz/2 = `
-          + `${added.toExponential(2)} where its D is ${worst.D.toExponential(2)}, so the front is `
-          + `spread by the discretisation rather than by the model. ${need} cells would bring the `
-          + 'numerical part below D; a coarser grid is more dispersive, not less.');
+        gridSpreads = true;
+        const need = asFine(added / worst.D);
+        upwindSpreads(`The grid spreads ${worst.name} more than its D does.`, `The grid spreads ${worst.name} more than its D does: on ${nf} cells the upwind scheme adds v*dz/2 = `
+          + `${added.toExponential(2)} to its D of ${worst.D.toExponential(2)}. ADVECTION_SCHEME = limited adds far less on the same `
+          + `cells; with upwind it takes ${settings.GRID === 'faces' ? `cells ${Number((added / worst.D).toPrecision(2))} times as thin` : `${need} cells`
+          } to bring the grid's part below D.`, need);
       }
     }
     const fixed = species.map((s) => !!s.fixed);
@@ -11593,25 +12580,33 @@
     const diffFaces = [];
     if (npIons.length || agSpecies.length) {
       const heldAt = (side) => Float64Array.from(species, (sp) => (sp[side] == null ? sp.initial : sp[side]));
+      // wA and wB: the water of the cell on either side to each m2 of the face, a plain column's width. D: each species' through it.
+      const through = (f) => Float64Array.from(species, (_, s) => spreadsThrough(s, f));
+      const perArea = (i, f) => shape.water[i] / shape.area[f];
+      // The way between the nodes on its two sides, or from the one there is to the end: `plain` is the distance.
+      const apart = (f, plain) => (shape.plain ? plain : (f > 0 ? shape.before[f] : 0) + (f < ncol ? shape.after[f] : 0));
+      // `end`: the face is what the column's left end (0) or right one (1) lets through, or neither (-1); `area` is its own (endsBesides).
+      const area = (f) => shape.area[f];
       if (settings.LEFT === 'dirichlet') {
-        diffFaces.push({ A: -1, B: cellOf(0, 0) * ns, iA: -1, iB: 0, cell: cellOf(0, 0), d: col.centres[0], wA: 0,
-          wB: col.width[0], closedA: false, closedB: false, bA: heldAt('left'), bB: null, res: false });
+        diffFaces.push({ end: 0, area: area(0), A: -1, B: cellOf(0, 0) * ns, iA: -1, iB: 0, cell: cellOf(0, 0), d: apart(0, col.centres[0]), wA: 0,
+          wB: perArea(0, 0), closedA: false, closedB: false, bA: heldAt('left'), bB: null, res: false, D: through(0) });
       } else if (resCell.left >= 0) {
-        diffFaces.push({ A: resCell.left * ns, B: cellOf(0, 0) * ns, iA: -1, iB: 0, cell: resCell.left, d: col.centres[0],
-          wA: 0, wB: col.width[0], closedA: true, closedB: false, bA: null, bB: null, res: true });
+        diffFaces.push({ end: 0, area: area(0), A: resCell.left * ns, B: cellOf(0, 0) * ns, iA: -1, iB: 0, cell: resCell.left, d: apart(0, col.centres[0]),
+          wA: 0, wB: perArea(0, 0), closedA: true, closedB: false, bA: null, bB: null, res: true, D: through(0) });
       }
       for (let i = 0; i < last; i++) {
-        diffFaces.push({ A: cellOf(i, 0) * ns, B: cellOf(i + 1, 0) * ns, iA: i, iB: i + 1, cell: -1,
-          d: col.centres[i + 1] - col.centres[i], wA: col.width[i], wB: col.width[i + 1], closedA: false,
-          closedB: semi && i + 1 === last, bA: null, bB: null, res: false });
+        // A column that goes on past its end lets out what crosses the plane at LENGTH, or, with no cells past it, what reaches its last cell.
+        diffFaces.push({ end: semi && i === (nb ? nf - 1 : last - 1) ? 1 : -1, area: area(i + 1), A: cellOf(i, 0) * ns, B: cellOf(i + 1, 0) * ns, iA: i, iB: i + 1, cell: -1,
+          d: apart(i + 1, col.centres[i + 1] - col.centres[i]), wA: perArea(i, i + 1), wB: perArea(i + 1, i + 1), closedA: false,
+          closedB: semi && i + 1 === last, bA: null, bB: null, res: false, D: through(i + 1) });
       }
       if (settings.RIGHT === 'dirichlet') {
-        diffFaces.push({ A: cellOf(last, 0) * ns, B: -1, iA: last, iB: -1, cell: cellOf(last, 0), d: grid.L - col.centres[nf - 1],
-          wA: col.width[last], wB: 0, closedA: false, closedB: false, bA: null, bB: heldAt('right'), res: false });
+        diffFaces.push({ end: 1, area: area(ncol), A: cellOf(last, 0) * ns, B: -1, iA: last, iB: -1, cell: cellOf(last, 0), d: apart(ncol, grid.L - col.centres[nf - 1]),
+          wA: perArea(last, ncol), wB: 0, closedA: false, closedB: false, bA: null, bB: heldAt('right'), res: false, D: through(ncol) });
       } else if (resCell.right >= 0) {
-        diffFaces.push({ A: cellOf(last, 0) * ns, B: resCell.right * ns, iA: last, iB: -1, cell: resCell.right,
-          d: grid.L - col.centres[nf - 1], wA: col.width[last], wB: 0, closedA: false, closedB: true, bA: null, bB: null,
-          res: true });
+        diffFaces.push({ end: 1, area: area(ncol), A: cellOf(last, 0) * ns, B: resCell.right * ns, iA: last, iB: -1, cell: resCell.right,
+          d: apart(ncol, grid.L - col.centres[nf - 1]), wA: perArea(last, ncol), wB: 0, closedA: false, closedB: true, bA: null, bB: null,
+          res: true, D: through(ncol) });
       }
     }
     // Nernst-Planck: every coupled ion on either side of a face reads every
@@ -11750,33 +12745,43 @@
     const dual = matrix ? { aw: matrix.aw, porosity: matrix.porosity, d: Array.from(matrix.d),
       h: matrix.h ? Array.from(matrix.h) : null, grid: matrix.grid,
       advF: null, dF: null, species: [] } : null;
-    // The dispersion of species s in column cell i: its own D, and with a
-    // Peclet number the hydrodynamic dispersion the cell is short of.
-    const v = transport && settings.ADVECTION ? settings.VELOCITY : 0;
-    const u = v / (settings.POROSITY > 0 ? settings.POROSITY : 1);
-    // With the limited scheme nothing is taken back: it does not spread a
-    // front by u*dz/2 for the dispersion to make up.
-    const dispersionAt = (s, i) => (settings.DIFFUSION ? species[s].D : 0)
-      + (peclet > 0 ? Math.max(0, (Math.abs(u) * grid.L) / peclet - (limited ? 0 : (Math.abs(u) * col.width[i]) / 2)) : 0);
+    // What flows through every face, to the right above nought (columnShape): in a plain column the speed of the water.
+    const v = shape.flow;
+    /*
+      The dispersion. A Peclet number gives every species the same
+      hydrodynamic dispersion u*L/Pe along the fracture, on top of its own D.
+      The upwind scheme already spreads a front by u*dz/2 -- as if Pe were
+      2*N -- so that much is taken back, and never below zero: SKB's rule,
+      adv*(N/Pe - 1/2), in coefficients rather than rates. Without a Peclet
+      number the species' own D stands, and the numerical part is simply
+      there, as it is on every upwind grid. With the limited scheme nothing
+      is taken back: it does not spread a front by u*dz/2 for the dispersion
+      to make up.
+    */
+    const smears = (i) => (peclet > 0 ? Math.max(0, (Math.abs(v) * grid.L) / peclet - (limited ? 0 : (Math.abs(v) * col.width[i]) / 2)) : 0);
+    /*
+      What passes through face f of species s for a difference of one between
+      the nodes on its two sides, d apart, as a change of a cell with the
+      water w (1: as a flux): the row of cell i, whose face it is. In a plain
+      column it is the cell's own dispersion at both its faces; in any other
+      each face has one, which both its cells read. Diffusion goes by the
+      face's area and the way that counts there (columnShape); the flow is the
+      same through every face, and so is what it smears over a distance, by
+      the width of the cell it comes from.
+    */
+    const passes = shape.plain && !species.some((sp) => sp.Dcell)
+      ? (s, i, f, d, w) => ((settings.DIFFUSION ? species[s].D : 0) + smears(i)) / (d * w)
+      : (s, i, f, d, w) => ((settings.DIFFUSION
+        ? (shape.area[f] * spreadsThrough(s, f)) / ((f > 0 ? shape.before[f] : 0) + (f < ncol ? shape.after[f] : 0)) : 0)
+        + smears(Math.min(Math.max(v > 0 ? f - 1 : f, 0), last)) / d) / w;
     if (transport) {
       for (let s = 0; s < ns; s++) {
         if (!mobile[s]) continue;
-        const Dspecies = settings.DIFFUSION ? species[s].D : 0;
         for (let i = 0; i < ncol; i++) {
           const row = cellOf(i, 0) * ns + s;
-          const w = col.width[i];
-          /*
-            The dispersion. A Peclet number gives every species the same
-            hydrodynamic dispersion u*L/Pe along the fracture, on top of its
-            own D. The upwind scheme already spreads a front by u*dz/2 -- as
-            if Pe were 2*N -- so that much is taken back, and never below
-            zero: SKB's rule, adv*(N/Pe - 1/2), in coefficients rather than
-            rates. Without a Peclet number the species' own D stands, and the
-            numerical part is simply there, as it is on every upwind grid.
-          */
-          const disp = peclet > 0 ? Math.max(0, (Math.abs(u) * grid.L) / peclet - (limited ? 0 : (Math.abs(u) * w) / 2)) : 0;
-          const D = Dspecies + disp;
-          if (dual && dual.advF === null && u !== 0) { dual.advF = Math.abs(u) / w; dual.dF = disp / (w * w); }
+          // The water of the cell, by which what comes in is a change of its concentration: a plain column's width.
+          const w = shape.water[i];
+          if (dual && dual.advF === null && v !== 0) { dual.advF = Math.abs(v) / w; dual.dF = smears(i) / (w * w); }
           // The last cell past a semi-infinite end is closed by linear
           // extrapolation: what disperses into it leaves through its far
           // face, and its own row has no dispersion at all.
@@ -11786,13 +12791,13 @@
             // nothing: see above
           } else if (i > 0) {
             const d = col.centres[i] - col.centres[i - 1];
-            const g = D / (d * w);
+            const g = passes(s, i, i, d, w);
             if (g) { flowIn.push({ row, col: cellOf(i - 1, 0) * ns + s, value: g }); flowIn.push({ row, col: row, value: -g }); }
           } else if (settings.LEFT === 'dirichlet') {
             // robin and free put no diffusive flux through the face at all:
             // the first prescribes the total flux, the second the gradient.
             const d = col.centres[0] - 0;
-            const g = D / (d * w);
+            const g = passes(s, 0, 0, d, w);
             const cb = species[s].left == null ? species[s].initial : species[s].left;
             if (g) { flowIn.push({ row, col: row, value: -g }); boundary.push({ row, value: g * cb, coef: g, s }); }
           } else if (resCell.left >= 0) {
@@ -11800,27 +12805,27 @@
             // same coefficient, on the reservoir's concentration, and nothing in
             // the reservoir's own row -- the column does not drain it.
             const d = col.centres[0] - 0;
-            const g = D / (d * w);
+            const g = passes(s, 0, 0, d, w);
             if (g) { flowIn.push({ row, col: row, value: -g }); flowIn.push({ row, col: resCell.left * ns + s, value: g }); }
           }
           // --- the face to the right ---
           if (i < last) {
             const d = col.centres[i + 1] - col.centres[i];
-            const g = D / (d * w);
+            const g = passes(s, i, i + 1, d, w);
             if (g) { flowIn.push({ row, col: cellOf(i + 1, 0) * ns + s, value: g }); flowIn.push({ row, col: row, value: -g }); }
           } else if (settings.RIGHT === 'dirichlet') {
             const d = grid.L - col.centres[nf - 1];
-            const g = D / (d * w);
+            const g = passes(s, i, i + 1, d, w);
             const cb = species[s].right == null ? species[s].initial : species[s].right;
             if (g) { flowIn.push({ row, col: row, value: -g }); boundary.push({ row, value: g * cb }); }
           } else if (resCell.right >= 0) {
             const d = grid.L - col.centres[nf - 1];
-            const g = D / (d * w);
+            const g = passes(s, i, i + 1, d, w);
             if (g) { flowIn.push({ row, col: row, value: -g }); flowIn.push({ row, col: resCell.right * ns + s, value: g }); }
           }
           // --- advection, upwind ---
           if (v !== 0) {
-            const a = u / w;
+            const a = v / w;
             if (v > 0) {
               if (i > 0) flowIn.push({ row, col: cellOf(i - 1, 0) * ns + s, value: a });
               // The flow carries the reservoir's water in, as it carries a dirichlet face's.
@@ -11907,7 +12912,8 @@
     /*
       THE FLUX THROUGH EACH END, per species: what crosses the plane at x = 0
       and the plane at x = LENGTH, positive to the right, per m2 of the
-      water's cross-section -- concentration times metres per unit of time.
+      water's cross-section -- concentration times metres per unit of time --
+      or, with a porosity given by cell, per m2 of the column (columnShape).
       At an outlet that is the release, which is what a far-field path is
       read for; at a semi-infinite end it is advection and dispersion both,
       across the plane between the column and its extra cells, and with no
@@ -11935,14 +12941,14 @@
         // The left face, x = 0; its constant's coefficients on the water there kept for <INFLOW>.
         const onLeft = [];
         if (v > 0) {
-          if (resL >= 0) left.terms.push([resL, u]);
-          else if (settings.LEFT === 'dirichlet' || settings.LEFT === 'robin') { left.constant += u * cbLeft; onLeft.push(u); }
-        } else if (v < 0) left.terms.push([at(0, s), u]);
+          if (resL >= 0) left.terms.push([resL, v]);
+          else if (settings.LEFT === 'dirichlet' || settings.LEFT === 'robin') { left.constant += v * cbLeft; onLeft.push(v); }
+        } else if (v < 0) left.terms.push([at(0, s), v]);
         if (settings.LEFT === 'dirichlet') {
-          const g = dispersionAt(s, 0) / col.centres[0];
+          const g = passes(s, 0, 0, col.centres[0], 1);
           if (g) { left.terms.push([at(0, s), -g]); left.constant += g * cbLeft; onLeft.push(g); }
         } else if (resL >= 0) {
-          const g = dispersionAt(s, 0) / col.centres[0];
+          const g = passes(s, 0, 0, col.centres[0], 1);
           if (g) left.terms.push([at(0, s), -g], [resL, g]);
         }
         /*
@@ -11957,22 +12963,22 @@
           left.constants = leftWaters.map((cw) => onLeft.reduce((acc, k) => acc + k * cw[s], 0));
         }
         // The right face, x = LENGTH.
-        if (v > 0) right.terms.push([at(N, s), u]);
-        else if (v < 0 && resR >= 0) right.terms.push([resR, u]);
-        else if (v < 0 && (settings.RIGHT === 'dirichlet' || settings.RIGHT === 'robin')) right.constant += u * cbRight;
+        if (v > 0) right.terms.push([at(N, s), v]);
+        else if (v < 0 && resR >= 0) right.terms.push([resR, v]);
+        else if (v < 0 && (settings.RIGHT === 'dirichlet' || settings.RIGHT === 'robin')) right.constant += v * cbRight;
         if (settings.RIGHT === 'dirichlet') {
-          const g = dispersionAt(s, N) / (grid.L - col.centres[N]);
+          const g = passes(s, N, nf, grid.L - col.centres[N], 1);
           if (g) { right.terms.push([at(N, s), g]); right.constant -= g * cbRight; }
         } else if (resR >= 0) {
-          const g = dispersionAt(s, N) / (grid.L - col.centres[N]);
+          const g = passes(s, N, nf, grid.L - col.centres[N], 1);
           if (g) right.terms.push([at(N, s), g], [resR, -g]);
         } else if (semi) {
-          const D = dispersionAt(s, N);
           if (nb > 0) {
-            const g = D / (col.centres[N + 1] - col.centres[N]);
+            const g = passes(s, N, nf, col.centres[N + 1] - col.centres[N], 1);
             if (g) right.terms.push([at(N, s), g], [at(N + 1, s), -g]);
           } else {
-            const g = D / (col.centres[N] - col.centres[N - 1]);
+            // What disperses into the last cell leaves by its far face (closed, above).
+            const g = passes(s, N, N, col.centres[N] - col.centres[N - 1], 1);
             if (g) right.terms.push([at(N - 1, s), g], [at(N, s), -g]);
           }
         }
@@ -12081,9 +13087,9 @@
             prev: at(k - 1), here: at(k), next: at(k + 1), down: at(m),
             hUp: col.centres[k] - col.centres[k - 1], hDn: col.centres[k + 1] - col.centres[k],
             E: (1e-6 * scale * scale) / ((col.centres[k] - col.centres[k - 1]) * (col.centres[k + 1] - col.centres[k])),
-            // Nothing into a cell where the species is held.
-            inHere: fixedAt[at(k)] ? 0 : -u / 2,
-            inDown: fixedAt[at(m)] ? 0 : (u * col.width[k]) / (2 * col.width[m]),
+            // Nothing into a cell where the species is held. To each cell's water: in a plain column u/2 and u w_k/(2 w_m).
+            inHere: fixedAt[at(k)] ? 0 : (-v * (col.width[k] / shape.water[k])) / 2,
+            inDown: fixedAt[at(m)] ? 0 : (v * col.width[k]) / (2 * shape.water[m]),
           };
           // Where its derivatives go: rows k and m, columns k-1, k, k+1.
           f.slots = Int32Array.from([f.prev, f.here, f.next].flatMap((c) => [slot(f.here, c), slot(f.down, c)]));
@@ -12239,11 +13245,15 @@
         actD[k] *= w;
       }
     };
-    /** The coupling's fluxes and the activity gradient's into out, or their derivatives into V. */
-    const npFlux = (y, out, V) => {
+    // The column's cells beside its ends, whose activities are all that what crosses the ends wants.
+    const besideEnd = new Uint8Array(ncol);
+    for (const f of npFaces) if (f.end >= 0) for (const i of [f.iA, f.iB]) if (i >= 0) besideEnd[i] = 1;
+    /** The coupling's fluxes and the activity gradient's into out, or their derivatives into V, or what of them crosses the ends into ends. */
+    const npFlux = (y, out, V, ends = null) => {
       const ni = npIons.length;
       if (actGrad) {
         for (let i = 0; i < ncol; i++) {
+          if (ends && !besideEnd[i]) continue;
           const c = cellOf(i, 0);
           activityAt(act, y, c * ns, gScratch, dScratch, c);
           lnGcol.set(gScratch, i * ns);
@@ -12257,6 +13267,7 @@
       }
       for (let q = 0; q < npFaces.length; q++) {
         const f = npFaces[q];
+        if (ends && f.end < 0) continue;
         // Each side's concentrations, and its ln gamma, as an array and where in it the face's cell starts.
         const cA = f.bA || y;
         const oA = f.bA ? 0 : f.A;
@@ -12273,23 +13284,29 @@
         }
         let N = 0;
         let Den = 0;
-        for (const { s: k, z, D } of npIons) {
+        for (const { s: k, z } of npIons) {
+          const D = f.D[k];
           N += (z * D * (cB[oB + k] - cA[oA + k] + actD[k])) / f.d;
           Den += z * z * D * 0.5 * (cA[oA + k] + cB[oB + k]);
         }
         const coupled = ni > 0 && Den > 0;
         const pull = coupled ? N / Den : 0;
+        if (ends) {
+          if (coupled) for (const { s: k, z } of npIons) ends[f.end][k] += f.area * f.D[k] * z * 0.5 * (cA[oA + k] + cB[oB + k]) * pull;
+          for (const k of agSpecies) ends[f.end][k] -= (f.area * f.D[k] * actD[k]) / f.d;
+          continue;
+        }
         if (out) {
           if (coupled) {
-            for (const { s: k, z, D } of npIons) {
-              const J = D * z * 0.5 * (cA[oA + k] + cB[oB + k]) * pull;
+            for (const { s: k, z } of npIons) {
+              const J = f.D[k] * z * 0.5 * (cA[oA + k] + cB[oB + k]) * pull;
               if (f.A >= 0 && !f.closedA && !fixedAt[f.A + k]) out[f.A + k] -= J / f.wA;
               if (f.B >= 0 && !f.closedB && !fixedAt[f.B + k]) out[f.B + k] += J / f.wB;
             }
           }
           for (const k of agSpecies) {
             if (actD[k] === 0) continue;
-            const J = (-species[k].D * actD[k]) / f.d;
+            const J = (-f.D[k] * actD[k]) / f.d;
             if (f.A >= 0 && !f.closedA && !fixedAt[f.A + k]) out[f.A + k] -= J / f.wA;
             if (f.B >= 0 && !f.closedB && !fixedAt[f.B + k]) out[f.B + k] += J / f.wB;
           }
@@ -12297,9 +13314,11 @@
         }
         // dJ_k/dC_m on each side: D_k z_k (delta_km pull/2 + Cbar_k (dN Den - N dDen)/Den^2).
         if (coupled) {
-          npIons.forEach(({ s: k, z, D }, a) => {
+          npIons.forEach(({ s: k, z }, a) => {
+            const D = f.D[k];
             const Ck = 0.5 * (cA[oA + k] + cB[oB + k]);
-            npIons.forEach(({ s: mm, z: zm, D: Dm }, c) => {
+            npIons.forEach(({ s: mm, z: zm }, c) => {
+              const Dm = f.D[mm];
               const dDen = zm * zm * Dm * 0.5;
               const dNA = (zm * Dm * (actDA[mm] - 1)) / f.d;
               const dNB = (zm * Dm * (1 + actDB[mm])) / f.d;
@@ -12317,8 +13336,8 @@
         // The activity's part, the ln gamma held: dJ/dC_A = -D dL/dC_A dlnG/d, dJ/dC_B = -D dL/dC_B dlnG/d.
         agSpecies.forEach((k, a) => {
           if (actD[k] === 0) return;
-          const dA = (-species[k].D * actDA[k]) / f.d;
-          const dB = (-species[k].D * actDB[k]) / f.d;
+          const dA = (-f.D[k] * actDA[k]) / f.d;
+          const dB = (-f.D[k] * actDB[k]) / f.d;
           const o = 4 * a;
           if (f.aslots[o] >= 0) V[f.aslots[o]] -= dA / f.wA;
           if (f.aslots[o + 1] >= 0) V[f.aslots[o + 1]] -= dB / f.wA;
@@ -12327,6 +13346,18 @@
         });
       }
     };
+
+    /**
+     * What crosses the ends besides what `faces` says of them: the pull of
+     * the ions on each other, and what an activity gradient adds, neither of
+     * them a sum over states. Added to left and right, a number a species
+     * each, positive to the right, at the concentrations y and the time t.
+     */
+    const endsBesides = npFaces.some((f) => f.end >= 0) ? (t, y, left, right) => {
+      thermoAt(t);
+      if (inflow) leftEndAt(t);
+      npFlux(y, null, null, [left, right]);
+    } : null;
 
     /* ---- the model ------------------------------------------------------ */
     const R = new Float64Array(channels.length);
@@ -12713,7 +13744,7 @@
             v = FacsimileModel.evalAst(bound.ast, lookup, {}, patch.line);
           } catch (e) {
             throw new RtmError(`In "${patch.src}": ${e.message.replace(/^Line \d+: /, '')}. A starting `
-              + 'value may use x, w, xl, xr, i, the parameters and the tables.', patch.line);
+              + 'value may use x, w, xl, xr, i, the parameters and the tables.', patch.line, unknownIn(e, 'place'));
           }
           if (!Number.isFinite(v)) {
             throw new RtmError(`"${patch.src}" is not a number${whereIs(c)}.`, patch.line);
@@ -12930,7 +13961,7 @@
       with the model's own activity model: the water's pH, pe and Eh, ionic
       strength, a(H2O), charge balance and temperature; each element's
       dissolved total; the saturation index of each phase of <PHASES> and of
-      each mineral; each solute's log activity; a gas's partial pressure;
+      each mineral; the room the minerals take; each solute's log activity; a gas's partial pressure;
       what share of an exchanger, or of its sites on a surface, each species
       on it takes; and what <OUTPUT> defines. Each is { key, label, group,
       unit, axis }: key the name <DATA> and the page know it by, axis 'conc'
@@ -13081,21 +14112,74 @@
       addQ(`SI(${name})`, `SI(${name})`, 'saturation', '', 'index', (c, b, cell) => siOf(ph, c, b, cell));
       qList[qList.length - 1].makeup = makeupOf(name, ph);
     }
+    /*
+      THE ROOM THE MINERALS TAKE: litres of them to each litre of the water,
+      or kilogram where the amounts are so -- each solid's amount times the
+      room a mole of it takes up, Vm on its line, or a mineral's number in
+      <VOLUMES>. Where none is known there is no such quantity, and a mineral
+      that has none is named, as the sum is without it. The pressure of a gas
+      held as minerals are, CO2(g) 10 mineral, is no solid and has no part in
+      this. room: { terms: [[species, litres a mole]], without, per }, or
+      null; what a run comes to by it is rtm-account.js's to say (filled).
+    */
+    const solid = (sp) => sp.mineral && !GAS_NAME.test(sp.name);
+    const roomIn = species.map((sp, k) => {
+      const listed = solid(sp) && act && act.vol && act.vol.kind[k] === 2 ? act.vol.vm0[k] : null;
+      if (sp.Vm !== null && listed !== null && listed !== sp.Vm) {
+        throw new RtmError(`${sp.name} is given two volumes, Vm=${sp.Vm} on its line and ${listed} in <VOLUMES>: one of them is enough.`, sp.line);
+      }
+      return (sp.Vm !== null ? sp.Vm : listed) / 1000;
+    });
+    const solidsKnown = roomIn.map((v, k) => [k, v]).filter(([, v]) => v > 0);
+    const room = solidsKnown.length ? { terms: solidsKnown, without: species.filter((sp, k) => solid(sp) && !(roomIn[k] > 0)).map((sp) => sp.name),
+      per: (act && act.kind !== 'none') || settings.CONC_UNIT === 'mol/kgw' ? 'kilogram' : 'litre' } : null;
+    if (room) {
+      const { without } = room;
+      addQ('vol(minerals)', `volume of the minerals${without.length ? ` (without ${without.length < 3 ? without.join(' and ') : `${without.length} of them`})` : ''}`,
+        'minerals', `L per ${room.per === 'litre' ? 'L' : 'kg'} of water`, 'index', (c, b) => {
+          let s = 0;
+          for (const [k, v] of solidsKnown) s += v * c[b + k];
+          return s;
+        });
+    }
     // Each solute's log activity -- under ACTIVITY: without it, the log of its concentration, which the species is.
     for (const k of act && act.kind !== 'none' ? qSolutes : []) {
       if (species[k].name === 'H2O') continue;
       addQ(`la(${nameOf[k]})`, `log a(${nameOf[k]})`, 'activities', '', 'index',
         (c, b) => (c[b + k] > 0 ? (Math.log(c[b + k]) + qG[k]) / Math.LN10 : NaN));
     }
-    // A gas: its partial pressure, atm -- n R T/V in a fixed volume, its share of the total in a bubble.
+    /*
+      A gas: its partial pressure, atm, its share of the pressure of them all
+      -- the total a bubble is held at; in a fixed volume n R T/V of ideal
+      gases and Peng and Robinson's pressure of real ones. (What a relation
+      reads of a real gas, {CO2(g)}, is its fugacity, phi times that: at 33
+      atm of CO2 it is 27.5.) And what a gas phase is not told: in a fixed
+      volume the pressure of its gases together, and of a bubble its volume,
+      in litres to each litre or kilogram of the water.
+    */
     const qGas = act && act.gas ? act.gas : null;
     if (qGas) {
+      const gasSum = (c, b) => { let sum = 0; for (const j of qGas.list) sum += c[b + j]; return sum; };
+      const pressureOf = (c, b, cell) => {
+        if (qGas.fixed !== 'volume') return qGas.pressure;
+        if (qGas.pr) return realGasPressure(qAct, c, b, cell);
+        let sum = 0;
+        for (const j of qGas.list) sum += c[b + j] * Math.exp(qG[j]);
+        return sum;
+      };
       for (const k of qGas.list) {
-        addQ(`p(${nameOf[k]})`, `p(${nameOf[k]})`, 'gases', 'atm', 'conc', (c, b) => {
-          if (qGas.fixed === 'volume') return c[b + k] * Math.exp(qG[k]);
-          let sum = 0;
-          for (const j of qGas.list) sum += c[b + j];
-          return sum > 0 ? (qGas.pressure * c[b + k]) / sum : 0;
+        addQ(`p(${nameOf[k]})`, `p(${nameOf[k]})`, 'gases', 'atm', 'conc', (c, b, cell) => {
+          if (qGas.fixed === 'volume' && !qGas.pr) return c[b + k] * Math.exp(qG[k]);
+          const sum = gasSum(c, b);
+          return sum > 0 ? (pressureOf(c, b, cell) * c[b + k]) / sum : 0;
+        });
+      }
+      if (qGas.fixed === 'volume') {
+        if (qGas.list.length > 1) addQ('P(gas)', 'pressure of the gases', 'gases', 'atm', 'conc', pressureOf);
+      } else {
+        addQ('V(gas)', 'volume of the bubble', 'gases', `L/${qConc.replace(/^mol\//, '')}`, 'conc', (c, b, cell) => {
+          const sum = gasSum(c, b);
+          return sum > 0 ? sum * bubbleVolume(qAct, c, b, cell) : 0;
         });
       }
     }
@@ -13132,6 +14216,7 @@
       column, and an <OUTPUT> above it by name.
     */
     const outputs = [];
+    let outputReadsActivity = false;   // whether one of them reads {X}, SI() or SR()
     for (const { text: otext, line } of sections.OUTPUT) {
       const parts = splitTop(otext).map((x) => x.trim()).filter(Boolean);
       const def = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(parts[0] || '');
@@ -13151,19 +14236,22 @@
         throw new RtmError(`<OUTPUT> ${name}: the name is taken -- a species, a parameter, t, x, I, TK, TC, a quantity of the `
           + 'page or another output. Give it one of its own.', line);
       }
-      const { masked, names, acts, sats } = maskRate(def[2], line);
+      const mask = maskRate(def[2], line);
+      const { masked, names, acts, sats } = mask;
       let ast;
       try {
         ast = fold(FacsimileModel.parseExpression(masked, line), null);
       } catch (e) {
-        throw new RtmError(`In <OUTPUT> ${name} = ${def[2]}: ${e.message.replace(/^Line \d+: /, '')}`, line);
+        throw new RtmError(`In <OUTPUT> ${name} = ${def[2]}: ${parserSaid(e, def[2], mask)}.`, line);
       }
+      knownCalls(ast, line, (fn) => Object.keys(FacsimileModel.FUNCTIONS).includes(fn.toLowerCase()));
       const look = new Map();
       for (const id of mentioned(ast)) {
+        if (acts.has(id) || sats.has(id)) outputReadsActivity = true;
         if (names.has(id) || acts.has(id)) {
           const nm = names.has(id) ? names.get(id) : acts.get(id);
           if (acts.has(id) && nm === 'H2O' && !index.has('H2O')) { look.set(id, () => Math.exp(qW.lnAw)); continue; }
-          if (!index.has(nm)) throw new RtmError(`<OUTPUT> ${name}: ${names.has(id) ? `[${nm}]` : `{${nm}}`} is no species.`, line);
+          if (!index.has(nm)) throw new RtmError(`<OUTPUT> ${name}: ${names.has(id) ? `[${nm}]` : `{${nm}}`} is no species.`, line, { unknown: nm, of: 'species' });
           const k = index.get(nm);
           look.set(id, names.has(id) ? (c, b) => c[b + k] : (c, b) => c[b + k] * Math.exp(qG[k]));
         } else if (sats.has(id)) {
@@ -13171,7 +14259,7 @@
           const ph = phaseFor(pn);
           if (!ph) {
             throw new RtmError(`<OUTPUT> ${name}: ${kind}(${pn}) -- "${pn}" is no phase. Give its dissolution in <PHASES>, or `
-              + 'make it a mineral with its relation in <EQUILIBRIUM>.', line);
+              + 'make it a mineral with its relation in <EQUILIBRIUM>.', line, { unknown: pn, of: 'phase' });
           }
           look.set(id, kind === 'SI' ? (c, b, cell) => siOf(ph, c, b, cell) : (c, b, cell) => 10 ** siOf(ph, c, b, cell));
         } else if (id === 'I') look.set(id, () => qW.I);
@@ -13186,8 +14274,8 @@
           const o = outputs.find((x) => x.name === id);
           look.set(id, (c, b, cell, t) => o.at(c, b, cell, t));
         } else {
-          throw new RtmError(`<OUTPUT> ${name}: "${id}" is no species in brackets or braces, SI() or SR(), I, TK, TC, t, x, `
-            + 'parameter or <OUTPUT> above this one.', line);
+          throw new RtmError(`<OUTPUT> ${name}: "${unmasked(id, mask)}" is no species in brackets or braces, SI() or SR(), I, TK, TC, t, x, `
+            + 'parameter or <OUTPUT> above this one.', line, { unknown: id, of: 'output' });
         }
       }
       const o = { name, unit, line, text: def[2] };
@@ -13276,7 +14364,7 @@
       const sym = (TIME_UNITS[settings.TIME_UNIT] || TIME_UNITS.second).symbol;
       // In the unit of the concentrations where the model has one: mol/kgw under ACTIVITY, or its CONC_UNIT.
       const molUnit = act && act.kind !== 'none' ? 'mol/kgw' : settings.CONC_UNIT || '';
-      const eqs = reactions.map((rx) => splitTop(rx.text)[0].trim());
+      const eqs = reactions.map((rx) => rx.eqn);
       reactions.forEach((rx, n) => {
         const j = rx.chanFirst;
         const jb = rx.chanCount > 1 ? j + 1 : -1;
@@ -13451,9 +14539,182 @@
       });
       return { lnG: Float64Array.from(qG), values, phases: phasesOut, tc: tkOf(cell) - 273.15 };
     }
+    /*
+      HOW FAR IN A SPECIES REACHES from an end that is held, where the cells
+      there are too wide to show it. One that is used up inside is there in a
+      layer along that end, sqrt(D/k) deep where a share k of it goes in a
+      unit of time, and D C over the steady flux at any other rate, which is
+      sqrt(2 D * integral of the rate from 0 to C); and by the time T
+      diffusion alone has come 2 sqrt(D T/(pi R)) in. A cell wider than the
+      layer lets in too little, and nothing in the run shows it: 5 % too
+      little at 0.63 of the layer -- k dz2/D of 0.4 --, nearly two thirds too
+      little at five times it.
+
+      Only what is certain is told: a species whose own concentration is all
+      that its loss goes by, beside parameters, the temperature and what
+      nothing changes; that takes part in no relation, does not enter the
+      rock, is held in no cell, and is no ion that the others pull on; that
+      no flow to speak of carries; and that has the same material, loss and
+      start for three layers in, which the column is longer than, and the
+      radius of a round one as great as. A reservoir loses the species as the
+      column does, at its own strength, so that what is in the column is a
+      share of it that diffusion alone spreads.
+
+      The worst first: { name, species, side, cell, by, depth, width, share,
+      time, out, lines, of }: `share` what crosses the end on this grid over
+      what should (gridTakesIn, of what it is given as `of`), `by` 'loss',
+      `lines` the lines of <REACTIONS> that take it, or 'time', `out` where
+      it goes out of the column there.
+    */
+    function reaches() {
+      const out = [];
+      if (!transport || !settings.DIFFUSION || peclet > 0 || actGrad || !(settings.TEND > 0)) return out;
+      const T = settings.TEND;
+      const related = new Set(equilibria.flatMap((eq) => eq.net.map(([k]) => k)));
+      const moversOf = (k) => channels.filter((ch) => ch.net.some(([p]) => p === k));
+      const still = (k) => fixed[k] || (!mobile[k] && !enters[k] && !related.has(k) && !moversOf(k).length);
+      // A rate that reads the species itself, what does not change, and nothing else of the water or of the clock.
+      const reads = (ch, k) => ch.deps.every((d) => d.si === k || still(d.si))
+        && (ch.aq || []).every((a) => /^T[KC]$/.test(aqList[a.q].kind) && !thermo.varies)
+        && ![...mentioned(ch.ast)].some((id) => id === 't' || /^__tv/.test(id));
+      const y = Float64Array.from(initial);
+      const moved = new Float64Array(ns);
+      const alike = (a, b, scale) => Math.abs(a - b) <= 0.1 * scale;
+      const onSide = (g, side) => (side === 'left' ? Array.from(g.width) : Array.from(g.width).reverse());
+      for (const side of ['left', 'right']) {
+        const kind = settings[side.toUpperCase()];
+        if (kind !== 'dirichlet' && kind !== 'reservoir') continue;
+        // A surface layer is as thick as the text has it, a surface and not a piece of the column.
+        if (side === 'left' && settings.SURFACE_LAYER > 0) continue;
+        const cellAt = (q) => (side === 'left' ? q : nf - 1 - q);
+        const widths = onSide(grid, side);
+        const radius = shape.geometry === 'plane' ? Infinity : shape.inner + (side === 'left' ? 0 : grid.L);
+        const speed = Math.abs(shape.flow) / (shape.plain ? 1 : shape.share[cellAt(0)] * shape.area[side === 'left' ? 0 : nf]);
+        for (let s = 0; s < ns; s++) {
+          if (!mobile[s] || enters[s] || related.has(s) || npAt[s] >= 0 || held.some((h) => h.si === s)) continue;
+          const movers = moversOf(s);
+          if (!movers.every((ch) => reads(ch, s))) continue;
+          const at = (q) => cellOf(cellAt(q), 0) * ns + s;
+          const Dat = (q) => (species[s].Dcell ? species[s].Dcell[cellAt(q)] : species[s].D);
+          const lossAt = (C, q) => {
+            if (!movers.length) return 0;
+            const was = y[at(q)];
+            y[at(q)] = C;
+            const v = -linesBySpeciesAt(y, 0, cellOf(cellAt(q), 0), moved)[s];
+            y[at(q)] = was;
+            return v;
+          };
+          const D = Dat(0);
+          const R = massOf[at(0)];
+          const start = initial[at(0)];
+          // What the end is held at; the most of it, where <INFLOW> changes it.
+          const waters = kind === 'reservoir' ? [initial[resCell[side] * ns + s]]
+            : side === 'left' && leftWaters ? leftWaters.map((w) => w[s]) : [species[s][side] == null ? species[s].initial : species[s][side]];
+          const end = Math.max(...waters);
+          const most = Math.max(end, start);
+          if (!(D > 0) || !(most > 0)) continue;
+          // The loss: none at nought, growing with the concentration, and a share of it or not.
+          const nodes = [0, 0.01, 0.1, 0.25, 0.5, 0.75, 1].map((u) => lossAt(u * most, 0));
+          const full = nodes[6];
+          if (!(nodes[0] >= -1e-9 * Math.abs(full)) || nodes.some((v, q) => q && !(v >= nodes[q - 1] * (1 - 1e-9)))) continue;
+          const share = nodes[0] <= 1e-9 * full && Math.abs(nodes[4] - full / 2) <= 1e-6 * full && Math.abs(nodes[2] - full / 10) <= 1e-6 * full;
+          if (kind === 'reservoir' && !share) continue;
+          const of = { D, R, k: kind === 'reservoir' ? 0 : full / most, T, rate: null, held: end };
+          let deep = Infinity;
+          if (full > 0 && end > 0) {
+            if (share) deep = Math.sqrt(D / of.k);
+            else {
+              // The rate at 101 places, closer together near nought, and straight between them: it is asked for often.
+              const rates101 = Float64Array.from({ length: 101 }, (_, q) => lossAt(end * (q / 100) ** 2, 0));
+              of.rate = (C) => {
+                const u = 100 * Math.sqrt(Math.min(1, C / end));
+                const q = Math.min(99, Math.floor(u));
+                return rates101[q] + (u - q) * (rates101[q + 1] - rates101[q]);
+              };
+              const whole = rates101.reduce((sum, r, q) => sum + (q === 0 || q === 100 ? 1 : q % 2 ? 4 : 2) * r * 2 * end * (q / 100), 0) / 300;
+              of.flux = Math.sqrt(2 * D * whole);
+              deep = (D * end) / of.flux;
+              of.k = D / (deep * deep);
+            }
+          }
+          const come = 2 * Math.sqrt((D * T) / (Math.PI * R));
+          const by = deep < come ? 'loss' : 'time';
+          const depth = Math.min(deep, come);
+          if (widths[0] < 0.5 * depth) continue;
+          if (by === 'time') {
+            of.rate = null;
+            // What comes in or goes out by itself: a change of the water at the end has begun again since, and none is no change.
+            if (waters.some((w) => w !== waters[0]) || !(Math.abs(end - start) > 0.01 * most)) continue;
+            // Out of the column it is a share of what is there, which a loss that is itself a share takes everywhere alike.
+            if (end < start) { if (full > 0 && !share) continue; of.k = 0; }
+          }
+          if (!(3 * depth <= grid.L) || !(3 * depth <= radius) || speed * depth > 0.1 * D) continue;
+          // The second cell always: what is in the first alone may be there for a surface.
+          let same = nf > 1;
+          for (let q = 1, x = widths[0]; q < nf && (q === 1 || x < 3 * depth) && same; x += widths[q], q++) {
+            same = alike(Dat(q), D, D) && alike(massOf[at(q)], R, R) && alike(lossAt(most, q), full, full)
+              && (by === 'loss' || alike(initial[at(q)], start, Math.abs(end - start)));
+          }
+          if (!same) continue;
+          const taken = gridTakesIn(widths, of);
+          if (!(taken < 0.95)) continue;
+          out.push({ name: nameOf[s], species: s, side, cell: cellAt(0), by, depth, width: widths[0], share: taken, time: T,
+            out: end < start && by === 'time',
+            lines: [...new Set(movers.filter((ch) => ch.net.some(([p, c]) => p === s && c < 0)).map((ch) => ch.line))], of });
+        }
+      }
+      out.sort((a, b) => a.share - b.share);
+      return out;
+    }
+    /**
+     * The settings that would show all of what `reaches` tells, [[name, value], ...] for each way there is: more CELLS, a whole
+     * number of times as many so that every side stays one; and a GRID that grows from the end, where there is one end to look
+     * at and no layer's edge would be moved.
+     */
+    function gridFor(list) {
+      const ways = [];
+      if (!list.length || settings.SURFACE_LAYER > 0 || settings.GRID === 'faces') return ways;
+      const cut = edgesInside(sections, grid).length;
+      const does = (change) => {
+        const g = makeGrid({ ...settings, ...change });
+        return edgesInside(sections, g).length <= cut && list.every((e) => gridTakesIn(e.side === 'left' ? Array.from(g.width)
+          : Array.from(g.width).reverse(), e.of) >= 0.95);
+      };
+      for (let m = 2; m * nf <= Math.max(400, 4 * nf); m++) {
+        if (does({ CELLS: m * nf })) { ways.push([['CELLS', m * nf]]); break; }
+      }
+      const [{ side }] = list;
+      if ((settings.GRID !== 'linear' && settings.GRID !== 'log') || list.some((e) => e.side !== side)) return ways;
+      // Cells growing from half the shallowest layer, by less than half from one to the next; the ratio to two figures, on the fine side.
+      const first = Math.min(...list.map((e) => e.depth)) / 2;
+      for (const n of [nf, Math.ceil(1.5 * nf), 2 * nf]) {
+        if (n < 4 || !(first * n < grid.L)) continue;
+        let lo = 0;
+        let hi = Math.log(1.5);
+        const sum = (g) => first * Math.expm1(n * g) / Math.expm1(g);
+        if (sum(hi) < grid.L) continue;
+        for (let q = 0; q < 60; q++) { const mid = (lo + hi) / 2; if (sum(mid) < grid.L) lo = mid; else hi = mid; }
+        const ratio = Math.exp(hi * (n - 1));
+        const unit = 10 ** (Math.floor(Math.log10(ratio)) - 1);
+        const up = Math.ceil(ratio / unit - 1e-9) * unit;
+        const value = Number((side === 'left' ? up : 1 / up).toPrecision(2));
+        if (!does({ GRID: 'log', GRID_RATIO: value, CELLS: n })) continue;
+        ways.push([...(settings.GRID === 'log' ? [] : [['GRID', 'log']]), ['GRID_RATIO', value], ...(n === nf ? [] : [['CELLS', n]])]);
+        break;
+      }
+      return ways;
+    }
     // <DATA>: measured tables, each column a species or one of the quantities above.
     const data = readData(sections.DATA);
     for (const tab of data) {
+      if (tab.place !== undefined) tab.cell = cellsMeant(`${tab.place}m`, grid, tab.line).from;
+      if (tab.radius) {
+        if (!transport || settings.GEOMETRY === 'plane') {
+          throw new RtmError(`<DATA>, the table on line ${tab.line}: a table by radius is of a cylinder or a sphere, GEOMETRY = cylinder; `
+            + 'along a plane its first column is distance.', tab.line);
+        }
+        for (const row of tab.rows) row[0] -= settings.INNER_RADIUS;
+      }
       for (const colName of tab.columns) {
         // A standard deviation, sd(Ca+2): of a column of the same table, and above zero where it is given.
         const sdOf = /^sd\((.+)\)$/.exec(colName);
@@ -13473,7 +14734,7 @@
         if (index.has(colName) || qList.some((q) => q.key === colName)) continue;
         throw new RtmError(`<DATA>, the table on line ${tab.line}: "${colName}" is no species and none of the page's `
           + `quantities${qList.length ? ` (${qList.slice(0, 6).map((q) => q.key).join(', ')}${qList.length > 6 ? ' and more' : ''})` : ''}.`,
-        tab.line);
+        tab.line, { unknown: colName, of: 'data', among: qList.map((q) => q.key) });
       }
       if (tab.axis === 'tot' && !composition.elements.some((e) => e.el === tab.species)) {
         throw new RtmError(`<DATA>, the table on line ${tab.line}: sys(${tab.species}) is the ${tab.species} in the cell, and no `
@@ -13485,7 +14746,7 @@
       }
       for (const [name, v] of tab.water || []) {
         if (!index.has(name)) {
-          throw new RtmError(`<DATA>, the table on line ${tab.line}: "${name} = " starts a species the model has not.`, tab.line);
+          throw new RtmError(`<DATA>, the table on line ${tab.line}: "${name} = " starts a species the model has not.`, tab.line, { unknown: name, of: 'species' });
         }
         if (!(v >= 0)) {
           throw new RtmError(`<DATA>, the table on line ${tab.line}: ${name} = ${v}; a species starts at a number of nought or more.`,
@@ -13500,6 +14761,21 @@
         throw new RtmError(`<DATA>, the table on line ${tab.line}: a table in depth is of the rock behind a cell, and the model has `
           + 'no rock matrix: give it MATRIX_DEPTH and MATRIX_POROSITY, and its species De=.', tab.line);
       }
+    }
+
+    // What the water's movement reads by cell and is not the same in all of them, each under the name the text gives it: the
+    // porosity, the Ds and the Rs.
+    const byPlace = [];
+    if (transport) {
+      const along = (name, v) => {
+        const values = Float64Array.from({ length: nf }, (_, i) => v(i));
+        if (!byPlace.some(([other]) => other === name) && values.some((x) => x !== values[0])) byPlace.push([name, values]);
+      };
+      if (porosity) along('porosity', (i) => porosity[i]);
+      species.forEach((sp, s) => {
+        if (sp.Dcell && mobile[s]) along(sp.Dname, (i) => sp.Dcell[i]);
+        if (sp.mass !== null && mobile[s] && params.index.has(sp.mass)) along(sp.mass, (i) => params.values[params.index.get(sp.mass)][cellOf(i, 0)]);
+      });
     }
 
     const stateNames = [];
@@ -13561,6 +14837,14 @@
       // The water taken away to each kg at the start in a unit of time (EVAPORATION), 0 for none: 1 - E t is left.
       evaporation,
       grid,
+      // The faces' areas, the cells' volumes and the water in them (columnShape), those past the end after the column's own.
+      shape,
+      // What of the porosity, the Ds and the Rs is not the same in every cell, [name, a number a cell] each; the layers they
+      // make, where they step from one cell to the next (layersOf); and the edges of layers, in metres, that fall inside a
+      // cell (edgesInside).
+      byCell: byPlace,
+      layers: transport ? layersOf(nf, byPlace) : null,
+      edges: transport ? edgesInside(sections, grid) : [],
       transport,
       cells: ncCol,            // every cell of the column, matrix layers and extra cells included
       // ...and the reservoirs after them, which only the solver and the model's own code meet:
@@ -13580,8 +14864,10 @@
       matrix,
       stride,                  // cells per fracture cell, 1 + matrix layers
       // The flux through each end, per species: { terms: [[state, weight]],
-      // constant }, so that sum(weight * y[state]) + constant is it.
+      // constant }, so that sum(weight * y[state]) + constant is it; and what
+      // crosses them besides, where ions pull on each other, or null.
       faces,
+      endsBesides,
       cellOf,
       geom,
       enters,
@@ -13613,6 +14899,10 @@
       // PHREEQC's electron, its index, or -1: no amount, its activity 10^-pe.
       electron,
       parameters: params.order.slice(),
+      // Each one's value in every cell.
+      parameterValues: params.values,
+      // The phases whose saturation a rate law asks for.
+      saturations: [...new Set(aqList.filter((e) => e.phase).map((e) => e.phase))],
       anyMass,
       // The coefficient on the left of each state's equation, R dC/dt = f.
       massOf,
@@ -13648,10 +14938,13 @@
       // What the run can be read as besides its species (QUANTITIES), and what <DATA> measured.
       quantities: qList,
       quantitiesAt,
+      room,
       lineTermsAt,
       linesBySpeciesAt,
       lineSpeciesAt,
       listingAt,
+      reaches,
+      gridFor,
       data,
       // What each species is made of, for the views of where an element is and of the water's major ions.
       composition,
@@ -13664,6 +14957,50 @@
     };
 
     /*
+      A FRONT OF WHAT DOES NOT DIFFUSE. With upwinding the grid alone spreads
+      it: each cell is a stirred tank, and after n that are alike a front
+      takes up 2/sqrt(n) of the way it has come, from 16 to 84 % of its
+      height -- 45 % of a column of 20 cells by the time it has crossed it --
+      and in cells that are not alike 2 sqrt(sum of W2)/sum of W, W the water
+      of each. Said where there is one, what flows in or what is there at the
+      start not being the same all along the column, of a species that the
+      rock does not take up on its way; and not of a column of one or two
+      cells, which is meant as tanks, nor where the text writes
+      ADVECTION_SCHEME = upwind itself.
+    */
+    if (transport && nf > 2 && !limited && !peclet && !gridSpreads && shape.flow !== 0 && !(settings.given && settings.given.has('ADVECTION_SCHEME'))) {
+      const from = shape.flow > 0 ? 'left' : 'right';
+      const kind = settings[from.toUpperCase()];
+      const front = (s) => {
+        const waters = resCell[from] >= 0 ? [initial[resCell[from] * ns + s]]
+          : kind !== 'dirichlet' && kind !== 'robin' ? [0]
+            : from === 'left' && leftWaters ? leftWaters.map((w) => w[s]) : [species[s][from] == null ? species[s].initial : species[s][from]];
+        for (let i = 0; i < nf; i++) waters.push(initial[cellOf(i, 0) * ns + s]);
+        const most = waters.reduce((a, b) => Math.max(a, Math.abs(b)), 0);
+        return waters.some((c) => Math.abs(c - waters[0]) > 0.01 * most);
+      };
+      const spreads = (s) => settings.DIFFUSION && species[s].D > 0;
+      const sharp = species.map((_, s) => s).filter((s) => mobile[s] && !enters[s] && !spreads(s) && front(s));
+      let sum = 0;
+      let squares = 0;
+      let added = 0;
+      for (let i = 0; i < nf; i++) {
+        sum += shape.water[i];
+        squares += shape.water[i] ** 2;
+        added = Math.max(added, upwindAdds(i));
+      }
+      const wide = (2 * Math.sqrt(squares)) / sum;
+      if (sharp.length && wide > 0.1 * (1 + 1e-9)) {
+        const cells = asFine((wide / 0.1) ** 2);
+        const much = wide < 0.95 ? `about ${Number((100 * wide).toPrecision(2))} %` : 'nearly all';
+        upwindSpreads(`The grid spreads a front in this run, over ${much} of the column by the time it has crossed it.`, `${species.some((_, s) => mobile[s] && spreads(s)) ? `${nameOf[sharp[0]]} has no D` : 'Nothing in this model spreads a front'}, `
+          + `and the grid does: on ${nf} cells the upwind scheme spreads ${species.some((_, s) => mobile[s] && spreads(s)) ? 'its front' : 'it'} as a D of `
+          + `v*dz/2 = ${added.toExponential(2)} would. A tracer's front that has crossed the column takes up ${much} of it. ADVECTION_SCHEME = limited keeps it to a few `
+          + `cells; with upwind it takes ${settings.GRID === 'faces' ? `some ${cells} cells laid out as these are` : `${cells} cells`} to bring that to 10 %.`, cells);
+      }
+    }
+
+    /*
       EQUILIBRATE = 1 puts the initial state on the equilibria before anything
       is integrated. A state written by hand almost never satisfies them -- the
       example above starts with H+ and OH- both at 1e-3, which is eight orders
@@ -13671,11 +15008,14 @@
       first moments of the run are the solver discovering that, at whatever the
       fastest rate in the set happens to be.
     */
-    if (act && act.kind !== 'none' && !(equilibria.length && (settings.EQUILIBRATE || apairs.length))) {
+    // Said only where nothing reads an activity: a rate may, or an <OUTPUT>, or the diffusion down one.
+    const readsActivity = actGrad || outputReadsActivity || aqList.some((e) => ['a', 'aw', 'SI', 'SR'].includes(e.kind));
+    if (act && act.kind !== 'none' && !readsActivity && !(equilibria.length && (settings.EQUILIBRATE || apairs.length))) {
       warnings.push(equilibria.length
         ? `ACTIVITY = ${act.kind} acts on the <EQUILIBRIUM> relations through EQUILIBRATE or a kf, and `
           + 'here there is neither: nothing uses it.'
-        : `ACTIVITY = ${act.kind} acts on the <EQUILIBRIUM> relations, and there are none: nothing uses it.`);
+        : `ACTIVITY = ${act.kind} acts on the <EQUILIBRIUM> relations and on rates that read SI(), SR() or an activity {X}, `
+          + 'and here there is neither: nothing uses it.');
     }
     // ...and a surface only a surface while its relations hold.
     if (sf && transport && settings.EQUILIBRATE !== 2
@@ -13723,6 +15063,27 @@
           + 'it does to the couples. EQUILIBRATE = always holds them all through the run.');
       }
     }
+    /**
+     * What there is to say of cells whose start the relations did not settle.
+     * One with nothing of what a relation is about has its answer, nothing,
+     * and only the arithmetic does not come to an end there.
+     */
+    const unsettled = (cells, held = '') => {
+      const stuck = cells.filter((c) => !c.converged);
+      if (!stuck.length) return;
+      const where = nc === 1 ? '' : ` in ${stuck.length === cells.length ? 'every cell' : stuck.length === 1 ? `cell ${stuck[0].cell}` : `${stuck.length} cells`}`;
+      // One held at nothing, which its relation cannot be: whatever the others come to, it does not hold.
+      const [dry] = equilibria.flatMap((eq) => eq.net.filter(([k]) => fixed[k] && stuck.some((c) => initial[c.cell * ns + k] === 0)).map(([k]) => ({ k, eq })));
+      if (dry) {
+        warnings.push(`Line ${species[dry.k].line}: ${nameOf[dry.k]} is fixed at 0${where} and takes part in "${dry.eq.text}", which cannot hold with none of it: give it the amount it is held at.`);
+      } else if (stuck.every((c) => c.none)) {
+        const [{ none }] = stuck;
+        warnings.push(`Line ${species[none[0]].line}: ${startAtNone(none, nameOf)}${where}: a relation has nothing to hold there, and ${none.length > 1 ? 'they are' : 'it is'} left at next to nothing.`);
+      } else {
+        warnings.push(`The start could not be brought to equilibrium${held}${where}: after ${worstOf(stuck, 'iterations')} rounds a relation, or a total, is still off (worst residual ${
+          worstOf(stuck, 'residual').toExponential(2)}). Look for a log K or an amount that is far out.`);
+      }
+    };
     // The relations of the water alone: none with an exchanger or a surface in it.
     const loading = !!((ex && ex.load.length) || (sf && sf.load.length));
     const waterOnly = equilibria.filter((eq) => !eq.net.some(([k]) => (ex && ex.site[k]) || species[k].surface));
@@ -13734,12 +15095,7 @@
       if (rel.length) {
         const done = speciate(model, initial, { equilibria: rel, fixed: fx });
         initial.set(done.y);
-        const stuck = done.cells.filter((c) => !c.converged);
-        if (stuck.length) {
-          warnings.push(`The speciation of the initial state at its pe did not converge in ${stuck.length} `
-            + `cell${stuck.length > 1 ? 's' : ''} (worst residual `
-            + `${Math.max(...stuck.map((c) => c.residual)).toExponential(2)}).`);
-        }
+        unsettled(done.cells, ' at its pe');
       }
     }
     /*
@@ -13804,12 +15160,7 @@
     if (settings.EQUILIBRATE && equilibria.length) {
       const done = speciate(model, initial);
       initial.set(done.y);
-      const stuck = done.cells.filter((c) => !c.converged);
-      if (stuck.length) {
-        warnings.push(`The speciation of the initial state did not converge in ${stuck.length} `
-          + `cell${stuck.length > 1 ? 's' : ''} (worst residual `
-          + `${Math.max(...stuck.map((c) => c.residual)).toExponential(2)}).`);
-      }
+      unsettled(done.cells);
       // The column's cells, as the page reports them: a reservoir's speciation is in the warning above.
       model.speciated = done.cells.slice(0, ncCol);
     }
@@ -13897,6 +15248,8 @@
     const thermoAt = base.thermoAt || (() => {});
     // Every cell the state has: the reservoirs hold their relations as the column's cells do.
     const nc = base.allCells || base.cells;
+    // Which cell, for a message; a batch is one water, with no cells to tell apart.
+    const inCell = (c) => (nc > 1 ? ` in cell ${c}` : '');
     const nBase = base.nspecies;
     const fixed = base.fixed;
     // An exchanger, the electron or a potential is no amount: it counts in no total, whatever its R.
@@ -13921,7 +15274,7 @@
     // Each surface's potential has an equation of its own, Gouy and Chapman's.
     const npot = active.filter((si) => site && site[si] === 3).length;
     if (ne + nb + npot !== na) {
-      throw new RtmError(`The equilibria held give ${ne} equations and ${nb} conserved totals, which is `
+      throw repeatedRelation(eqs, fixed, base.speciesNames) || new RtmError(`The equilibria held give ${ne} equations and ${nb} conserved totals, which is `
         + `${ne + nb} for the ${na} species they are free to move: one of them repeats another, or a `
         + 'species fixed in it leaves it without a free one.');
     }
@@ -14732,13 +16085,13 @@
             }
             x[q] = -fv[j];
           }
-          if (!solveInPlace(A, x, na)) return { ok: false, moved, why: `the minerals held by complementarity do not determine the speciation in cell ${c}` };
+          if (!solveInPlace(A, x, na)) return { ok: false, moved, why: `the minerals held by complementarity do not determine the speciation${inCell(c)}` };
           let small = true;
           for (let q = 0; q < na; q++) {
             const k = b + active[q];
             // A logarithm by no more than 2 at a time; an amount as it comes.
             const dx = lin[k] ? x[q] : Math.max(-2, Math.min(2, x[q]));
-            if (!Number.isFinite(dx)) return { ok: false, moved, why: `the minerals held by complementarity did not settle in cell ${c}` };
+            if (!Number.isFinite(dx)) return { ok: false, moved, why: `the minerals held by complementarity did not settle${inCell(c)}` };
             const sc = lin[k] ? Math.max(Math.abs(y[k]), compScaleOf(c, active[q])) : 1;
             if (Math.abs(dx) > 1e-12 * sc) small = false;
             moved = Math.max(moved, Math.abs(dx) / sc);
@@ -14756,7 +16109,47 @@
       return r >= 0 ? compMs[c * ne + r] : (amountScale[c] > 0 ? amountScale[c] : 1);
     };
 
+    /*
+      A POINT READ BETWEEN TWO STEPS (`between`), off the solver's curve
+      through them, mostly lies on its relations as closely as a step does,
+      and asking whether it does costs a tenth of settling every cell of a
+      column anew. Asked for more than one cell only: what a closed batch
+      holds should close to rounding between its steps as at them.
+
+      Where the steps have none of a mineral the curve through them has its
+      dust, 1e-28 mol, on either side of none. As where a state is read back
+      (consistentInitial), what is within 64 roundings of the cell's largest
+      total of none is none; one further below none is not on its relations.
+    */
+    const asked = new Float64Array(n);
+    const NEAR = 1e-7;
+    const dustOf = (y, c) => {
+      let most = 0;
+      for (let j = 0; j < nb; j++) most = Math.max(most, Math.abs(y[tIndex(c, j)]));
+      return 64 * Number.EPSILON * most;
+    };
+    function onRelations(t, y) {
+      rhs(t, y, asked);
+      for (let c = 0; c < nc; c++) {
+        const b = c * ns;
+        for (let r = 0; r < ne; r++) if (!(Math.abs(asked[b + relRow[r]]) <= NEAR)) return false;
+        for (let j = 0; j < nb; j++) {
+          let size = 0;
+          for (let k = 0; k < na; k++) if (U[j][k]) size += Math.abs(U[j][k] * massOf[b + active[k]] * C[b + active[k]]);
+          if (!(Math.abs(asked[b + defAt[j]]) <= NEAR * size)) return false;
+        }
+        const dust = dustOf(y, c);
+        for (const k of active) if (lin[b + k] && y[b + k] < -dust) return false;
+      }
+      for (let c = 0; c < nc; c++) {
+        const dust = dustOf(y, c);
+        for (const k of active) if (lin[c * ns + k] && Math.abs(y[c * ns + k]) <= dust) y[c * ns + k] = 0;
+      }
+      return true;
+    }
+
     function consistentInitial(t, y, opts = {}) {
+      if (opts.between && nc > 1 && !projected && onRelations(t, y)) return { solved: true, iterations: 0, residual: 0, moved: 0, why: '' };
       thermoAt(t);
       // Not below 1e-13: a relation is ln K of 30 or 50 in size, and rounding
       // there is a few times 1e-15 whatever is asked.
@@ -14847,9 +16240,9 @@
         iterations = Math.max(iterations, res.iterations);
         worstRes = Math.max(worstRes, res.residual);
         if (!res.converged && !why) {
-          why = res.why === 'singular' ? `the relations do not determine the held species in cell ${c}`
-            : res.why && res.why !== 'unsettled' ? `${res.why} in cell ${c}`
-              : `the held equilibria did not settle in cell ${c} (residual ${res.residual.toExponential(2)})`;
+          why = res.why === 'singular' ? `the relations do not determine the held species${inCell(c)}`
+            : res.why && res.why !== 'unsettled' ? `${res.why}${inCell(c)}`
+              : `the held equilibria did not settle${inCell(c)} (residual ${res.residual.toExponential(2)})`;
         }
         for (let k = 0; k < na; k++) {
           const st = b + active[k];
@@ -14875,7 +16268,8 @@
     // t, the time of the state: where the temperature goes with time, the relations are those of that time.
     // A mineral under precipitate_only: what it started with, set aside, is shown with what is held of it.
     const inertOf = base.inert || [];
-    const toConcentrations = (y, t = 0) => {
+    // `settled`: the state is on its relations as it is, a point between two steps the driver has put there.
+    const toConcentrations = (y, t = 0, { settled: as = false } = {}) => {
       let z = Float64Array.from(y);
       /*
         Where the speciation of its totals does not settle, the state as the
@@ -14884,7 +16278,7 @@
         residual of 4e-4 showed a water's ferrihydrite dissolved into it as
         iron(3), and the pe at 8 between points at 5.7 and 4.6.
       */
-      if (!consistentInitial(t, z, { rtol: 1e-12, fromState: true }).solved) z = Float64Array.from(y);
+      if (!as && !consistentInitial(t, z, { rtol: 1e-12, fromState: true }).solved) z = Float64Array.from(y);
       const out = new Float64Array(nBase);
       for (let k = 0; k < nBase; k++) out[k] = held[k] && !lin[k] ? Math.exp(z[k]) : z[k];
       for (const { k, amounts } of inertOf) for (let c = 0; c < nc; c++) out[c * ns + k] += amounts[c];
@@ -15467,6 +16861,8 @@
       fromConcentrations,
       // Each amount the run holds as it is, set against what is shown of it (asHeld).
       ...(solids.length ? { asHeld } : {}),
+      // The relations held, and what they leave as it is: a number a species each, `free` the species each is made from.
+      holds: { relations: eqs, totals: basis },
       heldEquilibria: { relations: ne, totals: nb, species: na, minerals: nmin,
         // Of those minerals, the ones MINERALS = complementarity holds with no events.
         complementarity: mins.filter((r) => isComp[r]).length,
@@ -15490,10 +16886,10 @@
   }
 
   /*
-    LIKELY MISTAKES IN THE REACTION LINES, said as warnings, nothing refused.
-    A line whose charges do not balance -- a source or a sink, a side with
-    nothing on it, aside -- each species' charge its z=, else its name's. A
-    line whose elements do not balance: a reaction moves atoms from one
+    WHAT DOES NOT BALANCE on a line, in words, [] where everything does or
+    the line cannot be judged. Its charges -- a source or a sink, a side
+    with nothing on it, aside -- each species' charge its z=, else its
+    name's, the electron's -1. Its elements: a reaction moves atoms from one
     species to another and makes none, and one that takes an element and
     gives it back nowhere -- UO2CO3 + H2 + E_site => H+ + H+ + E_site, its
     uranium, oxygen and carbon -- has most likely lost a product. Counted by
@@ -15504,7 +16900,122 @@
     which a decay turns into another element on purpose -- unless that name
     is on both sides as much, a catalyst; the electron carries no atom. A
     line short only of water, two H to each O, is let be: a model that does
-    not count its water writes its lines so. And
+    not count its water writes its lines so; and one short only of sulphur
+    beside a polysulphide, which the databases write so, HS- <=> S5-2 + H+,
+    the solid sulphur it takes up left out.
+
+    A phase's name is a name first, and has no charge: Illite_Imt-2 is a
+    clay. It is no formula where it has a _ and a number in it, which stands
+    for a point or a colon -- Fe(OH)2_7Cl_3 is From PHREEQC's
+    Fe(OH)2.7Cl.3 -- or a letter for its form at the end, UO3(C), Sb4O6II,
+    or is a cement chemist's, C3FH6, whose C is CaO. A line may be of a half
+    of it, or a third, as the databases write some for one atom of the
+    metal, V2O5 + H+ <=> VO2+ + 0.5 H2O, and of parts rounded to a few
+    hundredths of a charge.
+
+    The sides are the terms [coefficient, name] of either as they stand on
+    the line, the water among them.
+  */
+  function unbalanced([lhs, rhs], species, index) {
+    if (!lhs.length || !rhs.length) return [];
+    const spOf = (name) => species[index.get(name)];
+    const isPhase = (name) => (spOf(name) ? spOf(name).mineral : name !== 'H2O');
+    const out = [];
+    const zOf = (name) => {
+      const sp = spOf(name);
+      if (sp && sp.electron) return -1;
+      if (isPhase(name)) return 0;
+      return sp && sp.z !== null && sp.z !== undefined ? sp.z : chargeOf(name);
+    };
+    const signed = (z) => `${z > 0 ? '+' : ''}${Number(z.toPrecision(6))}`;
+    const sum = (side) => side.reduce((acc, [c, name]) => acc + c * zOf(name), 0);
+    const left = sum(lhs);
+    const right = sum(rhs);
+    if (Math.abs(left - right) > ([...lhs, ...rhs].some(([, name]) => isPhase(name)) ? 0.15 : 1e-9 * Math.max(1, Math.abs(left), Math.abs(right)))) {
+      out.push(`the charges do not balance, ${signed(left)} on the left and ${signed(right)} on the right.`);
+    }
+    // What the line takes of each element on its left and gives on its right, where they differ.
+    const net = new Map();
+    for (const [c, name] of lhs) net.set(name, (net.get(name) || 0) - c);
+    for (const [c, name] of rhs) net.set(name, (net.get(name) || 0) + c);
+    const moves = [...net.values()].filter((c) => Math.abs(c) > 1e-12);
+    if (!moves.some((c) => c < 0) || !moves.some((c) => c > 0)) return out;
+    const formula = new Map();
+    for (const name of net.keys()) {
+      const sp = spOf(name);
+      if (sp && sp.electron) { formula.set(name, new Map()); continue; }
+      const els = /^[A-Z][a-z]?$/.test(String(name).replace(/\(g\)$/, '')) || nuclideOf(name)
+        || (isPhase(name) && (/_\d|\([A-Z]\)$|\dI+$/.test(name) || (/^C\d*[SAFH][A-Z\d]*$/.test(name) && [...net.keys()].some((n) => /^Ca/.test(n)))))
+        ? null : elementsOf(name);
+      if (els && [...els.keys()].every((el) => ATOMIC_WEIGHTS[el])) formula.set(name, els);
+      else if (Math.abs(net.get(name)) > 1e-12) return out;
+    }
+    const order = [];
+    const count = (side) => {
+      const of = new Map();
+      for (const [c, name] of side) {
+        for (const [el, n] of formula.get(name) || []) {
+          if (!order.includes(el)) order.push(el);
+          of.set(el, (of.get(el) || 0) + c * n);
+        }
+      }
+      return of;
+    };
+    const take = count(lhs);
+    const give = count(rhs);
+    const off = order.filter((el) => {
+      const a = take.get(el) || 0;
+      const b = give.get(el) || 0;
+      return Math.abs(a - b) > 1e-9 * Math.max(1, a, b);
+    });
+    if (!off.length) return out;
+    // Short only of water, two H to each O, as a model that does not count its water writes a line: let be.
+    const by = (el) => (take.get(el) || 0) - (give.get(el) || 0);
+    if (off.every((el) => el === 'H' || el === 'O') && Math.abs(by('H') - 2 * by('O')) <= 1e-9 * Math.max(1, Math.abs(by('H')))) return out;
+    if (off.length === 1 && off[0] === 'S' && [...net.keys()].some((name) => /S[2-9](?!\d*O)/.test(name))) return out;
+    // Short of a part of a phase's own formula, and of nothing else: the line is of a half of it.
+    const phase = lhs.find(([, name]) => isPhase(name) && formula.get(name));
+    if (phase) {
+      const of = formula.get(phase[1]);
+      const k = by(off[0]) / (of.get(off[0]) || NaN);
+      const parts = 1 / (1 - k / phase[0]);
+      if (parts > 1.5 && parts < 6.5 && Math.abs(parts - Math.round(parts)) < 1e-6
+        && order.every((el) => Math.abs(by(el) - k * (of.get(el) || 0)) <= 1e-9 * Math.max(1, Math.abs(by(el))))) return out;
+    }
+    const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+    const says = (side) => {
+      const xs = off.filter((el) => side.get(el)).map((el) => `${Number(side.get(el).toPrecision(6))} ${el}`);
+      return xs.length ? list(xs) : 'none';
+    };
+    out.push(`the elements do not balance, ${says(take)} on the left, against ${says(give)} on the right.`);
+    return out;
+  }
+
+  /*
+    THE SAME OF THE RELATIONS, <EQUILIBRIUM>'s and <PHASES>', whose log K is
+    of the line as it stands: one ion too many and the water is another. Let
+    be are a relation with a surface's site or an exchanger's in it, whose
+    names and charges are the modeller's own; a couple of names that say no
+    charge, A <=> B + e-; and a phase that is one thing under another name,
+    Fix_H+ <=> H+, there to hold that thing.
+  */
+  function checkRelations(relations, species, index, warnings) {
+    const spOf = ([, name]) => species[index.get(name)];
+    const formula = ([, name]) => formulaMass(name) !== null && !/^[A-Z][a-z]?$/.test(name);
+    const own = (sp) => sp && (sp.surface || sp.exchange || sp.exchanger || sp.potential);
+    for (const { sides, line } of relations) {
+      const terms = sides.flat();
+      const couple = terms.some((t) => spOf(t) && spOf(t).electron)
+        && terms.some((t) => { const sp = spOf(t); return sp && !sp.electron && !sp.mineral && sp.z === null && !chargeOf(t[1]) && !formula(t); });
+      const renamed = sides.every((side) => side.length === 1) && !terms.every(formula);
+      if (couple || renamed || terms.map(spOf).some(own)) continue;
+      for (const said of unbalanced(sides, species, index)) warnings.push(`Line ${line}: ${said}`);
+    }
+  }
+
+  /*
+    LIKELY MISTAKES IN THE REACTION LINES, said as warnings, nothing refused.
+    One that does not balance (unbalanced). And
     a species a line uses up that nothing starts, brings in at an end (its
     left= or right=, or <INFLOW>), makes or forms in a relation, which that line's rate does not read, neither its
     concentration nor its activity: it can only go below nought, and is most
@@ -15513,66 +17024,8 @@
   */
   function checkReactionLines(species, index, nameOf, reactions, channels, aqList, equilibria, patches, warnings, fixes = [],
     inflow = null) {
-    // What a line takes of each element on its left and gives on its right, where they differ, in words: '' where they do not,
-    // or where the line cannot be judged (see above).
-    const elementsOff = (rx) => {
-      const net = new Map();
-      for (const [c, name] of rx.reactants) net.set(name, (net.get(name) || 0) - c);
-      for (const [c, name] of rx.products) net.set(name, (net.get(name) || 0) + c);
-      const moves = [...net.values()].filter((c) => Math.abs(c) > 1e-12);
-      if (!moves.some((c) => c < 0) || !moves.some((c) => c > 0)) return '';
-      const formula = new Map();
-      for (const name of net.keys()) {
-        const sp = species[index.get(name)];
-        if (sp && sp.electron) { formula.set(name, new Map()); continue; }
-        const els = /^[A-Z][a-z]?$/.test(String(name).replace(/\(g\)$/, '')) || nuclideOf(name) ? null : elementsOf(name);
-        if (els && [...els.keys()].every((el) => ATOMIC_WEIGHTS[el])) formula.set(name, els);
-        else if (Math.abs(net.get(name)) > 1e-12) return '';
-      }
-      const order = [];
-      const count = (side) => {
-        const out = new Map();
-        for (const [c, name] of side) {
-          for (const [el, n] of formula.get(name) || []) {
-            if (!order.includes(el)) order.push(el);
-            out.set(el, (out.get(el) || 0) + c * n);
-          }
-        }
-        return out;
-      };
-      const take = count(rx.reactants);
-      const give = count(rx.products);
-      const off = order.filter((el) => {
-        const a = take.get(el) || 0;
-        const b = give.get(el) || 0;
-        return Math.abs(a - b) > 1e-9 * Math.max(1, a, b);
-      });
-      if (!off.length) return '';
-      // Short only of water, two H to each O, as a model that does not count its water writes a line: let be.
-      const by = (el) => (take.get(el) || 0) - (give.get(el) || 0);
-      if (off.every((el) => el === 'H' || el === 'O') && Math.abs(by('H') - 2 * by('O')) <= 1e-9 * Math.max(1, Math.abs(by('H')))) return '';
-      const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-      const says = (side) => {
-        const xs = off.filter((el) => side.get(el)).map((el) => `${Number(side.get(el).toPrecision(6))} ${el}`);
-        return xs.length ? list(xs) : 'none';
-      };
-      return `${says(take)} on the left, against ${says(give)} on the right`;
-    };
-    const zOf = (name) => {
-      const sp = species[index.get(name)];
-      return sp && sp.z !== null && sp.z !== undefined ? sp.z : chargeOf(name);
-    };
-    const signed = (z) => `${z > 0 ? '+' : ''}${Number(z.toPrecision(6))}`;
     for (const rx of reactions) {
-      if (!rx.reactants.length || !rx.products.length) continue;
-      const sum = (side) => side.reduce((acc, [c, name]) => acc + c * zOf(name), 0);
-      const left = sum(rx.reactants);
-      const right = sum(rx.products);
-      if (Math.abs(left - right) > 1e-9 * Math.max(1, Math.abs(left), Math.abs(right))) {
-        warnings.push(`Line ${rx.line}: the charges do not balance, ${signed(left)} on the left and ${signed(right)} on the right.`);
-      }
-      const off = elementsOff(rx);
-      if (off) warnings.push(`Line ${rx.line}: the elements do not balance, ${off}.`);
+      for (const said of unbalanced([rx.reactants, rx.products], species, index)) warnings.push(`Line ${rx.line}: ${said}`);
     }
     // What can be there at some time: started, brought in, held, made by a reaction or formed in a relation.
     const there = Uint8Array.from(species, (sp) => (sp.initial !== 0 || (sp.left !== null && sp.left !== 0)
@@ -15945,13 +17398,40 @@
     };
   }
 
-  return { compile, verifyJacobian, speciate, conservationBasis, RtmError, parseReaction,
+  /**
+   * compile, with a refusal that names no line put on that of the species it
+   * is about (RtmError's `on`), or of the first setting it speaks of that the
+   * text writes: what a GRID_POWER must be is said where the text has its
+   * GRID_POWER.
+   */
+  function compileText(text) {
+    try { return compile(text); } catch (e) {
+      if (e instanceof RtmError && !e.line) {
+        const given = new Map();
+        const { on = '' } = e.about || {};
+        for (const l of textLines(text)) {
+          const m = l.section === 'SETTINGS' && /^\s*([A-Za-z_]+)\s*=/.exec(l.code);
+          if (m) given.set(m[1].toUpperCase(), l.line);
+          else if (on && l.section === 'SPECIES' && l.code.trim().split(/[\s,;]+/)[0] === on) given.set(on, l.line);
+        }
+        const named = given.has(on) ? on : (e.message.match(/[A-Z][A-Z_]{2,}/g) || []).find((word) => given.has(word));
+        if (named) {
+          e.line = given.get(named);
+          e.message = `Line ${e.line}: ${e.message}`;
+        }
+      }
+      throw e;
+    }
+  }
+
+  return { compile: compileText, allowEquations, verifyJacobian, speciate, conservationBasis, RtmError, parseReaction, rateTree,
     chargeOf, debyeHuckelAB, ehPerPe, activityModel, activityAt, prState, prAt, logKAt, binaryAt,
     pitzerJ: pzJ, pitzerEtheta: pzEtheta, pitzerParam, molarVolumes, lnKAtP, potentialRow,
-    readSections, derivative, symmetricEigen, pca,
+    readSections, derivative, symmetricEigen, pca, gridWithSides, COUNTED,
     // Where a name is used, and what has changed since the text was opened, for the lines under the model text.
-    namesOf, nameAt, usesOf, lineChanges,
+    namesOf, nameAt, usesOf, lineChanges, textLines, parameterLine, equationEnd, isName: (name) => SPECIES_NAME.test(name), RATE_FUNCTIONS, SPECIES_KEYS,
     // The vocabulary, for the editor's syntax colouring: what is coloured as
     // meaning something is exactly what means something here.
-    SECTIONS, SETTINGS, readTime, elementsOf, formulaMass, ATOMIC_WEIGHTS, readData, withValue, valueIn, tunables, waterViscosity };
+    SECTIONS, SETTINGS, METHODS, solverOf, commasMissing, cellsMeant, CELLS_WORD, readTime, elementsOf, nuclideOf, formulaMass, ATOMIC_WEIGHTS, readData, withValue, valueIn, valuesIn,
+    tunables, parameterLines, waterViscosity };
 }));

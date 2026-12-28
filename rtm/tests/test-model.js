@@ -21,6 +21,13 @@ const rtmDir = path.join(__dirname, '..', 'js');
 require(path.join(facDir, 'facsimile-model.js'));
 const FacsimileODE = require(path.join(jsDir, 'facsimile-solver.js'));
 const RtmModel = require(path.join(rtmDir, 'rtm-model.js'));
+// The worker's handler reads it as the page's scripts do.
+global.RtmAccount = require(path.join(rtmDir, 'rtm-account.js'));
+global.RtmEdit = require(path.join(rtmDir, 'rtm-edit.js'));
+global.RtmChecks = require(path.join(rtmDir, 'rtm-checks.js'));
+global.RtmProblems = require(path.join(rtmDir, 'rtm-problems.js'));
+global.RtmModel = RtmModel;
+global.FacsimileODE = FacsimileODE;
 const { RTM_DEFAULT_MODEL } = require(path.join(rtmDir, 'rtm-default.js'));
 
 const verbose = process.argv.includes('--verbose');
@@ -733,8 +740,8 @@ A => B, r = ${law}
   check('pow in a rate law is refused for needing a logarithm',
     /logarithm of the base/.test(inLaw('pow([A],2)')));
   check('  and is told what to write instead', /\[A\]\^2/.test(inLaw('pow([A],2)')));
-  check('a function that does not exist says so',
-    /not a function this page knows/.test(inLaw('tanh([A])')));
+  check('a function that does not exist says so', /"sinh" is not a function, and no <TABLE> has that name/.test(inLaw('sinh([A])')));
+  check('  and one that only <PARAMETERS> has, with those of a rate law', /"tanh" works in <PARAMETERS>, and not in a rate law, which has exp, ln/.test(inLaw('tanh([A])')));
   check('and an exponent that depends on a concentration is refused',
     /may not depend on a concentration/.test(inLaw('[A]^[A]')));
 
@@ -1076,6 +1083,70 @@ H+  0-2  1e-2
     `worst departure from Kw across the cells ${worst.toExponential(2)}`);
   check('  and the cells that started differently end differently',
     Math.abs(y[0] - y[8]) / y[0] > 0.1, `cell 0 H+ = ${y[0].toExponential(3)}, cell 4 = ${y[8].toExponential(3)}`);
+}
+{
+  /*
+    An element the relations hold and the start has none of: a column whose
+    exchanger is to take calcium up, before any has come. Its total is nought,
+    met by next to none of it and not by a part of its own size.
+  */
+  const head = '<SETTINGS>\nTEND = 1\nEQUILIBRATE = always\nCONC_UNIT = mol/kgw\n<SPECIES>\n';
+  const pair = 'Ca+2 0\nCO3-2 1e-3\nCaCO3 0\n';
+  const cases = [
+    ['an ion pair with no calcium', 'Ca+2', `${head}${pair}<EQUILIBRIUM>\nCaCO3 <=> Ca+2 + CO3-2, logK = -3.2\n`],
+    ['the same and a mineral', 'Ca+2', `${head}${pair}Calcite 0 mineral\n<EQUILIBRIUM>\nCaCO3 <=> Ca+2 + CO3-2, logK = -3.2\n`
+      + 'Calcite <=> Ca+2 + CO3-2, logK = -8.48\n'],
+    ['a surface with no zinc', 'Zn+2', `${head}H+ 1e-7\nZn+2 0\nHfo_wOH surface sites=2e-4\nHfo_wOZn+ surface\n`
+      + '<EQUILIBRIUM>\nHfo_wOH + Zn+2 <=> Hfo_wOZn+ + H+, logK = -1.99\n'],
+    ['an exchanger with no calcium', 'Ca+2', `${head}Na+ 1.2e-3\nCa+2 0\nX- exchanger 1.1e-3\nNaX exchange\nCaX2 exchange\n`
+      + '<EQUILIBRIUM>\nNa+ + X- <=> NaX, logK = 0\nCa+2 + 2 X- <=> CaX2, logK = 0.8\n'],
+    ['a strong base with neither carbonate nor calcium', 'CO3-2', `${head}H2O 55.5 fixed\nH+ 0.0000254\nOH- 0.0756\nCO2 0\nHCO3- 0\nCO3-2 0\nCa+2 0\nCaCO3 0\nCaHCO3+ 0\n`
+      + '<EQUILIBRIUM>\nH2O <=> H+ + OH-, logK = -14\nCO2 + H2O <=> H+ + HCO3-, logK = -6.35\nHCO3- <=> H+ + CO3-2, logK = -10.33\n'
+      + 'Ca+2 + CO3-2 <=> CaCO3, logK = 3.2\nCa+2 + HCO3- <=> CaHCO3+, logK = 1.1\n'],
+    ['a relation with neither side', 'A', `${head}A 0\nB 0\nQ 1\n<EQUILIBRIUM>\nA <=> B, K = 2\n`],
+  ];
+  const said = [];
+  let most = 0;
+  let iterations = 0;
+  for (const [what, name, text] of cases) {
+    const m = RtmModel.compile(text);
+    if (m.warnings.length) said.push(`${what}: ${m.warnings.join(' ')}`);
+    const c = m.toConcentrations(m.initialState(), 0);
+    most = Math.max(most, c[m.speciesNames.indexOf(name)]);
+    iterations = Math.max(iterations, ...m.speciated.map((x) => x.iterations));
+  }
+  check('an element the relations hold and the start has none of settles, with nothing to warn of: an ion pair, a mineral, '
+    + 'a surface, an exchanger, a base, and a relation of nothing else', !said.length && most < 1e-20 && iterations < 60,
+  said.join('; ') || `at most ${most.toExponential(1)} of it, ${iterations} iterations`);
+
+  /*
+    A clean column that the element flows into comes out as one that has the
+    least trace of it to start from; and on an exchanger that has none, the
+    calcium falls by more than a decade a cell ahead of its front, where a
+    trace would stand still.
+  */
+  const column = '<SETTINGS>\nMODE = transport\nCELLS = 20\nLENGTH = 1\nTEND = 1\nADVECTION = 1\nVELOCITY = 1\nLEFT = robin\nRIGHT = free\n'
+    + 'EQUILIBRATE = always\nCONC_UNIT = mol/kgw\n<SPECIES>\n';
+  const end = (text) => {
+    const m = RtmModel.compile(text);
+    const c = m.toConcentrations(last(run(m, { tend: 1, rtol: 1e-8, atol: 1e-20 })), 1);
+    return { m, of: (name) => Array.from({ length: 20 }, (_, k) => c[k * m.speciesNames.length + m.speciesNames.indexOf(name)]) };
+  };
+  const names = ['H+', 'OH-', 'CO2', 'HCO3-', 'CO3-2'];
+  const carbonate = (co2) => end(`${column}H2O 55.5 fixed\nH+ 1e-7 D=1e-3 left=1e-6\nOH- 1e-7 D=1e-3 left=1e-8\nCO2 ${co2} D=1e-3 left=1e-3\n`
+    + 'HCO3- 0 D=1e-3 left=1e-3\nCO3-2 0 D=1e-3 left=1e-6\nNa+ 1e-3 D=1e-3 left=2e-3\n<EQUILIBRIUM>\nH2O <=> H+ + OH-, logK = -14\n'
+    + 'CO2 + H2O <=> H+ + HCO3-, logK = -6.35\nHCO3- <=> H+ + CO3-2, logK = -10.33\n');
+  const clean = carbonate(0);
+  const off = [1e-12, 1e-14, 1e-16].map((trace) => {
+    const with_ = carbonate(trace);
+    return Math.max(...names.map((n) => { const [a, b] = [clean.of(n), with_.of(n)]; return Math.max(...a.map((v, k) => Math.abs(v - b[k]) / Math.max(b[k], 1e-9))); }));
+  });
+  check('a clean column that carbonate flows into comes out as one with a trace of it at the start', Math.max(...off) < 1e-6,
+    off.map((v) => v.toExponential(1)).join(', '));
+  const ca = end(`${column}Na+ 1.2e-3 D=1e-3 left=1e-3\nCa+2 0 D=1e-3 left=1e-3\nCl- 1.2e-3 D=1e-3 left=3e-3\nX- exchanger 1.1e-3\nNaX exchange\nCaX2 exchange\n`
+    + '<EQUILIBRIUM>\nNa+ + X- <=> NaX, logK = 0\nCa+2 + 2 X- <=> CaX2, logK = 0.8\n').of('Ca+2');
+  check('  and on an exchanger that has none of it the calcium falls by a decade or more a cell ahead of its front', ca[5] > 0.99e-3 && ca.slice(14).every((v, k) => v > 0 && v < ca[13 + k] / 10) && ca[19] < 1e-20,
+    ca.map((v) => v.toExponential(0)).join(' '));
 }
 {
   const bad = [
@@ -2182,9 +2253,9 @@ X 0 D=${D} left=1
 `);
   const warns = (m) => m.warnings.join(' ');
   check('a grid that disperses more than the species does is called out',
-    /grid disperses more than X/.test(warns(mk(10, 1e-9, ''))), warns(mk(10, 1e-9, '')).slice(0, 72));
+    /grid spreads X more than its D does/.test(warns(mk(10, 1e-9, ''))), warns(mk(10, 1e-9, '')).slice(0, 72));
   check('  and says how many cells would not',
-    /\d+ cells would bring/.test(warns(mk(10, 1e-9, ''))));
+    /it takes \d+ cells to bring/.test(warns(mk(10, 1e-9, ''))));
   check('  while a grid fine enough is quiet', warns(mk(10, 1e-6, '')) === '', warns(mk(10, 1e-6, '')));
   check('a PECLET coarser than the grid is called out too',
     /Pe\/2/.test(warns(mk(4, 1e-9, 'PECLET = 10'))), warns(mk(4, 1e-9, 'PECLET = 10')).slice(0, 60));
@@ -2233,6 +2304,15 @@ console.log('\n--- names with groups, constants as arithmetic, aliases ---');
   close('a constant may be arithmetic: kr/kh = 1.33*10**12 / (1.3*10**-3), as the text means',
     -f.at('A'), 1.33e12 / 1.3e-3, 1e-15);
   close('a constant may use one named before it: kb = kf/4', batch('A 1', 'A => , r = kb*[A], kf = 2, kb = kf/4').at('A'), -0.5, 1e-15);
+  {
+    // Of a reaction both ways kf and kb are its two constants, and either may be worked out from the other.
+    const both = (line, par = '') => batch('A 1\nB 3', `A <=> B, ${line}${par ? `\n\n<PARAMETERS>\n${par}` : ''}`).at('A');
+    const want = -1 + (1 / 50) * 3;
+    check('  so may that of a reaction both ways, kb = kf/50, with K = 50 on the line or the other way round, and where kf is worked out itself',
+      [['kf = 1, kb = kf/50'], ['kb = kf/50, kf = 1'], ['kf = 1, K = 50, kb = kf/K'], ['kf = kb*50, kb = 0.02'], ['kf = 2*kmax, kb = kf/50', 'kmax all 0.5']]
+        .every(([line, par]) => Math.abs(both(line, par) - want) < 1e-15));
+    close('  but a parameter called kf is what kf means where there is one', both('kf = 2*kf, kb = kf/50', 'kf all 1'), -2 + (1 / 50) * 3, 1e-15);
+  }
   msg = '(no error)';
   try { batch('A 1', 'A => , r = k*[A], k = 2*kk'); } catch (err) { msg = err.message; }
   check('  but a name it does not know is refused, not read as zero', /Parameter k = "2\*kk" is not a number/.test(msg), msg.slice(0, 90));
@@ -2270,7 +2350,7 @@ console.log('\n--- names with groups, constants as arithmetic, aliases ---');
   const twice = refusedName('A => , r = x, x = [A], x = [B]');
   check('  refused: a name used before it is given, a name a rate law reads already, a name given twice',
     /uses b2, which is given after it on the line/.test(before) && /names something a rate law reads already/.test(word)
-    && /x is given twice on the line/.test(twice), `${before} | ${word} | ${twice}`);
+    && /x is given twice on this line, \[A\] and \[B\]: keep one/.test(twice), `${before} | ${word} | ${twice}`);
   // A power's exponent may go with the temperature, which no species moves, and be negated.
   const pk = batch('A 2', 'A => , r = 10^(-pk)*[A]^(-n)*[A]^2, pk = 2 + 300*(1/TK - 1/298.15), n = 0.5');
   close('a power\'s exponent may read the temperature and be negated: 10^(-pk), pk in TK, [A]^(-n)',
@@ -2887,8 +2967,6 @@ Cl-  ${b}
     account leaves open is its trapezoid of what leaves at the outlet, 1e-6 of
     the pulse at rtol 1e-8, as at the reservoir below.
   */
-  global.RtmModel = RtmModel;
-  global.FacsimileODE = FacsimileODE;
   const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   const textOf = (cfg) => `
 <SETTINGS>
@@ -3258,8 +3336,6 @@ ${rx}
 
   // The worker's budget, as the page's Composition tab asks for it: what crosses the reservoir's face is read off
   // the reservoir's water, so a tracer through it closes, and what the column's A -> B takes from A is what B gains.
-  global.RtmModel = RtmModel;
-  global.FacsimileODE = FacsimileODE;
   const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   const budgetOf = (text, name) => {
     let ran = null;
@@ -3719,6 +3795,14 @@ HCO3- <=> H+ + CO3-2,      logK = -10.4284
     RtmModel.compile(water('TEMPERATURE = 15')).warnings.some((x) => /TEMPERATURE sets/.test(x)));
   check('  and ACTIVITY with no EQUILIBRATE and no kf says nothing uses it',
     RtmModel.compile(water('ACTIVITY = davies')).warnings.some((x) => /nothing uses it/.test(x)));
+  // With no relation at all: a rate that reads the saturation is worked out with it, and an activity in an <OUTPUT>. (The ionic strength is the same without.)
+  const gypsum = (rate, out = '') => `<SETTINGS>\nMODE = batch\nTEND = 10\nTIME_UNIT = hour\nCONC_UNIT = mol/kgw\nACTIVITY = davies\n
+<SPECIES>\nCa+2 1e-4\nSO4-2 1e-4\nGypsum 0.1 mineral\n\n<PHASES>\nGypsum <=> Ca+2 + SO4-2 + 2 H2O, logK = -4.58\n
+${out}<REACTIONS>\nGypsum => Ca+2 + SO4-2, ${rate}\n`;
+  const unused = (text) => RtmModel.compile(text).warnings.some((x) => /nothing uses it/.test(x));
+  const said = [gypsum('r = 1e-3*(1 - SR(Gypsum))'), gypsum('r = 1e-3*{Ca+2}'), gypsum('k = 1e-3', '<OUTPUT>\nca = {Ca+2}\n\n'), gypsum('k = 1e-3'), gypsum('r = 1e-3*I')].map(unused);
+  check('  with no relation it says so only where no rate and no <OUTPUT> reads an activity or a saturation',
+    JSON.stringify(said) === '[false,false,false,true,true]', JSON.stringify(said));
   refused = '';
   try { RtmModel.compile(water('').replace('Na+     0.1     a=4.08', 'Na+     0.1     z=1.5')); } catch (e) { refused = e.message; }
   check('  a charge that is no whole number is refused', /a charge is a whole number/.test(refused), refused);
@@ -6723,8 +6807,15 @@ X => CO2, k = 1e-5
     const st = RtmModel.prState(gas.pr, x, gas.fixed === 'pressure' ? gas.pressure : 0, gas.fixed === 'volume' ? gas.volume / N : 0);
     const off2 = Math.max(Math.abs(Math.log(at(m, c, 'CO2')) - Math.log(10 ** -1.468 * Math.exp(gas.pr.lnPhi[0]) * x[0] * st.P)),
       Math.abs(Math.log(at(m, c, 'N2')) - Math.log(10 ** -3.18 * Math.exp(gas.pr.lnPhi[1]) * x[1] * st.P)));
-    return { fixed, v, off2, P: st.P, phi: Math.exp(gas.pr.lnPhi[0]), events: r.events.map((e) => e.expr) };
+    const phi = Math.exp(gas.pr.lnPhi[0]);
+    // What the page shows of the gases: each one's share of the pressure they have together, that, and a bubble's volume.
+    const shown = (key) => { const q = m.quantities.findIndex((x2) => x2.key === key); return q < 0 ? NaN : m.quantitiesAt(c, 1e5, 0, Int32Array.of(q), new Float64Array(1))[0]; };
+    const apart = Math.max(Math.abs(shown('p(CO2(g))') / (x[0] * st.P) - 1), Math.abs(shown('p(N2(g))') / (x[1] * st.P) - 1),
+      gas.fixed === 'volume' ? Math.abs(shown('P(gas)') / st.P - 1) : Math.abs(shown('V(gas)') / (N * st.Vm) - 1));
+    return { fixed, v, off2, apart, P: st.P, phi, events: r.events.map((e) => e.expr) };
   });
+  check('  shown of them: partial pressures that add up to the pressure, not the fugacities a relation reads; that pressure, and a '
+    + 'bubble\'s volume', rl.every((l) => l.apart < 1e-12 && l.phi < 0.97), rl.map((l) => `${l.fixed}: ${l.apart.toExponential(1)}`).join('; '));
   check('real gases (Tc, Pc, omega, <GAS_PAIRS>): each relation holds in fugacity, phi from Peng and Robinson\'s '
     + 'equation, in a fixed volume and in a bubble at 10 atm; and the Jacobian, phi read through every gas',
   rl.every((l) => l.off2 < 1e-10 && l.v.every((v) => v.discrepancies.length === 0)),
@@ -6933,8 +7024,6 @@ Gypsum <=> Ca+2 + SO4-2,  logK = -4.58
     + `${gEv ? gEv.t.toFixed(7) : '-'} (closed form ${tSat.toFixed(7)}); ${gv.checked} entries`);
 
   // The worker's budget of calcium, in moles to each kg at the start: what the water and the gypsum hold, closed.
-  global.RtmModel = RtmModel;
-  global.FacsimileODE = FacsimileODE;
   const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   let ran = null;
   handleRtmMessage({ type: 'run', id: 91, text: gyp, solver: { method: 'ndf', rtol: 1e-9, atol: 1e-20, nonNegative: true,
@@ -9127,10 +9216,14 @@ kx    = k * [A] + t
     ['no time', 'time  A\n-  1', /the time always/],
     ['a time table at a time', 'time  A  at = 3\n0  1', /at = is for one in distance/],
     ['rows before a heading', '0  1', /<DATA> begins with a line naming the columns/],
+    ['a blank between the thousands and an empty cell, out of a spreadsheet', 'time\tA\tB\n1 000\t\t0.1', /1 000 is one number, of a table with tabs between its columns, and is written 1000/],
   ];
   const wrongData = badData.filter(([, d, re]) => !re.test(refuseData(d)));
   check(`  and refused, each with its reason: ${badData.map((x) => x[0]).join(', ')}`, !wrongData.length,
     wrongData.map(([w, d]) => `${w}: "${refuseData(d)}"`).join(' | '));
+  const byHand = ['time  A  B\n10 100\t0.1', 'time\tA\tB\n1 2\t0.1', 'time\tA\tB\n1\t2 0.1'].map((d) => RtmModel.compile(dataModel(d)).data[0].rows[0]);
+  check('  blanks and tabs both between the columns of a row, as one written by hand may have them', JSON.stringify(byHand) === '[[10,100,0.1],[1,2,0.1],[1,2,0.1]]',
+    JSON.stringify(byHand));
 
   // Tables in depth: into the rock behind a cell, at a time; the rock's, so refused without one.
   const rockData = (d, rock = true) => '<SETTINGS>\nMODE = transport\nCELLS = 4\nLENGTH = 1\nTEND = 10\n'
@@ -9444,8 +9537,6 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
   try { RtmModel.withValue(swText, { kind: 'parameter', name: 'q' }, 1); } catch (e) { noParam = e.message; }
   check(`a sweep's text: ${edits.map(([w]) => w).join(', ')}; and a parameter that is not there refused`,
     !editsOff.length && /no parameter q/.test(noParam), editsOff.map(([w, got]) => `${w}: "${got}"`).join(' | ') || noParam);
-  global.RtmModel = RtmModel;
-  global.FacsimileODE = FacsimileODE;
   const { handleRtmMessage } = require(path.join(rtmDir, 'rtm-worker.js'));
   const decay = '<SETTINGS>\nMODE = batch\nTEND = 10\n\n<SPECIES>\nA 1\nB 0\n\n<PARAMETERS>\nkk all 0.1\n\n<REACTIONS>\nA => B, r = kk*[A]\n';
   const solverSw = { method: 'ndf', rtol: 1e-8, atol: 1e-20, nonNegative: true, maxPoints: 4000 };
@@ -9487,8 +9578,9 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     `${nModel} points, the longest step ${hModel.toFixed(4)} d; with the panel's 5 d ${nPanel} points, ${hPanel.toFixed(4)} d`);
   }
   /*
-    How far a run holds (rtmCheck): the run solved again under tighter tolerances, read at the run's own stored times,
-    and set against it. A decay, A => B at 0.1, whose answer is e^(-0.1 t): run loosely, at rtol 1e-3, its error
+    How far a run holds (rtmCheck): the run solved again under tighter tolerances, read at the run's own steps, not at
+    the points read between two of them, and set against it. A decay, A => B at 0.1, whose answer is e^(-0.1 t): run
+    loosely, at rtol 1e-3, its error
     through the run is what the check finds A to have moved, to the careful run's own error -- largest where the error
     is, the careful value there the answer -- and B, which is 1 - A, the same over its highest, 1 - e^(-1). Run at the
     page's 1e-8, nothing moves by 1e-6. The kept run is not the careful one: its quantities are still to be had by its
@@ -9504,16 +9596,21 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     const lRun = runOf(decay, loose, 70);
     const lc = ask({ type: 'check', id: 71, runKey: lRun.runKey, solver: careful(loose), floor: loose.atol / loose.rtol });
     let trueErr = 0;
-    for (let i = 0; i < lRun.n; i++) trueErr = Math.max(trueErr, Math.abs(lRun.states[i * lRun.width] - exact(lRun.t[i])));
+    let steps = 0;
+    for (let i = 0; i < lRun.n; i++) {
+      if (lRun.between && lRun.between[i]) continue;
+      steps += 1;
+      trueErr = Math.max(trueErr, Math.abs(lRun.states[i * lRun.width] - exact(lRun.t[i])));
+    }
     const atA = lc.at[0];
     const errAt = Math.abs(lRun.states[atA * lRun.width] - exact(lRun.t[atA]));
     const bTop = 1 - exact(10);
     check('a check of a decay run at rtol 1e-3: A moved by the run\'s own error, to the careful run\'s, most where the error '
-      + 'is most, the careful value there the answer; B, 1 - A, the same over its highest; every stored point compared',
-    lc.type === 'check' && !lc.failed && lc.upTo === lRun.n && lc.cells === 1 && lc.species === 2 && trueErr > 1e-5
+      + 'is most, the careful value there the answer; B, 1 - A, the same over its highest; every step compared, and nothing between two',
+    lc.type === 'check' && !lc.failed && lc.upTo === steps && steps < lRun.n && lc.cells === 1 && lc.species === 2 && trueErr > 1e-5
       && Math.abs(lc.moved[0] - trueErr) < 0.02 * trueErr + 2e-5 && Math.abs(errAt - trueErr) < 0.05 * trueErr + 2e-5
       && Math.abs(lc.there[0] / exact(lRun.t[atA]) - 1) < 1e-4 && Math.abs(lc.moved[1] - trueErr / bTop) < 0.02 * trueErr / bTop + 4e-5,
-    `${lc.type} ${lc.failed || ''} ${lc.upTo} of ${lRun.n}; A moved ${lc.moved && lc.moved[0]} against the error ${trueErr}, `
+    `${lc.type} ${lc.failed || ''} ${lc.upTo} of ${steps} steps, ${lRun.n} points; A moved ${lc.moved && lc.moved[0]} against the error ${trueErr}, `
       + `${errAt} where it moved most; there ${lc.there && lc.there[0]} against ${exact(lRun.t[atA])}; B ${lc.moved && lc.moved[1]}`);
     let q = null;
     handleRtmMessage({ type: 'quantities', id: 72, runKey: lRun.runKey, keys: ['rate(1)'], cells: [0] }, (m) => { q = m; });
@@ -9526,7 +9623,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
       `A ${tc.moved && tc.moved[0]}, B ${tc.moved && tc.moved[1]}`);
     const gone = ask({ type: 'check', id: 75, runKey: lRun.runKey, solver: careful(loose), floor: loose.atol / loose.rtol });
     const sent = ask({ type: 'check', id: 76, runKey: lRun.runKey, solver: careful(loose), floor: loose.atol / loose.rtol, text: decay,
-      t: Float64Array.from(lRun.t), states: Float64Array.from(lRun.states), n: lRun.n, width: lRun.width });
+      t: Float64Array.from(lRun.t), states: Float64Array.from(lRun.states), n: lRun.n, width: lRun.width, between: lRun.between });
     check('  a run the worker has let go is asked for, and sent, the same numbers coming back',
       gone.missing === true && !!sent.moved && sent.moved.every((v, j) => v === lc.moved[j]) && sent.at.every((v, j) => v === lc.at[j]),
       `${JSON.stringify(gone).slice(0, 60)} | ${sent.moved ? Array.from(sent.moved).join(' ') : sent.error}`);
@@ -10445,7 +10542,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
   check('  a sweep of a parameter and a setting, every pair run: A decays as exp(-kk t) in each, the same to the bit as the text '
     + 'with those numbers run by itself, and a TEND below zero refused for its runs alone',
   okRuns.length === 3 && worstDecay < 1e-6 && second.cellStates[(second.m - 1) * 2] === direct.states[(direct.n - 1) * 2]
-    && swReply.runs.slice(3).every((r) => !r.ok && /simulated time must be positive/.test(r.error)),
+    && swReply.runs.slice(3).every((r) => !r.ok && /TEND = -5 must be above 0/.test(r.error)),
   `A within ${worstDecay.toExponential(1)} of exp(-kk t); ${swReply.runs.filter((r) => !r.ok).length} refused: ${(swReply.runs[3] || {}).error}`);
 
   // The draws of the uncertainty bands: runs given one by one, each read at the same times.
@@ -10455,7 +10552,7 @@ HCO3- <=> H+ + CO3-2,   logK = -10.329
     combos: [[0.1], [0.3]], times: unTimes, cell: 0 }, (msg) => { if (msg.type !== 'progress') unReply = msg; });
   let unDirect = null;
   const unModel = RtmModel.compile(RtmModel.withValue(decay, { kind: 'parameter', name: 'kk' }, 0.3));
-  unDirect = FacsimileODE.runModel(unModel, { solver: 'ndf', tend: 10, rtol: 1e-10, atol: 1e-20, nonNegative: true, outputTimes: unTimes,
+  unDirect = FacsimileODE.runModel(unModel, { solver: 'ndf', tend: 10, rtol: 1e-10, atol: 1e-20, nonNegative: true, outputTimes: unTimes, ownRows: true,
     maxPoints: 4, stagnationTol: 0.5 });
   const unWorst = Math.max(...unReply.runs.flatMap((r) => unTimes.map((t, j) => Math.abs(r.cellStates[j * 2] - Math.exp(-r.values[0] * t)))));
   check('  runs given one by one, as the uncertainty bands draw them, each read at the same times: A is exp(-kk t) at each, '
