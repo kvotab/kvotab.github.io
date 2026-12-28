@@ -14,13 +14,17 @@
  * plain value is what the rest of the program depends on; whether a plain value
  * is a number or a text is not, since every reader of one makes it what it needs
  * and says so where it cannot -- but for a list that may be written as one text,
- * `A + B`, which a number is not. Nothing is refused here that could be opened
- * without this.
+ * `A + B`, which a number is not. Nothing of the format is refused, whichever of
+ * its ways of writing a thing it is written in, the older ones too.
  *
  * **And the keys nobody reads.** A key this format has not got is not read, and
  * a model with `intial` for `initial` runs, from zero. That is no reason to
  * refuse the file -- somebody may keep notes of their own in it -- and it is
  * worth a line: `unknownKeys`, for the warnings.
+ *
+ * The engines in Python, Julia and C++ look at the form too, and say it in the
+ * same words. They read the table below (`MODEL_SHAPE`) as
+ * python/tools/gen_data.mjs writes it down, so run that after a change here.
  */
 
 import { SINGULAR, aKind } from './blocks.js';
@@ -53,6 +57,8 @@ const PDF = either(obj({ params: map(ANY) }), PLAIN);
 /** A point's two numbers and its distribution. A number may be missing: the run says which, and the table's settings show it. */
 const POINT = { ...list(either(PLAIN, obj())), gaps: true };
 const POINTS = either(list(either(POINT, obj()), 'a point'), PLAIN);
+/** What a compartment starts with: one for every index, or an object with one for each nuclide. */
+const START = either(PLAIN, map(PLAIN));
 
 /** What a block of any kind may carry. */
 const COMMON = {
@@ -63,10 +69,14 @@ const COMMON = {
 	...words('kind qname'),
 };
 
-/** What each kind carries beside that, and which of it an entry may say for one index. */
+/**
+ * What each kind carries beside that, and which of it an entry may say for one
+ * index. `default` is an older name of the kind's value, so it may be all that
+ * the value may.
+ */
 const BLOCKS = {
 	compartments: {
-		keys: { ...words('abstol non_negative handle_decay dydt'), initial: either(PLAIN, map(PLAIN)) },
+		keys: { ...words('abstol non_negative handle_decay dydt'), initial: START, default: START },
 		entry: 'initial abstol non_negative dydt',
 	},
 	transfers: {
@@ -78,7 +88,7 @@ const BLOCKS = {
 	expressions: { keys: words('equation operation argument'), entry: 'equation' },
 	functions: { keys: { ...words('equation'), parameters: list(PLAIN) }, entry: 'equation' },
 	lookups: {
-		keys: { ...words('interpolation cyclic argument'), points: POINTS, realisations: ANY },
+		keys: { ...words('interpolation cyclic argument'), points: POINTS, default: POINTS, realisations: ANY },
 		entry: '', entryKeys: { points: POINTS, realisations: ANY },
 	},
 	index_reductions: { keys: words('target operation percentile'), entry: 'target' },
@@ -148,7 +158,7 @@ const INDEX_LIST = obj({
 const COMPONENTS = list(obj({ series: list(ANY), tabs: list(ANY), times: list(ANY), hidden: list(ANY) }), 'a component');
 
 /** The whole file. */
-const MODEL = obj({
+export const MODEL_SHAPE = obj({
 	...words('name description author created saved decay_unit scenario'),
 	simulation: SIMULATION,
 	nuclides: list(PLAIN),
@@ -240,7 +250,12 @@ function* misfits(v, shape, path) {
 	}
 }
 
-const named = (step) => typeof step.name === 'string' && step.name.trim();
+/**
+ * Whether a step is at something that is known by a name: a block, an index
+ * list, a page. An object in a list of plain values is none of those, whatever
+ * name it has, and is told of by its number.
+ */
+const named = (step) => step.item && typeof step.name === 'string' && step.name.trim();
 
 /** A place in the file, in words: the innermost thing with a name, and what is under it. */
 function placeText(path) {
@@ -257,15 +272,14 @@ function placeText(path) {
 	}
 	const inner = parts.reverse().join(' of ');
 	if (from < 0) return inner;
-	const item = (path[from].item ?? 'the block').replace(/^an? /, 'the ');
-	const outer = `${item} ${path[from].name.trim()}`;
+	const outer = `${path[from].item.replace(/^an? /, 'the ')} ${path[from].name.trim()}`;
 	return inner ? `${inner} of ${outer}` : outer;
 }
 
 /** What is wrong with the form of a model file, a sentence each, up to `most` of them. */
 export function shapeProblems(raw, { most = Infinity } = {}) {
 	const out = [];
-	for (const m of misfits(raw, MODEL, [])) {
+	for (const m of misfits(raw, MODEL_SHAPE, [])) {
 		out.push(`${placeText(m.path)} is ${m.found}, and should be ${m.wanted}`);
 		if (out.length >= most) break;
 	}
@@ -360,13 +374,13 @@ export function unknownKeys(raw) {
 			rows.set(id, { name, key: k, meant: meant(k, Object.keys(shape.keys)), count: 1, what });
 		}
 	};
-	look(raw, MODEL, '', 'the model', null);
+	look(raw, MODEL_SHAPE, '', 'the model', null);
 	look(raw.simulation, SIMULATION, 'simulation', 'the simulation settings', null);
 	for (const list of Array.isArray(raw.index_lists) ? raw.index_lists : []) {
 		look(list, INDEX_LIST, 'index_lists', `an index list, as ${list?.name ?? 'one without a name'},`, null);
 	}
 	for (const kind of COLLECTIONS) {
-		const shape = MODEL.keys[kind].list;
+		const shape = MODEL_SHAPE.keys[kind].list;
 		const one = aKind(SINGULAR[kind]);
 		for (const b of Array.isArray(raw[kind]) ? raw[kind] : []) {
 			if (!isObject(b)) continue;

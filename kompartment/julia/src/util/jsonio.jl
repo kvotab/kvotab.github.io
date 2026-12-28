@@ -134,7 +134,8 @@ end
 
 The model a `.json`, `.json.gz` (or `.gz`) or `.zip` file holds. A ZIP holds
 the model as a `.json` entry; a saved run beside it, under `results/`, is not
-read here.
+read here. Throws [`ModelShapeError`](@ref) for one that has not the form of a
+model, with where in it and what, as the application refuses to open it.
 """
 function read_model_file(path::AbstractString)
     data = read(path)
@@ -153,11 +154,10 @@ function read_model_file(path::AbstractString)
         found = findfirst(n -> !startswith(n, "results/") && endswith(_js_ascii_lower(n), ".json"), names)
         found === nothing && error("'$name' is a ZIP archive with no model in it \u2014 no .json file and no " *
                                    "model.xml. It holds $(join(first(names, 4), ", ")).")
-        data = zip_read(z, names[found])
+        name = names[found]
+        data = zip_read(z, name)
     end
-    model = parse_json(data)
-    model isa AbstractDict || error("'$name' does not hold a model: a model is one JSON object")
-    return model
+    return check_shape(parse_json(data), name)
 end
 
 """The file name a model's name gives, as the application makes it."""

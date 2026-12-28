@@ -1162,6 +1162,42 @@ class RefusalParity(unittest.TestCase):
         self.assertNotIn('Functions', self.said(cases[4][0]))
         self.assertIn('at two different granularities. Pick one.', self.said(cases[6][0]))
 
+    def test_what_a_flux_may_run_between_is_said_in_the_application_s_words(self) -> None:
+        # Two of every block that holds an inventory, the world outside, and each of them at either end.
+        names = {'A': 'compartments', 'B': 'compartments', 'Rock': 'farfields', 'Clay': 'farfields',
+                 'Drums': 'waste_packages', 'Tins': 'waste_packages'}
+        more = {'compartments': {'initial': '1'}, 'farfields': {}, 'waste_packages': {'packages': 10, 'inventory': '1', 'failure': 'never'}}
+        base: Dict[str, Any] = {'simulation': {'start_time': 0, 'end_time': 1}, 'nuclides': ['Cs-137'],
+                                **{kind: [{'name': n, **more[kind]} for n, k in names.items() if k == kind] for kind in more}}
+        cases = []
+        for source in (None, *names):
+            for target in (None, *names):
+                # The way it has to be written, and the way it must not be: a release takes no donor.
+                for by_donor in (False, True):
+                    cases.append((f'{source} -> {target}, {by_donor}', {**base, 'transfers': [
+                        {'name': 'T', 'from': source, 'to': target, 'rate': '1', 'multiply_by_donor': by_donor}]}))
+        for target in names:
+            cases.append((f'a source into {target}', {**base, 'inflows': [{'name': 'In', 'to': target, 'rate': '1'}]}))
+        answers = engine('projects', models=[raw for _, raw in cases])['projects']
+        refused = {}
+        for (label, raw), js in zip(cases, answers):
+            with self.subTest(label):
+                try:
+                    Project(copy.deepcopy(raw))
+                except ValidationError as e:
+                    refused[label] = str(e)
+                self.assertEqual(refused.get(label), js.get('error'))
+        self.assertEqual(refused['A -> Drums, True'],
+                         "T: 'Drums' is a set of waste packages: nothing flows into them, their release comes out.")
+        self.assertEqual(refused['a source into Tins'],
+                         "In: 'Tins' is a set of waste packages: nothing flows into them, their release comes out.")
+        self.assertEqual(refused['Drums -> Rock, False'],
+                         'T: A release from Drums cannot be delivered straight into Rock: give it a compartment in between.')
+        self.assertIn('the flux out of the packages themselves.', refused['Tins -> A, True'])
+        self.assertNotIn('A -> Rock, True', refused)
+        self.assertNotIn('Rock -> A, False', refused)
+        self.assertNotIn('a source into Clay', refused)
+
     def test_what_cannot_be_is_refused_as_the_application_refuses_it(self) -> None:
         # As the model is loaded: an order that is not a whole number, and a
         # sorption on the fracture coating written as a number below zero --

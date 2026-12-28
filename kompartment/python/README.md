@@ -67,6 +67,19 @@ of realisations that names an output point by its number given the time of it. A
 file the application saved comes back byte for byte. `normalise=False` leaves a
 dictionary exactly as it is.
 
+A file that has not the form of a model -- a number where the list of transfers
+belongs, an object for a block's entries -- is refused before anything is made of
+it, as the application refuses to open it and in its words. `kp.ModelShapeError`
+(a `ValueError`) says where in the file and what, and its `problems` lists every
+such place:
+
+```
+biosphere.json does not have the form of a model: “entries” of the transfer Runoff is an object in braces, and should be a list.
+```
+
+So is a text, and a dictionary given to `Model`, to `kp.run` or to an analysis.
+Only `Model(data, normalise=False)` takes any dictionary, to mend one, say.
+
 A `Model` holds the project exactly as the file does, as `m.raw`. Every block,
 index list and setting is a view onto that dictionary, so nothing is copied and
 what the objects show is what is saved.
@@ -947,6 +960,10 @@ states of the cases its own tests ask (`../test/fixtures/profiles.json`, written
 `test_service.py` has a kept run's outputs sent a block at a time and compares
 them with the application's (`../test/fixtures/byblock.json`, written by `node
 test/byblock-fixtures.mjs`), list for list.
+`test_modelshape.py` holds what is said of a file that has not the form of a
+model to the application's answers: those in `../test/fixtures/modelshape.json`,
+written by `node test/modelshape-fixtures.mjs`, and those it gives through Node
+for every kind of value in every place the format has.
 `test_engine_split.py` compares
 the partition and the plan of a split run with the application's, and split
 runs with whole ones; `KOMPARTMENT_SPLIT_TIMING=1` adds a timing of a large
@@ -967,9 +984,10 @@ bundled example and of models that reach every derivative rule;
 `test_engine_sparse.py` and `test_engine_package_lu.py` hold the compiled
 sparse LUs to the application's, factorisation by factorisation;
 `test_engine_compiled_cache.py` has processes compiling at once share the
-cache, and none find code it did not ask for. `tools/gen_data.mjs` writes the
-ICRP 107 table and the reserved names from the application's sources;
-`--check` says whether they are current.
+cache, and none find code it did not ask for. `tools/gen_data.mjs` writes this
+package's `data/` and the Julia package's from the application's sources: the
+ICRP 107 table, the functions and the reserved names, and the form of a model
+file. `--check` says whether they are current.
 
 ## Licence
 

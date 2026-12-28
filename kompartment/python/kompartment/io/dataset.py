@@ -57,6 +57,7 @@ import numpy as np
 
 from ..errors import KompartmentError
 from ..jsonio import dumps, slug
+from ..modelshape import check_shape
 from .csv import is_js_boolean, js_string, js_to_number
 from .xlsx import _zip
 from .zipread import unzip as _read_zip
@@ -336,7 +337,7 @@ def _engine_project(project: Any) -> Any:
     from ..engine.project import Project
     if hasattr(project, 'project') and hasattr(project, 'raw'):  # a kompartment.Model
         return project.project()
-    return Project(_project_dict(project))
+    return Project(check_shape(_project_dict(project)))
 
 
 def _project_dict(project: Any) -> Dict[str, Any]:
@@ -837,7 +838,8 @@ def read_archive(source: Any) -> Dict[str, Any]:
     ``results/``), what :func:`read_dataset` made of the run (``None`` when
     there is none) and, when the run would not read, why -- the model opens
     either way. An Ecolego project (an archive with a ``model.xml``) is not
-    read here.
+    read here, and a model that has not the form of one is refused
+    (:class:`kompartment.ModelShapeError`).
     """
     entries = unzip(_source_bytes(source))
     if any(re.search(r'(^|/)model\.xml$', n, re.I | re.A) for n in entries):
@@ -847,7 +849,7 @@ def read_archive(source: Any) -> Dict[str, Any]:
     if name is None:
         raise DatasetError(f"This is a ZIP archive with no model in it — no .json file and no model.xml. It holds "
                            f"{', '.join(list(entries)[:4])}.")
-    project = _json_parse(_decode(entries[name]))
+    project = check_shape(_json_parse(_decode(entries[name])), name)
     out: Dict[str, Any] = {'project': project, 'dataset': None, 'problem': None}
     if not is_dataset(entries):
         return out

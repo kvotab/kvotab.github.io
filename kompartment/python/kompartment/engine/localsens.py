@@ -63,6 +63,7 @@ import numpy as np
 
 from ..errors import KompartmentError
 from ..io.csv import JS_WHITESPACE
+from ..modelshape import check_shape
 from ..stats.pdf import _MISSING, _js_str, _jmax, _to_number, _to_precision
 from .builder import build_system, tuple_by_list
 from .jacobian import SQRT_EPS, Pattern
@@ -311,8 +312,7 @@ def _as_project(model: Any) -> Project:
         model = Model.load(model)
     if hasattr(model, 'project') and callable(model.project):
         return model.project()  # a Model: its data file read
-    raw = model.to_dict() if hasattr(model, 'to_dict') else model
-    return Project(raw)
+    return Project(model.to_dict() if hasattr(model, 'to_dict') else check_shape(model))
 
 
 def run_sensitivity(model: Any, parameters: Optional[Sequence[str]] = None, *, most: Any = None,

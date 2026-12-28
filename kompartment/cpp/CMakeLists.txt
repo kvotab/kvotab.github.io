@@ -95,3 +95,11 @@ foreach(test_source ${KOMPARTMENT_TESTS})
   # this machine's runs of a model (test_split points it elsewhere where it tests it).
   set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "KOMPARTMENT_SPLIT_MEMORY=0")
 endforeach()
+
+# The program itself, given a file without the form of a model: refused by the file's name.
+if(TARGET kompartment-cpp)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/no_model.json "{\"transfers\": [{\"name\": \"Runoff\", \"entries\": {}}]}\n")
+  add_test(NAME program_refuses_no_model COMMAND kompartment-cpp ${CMAKE_CURRENT_BINARY_DIR}/no_model.json)
+  set_tests_properties(program_refuses_no_model PROPERTIES PASS_REGULAR_EXPRESSION
+    "no_model\\.json does not have the form of a model: .*entries.* of the transfer Runoff is an object in braces, and should be a list\\.")
+endif()

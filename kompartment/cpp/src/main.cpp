@@ -55,6 +55,7 @@
 #include "importers/eco.hpp"
 #include "io/datalinks.hpp"
 #include "io/resultfile.hpp"
+#include "model/modelshape.hpp"
 #include "service.hpp"
 #include "util/json.hpp"
 #include "util/jsnum.hpp"
@@ -401,6 +402,7 @@ int main(int argc, char** argv) {
             raw = imported.project;
         } else {
             raw = parse_json(read_file(model_path));
+            check_shape(raw, shown);
             // Lists of values the model keeps in its data file, read from beside the model file.
             const double l0 = now_s();
             const int linked = datalinks::resolve(raw, std::filesystem::absolute(std::filesystem::path(model_path)).parent_path());

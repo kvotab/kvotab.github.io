@@ -62,7 +62,7 @@ from kompartment.mentions import peak_name  # noqa: E402
 from kompartment.names import parent_of  # noqa: E402
 from kompartment.model import IndexList, Shape, View, _stringify_allowed  # noqa: E402
 from kompartment.simulation import OutputSeries, Simulation  # noqa: E402
-from helpers import LISTS, an_edit_of_names, drawn_over_lists, indexed, named_alike  # noqa: E402 -- the package's own tests'
+from helpers import LISTS, an_edit_of_names, any_form, drawn_over_lists, indexed, named_alike  # noqa: E402 -- the package's own tests'
 
 EXAMPLES = KOMPARTMENT / 'examples'
 STAMP = '2026-01-02T03:04:05.678Z'
@@ -277,12 +277,19 @@ class Case:
         return self
 
 
+def opened(data):
+    """A model whose form is not looked at first: what an edit and `check` make of one that no file may hold, and that
+    a program may have put together all the same."""
+    with any_form():
+        return kp.Model(data)
+
+
 def start_model(case):
     if case.new is not None:
         m = kp.Model.new(*case.new)
         m.raw['created'] = STAMP
         return m
-    return kp.Model(case.data)
+    return opened(case.data)
 
 
 def apply(m, op):
@@ -1311,7 +1318,7 @@ def case_review():
 def case_review_inside():
     """What lies inside a distribution or an index is reviewed too, and the stamps of an older file say nothing of it:
     they are renewed as the model is opened, where they still hold."""
-    raw = kp.Model({
+    raw = opened({
         'name': 'Reviewed before', 'simulation': {'qa': True}, 'index_lists': [{'name': 'Rock', 'indices': ['granite', 'gneiss']}],
         'compartments': [{'name': 'Soil', 'initial': '1e10'}],
         'parameters': [
@@ -1788,6 +1795,27 @@ def case_more_connections():
     return c
 
 
+def case_ends():
+    """Two of every block that holds an inventory, one that holds none and the world outside, each at either end."""
+    c = Case('ends', data={
+        'name': 'Ends', 'compartments': [{'name': 'A', 'initial': '1'}, {'name': 'B', 'initial': '0'}],
+        'farfields': [{'name': 'Rock'}, {'name': 'Clay'}], 'expressions': [{'name': 'E', 'equation': '1'}],
+        'waste_packages': [{'name': n, 'packages': 10, 'inventory': '1', 'failure': 'never'} for n in ('Drums', 'Tins')],
+        'transfers': [{'name': 'T', 'from': 'A', 'to': 'B', 'rate': '1'}]})
+    names = ('A', 'B', 'Rock', 'Clay', 'Drums', 'Tins', 'E')
+    pairs = [(a, b) for a in (None, *names) for b in (None, *names)]
+    for a, b in pairs:
+        c.m('add_transfer', a, b, name='N').m('delete_block', 'N')
+    for b in names:
+        c.m('add_inflow', b, name='I').m('delete_block', 'I')
+    for a, b in pairs:
+        c.m('set_connection_end', 'T', 'to', b).m('set_connection_end', 'T', 'from', a)
+    for a, b in pairs:
+        if a is not None:
+            c.m('set_release', a, b)
+    return c
+
+
 def case_check_shapes():
     data = {'name': 'Odd', 'compartments': 'oops', 'expressions': [5, {'name': 'E', 'equation': '1'}],
             'parameters': [{'name': 'p', 'value': 1, 'index_lists': ['Objects'],
@@ -1933,7 +1961,7 @@ def case_distribution_links():
 
 
 MADE_UP += [case_elements, case_raw_edits, case_layout_edges, case_numbering, case_reduction_entries,
-            case_more_connections, case_check_shapes, case_nested_layout, case_groups, case_group_edits,
+            case_more_connections, case_ends, case_check_shapes, case_nested_layout, case_groups, case_group_edits,
             case_distribution_links, case_names_that_are_read, case_moved_with_its_fluxes, case_kept_to_a_part,
             case_indices_of_a_part, case_releases, case_scenarios_from_one_list]
 

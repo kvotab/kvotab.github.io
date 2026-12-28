@@ -129,6 +129,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, TextIO
 
+from .modelshape import check_shape
+
 #: Progress is said at most this often: the page polls, and a line per step
 #: of a fast model would be most of the work.
 PROGRESS_EVERY = 0.1
@@ -186,6 +188,10 @@ def _error_event(job_id: str, e: BaseException) -> Dict[str, Any]:
     }
 
 
+#: The kinds of job that come with a model: all but a check, which is of a run held here.
+_OF_A_MODEL = ('run', 'replay', 'calibrate', 'local-sensitivity', 're-evaluate', 'probabilistic', 'open')
+
+
 def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[], bool],
             kept: Optional[Dict[str, Any]] = None) -> None:
     """One job, said as it goes; the last thing said is ``done``, ``error`` or
@@ -205,6 +211,8 @@ def run_job(job: Dict[str, Any], say: Callable[..., None], stopped: Callable[[],
 
     try:
         raw = json.loads(job['model']) if isinstance(job.get('model'), str) else job.get('model')
+        if kind in _OF_A_MODEL:
+            check_shape(raw)
         if kind == 'run':
             from .engine.builder import build_system
             from .engine.project import Project

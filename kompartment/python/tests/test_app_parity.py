@@ -15,8 +15,8 @@ import random
 import unittest
 from typing import Any, Callable, List
 
-from helpers import (EXAMPLES, LISTS, an_edit_of_names, app, by_hand, differences, drawn_over_lists, example, indexed,
-                     named_alike, needs_app)
+from helpers import (EXAMPLES, LISTS, an_edit_of_names, any_form, app, by_hand, differences, drawn_over_lists, example,
+                     indexed, named_alike, needs_app)
 
 import kompartment as kp
 from kompartment import datatable, mentions
@@ -28,6 +28,11 @@ from kompartment.indexlists import scenario_dims
 from kompartment.jsonio import dumps, js_number
 from kompartment.names import resolve_reference
 from kompartment.references import each_equation, each_target
+
+
+def of_any_form(raw: Any) -> kp.Model:
+    with any_form():
+        return kp.Model(raw)
 
 
 @needs_app
@@ -163,7 +168,7 @@ class OpeningAFile(unittest.TestCase):
                  model(simulation={'rtol': 1e-9, 'spacing': None, 'solver': 'tsit5', 'iterations': 5})]
         for raw in cases:
             with self.subTest(simulation=raw.get('simulation', 'left out')):
-                py = kp.Model(copy.deepcopy(raw)).raw
+                py = of_any_form(copy.deepcopy(raw)).raw
                 js = app('normalise', model=raw)['model']
                 self.assertEqual(differences(py, js), [])
                 self.assertEqual(dumps(py), dumps(js))
@@ -408,6 +413,7 @@ class WhatABlockIsIndexedBy(unittest.TestCase):
         'add_block_reduction': lambda name, targets: ['addAggregate', {'name': name, 'targets': targets}],
         'add_index_reduction': lambda name, target: ['addIndexOperation', {'name': name, 'target': target}],
         'add_transfer': lambda source, target, name: ['addTransfer', source, target, {'name': name}],
+        'add_inflow': lambda target: ['addSource', {'to': target}], 'set_release': lambda *a: ['setRelease', *a],
         'sums': lambda name: ['updateBlock', name, {'sum_extra_indices': True}],
         'set_list_role': lambda name, role, target=None: ['setListRole', name, role, target],
         'set_scenario_list': lambda name, on=True: ['setScenarioList', name, on],
@@ -458,6 +464,30 @@ class WhatABlockIsIndexedBy(unittest.TestCase):
         m.set_dimensions('B', ['Object'])
         with self.assertRaisesRegex(kp.EditError, "^'T' is indexed by 'Object' because 'A' and 'B' are. Only a sub-set"):
             m['T'].index_lists = []
+
+    def test_what_a_line_may_run_between(self):
+        # Two of every block that holds an inventory, one that holds none and the world outside, each at either end:
+        # by a line drawn, a source, an end moved there one after the other, and a release sent there.
+        raw = {'name': 'Between', 'compartments': [{'name': 'A', 'initial': '1'}, {'name': 'B', 'initial': '0'}, {'name': 'C'}],
+               'farfields': [{'name': 'Rock'}, {'name': 'Clay'}], 'expressions': [{'name': 'E', 'equation': '1'}],
+               'waste_packages': [{'name': n, 'packages': 10, 'inventory': '1', 'failure': 'never'} for n in ('Drums', 'Tins')],
+               'transfers': [{'name': 'T', 'from': 'A', 'to': 'B', 'rate': '1'}]}
+        names = ['A', 'B', 'Rock', 'Clay', 'Drums', 'Tins', 'E']
+        cases = [[('add_transfer', a, b, 'N')] for a in (None, *names) for b in (None, *names) if a != b]
+        cases += [[('add_inflow', b)] for b in names]
+        cases += [[('set_connection_end', 'T', 'to', b), ('set_connection_end', 'T', 'from', a)] for a in (None, *names) for b in (None, *names)]
+        cases += [[('set_connection_end', 'T', 'from', a), ('set_connection_end', 'T', 'to', b)] for a in names for b in names]
+        cases += [[('set_release', a, 'C'), ('set_release', a, b)] for a in names for b in names]
+        made = app('trails', cases=[{'model': raw, 'ops': [self.THEIRS[what](*args) for what, *args in edits]} for edits in cases])['cases']
+        said = set()
+        for edits, js in zip(cases, made):
+            with self.subTest(edits):
+                self.compare(raw, edits, js)
+                said |= {step['error'] for step in js['steps'] if 'error' in step}
+        for words in ("'Drums' is a set of waste packages: nothing flows into them, their release comes out",
+                      'A release from Rock cannot be delivered straight into Clay: give it a compartment in between',
+                      'A release from Tins cannot be delivered straight into Rock: give it a compartment in between'):
+            self.assertIn(words, said)
 
     def test_an_index_of_a_sub_set_is_one_of_its_whole_and_a_grouping_groups_by_its_own(self):
         raw = {'name': 'Kept', 'index_lists': [*LISTS, {'name': 'Bare', 'sub_set_of': 'Object'}],
@@ -1122,7 +1152,7 @@ class EditingAModel(unittest.TestCase):
                ['renameIndex', 'Radionuclides', 'Tc-99', 'Tc99'], ['renameIndexList', 'Object', 'Site']]
         js = app('edit', model=raw, ops=ops)
         self.assertNotIn('error', js)
-        m = kp.Model(raw)
+        m = of_any_form(raw)
         m.rename_block('Water', 'Lakewater')
         m.rename_block('Regolith', 'Soil')
         m.rename_index('Radionuclides', 'Tc-99', 'Tc99')
@@ -1474,10 +1504,10 @@ class Scenes(unittest.TestCase):
     """A scene -- the model drawn as what it stands for -- read and edited as the application's
     src/domain/scenes.js reads and edits one: the same file afterwards, and the same refusals."""
 
-    def both(self, raw: Any, ops: List[List[Any]]) -> Any:
+    def both(self, raw: Any, ops: List[List[Any]], read: Callable[[Any], kp.Model] = kp.Model) -> Any:
         """The edits made by the application and by this package; the two models, or the two refusals."""
         js = app('edit', model=raw, ops=ops)
-        m = kp.Model(raw)
+        m = read(raw)
         refused = None
         done = 0
         try:
@@ -1633,7 +1663,7 @@ class Scenes(unittest.TestCase):
             with self.subTest(scenes=label):
                 raw = example('landscape')
                 raw['scenes'] = value
-                self.both(raw, [['addScene', 'One more']])
+                self.both(raw, [['addScene', 'One more']], of_any_form)
         # A scene of more shapes than one may have keeps the first of them.
         raw = example('landscape')
         raw['scenes'] = [{'name': 'Many', 'shapes': [{'form': 'box', 'at': [k, 0, 0]} for k in range(5003)]}]
@@ -1856,7 +1886,7 @@ class Scenes(unittest.TestCase):
             with self.subTest(map=label):
                 raw = example('landscape')
                 raw['scenes'] = [{'name': 'A', 'map': value, 'shapes': [{'form': 'box', 'hollow': h} for h in hollows]}]
-                m, js = self.both(raw, [['addScene', 'One more']])
+                m, js = self.both(raw, [['addScene', 'One more']], of_any_form)
                 read = m.scenes[0]
                 if kept == 'kept':
                     self.assertEqual(read['map'], value)

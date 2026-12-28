@@ -15,7 +15,10 @@ edit is refused with the reason and the model is as it was. On the page:
   - blocks from a file: an arrow chosen by itself brings its ends, a list comes with what the model has room for and what is
     left out is said, an approval and its lock come along with a block that comes whole, and into a new model everything
     comes, values per index too, and runs to the same end;
-  - and a function has the settings a function has, and the tree can show any kind of block by itself.
+  - a function has the settings a function has, and the tree can show any kind of block by itself;
+  - and what a flux may run between is one rule: a block's menu lists the far-field paths and the waste packages as well as
+    the compartments, or says why not; a line let go where none may run says why, and one end of a line can be put on
+    packages; the panel's lists and the menu on the Matrix tab offer the same; and a pick there moves a release that is drawn.
 
 Serve the repository and start headless Chrome (the recipe is in README.md), by default on ports 8765 and 9222;
 SITE_HTTP_PORT and SITE_CDP_PORT choose others. pylab/tests/webkit.py and firefox.py stand in for Chrome's port, and the
@@ -55,6 +58,11 @@ NAMES = {'name': 'Names', 'simulation': YEARS, 'systems': ['Bio'], 'index_lists'
          'index_reductions': [{'name': 'Sum', 'system': 'Bio', 'target': 'x', 'operation': 'sum', 'index_lists': []}],
          'functions': [{'name': 'twice', 'parameters': ['v'], 'equation': '2 * v'}]}
 
+#: One of everything a flux can run between, one of them in a sub-system, apart on the diagram and clear of the map in its corner.
+ENDS = {'name': 'Ends', 'simulation': YEARS, 'systems': ['Bio'], 'compartments': [{'name': 'Vault', 'initial': '1'}, {'name': 'Well', 'initial': '0'}, {'name': 'Lake', 'system': 'Bio', 'initial': '0'}],
+        'farfields': [{'name': 'Rock'}], 'waste_packages': [{'name': 'Drums'}], 'transfers': [{'name': 'Leak', 'from': 'Vault', 'to': 'Well', 'rate': '0.1'}],
+        'layout': {'Vault': {'x': -60, 'y': 20}, 'Well': {'x': 300, 'y': 20}, 'Rock': {'x': -60, 'y': 200}, 'Drums': {'x': 300, 'y': 200}, 'Bio': {'x': 120, 'y': 320}}}
+
 NAV = "[...document.querySelectorAll('.ix-nav-item')].find((b) => b.querySelector('.ix-nav-name').textContent === %s)"
 ROLE = "document.querySelector('.ix-role-kind').value"
 CHIPS = "[...document.querySelectorAll('.ix-chips [data-index]')].map((c) => c.dataset.index)"
@@ -66,6 +74,18 @@ ROWS = "[...document.querySelectorAll('#blocklist .trow')].map((r) => r.dataset.
 WINDOW = "document.querySelector('dialog[open]')"
 BOX = "[...document.querySelectorAll('dialog[open] .insp-row')].find((r) => r.querySelector('.insp-label')?.textContent === %s)?.querySelector('input, select, textarea')"
 REPORT = TEXT + "(document.querySelector('#import-report, .import-report'))"
+NODE = "document.querySelector('.graph-nodes .gnode[data-name=\"%s\"]')"
+#: An item of the menu that is open, and one of the list beside it, by its label.
+ITEM = "[...document.querySelectorAll('.menu-layer .menu-panel:not(.menu-sub) .menu-item')].find((b) => b.querySelector('.menu-label').textContent === %s)"
+CHOICE = "[...document.querySelectorAll('.menu-layer .menu-sub .menu-item')].find((b) => b.querySelector('.menu-label').textContent === %s)"
+#: That list in words: a heading with what is said under it, a rule, and an item, with a cross where it cannot be chosen.
+CHOICES = """[...(document.querySelector('.menu-layer .menu-sub')?.children ?? [])].reduce((all, e) => {
+  if (e.matches('.menu-note')) all[all.length - 1] += ': ' + e.textContent;
+  else all.push(e.matches('.menu-heading') ? '# ' + e.textContent : e.matches('.menu-sep') ? '---'
+    : (e.disabled ? 'x ' : '') + [...e.children].map((c) => c.textContent).filter(Boolean).join(' | '));
+  return all; }, [])"""
+INTO_WASTE = '# Waste packages: Nothing flows into waste packages: their release comes out.'
+INTO_PATH = '# Far-field pathways: A release is not delivered straight into a path: give it a compartment in between.'
 
 
 async def holding(browser, model):
@@ -369,4 +389,93 @@ async def a_kind_by_itself(browser):
         await page.close()
 
 
-main(a_part_of_a_list, a_lock_and_what_follows, an_index_of_a_grouping, a_name_that_is_read, an_arrow_by_itself, lists_that_differ, into_a_new_model, a_function, a_kind_by_itself)
+# --- what a flux may run between -------------------------------------------------------------------------------------------------------
+
+async def list_of(page, on, label):
+    """The list beside an item of the menu a right-click opens, the pointer on the item."""
+    await page.click(on, button='right')
+    await page.mouse('mouseMoved', *await page.at(ITEM % words(label)))
+    await page.need("!!document.querySelector('.menu-layer .menu-sub')", 'no list opens beside %s' % label)
+    return await page.ev(CHOICES)
+
+
+async def drawn(page, start, onto):
+    """A line drawn, or an end of one taken hold of, and let go on a block."""
+    a = await page.at(start)
+    b = await page.ev("(() => { const b = %s.querySelector('.gnode-body').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()" % (NODE % onto))
+    await page.mouse('mouseMoved', *a)
+    await page.mouse('mousePressed', *a, 'left', 1)
+    for k in range(1, 9):
+        await page.mouse('mouseMoved', a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8, 'left')
+    await page.mouse('mouseReleased', *b, 'left', 1)
+
+
+async def lines(page):
+    """Every transfer of the model, from what to what; the diagram is in front again afterwards."""
+    m = await page.model()
+    await page.tab('build')
+    return ['%s: %s > %s' % ('.'.join(filter(None, [t.get('system'), t['name']])), t['from'], t['to']) for t in m['transfers']]
+
+
+async def the_ends_of_a_flux(browser):
+    page = await holding(browser, ENDS)
+    # From a compartment: into the path as into any other, and why not into the packages.
+    page.check(await list_of(page, NODE % 'Vault', 'Transfer to') == ['# Compartments', 'Well | 1 already', 'Bio.Lake', '# Far-field pathways', 'Rock', INTO_WASTE, '---', 'outside the model'],
+               'Transfer to lists %s' % await page.ev(CHOICES))
+    await page.click(CHOICE % words('Rock'))
+    page.check(not await told(page, '/Connected Vault to Rock/'), 'what is said of it: %s' % await page.ev(SAID))
+    # The path's own: a source term into it, and where its release goes, by the keys alone.
+    await page.click(NODE % 'Rock', button='right')
+    page.check(await page.ev("!!%s" % (ITEM % words('Inflow'))), 'a path takes no inflow from its menu')
+    await page.ev('%s.focus()' % (ITEM % words('Release to')))
+    await page.key('ArrowRight')
+    await page.need("document.activeElement.closest('.menu-sub')", 'ArrowRight does not go into the list')
+    page.check(await page.ev(CHOICES) == ['# Compartments', 'Vault', 'Well', 'Bio.Lake', INTO_WASTE, '---', 'outside the model'], 'Release to lists %s' % await page.ev(CHOICES))
+    page.check(await page.ev('document.activeElement.textContent') == 'Vault', 'the keyboard is on %s' % await page.ev('document.activeElement.textContent'))
+    await page.key('ArrowDown')
+    await page.key('ArrowDown')
+    await page.key('Enter')
+    page.check(await lines(page) == ['Leak: Vault > Well', 'Vault_Rock: Vault > Rock', 'Rock_Lake: Rock > Bio.Lake'], 'after two picks: %s' % await lines(page))
+    # Another place picked: the line that is there goes there.
+    page.check('x Bio.Lake | current' in await list_of(page, NODE % 'Rock', 'Release to'), 'where it goes now is not marked: %s' % await page.ev(CHOICES))
+    await page.click(CHOICE % words('Well'))
+    page.check((await lines(page))[2:] == ['Rock_Lake: Rock > Well'], 'the release picked again: %s' % await lines(page))
+    # A line drawn from the packages onto the path is not made, and it is said why; onto a compartment it is.
+    await quietly(page)
+    await drawn(page, "document.querySelector('[data-port=Drums]')", 'Rock')
+    page.check(not await told(page, '/A release from Drums cannot be delivered straight into Rock: give it a compartment in between/'), 'a release drawn into a path: %s' % await page.ev(SAID))
+    await quietly(page)
+    await drawn(page, "document.querySelector('[data-port=Vault]')", 'Drums')
+    page.check(not await told(page, '/Drums.? is a set of waste packages: nothing flows into them/'), 'a line drawn into packages: %s' % await page.ev(SAID))
+    page.check(len(await lines(page)) == 3, 'a line that may not be there is: %s' % await lines(page))
+    # The start of a transfer put on the packages: their release then. On the path it is refused, whose release goes somewhere.
+    await quietly(page)
+    await page.click(ROW % 'b:Leak')
+    await drawn(page, "document.querySelector('[data-endedge=Leak][data-end=from]')", 'Rock')
+    page.check(not await told(page, '/Rock already delivers its release to Well, as .Rock_Lake/'), 'a second release out of the path: %s' % await page.ev(SAID))
+    await drawn(page, "document.querySelector('[data-endedge=Leak][data-end=from]')", 'Drums')
+    page.check(not await told(page, '/Leak now starts at Drums/'), 'its start on the packages: %s' % await page.ev(SAID))
+    page.check((await lines(page))[0] == 'Leak: Drums > Well', 'the start moved: %s' % await lines(page))
+    # What the menu of a transfer has: the other end, where it is now, and the block whose release is drawn, with where.
+    page.check(await list_of(page, ROW % 'b:Vault_Rock', 'Starts at') == ['# Compartments', 'x Vault | current', 'Well', 'Bio.Lake', INTO_PATH, INTO_PATH.replace('Far-field pathways', 'Waste packages'), '---', 'outside the model'],
+               'Starts at, of a line into the path: %s' % await page.ev(CHOICES))
+    await page.key('Escape')
+    # The panel's lists, and the same menu on the Matrix.
+    await settings(page, 'Drums')
+    page.check(await page.ev('[...%s.options].map((o) => o.value)' % (BOX % words('Release'))) == ['', 'Vault', 'Well', 'Bio.Lake'], 'the panel offers the release %s' % await page.ev('[...%s.options].map((o) => o.value)' % (BOX % words('Release'))))
+    await left(page)
+    await settings(page, 'Vault_Rock')
+    page.check(await page.ev("['From', 'To'].map((t) => [...[...document.querySelectorAll('dialog[open] .insp-row')].find((r) => r.querySelector('.insp-label')?.textContent === t).querySelector('select').options].map((o) => o.value).join())")
+               == [',Vault,Well,Bio.Lake', ',Well,Bio.Lake,Rock'], 'the panel offers a transfer other ends')
+    await left(page)
+    await page.tab('matrix')
+    page.check('x Well | current' in await list_of(page, "document.querySelector('#panel-matrix .matrix-self [data-name=Rock], #panel-matrix .matrix-self[data-name=Rock]')", 'Release to'), 'on the Matrix it lists %s' % await page.ev(CHOICES))
+    await page.key('Escape')
+    # And what was made runs.
+    await page.tab('build')
+    await run(page)
+    page.check(await page.ev("document.querySelector('#error').textContent") == '', 'it does not run: %s' % await page.ev(PROBLEMS))
+    await page.quiet()
+
+
+main(a_part_of_a_list, a_lock_and_what_follows, an_index_of_a_grouping, a_name_that_is_read, an_arrow_by_itself, lists_that_differ, into_a_new_model, a_function, a_kind_by_itself, the_ends_of_a_flux)

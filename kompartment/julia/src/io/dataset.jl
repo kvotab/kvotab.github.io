@@ -331,7 +331,8 @@ end
 
 A model archive as opening one reads it: the model (the first `.json` entry
 outside `results/`), its run (`nothing` when there is none) and, when the run
-would not read, why -- the model opens either way. `source` is a path or bytes.
+would not read, why -- the model opens either way, and one that has not the form
+of a model is a [`ModelShapeError`](@ref). `source` is a path or bytes.
 """
 function read_archive(source)
     bytes = source isa AbstractString ? read(source) : Vector{UInt8}(source)
@@ -346,7 +347,7 @@ function read_archive(source)
         throw(DatasetError("This is a ZIP archive with no model in it -- no .json file and no model.xml. It holds " *
                            "$held."))
     end
-    project = parse_json(entries[names[name]])
+    project = check_shape(parse_json(entries[names[name]]), names[name])
     dataset = nothing
     problem = nothing
     if haskey(entries, _DS_META)
@@ -422,7 +423,7 @@ function load_results(source; project=nothing)
     got.problem === nothing || throw(DatasetError(got.problem))
     got.dataset === nothing && throw(DatasetError("This archive holds a model and no run."))
     started = time()
-    raw = project === nothing ? got.project : project isa AbstractDict ? project : getproperty(project, :raw)
+    raw = project === nothing ? got.project : project isa AbstractDict ? check_shape(project) : getproperty(project, :raw)
     p = raw isa Model ? project(raw) : Project(raw)
     sys = build_system(p)
     res = restore_results(p, sys, got.dataset)

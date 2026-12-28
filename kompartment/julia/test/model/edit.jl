@@ -36,6 +36,10 @@ end
 
 opened(text) = K.Model(K.parse_json(text))
 
+"""A model whose form is not looked at first: what an edit and `check` make of one that no file may hold, and that
+a program may have put together all the same."""
+unchecked(raw) = K.Model(K._normalise_raw(raw), nothing, nothing)
+
 """Lists that are parts of one another, a grouping, one that stands on its own and the scenarios."""
 const LISTS = """
     {"name": "Object", "indices": ["a", "b", "c"]}, {"name": "Wet", "sub_set_of": "Object", "indices": ["a", "b"]},
@@ -176,6 +180,38 @@ end
         @test m.systems == String[]
     end
 
+    @testset "what a line may run between" begin
+        waste, path = ("Drums", "Tins"), ("Rock", "Clay")
+        model() = opened("""{"name": "Between", "compartments": [{"name": "A", "initial": "1"}, {"name": "B", "initial": "0"}],
+            "farfields": [{"name": "Rock"}, {"name": "Clay"}],
+            "waste_packages": [{"name": "Drums", "packages": 10, "inventory": "1", "failure": "never"},
+                               {"name": "Tins", "packages": 10, "inventory": "1", "failure": "never"}],
+            "transfers": [{"name": "T", "from": "A", "to": "B", "rate": "1"}]}""")
+        names = ("A", "B", path..., waste...)
+        for from in (nothing, names...), to in (nothing, names...)
+            from == to && continue
+            why = to in waste ? "'$to' is a set of waste packages: nothing flows into them, their release comes out" :
+                  to in path && (from in path || from in waste) ?
+                  "A release from $from cannot be delivered straight into $to: give it a compartment in between" : nothing
+            @test said(() -> K.add_transfer!(model(), from, to)) == why
+            from === nothing && @test said(() -> K.add_inflow!(model(), to)) == why
+            # An end moved there, the other one put in its place before it.
+            if from !== nothing
+                m = model()
+                K.set_connection_end!(m, "T", "to", nothing)
+                K.set_connection_end!(m, "T", "from", from)
+                @test said(() -> K.set_connection_end!(m, "T", "to", to)) == why
+            end
+            # A release sent there, the one there is moved.
+            (from in path || from in waste) && to !== nothing || continue
+            @test said(() -> K.set_release!(model(), from, to)) == why
+            m = model()
+            K.set_release!(m, from, to == "A" ? "B" : "A")
+            @test said(() -> K.set_release!(m, from, to)) == why
+            @test length(m.raw["transfers"]) == 2
+        end
+    end
+
     @testset "a bare name goes on meaning the block it meant" begin
         # The block of the writer's own sub-system called that, or else the top level's: here B has a Kd, and A reads
         # the top level's.
@@ -297,7 +333,7 @@ end
     end
 
     @testset "chains that are no list of pairs are told of" begin
-        chains(text) = K.check(opened("""{"name": "C", "nuclides": ["Cs-137"], "chains": $text}"""))
+        chains(text) = K.check(unchecked(K.parse_json("""{"name": "C", "nuclides": ["Cs-137"], "chains": $text}""")))
         @test chains("[]") == chains("null") == String[]
         @test chains("{\"Cs-137\": 1}") == chains("5") == ["'chains' is not a list of decay pairs"]
     end
@@ -637,7 +673,7 @@ function replay(path)
         m = K.new_model(start["new"]...)
         m.raw["created"] = start["created"]
     else
-        m = K.Model(start["model"])
+        m = unchecked(start["model"])
     end
     text = K.to_json(m)
     if text != case["initial"]

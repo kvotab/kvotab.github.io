@@ -87,10 +87,10 @@ export function blockTopic(kind) {
 					+ 'here.',
 			});
 		case 'inflow': return topic('Inflow',
-			'A source term: an amount per unit time added straight into a compartment from outside the '
-			+ 'model.',
+			'A source term: an amount per unit time added straight into a compartment, or into the first '
+			+ 'cell of a far-field path, from outside the model.',
 			[
-				'**Into** — the compartment it feeds.',
+				'**Into** — the compartment or far-field path it feeds.',
 				'**Input rate** — the amount per unit time, per index; an equation may read the clock '
 				+ 'and any block.',
 				'**Sum extra indices** — when the rate has dimensions its compartment has not, add them '
@@ -226,7 +226,7 @@ export function blockTopic(kind) {
 			'The source term with its barriers: an inventory inside intact packages, released as they fail '
 			+ 'and as the waste form degrades.',
 			[
-				'**Release** — the compartment or far-field path what is released goes to.',
+				'**Release** — the compartment what is released goes to.',
 				'**Packages** — how many there are.',
 				'**Packages fail** — how: all at a time, or over time by a failure law.',
 				'**Matrix degradation rate** — how fast the exposed waste form dissolves. The inventory, the '

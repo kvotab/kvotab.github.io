@@ -20,8 +20,6 @@
 # model is written out or checked; the edits that depend on it run the part
 # they need on the spot.
 
-const _ED_HOLDS_INVENTORY = ("compartment", "farfield", "waste_package")
-const _ED_RELEASING = ("farfield", "waste_package")
 """The name each kind is given when none is."""
 const _ED_DEFAULT_NAME = Dict(
     "compartment" => "C", "expression" => "E", "parameter" => "p", "lookup" => "L", "index_reduction" => "Total",
@@ -1571,12 +1569,18 @@ function _ed_endpoint(m::Model, name, end_)
     end
     kind = _ed_kind_of(m, q)
     kind === nothing && throw(EditError("'$(_py_str(name))' is not a block in this model"))
-    kind in ("compartment", "farfield") && return q
-    if kind == "waste_package"
-        end_ == "from" && return q
-        throw(EditError("'$(_py_str(name))' is a set of waste packages: nothing flows into them, their release comes out"))
-    end
-    throw(EditError("'$(_py_str(name))' is not a compartment"))
+    kind in HOLDS_INVENTORY || throw(EditError("'$(_py_str(name))' is not a compartment"))
+    apart = end_ == "to" ? no_flux_why(nothing, kind, (nothing, q)) : ""
+    isempty(apart) || throw(EditError(apart))
+    return q
+end
+
+"""Refuses a flux between two blocks that none may run between (see ends.jl); `nothing` is outside the model."""
+function _ed_refuse_apart(m::Model, source, target)
+    kind(q) = q === nothing ? nothing : _ed_kind_of(m, q)
+    apart = no_flux_why(kind(source), kind(target), (source, target))
+    isempty(apart) || throw(EditError(apart))
+    return nothing
 end
 
 function _ed_release_taken(m::Model, path, allow=nothing)
@@ -1608,7 +1612,8 @@ function add_transfer!(m::Model, source, target, rate_="0"; rate=rate_, name=not
     tgt = _ed_endpoint(m, target, "to")
     (src === nothing && tgt === nothing) && throw(EditError("A transfer needs a source, a target, or both"))
     (src !== nothing && src == tgt) && throw(EditError("A transfer cannot start and end at the same compartment"))
-    release = src !== nothing && _ed_kind_of(m, src) in _ED_RELEASING
+    _ed_refuse_apart(m, src, tgt)
+    release = src !== nothing && _ed_kind_of(m, src) in RELEASING
     if release
         taken = _ed_release_taken(m, src)
         isempty(taken) || throw(EditError(taken))
@@ -2037,7 +2042,8 @@ function set_connection_end!(m::Model, name, end_, target)
     other = end_ == "from" ? get(b.raw, "to", nothing) : get(b.raw, "from", nothing)
     (new !== nothing && new == other) && throw(EditError("A transfer cannot start and end at the same compartment"))
     (new === nothing && other === nothing) && throw(EditError("A transfer needs a compartment at one end at least"))
-    if end_ == "from" && new !== nothing && _ed_kind_of(m, new) in _ED_RELEASING
+    _ed_refuse_apart(m, (end_ == "from" ? (new, other) : (other, new))...)
+    if end_ == "from" && new !== nothing && _ed_kind_of(m, new) in RELEASING
         taken = _ed_release_taken(m, new, _bk_qualified_name(b))
         isempty(taken) || throw(EditError(taken))
     end
@@ -2045,7 +2051,7 @@ function set_connection_end!(m::Model, name, end_, target)
     b.raw[end_] = new
     settle!()
     get(b.raw, "from", nothing) === nothing && (b.raw["multiply_by_donor"] = false)
-    if get(b.raw, "from", nothing) !== nothing && _ed_kind_of(m, b.raw["from"]) in _ED_RELEASING
+    if get(b.raw, "from", nothing) !== nothing && _ed_kind_of(m, b.raw["from"]) in RELEASING
         b.raw["rate"] = b.raw["from"]
         b.raw["multiply_by_donor"] = false
     end
@@ -2083,7 +2089,7 @@ release, so pointing it somewhere new moves the one there is.
 """
 function set_release!(m::Model, path, to)
     b = block(m, path)
-    _kind_name(b) in _ED_RELEASING || throw(EditError("'$(_py_str(_name_arg(path)))' has no release to send anywhere"))
+    _kind_name(b) in RELEASING || throw(EditError("'$(_py_str(_name_arg(path)))' has no release to send anywhere"))
     q = _bk_qualified_name(b)
     held = Any[t for t in _py_iter(get(m.raw, "transfers", nothing)) if get(t, "from", nothing) == q]
     if to === nothing || to == ""
@@ -2093,6 +2099,7 @@ function set_release!(m::Model, path, to)
         return nothing
     end
     target = _ed_endpoint(m, to, "to")
+    _ed_refuse_apart(m, q, target)
     (length(held) == 1 && get(held[1], "to", nothing) == target) && return block(m, qualified_name(held[1]))
     if !isempty(held)
         for t in held[2:end]
@@ -2477,7 +2484,7 @@ function move_blocks!(m::Model, names, system="")
                                             "'$home' and stays in it."))
         push!(going, (b.raw, name))
         goes[b.raw] = nothing
-        _kind_name(b) in _ED_HOLDS_INVENTORY || return
+        _kind_name(b) in HOLDS_INVENTORY || return
         attached = Any[t for t in _py_iter(get(m.raw, "transfers", nothing)) if get(t, "from", nothing) == name]
         append!(attached, (s for s in _py_iter(get(m.raw, "inflows", nothing)) if get(s, "to", nothing) == name))
         for conn in attached
@@ -2551,7 +2558,7 @@ function delete_blocks!(m::Model, names)
     end
     going = OrderedDict{String,Nothing}(n => nothing for n in wanted)
     for n in wanted
-        _ed_kind_of(m, n) in _ED_HOLDS_INVENTORY || continue
+        _ed_kind_of(m, n) in HOLDS_INVENTORY || continue
         for t in _py_iter(get(m.raw, "transfers", nothing))
             (get(t, "from", nothing) == n || get(t, "to", nothing) == n) && get!(going, qualified_name(t), nothing)
         end
@@ -3139,7 +3146,7 @@ function set_group!(m::Model, names, group=nothing)
         push!(changed, name)
         kind == "block" || continue
         collection, blk = _ed_find(m, name)
-        _BK_SINGULAR[collection] in _ED_HOLDS_INVENTORY || continue
+        _BK_SINGULAR[collection] in HOLDS_INVENTORY || continue
         attached = Any[t for t in _py_iter(get(m.raw, "transfers", nothing))
                        if t isa AbstractDict && get(t, "from", nothing) == name]
         append!(attached, Any[i for i in _py_iter(get(m.raw, "inflows", nothing))

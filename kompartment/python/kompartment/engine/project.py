@@ -20,6 +20,7 @@ import numpy as np
 
 from .. import decay as _decay
 from ..blocks import joined_targets, point_pairs
+from ..ends import no_flux_why
 from ..errors import KompartmentError
 from ..io.csv import JS_WHITESPACE, js_to_number
 from ..io.datalinks import unresolved as unresolved_links
@@ -1215,7 +1216,13 @@ class Project:
                 raise ValidationError(f"Absolute tolerance{at} must be a number greater than zero "
                                       f"(got {js_text(holder['abstol'])})", c['qname'])
         compartments = {c['qname'] for c in self.blocks['compartments']}
-        paths = {b['qname'] for b in self.blocks['farfields'] + self.blocks['waste_packages']}
+        packages = {b['qname'] for b in self.blocks['waste_packages']}
+        paths = {b['qname'] for b in self.blocks['farfields']} | packages
+
+        def kind_of(name: Any) -> Optional[str]:
+            """What an end of a flux is, as :func:`no_flux_why` asks: a compartment is as the world outside is."""
+            return None if name is None or name in compartments else 'waste_package' if name in packages else 'farfield'
+
         releasing: Dict[str, str] = {}
         for t in self.blocks['transfers']:
             if js_key(t.get('from')) not in paths:
@@ -1232,14 +1239,14 @@ class Project:
                 if t.get(end) is not None and not (isinstance(t[end], str) and (t[end] in compartments
                                                                                 or t[end] in paths)):
                     raise ValidationError(f"Unknown {what} compartment '{js_text(t[end])}'", t['name'])
-            if t.get('from') is not None and t['from'] in paths:
-                if t.get('multiply_by_donor') is not False:
-                    raise ValidationError(f"'{t['from']}' is a far-field path, so there is no single donor inventory "
-                                          'to multiply by: a release carries the flux out of the path itself.',
-                                          t['name'])
-                if t.get('to') is not None and t['to'] in paths:
-                    raise ValidationError('A release from one far-field path cannot be delivered straight into '
-                                          'another: give it a compartment in between.', t['name'])
+            if t.get('from') is not None and t['from'] in paths and t.get('multiply_by_donor') is not False:
+                is_, itself = (('a set of waste packages', 'the packages themselves') if t['from'] in packages
+                               else ('a far-field path', 'the path itself'))
+                raise ValidationError(f"'{t['from']}' is {is_}, so there is no single donor inventory to multiply by: "
+                                      f'a release carries the flux out of {itself}.', t['name'])
+            apart = no_flux_why(kind_of(t.get('from')), kind_of(t.get('to')), t)
+            if apart:
+                raise ValidationError(f'{apart}.', t['name'])
             if t.get('from') is None and t.get('to') is None:
                 raise ValidationError('A transfer must have a source, a target, or both', t['name'])
             if t.get('from') == t.get('to'):
@@ -1248,6 +1255,9 @@ class Project:
             if js_key(s.get('to')) not in compartments and js_key(s.get('to')) not in paths:
                 raise ValidationError('A source needs a compartment to go into' if s.get('to') is None
                                       else f"Unknown target compartment '{js_text(s['to'])}'", s['name'])
+            apart = no_flux_why(None, kind_of(s['to']), {'to': s['to']})
+            if apart:
+                raise ValidationError(f'{apart}.', s['name'])
         holds = {b['qname']: b for b in self.blocks['compartments'] + self.blocks['farfields']
                  + self.blocks['waste_packages']}
 

@@ -151,8 +151,14 @@ def _undefined(v: Any) -> bool:
 
 
 def read_model_file(path: PathLike) -> dict:
-    """The model a ``.json``, ``.json.gz``/``.gz`` or ``.zip`` file holds."""
+    """The model a ``.json``, ``.json.gz``/``.gz`` or ``.zip`` file holds.
+
+    Raises :class:`kompartment.ModelShapeError` for one that has not the form of
+    a model, with where in it and what, as the application refuses to open it.
+    """
+    from .modelshape import check_shape
     p = Path(path)
+    shown = p.name
     data = p.read_bytes()
     if data[:2] == b'\x1f\x8b':
         data = gzip.decompress(data)
@@ -165,18 +171,15 @@ def read_model_file(path: PathLike) -> dict:
         if any(re.search(r'(^|/)model\.xml$', n, re.I | re.A) for n in entries):
             raise ValueError(f"'{p.name}' is an Ecolego project (it holds a model.xml); import it with "
                              'Model.from_eco rather than opening it as a model.')
-        name = next((n for n in entries if not n.startswith('results/') and n.lower().endswith('.json')), None)
-        if name is None:
+        shown = next((n for n in entries if not n.startswith('results/') and n.lower().endswith('.json')), '')
+        if not shown:
             raise ValueError(f"'{p.name}' is a ZIP archive with no model in it \u2014 no .json file and no "
                              f"model.xml. It holds {', '.join(list(entries)[:4])}.")
-        data = entries[name]
+        data = entries[shown]
     # UTF-8 as the application decodes a file: a byte-order mark dropped, what is not UTF-8 U+FFFD.
     text = data.decode('utf-8', 'replace')
     text = text[1:] if text.startswith('\ufeff') else text
-    model = json.loads(text)
-    if not isinstance(model, dict):
-        raise ValueError(f"'{p.name}' does not hold a model: a model is one JSON object")
-    return model
+    return check_shape(json.loads(text), shown)
 
 
 def slug(name: Any) -> str:

@@ -8,9 +8,9 @@ files as somebody may have written them in a text editor, drawn at random
 
 * ``text/NAME.input.json``: the model as given (an Ecolego project as the
   importer hands it over, before anything is normalised);
-* ``text/NAME.expected.json``: ``kp.Model.from_dict(raw).to_json()``, the text
-  the Julia package's ``to_json(Model(raw))`` must equal byte for byte -- or
-  ``text/NAME.error.txt`` when Python refuses the model;
+* ``text/NAME.expected.json``: ``kp.Model.from_dict(raw).to_json()``, whatever
+  the form of ``raw``: the text the Julia package's ``to_json`` must equal byte
+  for byte -- or ``text/NAME.error.txt`` when Python refuses the model;
 * ``text/NAME.saved.json``: the file ``Model.save`` writes, stamped at
   ``SAVED_STAMP`` (``saved``, and ``created`` when the model has no date of
   its own);
@@ -42,6 +42,9 @@ from typing import Any, Dict, List
 
 HERE = Path(__file__).resolve().parent
 EXAMPLES = HERE.parent.parent / 'examples'
+sys.path.insert(0, str(HERE.parent.parent / 'python' / 'tests'))
+
+from helpers import any_form, by_hand  # noqa: E402 -- the package's own tests'
 
 #: The time ``NAME.saved.json`` is stamped with.
 SAVED_STAMP = '2026-01-02T03:04:05.678Z'
@@ -585,8 +588,6 @@ def legacy() -> Dict[str, Dict[str, Any]]:
 def written_by_hand() -> Dict[str, Dict[str, Any]]:
     """Files as a text editor or an older version leaves them, drawn at random: the ones the Python package's own
     tests hold to the application's."""
-    sys.path.insert(0, str(HERE.parent.parent / 'python' / 'tests'))
-    from helpers import by_hand
     rng = random.Random(20261227)
     return {f'by-hand-{k:03d}': by_hand(rng) for k in range(int(os.environ.get('KOMPARTMENT_OPENING_FUZZ', '60')))}
 
@@ -606,8 +607,15 @@ def dumps(value: Any) -> str:
     return kdumps(value, 2)
 
 
-def write(out: Path, name: str, raw: Dict[str, Any], source: str = '') -> str:
+def opened(raw: Dict[str, Any]) -> Any:
+    """``raw`` as a model, from the text that is written of it, so that both sides start from the same JSON. Its form
+    is not looked at first: some of them hold what no file may, and a program may have put into a model."""
     import kompartment as kp
+    with any_form():
+        return kp.Model.from_dict(json.loads(dumps(raw)))
+
+
+def write(out: Path, name: str, raw: Dict[str, Any], source: str = '') -> str:
     text = out / 'text'
     text.mkdir(parents=True, exist_ok=True)
     (text / f'{name}.input.json').write_text(dumps(raw), encoding='utf-8')
@@ -618,8 +626,7 @@ def write(out: Path, name: str, raw: Dict[str, Any], source: str = '') -> str:
         if stale.exists():
             stale.unlink()
     try:
-        # From the text written, so that both sides start from the same JSON.
-        expected = kp.Model.from_dict(json.loads(dumps(raw))).to_json()
+        expected = opened(raw).to_json()
     except Exception as e:  # noqa: BLE001 - the refusal is the fixture
         (text / f'{name}.error.txt').write_text(f'{type(e).__name__}: {e}', encoding='utf-8')
         return f'error: {type(e).__name__}: {e}'
@@ -632,11 +639,10 @@ def write(out: Path, name: str, raw: Dict[str, Any], source: str = '') -> str:
 def write_projects(text: Path, name: str, raw: Dict[str, Any]) -> None:
     """The engine's Project of the model, and of it with its transports
     written out, where the engine takes the model that far."""
-    import kompartment as kp
     from kompartment.engine import Project
     from kompartment.engine.transport import expand_transports
     try:
-        project = Project(kp.Model.from_dict(json.loads(dumps(raw))).to_dict())
+        project = Project(opened(raw).to_dict())
     except Exception:  # noqa: BLE001 - a model the engine refuses has no Project to compare
         return
     (text / f'{name}.project.json').write_text(dumps(project.to_json()), encoding='utf-8')
@@ -651,9 +657,8 @@ def write_projects(text: Path, name: str, raw: Dict[str, Any]) -> None:
 
 def saved_text(raw: Dict[str, Any]) -> str:
     """What ``Model.save`` writes for ``raw``, stamped at ``SAVED_STAMP``."""
-    import kompartment as kp
     import kompartment.model as kmodel
-    m = kp.Model.from_dict(json.loads(dumps(raw)))
+    m = opened(raw)
     real = kmodel._stamp
     kmodel._stamp = lambda when=None: SAVED_STAMP
     try:

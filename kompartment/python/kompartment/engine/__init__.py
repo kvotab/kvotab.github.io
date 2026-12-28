@@ -19,6 +19,7 @@ the equations come to before any of them. :class:`kompartment.Model` has a
 method for each.
 """
 
+from ..modelshape import check_shape
 from .atstart import run_scenarios, values_at_start
 from .builder import BuildError, build_system
 from .calibrate import calibrate
@@ -50,7 +51,7 @@ def run(model, *, on_progress=None, workers=None, compiled='auto', **simulation)
         if simulation:
             raise TypeError('simulation overrides need a model, not a loaded Project')
         return _run(model, on_progress=on_progress, workers=workers, compiled=compiled)
-    data = dict(model)
+    data = dict(check_shape(model))
     if simulation:
         data['simulation'] = {**(data.get('simulation') or {}), **simulation}
     return _run(Project(data), on_progress=on_progress, workers=workers, compiled=compiled)

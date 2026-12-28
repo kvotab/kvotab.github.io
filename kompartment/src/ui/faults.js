@@ -169,7 +169,7 @@ export function saidOfRun({ name, message } = {}, doing = 'The calculation') {
 
 /** What an error is about, by the name of its class. */
 const ABOUT = {
-	BuildError: 'the model', EditError: 'the model', ArrangementError: 'the model',
+	BuildError: 'the model', EditError: 'the model', ArrangementError: 'the model', ModelShapeError: 'the model',
 	ParseError: 'an equation', IndexError: 'index lists', FunctionError: 'a function', LookupError: 'a lookup table',
 	TransportError: 'a transport', FarfError: 'a far-field path', LaplacePathError: 'a far-field path', ProfileError: 'a profile',
 	OptimiseError: 'the optimisation', DataTableError: 'the data file',

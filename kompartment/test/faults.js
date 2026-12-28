@@ -11,6 +11,7 @@
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
 	aboutOf, faultLog, faultOf, faultReport, isMemory, isProgramFault, meaningOf, MOST, MOST_PRESSES, placeOf, pressName, pressTrail,
 	saidOfRun, sizeOf,
@@ -160,6 +161,8 @@ test('what stands beside a problem is words, and not the name of a class of the 
 	}
 	assert(aboutOf({ name: 'ZipError' }) === 'the file' && aboutOf({ name: 'SolverError' }) === 'the run' && aboutOf({}) === 'the run', 'the kind of it');
 	assert(aboutOf({ name: 'ValidationError', blockName: 'Lake' }) === 'settings' && aboutOf({ name: 'ValidationError' }) === 'the model', 'a setting of a block, and the model');
+	// What an engine in Python, Julia or C++ calls a model without the form of one, which here has words for a name.
+	assert(aboutOf({ name: 'ModelShapeError' }) === 'the model', 'the form of a model');
 	// What was being done says more than the kind, except about a block; and an error that has words for a name keeps them.
 	assert(aboutOf({ name: 'ZipError' }, 'Open') === 'Open' && aboutOf({ name: 'ParseError', blockName: 'Lake' }, 'Open') === 'an equation', 'what was being done');
 	assert(aboutOf({ name: 'Model file' }, 'Open') === 'Model file' && aboutOf({ name: 'constructor' }) === 'constructor' && aboutOf({ name: 'hasOwnPropertyError' }) === 'the run', 'a name of its own');
@@ -324,8 +327,8 @@ test('every model in the repository has the form asked for and only keys the for
 	let n = 0;
 	for (const [file, m] of models()) {
 		n += 1;
-		// Three that are wrong on purpose, for the ports to refuse as this tool does.
-		const wrong = shapeProblems(m).filter((p) => !/^“(n_f|value|targets)” of /.test(p));
+		// Two that are wrong on purpose: what a block makes of them where its form was not asked for.
+		const wrong = shapeProblems(m).filter((p) => !/^“(n_f|targets)” of /.test(p));
 		assert(!wrong.length, `${file}: ${wrong[0]}`);
 		const odd = unknownKeys(migrateKeys(structuredClone(m)));
 		assert(!odd.length, `${file}: ${odd[0]?.message}`);
@@ -401,6 +404,9 @@ test('a file of the wrong form is refused by where it is wrong, and one that is 
 		[{ app: { pages: [{ components: 5 }] } }, '“components” of number 1 in “pages” of “app” is a number, and should be a list'],
 		// Under the older spelling of a key as well.
 		[{ indexLists: 5 }, '“indexLists” is a number, and should be a list'],
+		// An object where a path or a name belongs, by its number: it is no block, whatever name it has.
+		[{ systems: ['Geo', { name: 'Bio' }] }, 'number 2 in “systems” is an object in braces, and should be a plain value'],
+		[{ parameters: [{ name: 'k', index_lists: [{ name: 'Site' }] }] }, 'number 1 in “index_lists” of the parameter k is an object in braces, and should be a plain value'],
 	];
 	for (const [m, want] of cases) assert(t(m) === `x.json does not have the form of a model: ${want}.`, `${json(m)}: ${t(m)}`);
 	// Four places are named, and how many more there are.
@@ -421,6 +427,29 @@ test('a file of the wrong form is refused by where it is wrong, and one that is 
 		{ transfers: [{ name: 'T', from: null, to: 'A', alias: { transfer: 'x' } }] },
 	];
 	for (const m of fine) assert(checkShape(m) === m, `${json(m)}: ${t(m)}`);
+	// `default`, an older name of a block's value, may be all that the value may, and is read as it.
+	const older = {
+		name: 'x', nuclides: ['I-129'], lookups: [{ name: 'Q', default: [[0, 1], [10, 2]] }],
+		compartments: [{ name: 'A', default: { 'I-129': '5' } }, { name: 'B', default: '3' }],
+	};
+	assert(checkShape(older) === older, t(older));
+	ed.materialiseShorthand(older);
+	assert(json(older.lookups[0].points) === '[[0,1],[10,2]]' && json(older.compartments.map((c) => [c.initial, (c.entries ?? []).map((e) => e.initial)])) === '[["0",["5"]],["3",[]]]', json(older));
+});
+
+test('the engines read the form of a model from the table here, and are held to what is said here of a file without it', async () => {
+	const { modelShapeCases } = await import('./modelshape-fixtures.mjs');
+	const cases = modelShapeCases();
+	const kept = JSON.parse(src('./fixtures/modelshape.json')).cases;
+	assert(json(kept) === json(cases), 'test/fixtures/modelshape.json is not what `node test/modelshape-fixtures.mjs` writes now: write it again');
+	assert(cases.length > 1000 && cases.filter((c) => !c.said).length > 5, `${cases.length} files`);
+	// A wrong value in every kind of block, in its entries and in the settings of a run.
+	for (const kind of [...COLLECTIONS, 'simulation', 'index_lists']) {
+		assert(cases.filter((c) => c.said && c.text.includes(`"${kind}":`)).length > 5, `${kind} is hardly looked at`);
+	}
+	const { spawnSync } = await import('node:child_process');
+	const data = spawnSync(process.execPath, [fileURLToPath(new URL('../python/tools/gen_data.mjs', import.meta.url)), '--check'], { encoding: 'utf8' });
+	assert(data.status === 0 && /modelshape/.test(data.stdout), `${data.stdout}${data.stderr}`);
 });
 
 test('a key the format has not got is named, with the key probably meant and how many have it', () => {

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
+from ..modelshape import check_shape
 from .builder import build_system
 from .nonfinite import start_warnings
 from .project import Project
@@ -128,7 +129,7 @@ def run_scenarios(model: Any, scenarios: Optional[Sequence[str]] = None, *, work
     elif isinstance(model, Project):
         raw = model.to_json()
     else:
-        raw = dict(model)
+        raw = dict(check_shape(model))
     if simulation:
         raw['simulation'] = {**(raw.get('simulation') or {}), **simulation}
     names = list(scenarios) if scenarios is not None else Project(raw).scenarios

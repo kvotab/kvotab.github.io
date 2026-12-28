@@ -34,6 +34,7 @@ const FILES = [
     "engine/flows.jl",
     "engine/profiles.jl",
     "model/normalise.jl",
+    "model/modelshape.jl",
     "model/edit.jl",
     "solvers/runtests.jl",
     "solvers/sparselu.jl",

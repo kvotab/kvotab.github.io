@@ -796,13 +796,23 @@ the two compartments it joins, which puts the arrow in the middle.
 
 **The rest of every block's menu is in the same three parts**: what to make from
 it, what to put on the clipboard, and what to do with the block itself — *Move
-into*, *Disable*, *Delete* — in that order. A compartment is the one with anything to
-make, under an **Add** heading: **Inflow**, an inflow from outside the
-model, and **Transfer to** with every other compartment and *outside the model*
-(one you are already joined to says how many transfers run there; picking it
-adds another). A transfer offers **Starts at** and **Ends at** instead, each
-listing the compartments and outside, which is the way to re-attach an end onto
-a compartment that is currently off screen.
+into*, *Disable*, *Delete* — in that order. A compartment has the most to make,
+under an **Add** heading: **Inflow**, an inflow from outside the model, and
+**Transfer to** with every other compartment, every far-field pathway and
+*outside the model* (one you are already joined to says how many transfers run
+there; picking it adds another). A far-field pathway takes an **Inflow** too,
+and it and a set of waste packages have **Release to**: the compartment their
+one release goes to, or outside the model. Once that line is drawn, picking
+another place moves it there.
+
+A transfer offers **Starts at** and **Ends at** instead, and an inflow **Flows
+into**, each listing the blocks that end can be at, which is the way to
+re-attach an end onto one that is currently off screen. In all of these lists,
+where the model has compartments, far-field pathways and waste packages, each
+kind stands under its name, and one that can never be there says why: nothing
+flows into waste packages, and a release is not delivered straight into a
+pathway. A pathway or a set of packages whose release already goes somewhere is
+listed with where, and cannot be the start of a second line.
 
 **A connection cannot be taken anywhere on its own.** *Cut*, *Copy* and *Move
 into* are declined on a transfer or a source term selected by itself, and say
@@ -8152,17 +8162,20 @@ them.
 A path is a block with a connection at each end, drawn like any other.
 
 **In.** Anything delivered to a path lands in its first fracture cell — the
-inlet end of the fracture, where the water enters. Three ways to send it there:
+inlet end of the fracture, where the water enters. Four ways to send it there:
 
 - **drag a transfer onto it** — from a compartment's right edge, as for any
   other connection. The path lights up as a target like a compartment does;
-- **a source term**, for an input from outside the model: right-click the
-  canvas, **Inflow ▸**, and the path is in the list beside the
-  compartments;
+- **pick it in a menu** — right-click the compartment, **Transfer to ▸**, and the
+  path is in the list wherever in the model it is;
+- **a source term**, for an input from outside the model: right-click the path,
+  **Inflow** — or the canvas, **Inflow ▸**, where the path is in the list beside
+  the compartments;
 - **the Matrix tab**, where a path is a row and a column both: right-click the
   cell where a compartment's row crosses its column.
 
-**Out.** Drag from the path's own right edge onto a compartment and you get a
+**Out.** Drag from the path's own right edge onto a compartment, or right-click
+the path and pick the compartment under **Release to ▸**, and you get a
 **release**: an ordinary-looking transfer whose rate is **not editable**,
 because it *is* the flux out of the far end of the path, which the block has
 already worked out. The panel shows it rather than offering it — a rate you
@@ -8179,10 +8192,10 @@ What a release cannot do is end at another path. A path's inlet takes an
 inventory per unit time and a release is exactly that, but chaining two of them
 with nothing in between hides where the mass is; put a compartment between.
 
-What you cannot do is draw a transfer *out* of one. The release has already
-left the path — the outflow boundary condition takes it off the last cell — so
-a transfer taking from it would be taking the same mass twice, and the model
-says so rather than letting you.
+Nor is there an ordinary transfer out of a path, a rate coefficient times what
+the path holds. The release has already left it — the outflow boundary condition
+takes it off the last cell — so a transfer that also took from what is held
+would take the same mass twice, and a file with one in it is refused.
 
 ### What it may be indexed by
 
@@ -8626,7 +8639,9 @@ A repository's inventory does not start in the water. It starts inside
 packages — canisters, drums, concrete moulds — and reaches the near field only
 as those fail and the waste form inside them dissolves. **Waste packages** is
 that as one block: add it from the canvas menu (or `waste_packages` in the file), give it the inventory, say how
-the packages fail, and draw its release into a compartment.
+the packages fail, and send its release to a compartment: drag from its right edge, or right-click it and pick the
+compartment under **Release to ▸**. Nothing flows into it, and its release is not delivered straight into a
+far-field pathway: put a compartment between.
 
 | Setting | What it is |
 |---|---|

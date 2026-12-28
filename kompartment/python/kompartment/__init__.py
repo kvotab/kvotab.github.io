@@ -32,7 +32,7 @@ from .blocks import (
 )
 from .distributions import make_pdf
 from .equations import EquationSyntaxError
-from .errors import EditError, KompartmentError, ValidationError
+from .errors import EditError, KompartmentError, ModelShapeError, ValidationError
 from .groups import group_id, is_group_id, split_group_id
 from .jsonio import dumps, read_model_file, write_model_file
 from .model import IndexList, Model, Shape, View
@@ -45,7 +45,7 @@ __all__ = [
     'Block', 'Compartment', 'Transfer', 'Inflow', 'Parameter', 'Expression', 'Lookup',
     'IndexReduction', 'BlockReduction', 'Function', 'MinMax', 'RunningMean', 'Snapshot',
     'Delay', 'Trigger', 'Farfield', 'WastePackage', 'Event',
-    'KompartmentError', 'EditError', 'ValidationError', 'EquationSyntaxError',
+    'KompartmentError', 'EditError', 'ModelShapeError', 'ValidationError', 'EquationSyntaxError',
     'decay', 'distributions', 'make_pdf', 'dumps', 'read_model_file', 'write_model_file',
     'group_id', 'is_group_id', 'split_group_id',
     'load', 'new', 'run', 'load_results',

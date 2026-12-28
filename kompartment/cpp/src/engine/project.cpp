@@ -293,6 +293,21 @@ std::string summed_dims_why(const std::string& flux, const std::string& end, con
            " Give both ends the same dimensions, or tick \"sum extra indices\" on '" + flux + "' to ask for that total on purpose.";
 }
 
+/// Why no flux runs from one block into another, or empty where one may (`noFluxWhy`,
+/// src/domain/ends.js): nothing flows into waste packages -- what is in them was there at the start,
+/// and leaves as their release -- and a release, out of a path or out of packages (`releasing`, the
+/// both), is not delivered straight into a path: with nothing in between, where the mass is would be
+/// nowhere to be read. Null is outside the model.
+std::string no_flux_why(const Json& from, const Json& to, const std::unordered_set<std::string>& packages,
+                        const std::unordered_set<std::string>& releasing) {
+    if (!to.is_string()) return "";
+    if (packages.count(to.as_string()))
+        return "'" + to.as_string() + "' is a set of waste packages: nothing flows into them, their release comes out";
+    if (releasing.count(to.as_string()) && from.is_string() && releasing.count(from.as_string()))
+        return "A release from " + from.as_string() + " cannot be delivered straight into " + to.as_string() + ": give it a compartment in between";
+    return "";
+}
+
 std::string compact(const Json& v) { return json_text(v, 0); }
 
 }  // namespace
@@ -1446,8 +1461,9 @@ void Project::validate() {
             throw ValidationError("Absolute tolerance" + at + " must be a number greater than zero (got " + js_text(v0) + ")", c.get("qname").as_string());
         }
     }
-    std::unordered_set<std::string> compartments, paths;
+    std::unordered_set<std::string> compartments, packages, paths;
     for (const Json& c : blocks_of("compartments")) compartments.insert(c.get("qname").as_string());
+    for (const Json& b : blocks_of("waste_packages")) packages.insert(b.get("qname").as_string());
     for (const char* c : {"farfields", "waste_packages"})
         for (const Json& b : blocks_of(c)) paths.insert(b.get("qname").as_string());
     auto in = [](const std::unordered_set<std::string>& set, const Json& v) { return v.is_string() && set.count(v.as_string()) != 0; };
@@ -1469,13 +1485,14 @@ void Project::validate() {
         std::string tname = js_str(t.get("name"));
         if (!fr.is_null() && !in(compartments, fr) && !in(paths, fr)) throw ValidationError("Unknown source compartment '" + js_text(fr) + "'", tname);
         if (!to.is_null() && !in(compartments, to) && !in(paths, to)) throw ValidationError("Unknown target compartment '" + js_text(to) + "'", tname);
-        if (in(paths, fr)) {
-            if (!is_false(t.get("multiply_by_donor")))
-                throw ValidationError("'" + js_str(fr) + "' is a far-field path, so there is no single donor inventory to multiply by: a release "
-                                      "carries the flux out of the path itself.", tname);
-            if (in(paths, to))
-                throw ValidationError("A release from one far-field path cannot be delivered straight into another: give it a compartment in between.", tname);
+        if (in(paths, fr) && !is_false(t.get("multiply_by_donor"))) {
+            const bool waste = in(packages, fr);
+            throw ValidationError("'" + js_str(fr) + "' is " + (waste ? "a set of waste packages" : "a far-field path") +
+                                  ", so there is no single donor inventory to multiply by: a release carries the flux out of " +
+                                  (waste ? "the packages themselves" : "the path itself") + ".", tname);
         }
+        const std::string apart = no_flux_why(fr, to, packages, paths);
+        if (!apart.empty()) throw ValidationError(apart + ".", tname);
         if (fr.is_null() && to.is_null()) throw ValidationError("A transfer must have a source, a target, or both", tname);
         if (fr == to) throw ValidationError("Source and target are both '" + js_text(fr) + "'", tname);
     }
@@ -1484,6 +1501,8 @@ void Project::validate() {
         if (!(in(compartments, to) || in(paths, to)))
             throw ValidationError(to.is_null() ? std::string("A source needs a compartment to go into")
                                                : "Unknown target compartment '" + js_text(to) + "'", js_str(s.get("name")));
+        const std::string apart = no_flux_why(Json::null_value, to, packages, paths);
+        if (!apart.empty()) throw ValidationError(apart + ".", js_str(s.get("name")));
     }
     std::unordered_map<std::string, Json> holds;
     for (const char* c : {"compartments", "farfields", "waste_packages"})

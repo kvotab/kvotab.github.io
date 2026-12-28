@@ -51,6 +51,8 @@ include("engine/farfield_domain.jl")
 include("model/keys.jl")
 include("model/simulation.jl")
 include("model/normalise.jl")
+include("model/modelshape.jl")
+include("model/ends.jl")
 
 # --- the engine ----------------------------------------------------------------------
 include("engine/timeseries.jl")
@@ -145,7 +147,7 @@ export Model, Results, System, Project, from_json, to_json, save, simulation, se
        run_file, outputs, labels, series, series_many, to_csv, to_dict, to_matrix, total, mass_balance,
        held_at_zero, dydt, initial_state, evaluate_algebraic!, import_ecolego, results_tree, write_hdf5,
        write_results_hdf5, run_scenarios, scenarios_tree, write_scenarios_hdf5, values_at_start, run_log,
-       load_results, DatasetError,
+       load_results, DatasetError, ModelShapeError,
        run_probabilistic, run_tornado, run_gsa, run_realisation, ProbabilisticResults, realisations,
        on_own_times, times_of, own_series,
        quantiles, realisations_mean, median_spread, bands, what_drove, tornado_table, probabilistic_tree,

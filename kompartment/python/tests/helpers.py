@@ -11,6 +11,7 @@ import sys
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = HERE.parent
@@ -44,6 +45,13 @@ def app(task: str, **request: Any) -> Dict[str, Any]:
 
 def example(name: str) -> Dict[str, Any]:
     return json.loads((EXAMPLES / f'{name}.json').read_text('utf-8'))
+
+
+def any_form() -> Any:
+    """While this is entered a model is made whatever its form, as the application's code makes one when it is
+    asked here: what becomes of a value that no file may have, and that a program may have put into a model all
+    the same."""
+    return mock.patch('kompartment.model.check_shape')
 
 
 def audit_model(solver: str = 'ndf') -> Dict[str, Any]:

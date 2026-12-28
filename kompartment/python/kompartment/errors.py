@@ -22,6 +22,18 @@ class EditError(KompartmentError, ValueError):
         self.detail = detail
 
 
+class ModelShapeError(KompartmentError, ValueError):
+    """A file, or a dictionary, that has not the form of a model: a list where an
+    object belongs, a block that is a number. The message says where and what, as
+    the application says it; ``problems`` lists every place, a sentence each (the
+    first hundred).
+    """
+
+    def __init__(self, message: str, problems: Optional[List[str]] = None) -> None:
+        super().__init__(message)
+        self.problems = problems or []
+
+
 class ValidationError(KompartmentError):
     """What Kompartment's own validator found wrong with a model.
 

@@ -50,6 +50,7 @@ exercise `domain/` and `sim/` directly, which is why they can be plain Node.
 | `src/ode/solvers.js` | The catalogue: names, blurbs, and which settings each method reads |
 | `src/domain/project.js` | The block types and the normalised project |
 | `src/domain/edit.js` | Every editing operation, as pure functions over the project |
+| `src/domain/ends.js` | Which blocks a flux may run between, for everything that joins two of them. See *What a flux may run between* |
 | `src/domain/keys.js` | Migration: old key spellings and old solver ids, so a saved file still opens |
 | `src/domain/indexlists.js` | Index lists, sub-sets, mappings and index resolution |
 | `src/domain/systems.js` | Sub-systems and qualified names |
@@ -4216,6 +4217,43 @@ once it is written (`stampSaved`, `adoptStamps`). A step carries them across
 (`keepStamps`), since putting the model back as it was does not put back the
 time it was saved; they are never recorded as an edit, the fingerprint does
 not read them, and the version report leaves them out.
+
+## What a flux may run between
+
+`src/domain/ends.js` is the one place that says which blocks a transfer or a
+source term can join, and everything that joins two blocks asks it: `Project`
+as it reads a file, the edits (`addTransfer`, `addSource`, `setConnectionEnd`,
+`setRelease`), the squares of the transfer grid (`apartWhy`), a line let go on
+the diagram (`_legalEnds`), the diagram's menus (`_endItems`) and the lists in
+the panel. The engines in Python, Julia and C++ have it too, in the same words.
+
+Three kinds hold an inventory (`HOLDING`): compartments, far-field pathways and
+sets of waste packages. Two rules keep some pairs of them apart (`noFluxWhy`),
+and both go by the kinds alone, outside the model being `null`:
+
+- nothing flows into waste packages. What is in them was there at the start, and
+  a flux into them has no inventory to land in;
+- a release, out of a pathway or out of packages, is not delivered straight into
+  a pathway. A compartment between the two is where the mass can be read.
+
+A third is of one block rather than of a pair: a release is one quantity, so it
+is drawn out of its block once (`releaseTaken`), and a second line would deliver
+the whole of it again.
+
+`endChoices(project, end, other)` answers all three for every block at once,
+which is what a menu, a list or the marks under a dragged line need: the kinds
+the model has, each with why nothing of it can be there or with its blocks, and
+each block with what keeps that one away. It reads the transfers once, however
+many blocks there are. A menu writes a kind that can never be there as its
+heading and the reason, not as a row for every block of it; a block that cannot
+is there, greyed, with where its release goes already.
+
+A pathway or a set of packages has **Release to** in its menu, not **Transfer
+to**: it is a choice of one place, as the panel's *Release* is, so a pick when a
+line is drawn already moves that line (`_moveEnd`).
+
+test/ends.js holds every way of joining two blocks to the rule, for each pair of
+them in either direction.
 
 ## The compartment and transfer dimensions
 
@@ -9092,15 +9130,37 @@ the open model half replaced behind it.
 
 **Only the containers are looked at**: whether a value is a list, an object or
 neither. Whether a plain value is a number or a text is left to what reads it.
-Nothing is refused that could be opened without the check, which is why `null` is
-as good as left out and a list of one name may be written as the name. The form
-is a table beside the code that reads it (`BLOCKS`, `SIMULATION`, `MODEL`), and
-three tests hold it to the rest: every model in the repository passes, a block of
-every kind that the editor makes does, and so does every setting of the solvers'.
+Nothing of the format is refused, in whichever of its ways it is written: `null` is
+as good as left out, a list of one name may be written as the name, and a block's
+value may stand under its older name, `default`. The form is a table beside the code
+that reads it (`BLOCKS`, `SIMULATION`, `MODEL_SHAPE`), and three tests hold it to the
+rest: every model in the repository passes, a block of every kind that the editor
+makes does, and so does every setting of the solvers'.
 
 `checkShape` throws with the first four places, named by the innermost thing that
 has a name. Files, links and the JSON tab all go through it, and `setModel` makes
 the new model ready before it lets go of anything of the open one.
+
+**The engines refuse the same files in the same words** (`ModelShapeError`;
+`modelshape.py`, `modelshape.jl` and `modelshape.cpp`). A language that walks an
+empty object as it walks an empty list would run a file with `"entries": {}` less
+the entries somebody wrote, and say of `"transfers": 5` whatever it says of a number
+that is walked. They have no table of their own: `python/tools/gen_data.mjs` writes
+`MODEL_SHAPE`, with the older spellings of the keys, as `data/modelshape.json` for
+Python and for Julia, and `cpp/tools/embed_data.py` compiles that into the C++
+engine. So a key added to the table here takes those two commands, and each suite
+says when they have not been run. What is said is held to
+`test/fixtures/modelshape.json`, the application's own answers for a wrong value in
+every place the format has, which `test/modelshape-fixtures.mjs` writes; the Python
+tests put every kind of value in every place beside, and ask the application through
+Node.
+
+They look where a model comes in from outside: a file, a text, a dictionary given
+to `Model`, to a run or to an analysis, the model in a run's archive, and a job
+from `serve.py`. `Project` does not, here or there: it is given what has been
+looked at. What a dictionary made in Python or Julia holds that a file cannot --
+an array, a set -- is let through wherever it stands, since only what reads it can
+say whether it will do.
 
 **A key the format has not got is not read**, and is a warning (`unknownKeys`,
 called by `modelWarnings`), with the nearest key by `nameDistance`. It runs with

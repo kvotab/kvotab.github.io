@@ -158,6 +158,9 @@ import {
 	DIS_EQUATION_KEYS, DIS_DEFAULTS, disruptionProblems, describeDisruption,
 } from './disruption.js';
 import { schemeOf, operandKeys, OPERAND_KEYS } from './availability.js';
+import {
+	HOLDS_INVENTORY, RELEASING, endpointProblem, isReleaseTransfer, noFluxBetween, releaseTaken, releaseTransfers,
+} from './ends.js';
 // An app built on the model names its blocks and indices too, and follows
 // every rename made here. See ./apps.js.
 import {
@@ -172,6 +175,10 @@ export {
 	KINDS, SINGULAR, PLURAL, allBlocks, blockIndex, findBlock, blockNames,
 	nameTaken, knownNames, nameNow, kindName, aKind,
 } from './blocks.js';
+export {
+	HOLDS_INVENTORY, RELEASING, noFluxWhy, noFluxBetween, endpointProblem, isReleaseTransfer, releaseTransfers,
+	releaseTaken, endChoices,
+} from './ends.js';
 export { integratingBlocks, integrationFingerprint } from './fingerprint.js';
 
 export class EditError extends Error {
@@ -961,88 +968,6 @@ export function connectionHome(from, to) {
 }
 
 /**
- * Whether a name may be one end of a connection, and what to say when it may
- * not.
- *
- * A compartment may be either end, and so may a far-field path: a flux
- * delivered into it lands in its first fracture cell, and what is drawn out of
- * it carries its release. A set of waste packages is only ever a donor.
- *
- * One function because the four ways to make a connection -- drawing one,
- * dragging an end onto something else, the matrix grid, a hand-written file --
- * all have to agree about it, and they did not: the diagram offered a path as
- * a target and `addTransfer` then refused it.
- *
- * @returns {string|null} what is wrong, or null
- */
-export function endpointProblem(project, name, end = 'to') {
-	const found = findBlock(project, name);
-	if (!found) return `'${name}' is not a block in this model`;
-	if (found.kind === 'compartment') return null;
-	// A far-field path is a legal endpoint either way round: a flux delivered
-	// into it lands in its first fracture cell, and a line drawn out of it
-	// carries the release out of its far end. What that line cannot do is end
-	// at another path -- a release is an inventory per unit time arriving from
-	// outside, and a path's inlet takes exactly that, but chaining two of them
-	// with nothing in between hides where the mass is.
-	if (found.kind === 'farfield') return null;
-	// Waste packages release; nothing is delivered into them. A line drawn
-	// out of the block carries what leaves the packages.
-	if (found.kind === 'waste_package') {
-		return end === 'from' ? null
-			: `'${name}' is a set of waste packages: nothing flows into them, their release comes out`;
-	}
-	return `'${name}' is not a compartment`;
-}
-
-/** The kinds whose value is a release that a transfer drawn out of them carries. */
-export const RELEASING = new Set(['farfield', 'waste_package']);
-
-/**
- * A transfer that carries a far-field path's release rather than a flux
- * between two compartments.
- *
- * Its rate is not a number anybody types: it *is* the release out of the far
- * end of the path, which the block already works out. So the equation is the
- * path's own name and the editor holds it there -- a rate that could be edited
- * would be a second answer to a question the block has already answered.
- */
-export function isReleaseTransfer(project, block) {
-	if (!block || block.from == null) return false;
-	return RELEASING.has(findBlock(project, block.from)?.kind);
-}
-
-/** The releases drawn out of one path, in the order they were drawn. */
-export function releaseTransfers(project, pathName) {
-	return (project.transfers ?? []).filter((t) => t.from === pathName);
-}
-
-/**
- * Why a second release out of a path is refused.
- *
- * A path has one release: it is the flux out of the far end of the fracture,
- * a single quantity the block works out for itself. Two transfers carrying it
- * would each deliver the whole of it, so the model would release twice what
- * the path let through -- and neither line would look wrong. The diagram, the
- * transfer grid and the panel all went through `addTransfer`, and none of them
- * stopped it.
- *
- * Not the same as a compartment, which may drain into several places at once:
- * there the rate of each is the modeller's to write, and the sum is the model.
- * Here there is nothing to divide.
- */
-export function releaseTaken(project, pathName, { allow = null } = {}) {
-	const held = releaseTransfers(project, pathName)
-		.filter((t) => qualifiedName(t) !== allow);
-	if (!held.length) return '';
-	const to = held[0].to ?? 'outside the model';
-	return `${pathName} already delivers its release to ${to}, as '${held[0].name}'. `
-		+ `A block has one release -- for a path the flux out of the far end, for `
-		+ `waste packages what leaves them -- and a second line carrying it would `
-		+ `deliver the whole of it again. Move that one, or give ${to} a transfer onward.`;
-}
-
-/**
  * Sends a path's release to a compartment, or to nowhere.
  *
  * The same edit as drawing the line on the diagram, reached from the panel for
@@ -1068,7 +993,7 @@ export function setRelease(project, pathName, to) {
 		for (const t of held) deleteBlock(project, qualifiedName(t));
 		return null;
 	}
-	const problem = endpointProblem(project, target, 'to');
+	const problem = endpointProblem(project, target, 'to') ?? noFluxBetween(project, pathName, target);
 	if (problem) throw new EditError(problem);
 
 	// Already there: nothing to do, and re-pointing a transfer at where it
@@ -1101,6 +1026,8 @@ export function addTransfer(project, from, to, { name, rate, system } = {}) {
 		const problem = endpointProblem(project, v, end);
 		if (problem) throw new EditError(problem);
 	}
+	const apart = noFluxBetween(project, from, to);
+	if (apart) throw new EditError(apart);
 	// A path has one release, and so have waste packages. See `releaseTaken`.
 	if (from != null && RELEASING.has(findBlock(project, from)?.kind)) {
 		const taken = releaseTaken(project, from);
@@ -5691,6 +5618,8 @@ export function setConnectionEnd(project, name, end, target) {
 	if (target == null && other == null) {
 		throw new EditError('A transfer needs a compartment at one end at least');
 	}
+	const apart = noFluxBetween(project, end === 'from' ? target : other, end === 'from' ? other : target);
+	if (apart) throw new EditError(apart);
 	// Moving a donor end onto a path is the other way a second release gets
 	// drawn. The line being moved does not count against the rule: pointing
 	// the one release at somewhere else is the edit this is for.
@@ -9713,9 +9642,6 @@ export function transferDims(project, block, lists = indexLists(project), index 
 	};
 	return sharedDims(lists, endDims(block.from ?? null), endDims(block.to ?? null));
 }
-
-/** The kinds a flux can run between: the ones that hold an inventory. */
-const HOLDS_INVENTORY = new Set(['compartment', 'farfield', 'waste_package']);
 
 /**
  * The compartment a transport stands for at one end of a connection.

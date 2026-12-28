@@ -11,7 +11,9 @@
 
 A Kompartment model: the project file's dictionary as the application holds
 it (`m.raw`), where it came from, and what an import from another tool
-reported.
+reported. `Model(raw)` makes one of a project dictionary, which is copied and
+brought into the shape Kompartment works on; what has not the form of a model
+is a [`ModelShapeError`](@ref).
 """
 mutable struct Model
     raw::JDict
@@ -19,7 +21,8 @@ mutable struct Model
     import_report::Any
 end
 
-Model(raw::AbstractDict; path=nothing) = Model(_normalise_raw(raw), path === nothing ? nothing : String(path), nothing)
+Model(raw::AbstractDict; path=nothing) =
+    Model(_normalise_raw(check_shape(raw)), path === nothing ? nothing : String(path), nothing)
 
 function Base.show(io::IO, m::Model)
     counts = String[]
@@ -53,7 +56,7 @@ end
 """A model from the text of a project file."""
 function from_json(text::AbstractString)
     data = parse_json(text)
-    data isa AbstractDict || throw(ArgumentError("A model is one JSON object"))
+    data isa AbstractDict || check_shape(data)
     return Model(data)
 end
 

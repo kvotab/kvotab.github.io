@@ -3940,7 +3940,7 @@ export class GraphEditor {
 			const taken = ed.releaseTaken(this.project, from);
 			if (taken) { this.hooks.onStatus?.(taken, 'warn'); return; }
 		}
-		const legal = this._legalTargets({ exclude: from, paths: !isPath });
+		const legal = this._legalEnds('to', from);
 		this.connect = { from, to: null, point: this._toModel(ev), legal };
 		this.root.setPointerCapture(ev.pointerId);
 		this.root.classList.add('is-connecting');
@@ -3957,33 +3957,29 @@ export class GraphEditor {
 	}
 
 	/**
-	 * Compartments that could legally be the far end of a connection: any but
-	 * the near end, since nothing can flow into itself. A pair that is already
-	 * joined stays a legal target -- several transfers may run between the same
-	 * two compartments, and the diagram draws them side by side.
+	 * Where one end of a line can be dropped, `other` being the block at its
+	 * other end: the blocks that can be that end of it (`endChoices`), and the
+	 * transports drawn on this canvas. A pair that is already joined stays
+	 * legal -- several transfers may run between the same two compartments, and
+	 * the diagram draws them side by side.
 	 *
-	 * A far-field path counts when the end being dragged is the receiving one:
-	 * a flux can be delivered into a path, and what comes back out is the
-	 * block's own release rather than a transfer.
+	 * A line dropped on a transport feeds its Begin, or starts at its End,
+	 * which is what `transportEndpoint` makes of the name: so only one that has
+	 * that part, since a chain that has lost it has nothing there to connect.
+	 *
+	 * @param {'from'|'to'} end
+	 * @param {string|null} other  null for outside the model
+	 * @param {string|null} moving the connection whose end it is, null for a new one
 	 */
-	_legalTargets({ exclude = null, paths = true } = {}) {
+	_legalEnds(end, other, moving = null) {
 		const out = new Set();
-		for (const c of this.project.compartments ?? []) {
-			const name = qualifiedName(c);
-			if (name === exclude) continue;
-			out.add(name);
+		for (const { why, blocks } of ed.endChoices(this.project, end, other, { moving })) {
+			if (why) continue;
+			for (const { name, near, taken } of blocks) if (!near && !taken) out.add(name);
 		}
-		if (paths) {
-			for (const f of this.project.farfields ?? []) out.add(qualifiedName(f));
-		}
-		// Nothing is delivered into waste packages: they are never a target.
-		// A transport drawn on this canvas is a target too: a line dropped on
-		// it feeds its Begin, which is what `addTransfer` makes of the name.
-		// Only the ones with a Begin to feed, since a chain that has lost its
-		// head has nothing in it to connect to.
 		for (const child of ed.childSystems(this.project, this.system ?? '')) {
-			if (child === exclude || !ed.isTransport(this.project, child)) continue;
-			if (ed.transportParts(this.project, child).begin) out.add(child);
+			if (child === other || !ed.isTransport(this.project, child)) continue;
+			if (ed.transportParts(this.project, child)[end === 'from' ? 'end' : 'begin']) out.add(child);
 		}
 		return out;
 	}
@@ -4321,7 +4317,7 @@ export class GraphEditor {
 			if (legal) {
 				this._createTransfer(from, name);
 			} else if (name && name !== from) {
-				this.hooks.onStatus?.(this._rejectReason(name), 'warn');
+				this.hooks.onStatus?.(this._rejectReason(name, 'to', from), 'warn');
 				this.render();
 			} else if (!name) {
 				this._createTransfer(from, null, `Added an outflow from ${from}.`);
@@ -4350,16 +4346,14 @@ export class GraphEditor {
 		}
 
 		if (this.drag?.kind === 'reconnect') {
-			const { name, end, legal } = this.drag;
+			const { name, end, legal, from: nearEnd } = this.drag;
 			const dropped = this._nodeAt(this._toModel(ev));
 			const finalName = dropped?.name ?? null;
 			const ok = !!finalName && legal.has(finalName);
 			this._endReconnect();
 
 			if (finalName && !ok) {
-				this.hooks.onStatus?.(
-					`${finalName} cannot be that end of ${name}.`, 'warn',
-				);
+				this.hooks.onStatus?.(this._rejectReason(finalName, end, nearEnd, name), 'warn');
 				this.render();
 				return;
 			}
@@ -4669,15 +4663,18 @@ export class GraphEditor {
 			: 'Release on empty space for an outflow';
 	}
 
-	_rejectReason(name) {
+	/**
+	 * Why a line cannot be dropped on `name`: `end` is the end of it that was,
+	 * `other` the block at its other end, and `moving` the connection, if it
+	 * was one already.
+	 */
+	_rejectReason(name, end, other, moving = null) {
 		const found = ed.findBlock(this.project, name);
-		if (found?.kind === 'farfield') {
-			return `${name} is a far-field path, and a release cannot be delivered `
-				+ `straight into another path: give it a compartment in between.`;
-		}
-		if (found?.kind === 'waste_package') {
-			return `${name} is a set of waste packages: nothing flows into them, `
-				+ `their release comes out.`;
+		if (ed.HOLDS_INVENTORY.has(found?.kind)) {
+			if (name === other) return 'A transfer cannot start and end at the same compartment.';
+			const [from, to] = end === 'from' ? [name, other] : [other, name];
+			const apart = ed.noFluxBetween(this.project, from, to);
+			return apart ? `${apart}.` : ed.releaseTaken(this.project, name, { allow: moving });
 		}
 		if (ed.isGroupId(name)) {
 			return `${ed.groupName(name)} is a group, folded up: open it out and connect to a `
@@ -4685,11 +4682,12 @@ export class GraphEditor {
 		}
 		if (!found && ed.systems(this.project).includes(name)) {
 			return ed.isTransport(this.project, name)
-				? `${name} is a transport with no Begin compartment, so there is nothing in it to feed.`
+				? `${name} is a transport with no ${end === 'from' ? 'End' : 'Begin'} compartment, so there is `
+					+ `nothing in it to ${end === 'from' ? 'start at' : 'feed'}.`
 				: `${name} is a sub-system: open it and connect to a compartment inside, or `
 					+ 'make it a transport.';
 		}
-		return `${name} is not a compartment, so it cannot be a transfer target.`;
+		return `${name} is not a compartment, so a transfer cannot ${end === 'from' ? 'start' : 'end'} at it.`;
 	}
 
 	_createTransfer(from, to, note) {
@@ -4711,14 +4709,7 @@ export class GraphEditor {
 		const conn = found.block;
 		const nearEnd = end === 'from' ? conn.to : conn.from;
 
-		// A path is a legal end either way round -- a flux goes into its first
-		// cell, a release comes out of its last -- but never at both ends of
-		// one transfer.
-		const nearIsPath = nearEnd != null
-			&& ed.RELEASING.has(ed.findBlock(this.project, nearEnd)?.kind);
-		const legal = found.kind === 'inflow'
-			? this._legalTargets({ exclude: null })
-			: this._legalTargets({ exclude: nearEnd, paths: !nearIsPath });
+		const legal = this._legalEnds(end, nearEnd ?? null, name);
 
 		this.drag = {
 			kind: 'reconnect', name, end, legal,
@@ -5864,28 +5855,48 @@ export class GraphEditor {
 		];
 	}
 
-	/** The compartments a connection end can be moved to, plus outside. */
-	_endTargets(current, forbidden, pick) {
-		const items = (this.project.compartments ?? []).map((c) => {
-			const target = qualifiedName(c);
-			return {
-				label: target,
-				hint: target === current ? 'current' : '',
-				disabled: target === current || target === forbidden,
-				title: target === forbidden
-					? 'A transfer cannot start and end at the same compartment'
-					: '',
-				onPick: () => pick(target),
-			};
-		});
-		items.push({ separator: true });
+	/**
+	 * What one end of a connection can be at, as a menu's items: the blocks
+	 * that hold an inventory, each kind under its name where the model has
+	 * several, and then outside the model. Which of them can be there is
+	 * `endChoices`, as for a line drawn on the canvas.
+	 *
+	 * A kind that never can is its name and why, once, rather than a row for
+	 * each of its blocks. A block that cannot is there, and says why: it is at
+	 * the other end, or its one release is drawn somewhere already.
+	 *
+	 * @param {'from'|'to'} end
+	 * @param {string|null} other  what is at the other end, null for outside
+	 * @param {object} how
+	 * @param {string|null} [how.current]  what the end is at now; left out for a
+	 *   connection that is not made yet
+	 * @param {string} [how.moving]  the connection, in a menu about it; left out
+	 *   in the menu of the block at the other end, which is then not in the list
+	 * @param {boolean} [how.outside]  whether the end can be outside the model
+	 * @param {(name: string) => object} [how.say]  what more a block's item says
+	 * @param {(name: string|null) => void} how.pick
+	 */
+	_endItems(end, other, { current, moving = null, outside = true, say = null, pick }) {
+		const choices = ed.endChoices(this.project, end, other, { moving })
+			.map((c) => ({ ...c, blocks: c.blocks.filter((b) => moving || !b.near) }))
+			.filter((c) => c.blocks.length);
+		const items = choices.flatMap(({ kind, why, blocks }) => [
+			...(why || choices.length > 1 ? [{ heading: ed.KIND_LABEL[kind], note: why }] : []),
+			...(why ? [] : blocks).map(({ name, near, taken }) => ({
+				label: name,
+				hint: name === current ? 'current' : near ? 'the other end' : '',
+				note: taken ? `Its release goes to ${taken.to ?? 'outside the model'} already, as ${taken.name}.` : '',
+				disabled: name === current || near || !!taken,
+				...say?.(name),
+				onPick: () => pick(name),
+			})),
+		]);
+		if (!outside) return items;
+		if (items.length) items.push({ separator: true });
 		items.push({
 			label: 'outside the model',
-			hint: current == null ? 'current' : '',
-			disabled: current == null || forbidden === null,
-			title: forbidden === null
-				? 'A transfer needs a compartment at one end'
-				: '',
+			hint: current === null ? 'current' : other == null ? 'the other end' : '',
+			disabled: current === null || other == null,
 			onPick: () => pick(null),
 		});
 		return items;
@@ -6827,29 +6838,21 @@ export class GraphEditor {
 		];
 
 		if (kind === 'compartment') {
-			// A compartment is named by its path: the list reaches across
-			// sub-systems, where two of them may be called the same thing.
-			const others = (this.project.compartments ?? [])
-				.map((c) => qualifiedName(c))
-				.filter((c) => c !== name);
-			const connect = others.map((target) => {
-				// Connecting twice is allowed -- two routes between the same
-				// places, one per process -- so this says what is already
-				// there rather than refusing.
-				const existing = ed.transfersBetween(this.project, name, target).length;
-				return {
-					label: target,
-					hint: existing ? `${existing} already` : '',
-					title: existing
-						? `Adds another transfer from ${name} to ${target}; their fluxes add`
-						: '',
-					onPick: () => this._connectTo(name, target),
-				};
-			});
-			connect.push({ separator: true });
-			connect.push({
-				label: 'outside the model',
-				onPick: () => this._connectTo(name, null),
+			// Connecting twice is allowed -- two routes between the same
+			// places, one per process -- so a target says how many transfers
+			// run there already rather than being refused.
+			const already = new Map();
+			for (const t of this.project.transfers ?? []) {
+				if (t.from === name && t.to != null) already.set(t.to, (already.get(t.to) ?? 0) + 1);
+			}
+			// Named by their paths: the list reaches across sub-systems, where
+			// two blocks may be called the same thing.
+			const connect = this._endItems('to', name, {
+				say: (target) => (already.has(target) ? {
+					hint: `${already.get(target)} already`,
+					title: `Adds another transfer from ${name} to ${target}; their fluxes add`,
+				} : null),
+				pick: (target) => this._connectTo(name, target),
 			});
 
 			// What can be made from this compartment, under a heading of its
@@ -6873,7 +6876,6 @@ export class GraphEditor {
 					// say transfer, and the menu that creates one said connect.
 					label: 'Transfer to',
 					items: connect,
-					disabled: !connect.length,
 				},
 				...adds,
 				{ separator: true },
@@ -6912,13 +6914,15 @@ export class GraphEditor {
 				{ separator: true },
 				{
 					label: 'Starts at',
-					items: this._endTargets(block.from, block.to, (to) =>
-						this._moveEnd(name, 'from', to)),
+					items: this._endItems('from', block.to ?? null, {
+						current: block.from ?? null, moving: name, pick: (at) => this._moveEnd(name, 'from', at),
+					}),
 				},
 				{
 					label: 'Ends at',
-					items: this._endTargets(block.to, block.from, (to) =>
-						this._moveEnd(name, 'to', to)),
+					items: this._endItems('to', block.from ?? null, {
+						current: block.to ?? null, moving: name, pick: (at) => this._moveEnd(name, 'to', at),
+					}),
 				},
 				// A line's bend, which a view that draws no line has nothing
 				// of to straighten.
@@ -6940,14 +6944,39 @@ export class GraphEditor {
 				{ separator: true },
 				{
 					label: 'Flows into',
-					items: (this.project.compartments ?? []).map((c) => {
-						const target = qualifiedName(c);
-						return {
-							label: target,
-							hint: target === block.to ? 'current' : '',
-							disabled: target === block.to,
-							onPick: () => this._moveEnd(name, 'to', target),
-						};
+					items: this._endItems('to', null, {
+						current: block.to ?? null, moving: name, outside: false, pick: (at) => this._moveEnd(name, 'to', at),
+					}),
+				},
+				{ separator: true },
+				...copies,
+				{ separator: true },
+				moveTo,
+				this._groupItem([name]),
+				...toggle,
+				del,
+			];
+		}
+
+		if (ed.RELEASING.has(kind)) {
+			// It has one release, so where that goes is a choice, as in the
+			// panel: with a line drawn already, a pick moves the line.
+			const [line] = ed.releaseTransfers(this.project, name);
+			return [
+				settings,
+				// A path takes a source term, as a compartment does. Nothing
+				// flows into waste packages.
+				...(kind === 'farfield' ? [
+					{ heading: 'Add' },
+					{ label: 'Inflow', onPick: () => this._addSourceTo(name) },
+					...adds,
+				] : added),
+				{ separator: true },
+				{
+					label: 'Release to',
+					items: this._endItems('to', name, {
+						...(line ? { current: line.to ?? null } : {}),
+						pick: (to) => (line ? this._moveEnd(qualifiedName(line), 'to', to) : this._connectTo(name, to)),
 					}),
 				},
 				{ separator: true },

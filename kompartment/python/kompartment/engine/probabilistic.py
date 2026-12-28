@@ -28,6 +28,7 @@ import numpy as np
 
 from ..io.csv import JS_WHITESPACE
 from ..jsonio import js_text
+from ..modelshape import check_shape
 from ..stats.correlate import correlation_pairs, iman_conover
 from ..stats.gsa import build_design, cholesky
 from ..stats.pdf import _MISSING, _to_number
@@ -580,7 +581,7 @@ def _as_project(model: Any) -> Project:
         return model
     if hasattr(model, 'project') and callable(model.project):
         return model.project()
-    return Project(model)
+    return Project(check_shape(model))
 
 
 def run_realization(model: Any, index: int, *, on_progress: Optional[Callable[[float, float], Any]] = None,

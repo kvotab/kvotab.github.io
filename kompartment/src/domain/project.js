@@ -70,6 +70,7 @@ import {
 	DIS_EQUATION_KEYS, DIS_DEFAULTS, normaliseActions, disruptionProblems,
 } from './disruption.js';
 import { OPERATIONS, AGGREGATE_OPERATIONS, joinedTargets, operationFromEco } from './reduce.js';
+import { noFluxWhy } from './ends.js';
 import {
 	EXTREMES,
 	extremeFromEco,
@@ -1313,11 +1314,12 @@ export class Project {
 		// out of it as a line to a compartment. A transfer out of a path is
 		// not an ordinary flux -- the mass has already left, taken off the
 		// last cell by the outflow condition -- so it carries the release and
-		// takes nothing from the path. See `releaseTransfers` in ./edit.js.
-		const paths = new Set([
-			...this.farfields.map((f) => f.qname),
-			...this.waste_packages.map((w) => w.qname),
-		]);
+		// takes nothing from the path. See `releaseTransfers` in ./ends.js.
+		// Waste packages release too, and nothing is delivered into them.
+		const packages = new Set(this.waste_packages.map((w) => w.qname));
+		const paths = new Set([...this.farfields.map((f) => f.qname), ...packages]);
+		const kindOf = (name) => (name == null || compartments.has(name) ? null
+			: packages.has(name) ? 'waste_package' : 'farfield');
 		// A path has one release, and so has a set of waste packages. Two
 		// lines carrying it would each deliver the whole flux, so the model
 		// would release twice what the block let go -- silently, and with
@@ -1345,21 +1347,16 @@ export class Project {
 			if (t.to != null && !compartments.has(t.to) && !paths.has(t.to)) {
 				throw new ValidationError(`Unknown target compartment '${t.to}'`, t.name);
 			}
-			if (t.from != null && paths.has(t.from)) {
-				if (t.multiply_by_donor !== false) {
-					throw new ValidationError(
-						`'${t.from}' is a far-field path, so there is no single donor `
-						+ `inventory to multiply by: a release carries the flux out of `
-						+ `the path itself.`, t.name,
-					);
-				}
-				if (t.to != null && paths.has(t.to)) {
-					throw new ValidationError(
-						'A release from one far-field path cannot be delivered straight '
-						+ 'into another: give it a compartment in between.', t.name,
-					);
-				}
+			if (t.from != null && paths.has(t.from) && t.multiply_by_donor !== false) {
+				const [is, itself] = packages.has(t.from) ? ['a set of waste packages', 'the packages themselves']
+					: ['a far-field path', 'the path itself'];
+				throw new ValidationError(
+					`'${t.from}' is ${is}, so there is no single donor inventory to multiply `
+					+ `by: a release carries the flux out of ${itself}.`, t.name,
+				);
 			}
+			const apart = noFluxWhy(kindOf(t.from), kindOf(t.to), t);
+			if (apart) throw new ValidationError(`${apart}.`, t.name);
 			if (t.from == null && t.to == null) {
 				throw new ValidationError(
 					'A transfer must have a source, a target, or both', t.name,
@@ -1374,6 +1371,8 @@ export class Project {
 				throw new ValidationError(s.to == null ? 'A source needs a compartment to go into'
 					: `Unknown target compartment '${s.to}'`, s.name);
 			}
+			const apart = noFluxWhy(null, kindOf(s.to), { from: null, to: s.to });
+			if (apart) throw new ValidationError(`${apart}.`, s.name);
 		}
 
 		// A flux reaches both of its ends one cell at a time, or it says that

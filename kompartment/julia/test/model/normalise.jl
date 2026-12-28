@@ -49,6 +49,10 @@ end
 
 model(text) = K.Model(K.parse_json(text))
 
+"""A model whose form is not looked at first: what is made of a value that no file may have, and that a program may
+have put into a model all the same."""
+unchecked(text) = K.Model(K._normalise_raw(K.parse_json(text)), nothing, nothing)
+
 @testset "a model opened and written as Python does it" begin
     @testset "without fixtures" begin
         m = model("""{"nuclides": ["Cs-137", "Sr-90"],
@@ -88,7 +92,7 @@ model(text) = K.Model(K.parse_json(text))
         @test over("\"A + B\"") == over("\"  A+ +B \"") == over("[\"A\", \"B\"]") == "[\"A\",\"B\"]"
         @test over("\"\"") == "[]" && over("null") == "null"
         # A distribution written as text as the dictionary it spells, wherever one is; and text that is none as it is.
-        said = model("""{"index_lists": [{"name": "L", "indices": ["a"]}],
+        said = unchecked("""{"index_lists": [{"name": "L", "indices": ["a"]}],
             "parameters": [{"name": "k", "pdf": "logn(p1=5,x1=0.1,p2=95,x2=10)", "index_lists": ["L"],
                 "entries": [{"index": {"L": "a"}, "pdf": "pg(values=1;2,pos=1)"}, null]}, {"name": "odd", "pdf": "about 3"}],
             "lookups": [{"name": "T", "points": [[0, 1, "unif(min=1,max=3)"], [5, 2, "x"], [9, 3]]}]}""").raw
@@ -179,14 +183,14 @@ model(text) = K.Model(K.parse_json(text))
     for dir in DIRS
         names = sort([f[1:end-length(".input.json")] for f in readdir(dir) if endswith(f, ".input.json")])
         @testset "$(basename(dirname(dir)))/$(basename(dir)): $name" for name in names
-            raw = K.parse_json(read(joinpath(dir, name * ".input.json"), String))
+            given = read(joinpath(dir, name * ".input.json"), String)
             refused = joinpath(dir, name * ".error.txt")
             if isfile(refused)
-                @test_throws Exception K.Model(raw)
+                @test_throws Exception unchecked(given)
                 continue
             end
             want = read(joinpath(dir, name * ".expected.json"), String)
-            m = K.Model(raw)
+            m = unchecked(given)
             got = K.to_json(m)
             got == want || @info "$name: to_json differs" first_difference(got, want)
             @test got == want

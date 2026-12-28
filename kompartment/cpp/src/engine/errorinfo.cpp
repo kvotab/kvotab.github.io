@@ -19,6 +19,7 @@
 #include "io/zipread.hpp"
 #include "lang/ast.hpp"
 #include "lang/functions.hpp"
+#include "model/modelshape.hpp"
 #include "solvers/matrix.hpp"
 #include "solvers/types.hpp"
 #include "stats/optimise.hpp"
@@ -53,6 +54,8 @@ ErrorInfo error_info(const std::exception_ptr& e) {
         return {"BuildError", x.what(), x.what(), x.block_name, std::nullopt};
     } catch (const ValidationError& x) {
         return plain("ValidationError", x.what());
+    } catch (const ModelShapeError& x) {
+        return plain("ModelShapeError", x.what());
     } catch (const NotSupported& x) {
         return plain("NotSupported", x.what());
     } catch (const SensitivityError& x) {

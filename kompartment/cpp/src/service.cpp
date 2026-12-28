@@ -29,6 +29,7 @@
 #include "engine/runner.hpp"
 #include "io/dataset.hpp"
 #include "io/sample.hpp"
+#include "model/modelshape.hpp"
 #include "model/names.hpp"
 #include "model/simulation.hpp"
 #include "util/errors.hpp"
@@ -455,8 +456,8 @@ struct Service {
             const Json model = job.has("model") ? job.get("model") : Json("");
             // A check is of a run held here, and reads no model of its own.
             Json raw = kind == "check-run" ? Json::object() : model.is_string() ? parse_json(model.as_string()) : model;
-            // (`from_json`, before anything else is said.)
-            if (!raw.is_object()) throw ArgumentError("A model is one JSON object");
+            // Whether it has the form of one (`from_json`), before anything else is said.
+            check_shape(raw);
             if (!(kind == "run" || kind == "probabilistic" || kind == "replay" || kind == "local-sensitivity" || kind == "calibrate" ||
                   kind == "check-run" || kind == "re-evaluate" || kind == "open"))
                 throw ArgumentError("'" + julia_string(kind) + "' is not a kind of job this engine runs");

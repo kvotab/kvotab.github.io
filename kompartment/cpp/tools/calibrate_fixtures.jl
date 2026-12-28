@@ -307,9 +307,9 @@ model(name, text) = push!(models, (name, P(text)))
 
 model("decay", """{"name": "decay", "simulation": $SIM,
  "parameters": [{"name": "a0", "value": 5}, {"name": "k", "value": 0.3}, {"name": "k2", "value": 0.1}, {"name": "c", "value": 7},
-                {"name": "blank", "value": ""}, {"name": "listed", "value": [2]}],
+                {"name": "blank", "value": ""}, {"name": "spaced", "value": " 2 "}],
  "compartments": [{"name": "A", "initial": "a0"}, {"name": "B", "initial": "0"}],
- "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "k"}, {"name": "Bout", "from": "B", "to": null, "rate": "k2 + 0 * blank * listed"}],
+ "transfers": [{"name": "AB", "from": "A", "to": "B", "rate": "k"}, {"name": "Bout", "from": "B", "to": null, "rate": "k2 + 0 * blank * spaced"}],
  "expressions": [{"name": "Flux", "equation": "k * A"}, {"name": "Twice", "equation": "c * 2"}]}""")
 
 # Past k = 1 the rate is no number, and the run stops on it: a corner of the box that does not solve.
@@ -527,7 +527,7 @@ cal("decay starts", "decay", "maxEvals" => 20,
     "variables" => Any[V("k"; lower=0.01, upper=2, start=5), V("a0"; lower=1, upper=10, start="3"), V("k2"; lower=0.01, upper=1, start=nothing),
                        V("c"; lower=1, upper=9, start="abc")], "targets" => DT)
 cal("decay starts from values written oddly", "decay", "maxEvals" => 15,
-    "variables" => Any[V("blank"; lower=-1, upper=1), V("listed"; lower=0.5, upper=3), V("k"; lower=0.5, upper=0.6, space="log")], "targets" => DT)
+    "variables" => Any[V("blank"; lower=-1, upper=1), V("spaced"; lower=0.5, upper=3), V("k"; lower=0.5, upper=0.6, space="log")], "targets" => DT)
 cal("decay the same key twice", "decay", "maxEvals" => 20, "variables" => [V("k"; lower=0.01, upper=2), V("k"; lower=0.5, upper=1)], "targets" => DT)
 cal("decay bounds as text", "decay", "maxEvals" => 20, "variables" => [V("k"; lower="0.01", upper="2"), V("a0"; lower=nothing, upper=true)],
     "targets" => DT)

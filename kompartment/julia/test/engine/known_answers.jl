@@ -231,6 +231,45 @@ const EXAMPLES = joinpath(@__DIR__, "..", "..", "..", "examples")
         end
     end
 
+    @testset "what a flux may run between" begin
+        # Two of every block that holds an inventory, the world outside, and each of them at either end.
+        kinds = Dict("A" => "compartments", "B" => "compartments", "Rock" => "farfields", "Clay" => "farfields",
+                     "Drums" => "waste_packages", "Tins" => "waste_packages")
+        waste(name) = get(kinds, name, "") == "waste_packages"
+        path(name) = get(kinds, name, "") == "farfields"
+        read(more) = K.Project(K.parse_json("""{"name": "Ends", "simulation": {"start_time": 0, "end_time": 1},
+            "compartments": [{"name": "A", "index_lists": [], "initial": "1"}, {"name": "B", "index_lists": [], "initial": "1"}],
+            "farfields": [{"name": "Rock", "index_lists": []}, {"name": "Clay", "index_lists": []}],
+            "waste_packages": [{"name": "Drums", "index_lists": [], "packages": 10, "inventory": "1", "failure": "never"},
+                               {"name": "Tins", "index_lists": [], "packages": 10, "inventory": "1", "failure": "never"}], $more}"""))
+        said(more) = try read(more); "" catch e; e isa K.ValidationError ? e.message : rethrow() end
+        into_waste(to) = "'$to' is a set of waste packages: nothing flows into them, their release comes out."
+        outside = "outside"
+        apart = 0
+        for from in (outside, keys(kinds)...), to in (outside, keys(kinds)...)
+            from == to && continue
+            end_(name) = name == outside ? "null" : "\"$name\""
+            transfer(by_donor) = said("\"transfers\": [{\"name\": \"T\", \"index_lists\": [], \"from\": $(end_(from)), " *
+                                      "\"to\": $(end_(to)), \"rate\": \"1\", \"multiply_by_donor\": $by_donor}]")
+            why = waste(to) ? "T: $(into_waste(to))" : path(to) && (waste(from) || path(from)) ?
+                  "T: A release from $from cannot be delivered straight into $to: give it a compartment in between." : ""
+            @test transfer(false) == why
+            apart += !isempty(why)
+            # A release takes no donor's inventory, which is looked at before where it goes.
+            if waste(from) || path(from)
+                is_, itself = waste(from) ? ("a set of waste packages", "the packages themselves") : ("a far-field path", "the path itself")
+                @test transfer(true) == "T: '$from' is $is_, so there is no single donor inventory to multiply by: " *
+                                        "a release carries the flux out of $itself."
+            else
+                @test transfer(true) == why
+            end
+            from == outside &&
+                @test said("\"inflows\": [{\"name\": \"In\", \"index_lists\": [], \"to\": $(end_(to)), \"rate\": \"1\"}]") ==
+                      (waste(to) ? "In: $(into_waste(to))" : "")
+        end
+        @test apart == 18
+    end
+
     @testset "a block that is switched off is told as what it is, and not as a name that is nobody's" begin
         off(name, so) = "'$name' is disabled, so $so. Enable '$name', or disable this block as well."
         unread = off("q", "it has no value for this equation to read")

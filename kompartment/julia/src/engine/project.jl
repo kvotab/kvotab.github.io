@@ -1191,7 +1191,10 @@ function validate!(p::Project)
         end
     end
     compartments = Set(c["qname"] for c in p.blocks["compartments"])
+    packages = Set(b["qname"] for b in p.blocks["waste_packages"])
     paths = Set(b["qname"] for b in Iterators.flatten((p.blocks["farfields"], p.blocks["waste_packages"])))
+    # What an end of a flux is, as `no_flux_why` asks: a compartment is as the world outside is.
+    kind_of(name) = name === nothing || name in compartments ? nothing : name in packages ? "waste_package" : "farfield"
     releasing = Dict{String,String}()
     for t in p.blocks["transfers"]
         fr = get(t, "from", nothing)
@@ -1211,14 +1214,14 @@ function validate!(p::Project)
             ref === nothing || ref in compartments || ref in paths ||
                 throw(ValidationError("Unknown $what compartment '$(js_text(ref))'", t["name"]))
         end
-        if fr !== nothing && fr in paths
-            get(t, "multiply_by_donor", nothing) !== false &&
-                throw(ValidationError("'$fr' is a far-field path, so there is no single donor inventory to multiply by: a " *
-                                      "release carries the flux out of the path itself.", t["name"]))
-            to !== nothing && to in paths &&
-                throw(ValidationError("A release from one far-field path cannot be delivered straight into another: give " *
-                                      "it a compartment in between.", t["name"]))
+        if fr !== nothing && fr in paths && get(t, "multiply_by_donor", nothing) !== false
+            is_, itself = fr in packages ? ("a set of waste packages", "the packages themselves") :
+                          ("a far-field path", "the path itself")
+            throw(ValidationError("'$fr' is $is_, so there is no single donor inventory to multiply by: a release carries " *
+                                  "the flux out of $itself.", t["name"]))
         end
+        apart = no_flux_why(kind_of(fr), kind_of(to), (fr, to))
+        isempty(apart) || throw(ValidationError("$apart.", t["name"]))
         fr === nothing && to === nothing && throw(ValidationError("A transfer must have a source, a target, or both", t["name"]))
         fr == to && throw(ValidationError("Source and target are both '$(js_text(fr))'", t["name"]))
     end
@@ -1227,6 +1230,8 @@ function validate!(p::Project)
         (to in compartments || to in paths) ||
             throw(ValidationError(to === nothing ? "A source needs a compartment to go into" :
                                   "Unknown target compartment '$(js_text(to))'", s["name"]))
+        apart = no_flux_why(nothing, kind_of(to), (nothing, to))
+        isempty(apart) || throw(ValidationError("$apart.", s["name"]))
     end
     holds = Dict{String,JDict}(b["qname"] => b for c in ("compartments", "farfields", "waste_packages") for b in p.blocks[c])
     size_of(name) = has_list(p.index_space, name) ? list_size(p.index_space, name) : nothing

@@ -7,6 +7,8 @@
 //   project  { model }                 -> the Project the application builds from it
 //   projects { models: [...] }         -> the same for each model, and what building its system
 //                                        refused (null where it built)
+//   shapes   { models: [...] }         -> what is said of each as a file called x.json: null, or the
+//                                        message and every problem with its form
 //   grid     { model }                 -> the output times
 //   units    { texts: [...] }          -> parseUnit of each: its powers and scale, or null
 //   switch_times { models: [...] }     -> switchTimes of each model
@@ -65,6 +67,7 @@ import { pathToFileURL } from 'node:url';
 const src = process.argv[2];
 const load = (file) => import(pathToFileURL(path.join(src, file)).href);
 const { Project } = await load('domain/project.js');
+const { checkShape } = await load('domain/modelshape.js');
 const { buildSystem } = await load('sim/builder.js');
 const { parse } = await load('parser/parser.js');
 const { FUNCTIONS } = await load('parser/functions.js');
@@ -166,6 +169,14 @@ switch (req.task) {
 		const st = await load('domain/switchtimes.js');
 		out = {
 			models: req.models.map((m) => st.switchTimes(m)),
+		};
+		break;
+	}
+	case 'shapes': {
+		out = {
+			said: req.models.map((m) => {
+				try { checkShape(m, 'x.json'); return null; } catch (e) { return { message: e.message, problems: e.problems }; }
+			}),
 		};
 		break;
 	}

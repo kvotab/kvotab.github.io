@@ -55,6 +55,7 @@ from .blocks import (
     Snapshot, Transfer, Trigger, WastePackage, equation_text, farfield_cells, joined_targets, point_pairs,
 )
 from .blocks import view as _view_of
+from .ends import HOLDS_INVENTORY, RELEASING, no_flux_why
 from .equations import references_in, rewrite_references, rewrite_written_indices
 from .errors import EditError, KompartmentError
 from .indexlists import (
@@ -66,6 +67,7 @@ from .indexlists import (
 from .io.csv import JS_WHITESPACE, js_to_number
 from .jsonio import PathLike, dumps, js_number, js_text, read_model_file, write_model_file
 from .keys import COLLECTIONS, migrate_keys
+from .modelshape import check_shape
 from .names import (
     NAME_RE, RESERVED, base_name, is_name, is_valid_path, is_within, name_problem, parent_of, parts,
     qualified_name, qualify, reference_from, reparent, resolve_reference, system_of, system_paths,
@@ -87,10 +89,6 @@ from .stats.pdf import opened_spec
 Index = Union[None, str, Sequence[str], Mapping[str, str]]
 XY = Tuple[float, float]
 
-#: The kinds whose blocks hold an inventory: what a flux may run between.
-HOLDS_INVENTORY = frozenset({'compartment', 'farfield', 'waste_package'})
-#: The kinds whose value is a release a transfer drawn out of them carries.
-RELEASING = frozenset({'farfield', 'waste_package'})
 #: The value key each kind stores per index (``ENTRY_KEY`` in edit.js).
 ENTRY_KEY = {
     'compartment': 'initial', 'transfer': 'rate', 'expression': 'equation', 'parameter': 'value',
@@ -635,9 +633,12 @@ class Model:
         model.
 
         ``normalise`` brings it into the shape Kompartment works on, as the
-        application does when it opens a file; leave it on unless you mean to
-        edit the dictionary exactly as it is.
+        application does when it opens a file, and refuses what has not the
+        form of a model (:class:`kompartment.ModelShapeError`); leave it on
+        unless you mean to edit the dictionary exactly as it is.
         """
+        if normalise and data is not None:
+            check_shape(data)
         raw = copy.deepcopy(dict(data)) if data is not None else _blank('New model')
         self._raw: Dict[str, Any] = migrate_keys(raw) if normalise else raw
         self._index: Optional[Dict[str, Tuple[str, Dict[str, Any]]]] = None
@@ -693,8 +694,8 @@ class Model:
         """A model from the text of a project file. ``data_dir`` is the folder its data file is named from,
         where it names one (the working directory by default)."""
         data = json.loads(text)
-        if not isinstance(data, dict):
-            raise EditError('A model is one JSON object')
+        if not normalise:
+            check_shape(data)
         m = cls(data, normalise=normalise)
         m.data_dir = Path(data_dir).absolute() if data_dir is not None else None
         return m
@@ -2992,14 +2993,20 @@ class Model:
         kind = self._kind_of(q)
         if kind is None:
             raise EditError(f"'{name}' is not a block in this model")
-        if kind in ('compartment', 'farfield'):
-            return q
-        if kind == 'waste_package':
-            if end == 'from':
-                return q
-            raise EditError(f"'{name}' is a set of waste packages: nothing flows into them, "
-                            'their release comes out')
-        raise EditError(f"'{name}' is not a compartment")
+        if kind not in HOLDS_INVENTORY:
+            raise EditError(f"'{name}' is not a compartment")
+        apart = no_flux_why(None, kind, {'to': q}) if end == 'to' else ''
+        if apart:
+            raise EditError(apart)
+        return q
+
+    def _refuse_apart(self, source: Optional[str], target: Optional[str]) -> None:
+        """Refuses a flux between two blocks that none may run between (:mod:`kompartment.ends`); None is
+        outside the model."""
+        kinds = [self._kind_of(q) if q is not None else None for q in (source, target)]
+        apart = no_flux_why(kinds[0], kinds[1], {'from': source, 'to': target})
+        if apart:
+            raise EditError(apart)
 
     def _release_taken(self, path: str, allow: Optional[str] = None) -> str:
         held = [t for t in self._raw.get('transfers') or [] if t.get('from') == path and qualified_name(t) != allow]
@@ -3032,6 +3039,7 @@ class Model:
             raise EditError('A transfer needs a source, a target, or both')
         if src is not None and src == tgt:
             raise EditError('A transfer cannot start and end at the same compartment')
+        self._refuse_apart(src, tgt)
         release = src is not None and self._kind_of(src) in RELEASING
         if release:
             taken = self._release_taken(src)  # type: ignore[arg-type]
@@ -3417,6 +3425,7 @@ class Model:
             raise EditError('A transfer cannot start and end at the same compartment')
         if new is None and other is None:
             raise EditError('A transfer needs a compartment at one end at least')
+        self._refuse_apart(*((new, other) if end == 'from' else (other, new)))
         if end == 'from' and new is not None and self._kind_of(new) in RELEASING:
             taken = self._release_taken(new, allow=b.qualified_name)
             if taken:
@@ -3464,6 +3473,7 @@ class Model:
                 self.delete_block(qualified_name(t))
             return None
         target = self._endpoint(to, 'to')
+        self._refuse_apart(b.qualified_name, target)
         if len(held) == 1 and held[0].get('to') == target:
             return self.block(qualified_name(held[0]))  # type: ignore[return-value]
         if held:

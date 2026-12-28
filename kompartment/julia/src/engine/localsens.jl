@@ -268,7 +268,7 @@ end
 
 # --- the run ----------------------------------------------------------------------------------
 
-_ls_project(m) = m isa Project ? m : m isa Model ? project(m) : m isa AbstractDict ? Project(m) :
+_ls_project(m) = m isa Project ? m : m isa Model ? project(m) : m isa AbstractDict ? Project(check_shape(m)) :
                  project(Kompartment.load(String(m)))
 
 """

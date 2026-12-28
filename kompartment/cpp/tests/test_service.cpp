@@ -1109,8 +1109,8 @@ int main() {
                                               {"out", Json((scratch / "j.zip").string())}}), 0));
         CHECK(name_of(out_buffer.until_ended("j")) == "JSONError");
 
-        // As the Julia engine's job reads it: a model that is no JSON object refused before anything
-        // is said, one it cannot read after the job's stage -- whatever the kind of job.
+        // As the Julia engine's job reads it: a model that has not the form of one refused before
+        // anything is said, one it cannot read after the job's stage -- whatever the kind of job.
         const std::pair<const char*, const char*> stages[] = {
             {"run", "solving"}, {"calibrate", "solving"}, {"local-sensitivity", "solving"}, {"replay", "solving"}, {"probabilistic", "building"}};
         for (const auto& [kind, first] : stages) {
@@ -1127,17 +1127,20 @@ int main() {
             in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json(id + "-list")}, {"kind", Json(kind)}, {"model", Json("[1, 2]")},
                                                   {"out", Json((scratch / "v.zip").string())}}), 0));
             const auto listed = out_buffer.until_ended(id + "-list");
-            CHECK_MSG(listed.size() == 1 && name_of(listed) == "ArgumentError" && message_of(listed) == "A model is one JSON object",
-                      std::string(kind) + ": a model that is no JSON object: " + name_of(listed) + " " + message_of(listed));
+            CHECK_MSG(listed.size() == 1 && name_of(listed) == "ModelShapeError" &&
+                          message_of(listed) == "This does not have the form of a model: the file is a list, and should be a model.",
+                      std::string(kind) + ": a model without the form of one: " + name_of(listed) + " " + message_of(listed));
         }
-        // A job with no model reads the empty text; one whose model is null, no object.
+        // A job with no model reads the empty text; one whose model is null, a file without one.
         in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json("no-model")}, {"kind", Json("calibrate")}, {"out", Json((scratch / "v.zip").string())}}), 0));
         const auto none = out_buffer.until_ended("no-model");
         CHECK_MSG(none.size() == 1 && name_of(none) == "JSONError" && message_of(none) == "Unexpected end of JSON", "no model: " + name_of(none) + " " + message_of(none));
         in_buffer.put(json_text(Json::object({{"op", Json("job")}, {"id", Json("null-model")}, {"kind", Json("run")}, {"model", Json()},
                                               {"out", Json((scratch / "v.zip").string())}}), 0));
         const auto null_model = out_buffer.until_ended("null-model");
-        CHECK_MSG(name_of(null_model) == "ArgumentError" && message_of(null_model) == "A model is one JSON object", "a null model: " + name_of(null_model));
+        CHECK_MSG(name_of(null_model) == "ModelShapeError" &&
+                      message_of(null_model) == "This does not have the form of a model: the file is empty (null), and should be a model.",
+                  "a null model: " + name_of(null_model) + " " + message_of(null_model));
     }
 
     // A kept run's outputs a block at a time, as the page reads them back: the lists the application's

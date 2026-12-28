@@ -17,6 +17,7 @@ import numpy as np
 
 from ..io.csv import js_to_number
 from ..jsonio import js_number
+from ..modelshape import check_shape
 from ..names import resolve_reference, system_of
 from ..simulation import add_method_steps, describe_method_steps
 from .builder import BuildError, build_system, tuple_by_list
@@ -190,7 +191,7 @@ def run(project: Any, system: Any = None, on_progress: Optional[Callable[[float,
     """
     if not isinstance(project, Project):
         raw = project._engine_dict() if hasattr(project, '_engine_dict') else (  # a Model: its data file read
-            project.to_dict() if hasattr(project, 'to_dict') else project)
+            project.to_dict() if hasattr(project, 'to_dict') else check_shape(project))
         project = Project(raw)
     if system is None and equations is None:
         from .split import run_whole_or_split

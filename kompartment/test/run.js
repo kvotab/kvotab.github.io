@@ -13205,7 +13205,7 @@ test('cut, copy and paste are offered wherever a block can be right-clicked', as
 		'the diagram cannot reach the application\u2019s clipboard');
 
 	// Every menu that is about a block offers Cut and Copy: one block, and a
-	// selection of several. There was a `Clone` beside them -- a copy put down
+	// selection of several (each kind of block's in ./ends.js). There was a `Clone` beside them -- a copy put down
 	// next to the original -- and it went because Copy and Paste do it: a
 	// paste lands where the menu was opened, so pasting beside something is
 	// the same act, and one that can also put it somewhere else.
@@ -13213,8 +13213,6 @@ test('cut, copy and paste are offered wherever a block can be right-clicked', as
 	assert(items && /onCopy/.test(items) && /onCut/.test(items), 'the items are gone');
 	assert(!/onClone|'Clone'/.test(graph), 'Clone is still offered');
 	assert(!/onClone|cloneSelection/.test(app), 'the editor still wires a Clone');
-	assert((graph.match(/\.\.\.copies,/g) ?? []).length === 4,
-		'a kind of block has a menu with no Copy in it');
 	assert(/\.\.\.this\._copyItems\(names\)/.test(graph),
 		'a selection of several blocks cannot be copied');
 
@@ -31933,10 +31931,8 @@ test('a transport is its own kind on screen: icon, menu, handle, and no dissolvi
 	assert(/label: 'Sub-system',\s*\n\s*title: inTransport/.test(graph)
 		&& /disabled: inTransport,\s*\n\s*onPick: \(\) => this\._addSystemHere\(at\)/.test(graph),
 		'a sub-system can be added inside a transport');
-	// A line to or from the node: legal targets include the transports drawn
-	// here, and the domain turns the name into Begin or End.
-	assert(/if \(child === exclude \|\| !ed\.isTransport\(this\.project, child\)\) continue;\s*\n\s*if \(ed\.transportParts\(this\.project, child\)\.begin\) out\.add\(child\);/.test(graph),
-		'a transport is not a legal target');
+	// A line to or from the node is let down on the transports drawn here (in
+	// ./ends.js), and the domain turns the name into Begin or End.
 	assert(/into its \$\{ed\.transportParts\(this\.project, name\)\.begin\?\.name \?\? 'Begin'\}/.test(graph),
 		'the drop hint does not say where the line lands');
 	// Faded when switched off, block and sub-system alike.
@@ -37310,7 +37306,7 @@ test('folding a sub-system keeps every flux in and out of it', async () => {
 		'there is no summary form');
 	// ...and it is not greyed out as forbidden: a cell holding seven fluxes is
 	// not the same thing as a pair that can never be joined.
-	assert(/const impossible = refused\(kinds\.get\(idOf\(r\)\), kinds\.get\(idOf\(c\)\)\);/.test(src),
+	assert(/const impossible = !!ed\.noFluxWhy\(kinds\.get\(idOf\(r\)\), kinds\.get\(idOf\(c\)\)\);/.test(src),
 		'a folded cell is still marked impossible');
 
 	// Folding changes nothing about the model, so it does not go through
@@ -41645,7 +41641,6 @@ test('waste packages are drawn, edited and described like the block they are, an
 	assert(/label: 'Waste packages',[\s\S]*?onPick: \(\) => this\._addNodeAt\('waste_package', at\)/.test(graph), 'not in the canvas menu');
 	assert(/waste_package: \(\) => ed\.addWastePackage\(this\.project, \{ at, system \}\)/.test(graph));
 	assert(/ed\.RELEASING\.has\(ed\.findBlock\(this\.project, from\)\?\.kind\)/.test(graph), 'the one-release rule is not shared');
-	assert(/nothing flows into them, `\n\s*\+ `their release comes out\./.test(graph), 'a drop onto the block is not refused with a reason');
 	assert(/if \(n\.kind === 'waste_package'\) return ed\.describeWaste\(n\.block\);/.test(graph), 'no subtitle');
 	const inspector = read('../src/ui/inspector.js');
 	assert(/'lookup', 'index_reduction', 'block_reduction', 'farfield', 'waste_package', 'event', 'parameter',/.test(inspector));
@@ -41654,7 +41649,7 @@ test('waste packages are drawn, edited and described like the block they are, an
 	for (const need of ["derivedField('States'", "selectField('Release'", "numberField('Packages'", 'withEntries(equationField(', "field: 'irf'", "selectField('Packages fail'", 'ed.FAILURE_KEYS[failure]', "field: 'degradation_rate'", "checkField('Handle decay and ingrowth'"]) {
 		assert(panel.includes(need), `the panel lacks ${need}`);
 	}
-	assert(/const fromNames = \[\.\.\.endpointNames, \.\.\.wasteNames\];/.test(inspector) && /\.\.\.fromNames\.map\(\(n\) => \[n, n\]\)/.test(inspector), 'packages are not offered as a donor');
+	assert(/selectField\('From', block\.from,\n\t+\[\['', 'outside the model'\], \.\.\.endChoices\('from', block\.to\)\],/.test(inspector), 'the panel offers other ends than the diagram’s menus');
 	const info = read('../src/ui/info.js');
 	assert(/if \(kind === 'waste_package'\) \{[\s\S]*?ed\.wasteStates\(project, block\)[\s\S]*?ed\.releaseTransfers\(project, qname\)/.test(info), 'no Information section');
 	const icons = read('../src/ui/icons.js');
@@ -52784,6 +52779,12 @@ for (const [name, fn] of (await import('./pictures.js')).withWorker(simWorker)) 
 // on the diagram and on the chart -- in ./phone.js.
 section('a phone');
 for (const [name, fn] of (await import('./phone.js')).TESTS) test(name, fn);
+
+// What a flux may run between: one rule for the edits, a file, the grid, a line
+// drawn on the diagram and the menus, held to each other for every two blocks,
+// and what each of the menus has in it -- in ./ends.js.
+section('the two ends of a flux');
+for (const [name, fn] of (await import('./ends.js')).TESTS) test(name, fn);
 
 // Equations set as mathematics: which brackets are left, what a name is drawn
 // as and at which index it is read, a compartment's rate of change held to the

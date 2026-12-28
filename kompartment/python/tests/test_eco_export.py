@@ -33,7 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List
 
-from helpers import EXAMPLES, HERE, NODE, SRC, differences, needs_app
+from helpers import EXAMPLES, HERE, NODE, SRC, any_form, differences, needs_app
 
 import kompartment as kp
 from kompartment.importers.eco import import_eco_file
@@ -120,7 +120,8 @@ class TheSameBytes(unittest.TestCase):
         }
         answer = js([{'task': 'export', 'model': model}])[0]
         self.assertNotIn('error', answer)
-        out = export_eco(model)
+        with any_form():
+            out = export_eco(model)
         self.assertGreater(out.xml.count('<pdf '), 200)
         self.assertIn('logn(p1=5.0,x1=1.0,p2=95.0,x2=2.0)', out.xml)
         self.assertIn('unif(min=1.0,max)', out.xml)
@@ -169,7 +170,8 @@ class TheSameBytes(unittest.TestCase):
         ]}, {'components': 'not a list'}]}
         answer = js([{'task': 'export', 'model': model}])[0]
         self.assertNotIn('error', answer)
-        out = export_eco(model)
+        with any_form():
+            out = export_eco(model)
         line = [w for w in out.report.warnings if w.startswith('The app built on the model')]
         self.assertEqual(len(line), 1)
         self.assertEqual(line, [w for w in answer['report']['warnings'] if w.startswith('The app built on the model')])

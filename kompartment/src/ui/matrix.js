@@ -89,28 +89,6 @@ function colorOf(project, name, index = null) {
 	return color || null;
 }
 
-/**
- * Whether no flux can ever run from a block of kind `ka` into one of kind
- * `kb` -- `null` for outside the model.
- *
- * The rule a line drawn on the diagram follows (`_legalTargets` in
- * ./graph.js): nothing is delivered into waste packages, and a release -- out
- * of a path, or out of packages -- is not delivered straight into a path. The
- * grid had only the second, and for paths alone: a cell offered to deliver
- * into a set of packages and then reported that it could not.
- */
-function refused(ka, kb) {
-	return kb === 'waste_package' || (ed.RELEASING.has(ka) && kb === 'farfield');
-}
-
-/** What `refused` says, in words, about the pair named `from` and `to`. */
-function refusalText(kb, from, to) {
-	return kb === 'waste_package'
-		? `${to} is a set of waste packages: nothing flows into them, their release comes out.`
-		: `A release from ${from} cannot be delivered straight into ${to}: give it a `
-			+ 'compartment in between.';
-}
-
 // --- slots -------------------------------------------------------------------
 
 /** What a slot stands for when a flux lands on it; undefined for a label. */
@@ -122,6 +100,16 @@ const nameOf = (slot) => (slot.kind === 'outside' ? OUTSIDE : slot.local);
 const fullOf = (slot) => (slot.kind === 'block' ? slot.name
 	: slot.kind === 'outside' ? 'outside the model'
 		: slot.group ? `group ${slot.local}` : slot.path);
+
+/**
+ * Why no flux can ever run from what stands at one slot into what stands at
+ * another, or '' -- the rule a line drawn on the diagram follows, of the kinds
+ * of the two (`noFluxWhy`).
+ */
+function apartWhy({ kinds }, r, c) {
+	const why = ed.noFluxWhy(kinds.get(idOf(r)), kinds.get(idOf(c)), { from: fullOf(r), to: fullOf(c) });
+	return why && `${why}.`;
+}
 
 /** Whether a slot is inside the open sub-system at `f`. */
 const within = (f, at) => at > f.from && at <= f.to;
@@ -166,7 +154,7 @@ function place(node, i, j, h = 1, w = 1) {
  * or group's whose band it is, and `group` on a group's -- in the order they
  * are drawn, each over the ones before it.
  *
- * `na` first: the squares no flux may fill (`refused`). Nothing flows into a
+ * `na` first: the squares no flux may fill (`noFluxWhy`). Nothing flows into a
  * set of waste packages, so its whole column; and a release is not delivered
  * straight into a path, so along the row of each path and each set of
  * packages, the columns of the paths. Then an open header's own row and
@@ -378,8 +366,8 @@ export function emptyTitle(view, i, j) {
 			: `${band.path} \u2014 everything inside it is framed here`;
 	}
 	if (view.pairAt(i, j).length) return '';
-	const kb = view.kinds.get(idOf(c));
-	if (refused(view.kinds.get(idOf(r)), kb)) return refusalText(kb, fullOf(r), fullOf(c));
+	const apart = apartWhy(view, r, c);
+	if (apart) return apart;
 	if (r.kind === 'group' || c.kind === 'group') {
 		return `${fullOf(r.kind === 'group' ? r : c)} is folded up. Unfold it `
 			+ 'to connect the block inside it that a flux would belong to.';
@@ -1038,7 +1026,7 @@ function menuAt(host, view, ev) {
  * What the `+` in an empty cell used to do on a click -- which made a click
  * on the grid an edit, where everywhere else in the application it selects.
  * Refused, with the reason, where the pair cannot be joined by hand: a fold at
- * either end has no one block to connect, and `refused` is the diagram's rule.
+ * either end has no one block to connect, and `apartWhy` is the diagram's rule.
  *
  * @param {object} view  a `matrixGrid`, with the `project` and the `hooks`
  */
@@ -1062,8 +1050,7 @@ export function pairItem(view, i, j) {
 	const why = folded
 		? `${folded.path} is folded up. Unfold it to connect the block inside it that a flux `
 			+ 'would belong to.'
-		: refused(ka, kb) ? refusalText(kb, fullOf(r), fullOf(c))
-			: release ? ed.releaseTaken(view.project, a) : '';
+		: apartWhy(view, r, c) || (release ? ed.releaseTaken(view.project, a) : '');
 	if (why) return { label, disabled: true, title: why };
 	return {
 		label,
@@ -1200,9 +1187,9 @@ function summaryMenu(host, view, i, j) {
 /** The world beyond the model, on the diagonal: what comes in, and what leaves. */
 function outsideMenu(host, view) {
 	const { project } = view;
-	const named = (list) => (list ?? []).map((b) => qualifiedName(b));
-	const into = [...named(project.compartments), ...named(project.farfields)];
-	const from = [...into, ...named(project.waste_packages)];
+	const at = (end) => ed.endChoices(project, end).filter((c) => !c.why).flatMap((c) => c.blocks);
+	const into = at('to');
+	const from = at('from');
 	return {
 		title: 'outside the model',
 		items: [
@@ -1211,24 +1198,20 @@ function outsideMenu(host, view) {
 				label: 'Inflow into',
 				title: 'A source term: what comes into the model from outside it',
 				disabled: !into.length,
-				items: into.map((b) => ({ label: b, onPick: () => addFlux(view, 'inflow', null, b) })),
+				items: into.map(({ name }) => ({ label: name, onPick: () => addFlux(view, 'inflow', null, name) })),
 			},
 			{
 				label: 'Outflow from',
 				title: 'What leaves the model',
 				disabled: !from.length,
-				items: from.map((a) => {
-					// A path or a set of packages has one release, and it may
-					// already be going somewhere.
-					const taken = ed.RELEASING.has(ed.findBlock(project, a)?.kind)
-						? ed.releaseTaken(project, a) : '';
-					return {
-						label: a,
-						disabled: !!taken,
-						title: taken,
-						onPick: () => addFlux(view, 'transfer', a, null),
-					};
-				}),
+				// A path or a set of packages has one release, and it may
+				// already be going somewhere.
+				items: from.map(({ name, taken }) => ({
+					label: name,
+					disabled: !!taken,
+					title: taken ? ed.releaseTaken(project, name) : '',
+					onPick: () => addFlux(view, 'transfer', name, null),
+				})),
 			},
 			{ separator: true },
 			...viewItems(host),
@@ -1623,8 +1606,8 @@ export function renderMatrix(host, project, selection, hooks = {}, opts = {}) {
 	const pair = ({ i, j, here }) => {
 		const r = slots[i];
 		const c = slots[j];
-		// A pair no line may join, whatever is open -- see `refused`.
-		const impossible = refused(kinds.get(idOf(r)), kinds.get(idOf(c)));
+		// A pair no line may join, whatever is open.
+		const impossible = !!ed.noFluxWhy(kinds.get(idOf(r)), kinds.get(idOf(c)));
 		// A pair with a folded sub-system at either end cannot be joined
 		// *by hand* -- there is no single block at that end to connect --
 		// which is a different thing, and must not look like the first: a

@@ -856,14 +856,10 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 	};
 
 	const compartmentNames = (project.compartments ?? []).map((c) => qualifiedName(c));
-	// Both ends of a connection accept a far-field path: a flux goes into its
-	// first fracture cell, a release comes out of its last.
-	const pathNames = (project.farfields ?? []).map((f) => qualifiedName(f));
-	const endpointNames = [...compartmentNames, ...pathNames];
-	// Waste packages are a donor and never a target: what leaves them is drawn
-	// out as a line, and nothing is delivered into them.
-	const wasteNames = (project.waste_packages ?? []).map((w) => qualifiedName(w));
-	const fromNames = [...endpointNames, ...wasteNames];
+	// What one end of a connection can be at, `other` being the block at the
+	// other end: what the diagram's menus offer for it (`endChoices`).
+	const endChoices = (end, other) => ed.endChoices(project, end, other ?? null, { moving: qname })
+		.flatMap(({ why, blocks }) => (why ? [] : blocks.filter((b) => !b.near && !b.taken).map(({ name }) => [name, name])));
 	const dims = block.index_lists ?? [];
 
 	// Dimensions: which index lists this block is indexed by. Changing them
@@ -1309,15 +1305,10 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 			if (now !== qname) hooks.onSelect?.({ kind, name: now });
 		});
 		host.append(selectField('From', block.from,
-			[['', 'outside the model'], ...fromNames.map((n) => [n, n])],
+			[['', 'outside the model'], ...endChoices('from', block.to)],
 			moveEnd('from')));
 		host.append(selectField('To', block.to,
-			[
-				['', 'outside the model'],
-				// A release goes to a compartment: one path straight into
-				// another would hide where the mass is.
-				...(release ? compartmentNames : endpointNames).map((n) => [n, n]),
-			],
+			[['', 'outside the model'], ...endChoices('to', block.from)],
 			moveEnd('to')));
 		// An absent flag means donor multiplication is on -- that is what the
 		// checkbox below, the engine's defaults and the derived unit all say,
@@ -1802,7 +1793,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const releases = ed.releaseTransfers(project, qname);
 		host.append(selectField('Release',
 			releases[0]?.to ?? '',
-			[['', 'read only \u2014 not delivered'], ...endpointNames.map((n) => [n, n])],
+			[['', 'read only \u2014 not delivered'], ...endChoices('to', qname)],
 			(v) => commit(() => {
 				const moved = ed.setRelease(project, qname, v);
 				hooks.onStatus?.(moved
@@ -1916,7 +1907,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		const releases = ed.releaseTransfers(project, qname);
 		const releaseRow = selectField('Release',
 			releases[0]?.to ?? '',
-			[['', 'read only — not delivered'], ...compartmentNames.map((n) => [n, n])],
+			[['', 'read only — not delivered'], ...endChoices('to', qname)],
 			(v) => commit(() => {
 				const moved = ed.setRelease(project, qname, v);
 				hooks.onStatus?.(moved
@@ -2153,7 +2144,7 @@ export function renderInspector(host, project, selection, hooks = {}, opts = {})
 		// The same route as a transfer's ends, and for the same reasons: the
 		// endpoint check, and the move into the target's sub-system.
 		host.append(selectField('Into', block.to,
-			compartmentNames.map((n) => [n, n]),
+			endChoices('to', null),
 			(v) => commit(() => {
 				const conn = ed.setConnectionEnd(project, qualifiedName(block), 'to', v);
 				const now = qualifiedName(conn);

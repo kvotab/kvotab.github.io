@@ -56,6 +56,12 @@ lists present, every block's dimensions written down, the units that follow
 from the model filled in, and a category of realisations that names an output
 point by its number given the time of it.
 
+A file that has not the form of a model -- a number where the list of transfers
+belongs, an object for a block's entries -- is refused before anything is made of
+it, as the application refuses to open it and in its words: a `ModelShapeError`,
+whose `message` says where in the file and what, and whose `problems` lists every
+such place. So is a text, and a dictionary given to `Model` or to an analysis.
+
 A model that keeps its lists of values in a data file beside it (`data_file`;
 see the Guide's *A sample kept in a data file beside the model*), or a table's
 curves read whole per realisation (`realisations` beside its points; the
@@ -583,7 +589,11 @@ test/profiles-fixtures.mjs` write from the application's folder, hold the browse
 own states and what it read from them, and every number read here from those
 states is the browser's to the bit. A kept run's outputs sent a block at a time
 (`test/io/service.jl`) are the application's, list for list:
-`../test/fixtures/byblock.json`, which `node test/byblock-fixtures.mjs` writes.
+`../test/fixtures/byblock.json`, which `node test/byblock-fixtures.mjs` writes. And
+what is said of a file that has not the form of a model (`test/model/modelshape.jl`)
+is what the application says of it, word for word: a thousand of them, one for every
+place the format has, in `../test/fixtures/modelshape.json`, which `node
+test/modelshape-fixtures.mjs` writes.
 
 What a name in an equation means, and the order the values of a block are worked
 out in where it reads itself at another index, are held to the equations

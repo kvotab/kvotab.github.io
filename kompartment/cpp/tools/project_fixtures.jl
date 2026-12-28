@@ -268,6 +268,23 @@ with(m -> (m["transfers"][1]["entries"] = Any[K.JDict("index" => "Cs-137", "rate
 with(m -> (m["compartments"][1]["index_lists"] = Any[]), "refused: summed dimensions")
 with(m -> (m["inflows"] = Any[K.JDict("name" => "In", "to" => "Z")]), "refused: inflow target")
 with(m -> (m["inflows"] = Any[K.JDict("name" => "In", "to" => nothing)]), "refused: inflow without a target")
+# What a flux may run between: two of every block that holds an inventory, one of them in a sub-system, and the
+# world outside, each at either end, with a donor to multiply by and without.
+let base = m -> (m["compartments"] = Any[K.JDict("name" => n, "initial" => "1") for n in ("A", "B")];
+                 m["farfields"] = Any[K.JDict("name" => "Rock"), K.JDict("name" => "Clay", "system" => "Far")];
+                 m["waste_packages"] = Any[K.JDict("name" => n, "packages" => 10, "inventory" => "1", "failure" => "never")
+                                           for n in ("Drums", "Tins")];
+                 m["inflows"] = Any[]; m["transfers"] = Any[])
+    names = ("A", "B", "Rock", "Far.Clay", "Drums", "Tins")
+    for from in (nothing, names...), to in (nothing, names...), by_donor in (false, true)
+        with(m -> (base(m); push!(m["transfers"], K.JDict("name" => "T", "from" => from, "to" => to, "rate" => "1",
+                                                          "multiply_by_donor" => by_donor))),
+             "ends: $(something(from, "outside")) to $(something(to, "outside"))$(by_donor ? ", by its donor" : "")")
+    end
+    for to in names
+        with(m -> (base(m); push!(m["inflows"], K.JDict("name" => "In", "to" => to, "rate" => "1"))), "ends: a source into $to")
+    end
+end
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z z", "indices" => Any["a"])]), "refused: list name")
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z", "indices" => Any["a", "a"])]), "refused: index twice")
 with(m -> (m["index_lists"] = Any[K.JDict("name" => "Z", "indices" => Any["a<b"])]), "refused: index name")
@@ -310,7 +327,7 @@ with(m -> (m["systems"] = Any["A"]), "refused: block and sub-system")
 # read, as its system is built -- and a hash of what it is read into. The paths, the packages
 # and the events are looked at before what everything else is, so all but their own places
 # are spoilt in the model without them. What is no list where one belongs is left out: that
-# is not the form of a model, which the application says as it opens the file.
+# is not the form of a model, which is said as a file is opened, before any of this.
 include(joinpath(@__DIR__, "..", "..", "julia", "test", "engine", "chance.jl"))
 const WHOLE = K.parse_json("""{"name":"Whole","nuclides":["Cs-137","Ra-226","Rn-222"],"half_lives":{"Ra-226":1600,"Rn-222":0.01},"chains":[["Ra-226","Rn-222",1]],"decay_unit":"Bq","scenario":"cold",
   "systems":["Empty","Sub"],"disabled_systems":[],"transports":[],

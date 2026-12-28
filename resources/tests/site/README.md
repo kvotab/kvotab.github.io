@@ -3061,7 +3061,7 @@ Each says at its top what it holds, step by step, and takes names of its steps:
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-boxes.py    # expect 87/87
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-astray.py    # expect 58/58
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-halfway.py    # expect 50/50
-    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rules.py    # expect 48/48
+    SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-rules.py    # expect 68/68
     SITE_HTTP_PORT=8765 SITE_CDP_PORT=9222 python3 test-chrome-kompartment-contrast.py    # expect 468/468
 
 | `test-chrome-kompartment-…` | What it holds |
@@ -3088,7 +3088,7 @@ Each says at its top what it holds, step by step, and takes names of its steps:
 | `boxes.py` | a number read whole or refused with a word, an emptied box, a table pasted from a spreadsheet |
 | `astray.py` | where the keyboard is after something has gone: a row, a block, a tab, a part of an app |
 | `halfway.py` | what is typed and not yet taken when its window is closed, in any way |
-| `rules.py` | the units of what states none, the scenarios as a list, a flux kept to a part, and what is switched off |
+| `rules.py` | the units of what states none, the scenarios as a list, a flux kept to a part, what is switched off, and what a flux may run between: the same in the diagram, its lists, the matrix and the panel |
 | `contrast.py` | every text can be read against its ground, in both themes |
 
 `kompartment_files.py` holds back a file, a write or an answer until a test lets it go, `kompartment_runs.py` has the runs and
