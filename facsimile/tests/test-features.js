@@ -220,9 +220,9 @@ AA = A
     worst = Math.max(worst, Math.abs(res.grid.y[i][0] - exact) / exact);
   }
   console.log(`      worst relative error on the grid: ${worst.toExponential(2)}`);
-  // The interpolant is the cubic through both ends and both derivatives, so
-  // it is far better than the linear interpolation the comparison in run.js
-  // falls back on -- but it is still an interpolant, not the solver's own.
+  // Without `ownRows` the driver draws the cubic through both ends and both
+  // derivatives, which serves on a decay like this. What the page asks for
+  // instead, and why, is under "the rows between the steps" below.
   check('the interpolated values are accurate to 1e-7', worst < 1e-7);
 
   // Every solver on the menu is served by the same code, so one other is
@@ -1074,6 +1074,65 @@ console.log('\n--- section lines, a long <TIMES> range, the LU a run used ---');
   check('the sparse LU', luOf('ndf', 'sparse'), 'sparse: sparse LU; the file: sparse LU');
   check('the dense LU', luOf('ndf', 'dense'), 'dense: dense LU; the file: dense LU');
   check('an explicit run forms none, and its file says so', luOf('dp45'), 'null: null; the file: none');
+}
+
+/* ======================================================================
+   The rows between the steps, as the page's worker makes them
+   ====================================================================== */
+console.log('\n--- the rows between the steps ---');
+{
+  globalThis.FacsimileModel = FacsimileModel;
+  globalThis.FacsimileODE = FacsimileODE;
+  globalThis.FacsimileOdeJulia = require(path.join(jsDir, 'facsimile-ode-julia.js'));
+  globalThis.FacsimileResults = require(path.join(jsDir, 'facsimile-results.js'));
+  require(path.join(jsDir, 'facsimile-worker.js'));
+  const preset = FACSIMILE_PRESETS.find((p) => p.id === '16');
+  /** Case 16 through the worker's handler, `years` long: its reply. */
+  const reply = (method, rtol, years = preset.settings.TEND) => {
+    const settings = Object.entries({ ...preset.settings, TEND: years });
+    let text = FACSIMILE_DEFAULT_MODEL;
+    for (const [name, value] of settings) text = text.replace(new RegExp(`^(${name}\\s*=\\s*)[^#\\n]*`, 'm'), (_all, head) => `${head}${value} `);
+    let out = null;
+    globalThis.handleFacsimileMessage({ type: 'run', id: 1, text, solver: { method, rtol, atol: 1e-30, nonNegative: true } },
+      (m) => { if (m.type !== 'progress') out = m; });
+    return out;
+  };
+  /** The most a row lies outside the two steps it is between, as a factor, over every species above 1e-25 mol/cm3. */
+  const outside = (r) => {
+    const n = r.nspecies, T = r.t, g = r.grid;
+    let worst = 1, k = 0;
+    for (let i = 0; i < g.t.length; i++) {
+      while (k < T.length - 2 && T[k + 1] < g.t[i]) k++;
+      for (let j = 0; j < n; j++) {
+        const u = r.states[k * n + j], v = r.states[(k + 1) * n + j], y = g.states[i * n + j];
+        if (!(Math.max(u, v) > 1e-25)) continue;
+        worst = Math.max(worst, y / Math.max(u, v), Math.min(u, v) > 1e-25 ? Math.min(u, v) / Math.max(y, 1e-300) : 1);
+      }
+    }
+    return worst;
+  };
+  const run = reply('ndf', 1e-4);
+  check('case 16 runs through the worker, and has a row for every time the model asks for', run.type === 'result' && run.grid.n === run.gridWanted && run.grid.n > 200);
+  const off = outside(run);
+  console.log(`      a row lies at most a factor ${off.toFixed(4)} outside the steps on either side`);
+  check('no species leaves the two steps a row lies between', off < 1.1);
+  const tight = reply('ndf', 1e-7);
+  const water = run.observeNames.indexOf('H2OTOTAL'), w = run.observeNames.length;
+  let worst = 0;
+  for (let i = 0; i < run.grid.n; i++) {
+    const a = run.grid.observed[i * w + water], b = tight.grid.observed[i * w + water];
+    worst = Math.max(worst, Math.abs(a - b) / Math.abs(b));
+  }
+  console.log(`      the water at the output times is within ${worst.toExponential(1)} of a run at rtol 1e-7`);
+  check('the water at the output times is the tighter run\'s to 1e-3', worst < 1e-3);
+  // Seven days for the methods that are slow on the whole of it. FBDF by GMRES
+  // and the explicit methods do not get through this model.
+  for (const [method, years] of [['auto'], ['ros23'], ['julia_auto'], ['julia_fbdf'], ['julia_qndf'], ['julia_radau5'], ['julia_kencarp4'],
+    ['julia_rodas5p', 0.02], ['julia_rosenbrock23', 0.02], ['julia_trbdf2', 0.02]]) {
+    const r = reply(method, 1e-4, years);
+    const f = r.type === 'result' ? outside(r) : NaN;
+    check(`${method}: none either`, f < 1.1);
+  }
 }
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed`);

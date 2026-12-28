@@ -456,8 +456,9 @@
       if (sol.retcode !== 'HandedOff') return explicit;
 
       // Turned stiff: the NDF from here, and in every later segment of the
-      // run. Its rows at the output times are the driver's again, from the
-      // last step the explicit method took.
+      // run. The explicit method's offer to hand over the rows ends here: the
+      // NDF makes its own where it is asked to (`ownRows`), and the driver
+      // draws them from the last step taken where it is not.
       if (carry) carry.ndf = true;
       if (saved) opts.ownGrid(false);
       const t1 = sol.handOff.t;

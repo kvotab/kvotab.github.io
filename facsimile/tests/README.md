@@ -485,10 +485,18 @@ Five features were missing against FACSIMILE's own documentation, and
   against the analytic answer, and the default — upward only — is checked by
   showing that the same fall does not fire it.
 * **`<TIMES>`** asks for values at times of the model's own choosing, which is
-  what a WHEN/WHENEVER list did. They are interpolated between accepted steps
-  by the cubic through both ends and both derivatives, so every solver on the
-  menu gives the same grid rather than each its own interpolant; against
-  `exp(-kt)` at rtol 1e-10 the grid is right to about 6e-9 relative.
+  what a WHEN/WHENEVER list did. The page reads them off each
+  method's own curve between its steps (`ownRows` in `facsimile-solver.js`),
+  Rosenbrock 2-3 off a cubic held between the two steps. The driver's plain
+  cubic takes its slopes from the equations, and for a radical made and used
+  up at great and nearly equal rates those slopes are noise: in case 16, at
+  times between two steps that were right, it put trace species up to 1e10
+  times out and the water vapour a factor of two. The checks run case 16
+  through the worker's own handler, as the page does, hold every row between
+  the two steps it lies between, and compare the water with a run at a tighter
+  tolerance; every method that gets through the case is held to the first.
+  The steps themselves, and so the comparison with the references, are the
+  same bit for bit either way.
 * **The functions FACSIMILE has and this did not**: `sin cos tan atan artan
   tanh amod sign stepf`. Their values are checked against the library and
   their derivatives against finite differences through the Jacobian. The one

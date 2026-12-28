@@ -26,7 +26,7 @@ importScripts(
   '../../resources/js/ode-julia.js?v=20261123',
   './facsimile-ode-julia.js?v=20261228',
   './facsimile-results.js?v=20261223',
-  './facsimile-worker.js?v=20261222',
+  './facsimile-worker.js?v=20261228',
 );
 
 self.onmessage = (ev) => self.handleFacsimileMessage(

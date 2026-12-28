@@ -716,8 +716,8 @@
       step that by then is long. On rtm.html's own first model the cubic was
       out by 70,000 times the most a species ever comes to, between two steps
       that were right to seven digits; the NDF's polynomial through its last
-      points was as right as they are. That page asks for this; facsimile.html
-      does not, and has the numbers it had. The one is Rosenbrock 2-3, whose
+      points was as right as they are. facsimile.html's trace radicals were out
+      by more still. Both pages ask for this. The one is Rosenbrock 2-3, whose
       own curve leans on such a slope as well: it has the cubic still, each
       slope held so that the curve stays between the two ends.
 

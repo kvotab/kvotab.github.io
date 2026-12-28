@@ -160,7 +160,7 @@ for (const id of scenarios) {
       solver: opt.solver, tend: preset.settings.TEND * 365.25 * 86400, rtol, atol: opt.atol,
       matrix: opt.matrix, jacobianMode: opt.jacobian, nonNegative: opt.nonneg, norm: opt.norm, maxOrder: opt.maxOrder, scaling: opt.scaling, hmax: opt.hmax, minNewton: opt.minNewton,
       belowTolRun: opt.belowTolRun, autoAtol: opt.autoAtol, atolSpecies: speciesAtol,
-      outputTimes: opt.noTimes ? new Float64Array(0) : undefined,
+      outputTimes: opt.noTimes ? new Float64Array(0) : undefined, ownRows: true,
       debug: opt.debugFrom !== undefined ? (d) => {
         if (d.t < opt.debugFrom) return;
         const names = (top) => top.map(([i, v]) => `${model.species[i]}:${v.toExponential(2)} y=${d.y[i].toExponential(2)} ynew=${d.ynew[i].toExponential(2)}`).join(' | ');

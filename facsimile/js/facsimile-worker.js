@@ -198,6 +198,12 @@
             });
           },
           maxPoints: s.maxPoints,
+          // The rows at the model's <TIMES> are read off the curve the solver
+          // itself draws through its steps. Slopes worked out from the
+          // equations are noise for a radical made and used up at great and
+          // nearly equal rates, and a cubic drawn with them put such a one
+          // many powers of ten out between two steps that were right.
+          ownRows: true,
         });
         // Observables at every stored point, computed here so the page only draws.
         const main = observed(res);

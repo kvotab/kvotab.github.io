@@ -23,7 +23,7 @@
   // an entry whose imports changed while its own URL did not is served from
   // cache with the old import list, and the symptom is a solver that the page
   // offers and the worker has never heard of.
-  const WORKER_URL = 'facsimile/js/facsimile-worker-entry.js?v=20261228';
+  const WORKER_URL = 'facsimile/js/facsimile-worker-entry.js?v=20261228b';
   const YEAR_S = 365.25 * 86400;
 
   const $ = (id) => document.getElementById(id);
@@ -3090,7 +3090,7 @@
         lead: 'The last run as numbers, and the files to take it away in.',
         sections: [{ list: [
           '**Columns**: the main quantities, those ticked on Charts, the outputs (the Excel file’s DATA sheet), the species in mol/cm³ (its STATES sheet), or everything',
-          `**Rows**: about 200 or 1000 rows spread evenly in log time, every step kept, or the model’s own output times${times ? `, ${times} here` : ', where it has a `<TIMES>` section'}. Those are the cubic through the accepted steps on either side and their derivatives, not a solver’s own interpolant, so every method gives the same grid.`,
+          `**Rows**: about 200 or 1000 rows spread evenly in log time, every step kept, or the model’s own output times${times ? `, ${times} here` : ', where it has a `<TIMES>` section'}. The values there are read off the curve the solver itself draws between its steps; Rosenbrock 2-3 draws a cubic held between the two steps on either side.`,
         ] },
         { heading: 'Export', list: [
           '**CSV**: the chosen columns at every kept step, or at the output times when those are chosen; the menu says which',

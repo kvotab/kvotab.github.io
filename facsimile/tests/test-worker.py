@@ -214,7 +214,7 @@ async def main():
             menu = await s.ev("[...document.getElementById('facMethod').options]"
                               ".map(o => o.value)")
             said = await s.ev("""new Promise((ok) => {
-              const w = new Worker('facsimile/js/facsimile-worker-entry.js?v=20261228');
+              const w = new Worker('facsimile/js/facsimile-worker-entry.js?v=20261228b');
               w.onmessage = (e) => { ok(e.data.solvers || []); w.terminate(); };
               w.onerror = () => ok(['<<the worker would not start>>']);
               w.postMessage({ type: 'capabilities', id: 1 });
