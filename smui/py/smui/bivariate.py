@@ -4044,10 +4044,11 @@ def _fisher(n, suspect, head, quick=False):
 @api('bivariate.contingency')
 def contingency(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, where=None, table_name='data', fisher='full'):
     """Contingency: the table of counts (X levels as rows, Y levels as
-    columns) with expected counts, deviations and cell chi-squares; Tests:
-    the likelihood ratio and Pearson chi-squares, and Fisher's exact test
-    (2x2 with its one-sided forms; larger tables by _fisher, and for these
-    fisher 'quick' or 'none')."""
+    columns; the page works out the expected counts, deviations and cell
+    chi-squares of the cells it shows); Tests: the likelihood ratio and
+    Pearson chi-squares, and Fisher's exact test (2x2 with its one-sided
+    forms; larger tables by _fisher, and for these fisher 'quick' or
+    'none')."""
     n, xl, yl, df, w, f = _crosstab(table, y, x, rows, weight, freq)
     N = float(n.sum())
     r, c_ = n.shape
@@ -4056,9 +4057,6 @@ def contingency(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, wher
         return {'error': 'no rows with both values'}
     rs, cs = n.sum(1), n.sum(0)
     E = np.outer(rs, cs) / N
-    out['expected'] = E
-    with np.errstate(divide='ignore', invalid='ignore'):
-        out['cellchi'] = np.where(E > 0, (n - E) ** 2 / E, np.nan)
     notes = []
     if r >= 2 and c_ >= 2:
         pe = stats.chi2_contingency(n, correction=False)

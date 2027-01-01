@@ -1607,9 +1607,9 @@
     const N = res.n;
     const xi = new Map(xl.map((v, i) => [keyOf(v), i]));
     const yi = new Map(yl.map((v, j) => [keyOf(v), j]));
-    const cellRows = xl.map(() => yl.map(() => []));
+    const cellRows = xl.map(() => []);       // (by level of Y, where a cell has rows: of very many cells most have none)
     const colRows = yl.map(() => []);
-    P.rows.forEach((r, k) => { const i = xi.get(keyOf(P.xv[k])), j = yi.get(keyOf(P.yv[k])); if (i == null || j == null) return; cellRows[i][j].push(r); colRows[j].push(r); });
+    P.rows.forEach((r, k) => { const i = xi.get(keyOf(P.xv[k])), j = yi.get(keyOf(P.yv[k])); if (i == null || j == null) return; (cellRows[i][j] ||= []).push(r); colRows[j].push(r); });
     // (as in bivariate.py's _mosaic_plot: the gaps never take more than half the width, and very many columns have none)
     const gap = R > 250 ? 0 : Math.min(0.012, 0.5 / Math.max(1, R - 1));
     const avail = 1 - gap * (R - 1);
@@ -1629,7 +1629,7 @@
       if (!traces.length || !many) traces.push({ type: 'bar', x: [], y: [], base: [], width: [], rows: [], rowsScale: [], marker: { color: many ? [] : color, line: { color: edge, width: [] } }, hovertemplate: [], showlegend: !many, ...(many ? {} : { name: lvText(y, yv), legendgroup: `y${j}` }) });
       const t = traces[traces.length - 1];
       columns.forEach((c, i) => {
-        const h = c.of > 0 ? c.n[j] / c.of : 0, rs = c.rows[j];
+        const h = c.of > 0 ? c.n[j] / c.of : 0, rs = c.rows[j] || [];
         if (many && !h) return;
         t.x.push(c.at); t.y.push(h); t.base.push(base[i]); t.width.push(c.w); t.rows.push(rs); t.rowsScale.push(rs.length ? h / rs.length : 1);
         t.marker.line.width.push(c.w > 0.01 && h > 0.01 ? 1 : 0);       // (a border as wide as its cell would hide it)
@@ -1644,27 +1644,37 @@
     }, { width: availWidth(ctx, 560), height: 360, title: `${y.name} by ${x.name} mosaic`, select: false });
   }
 
+  /* The table of counts. Every cell takes some six elements of the page, and
+     1500 levels by 1500 held it for good: of more than MOST_CELLS cells it
+     shows the first ones, at least 100 levels each way where there are as
+     many, with a note. Its totals are of all levels. */
+  const MOST_CELLS = 10000;
   function crossTable(ctx, res, y, x, cells) {
-    const n = res.counts, E = res.expected;
-    const R = res.x_levels.length, N = res.n;
+    const n = res.counts;
+    const allR = res.x_levels.length, allC = res.y_levels.length, N = res.n, side = Math.sqrt(MOST_CELLS);
+    const shownOf = (k, other) => (allR * allC > MOST_CELLS ? Math.min(k, Math.floor(MOST_CELLS / Math.min(other, side))) : k);
+    const R = shownOf(allR, allC), C = shownOf(allC, allR), yl = res.y_levels.slice(0, C);
     const rowT = n.map((r) => r.reduce((a, b) => a + b, 0));
     const colT = res.y_levels.map((_, j) => n.reduce((a, r) => a + r[j], 0));
+    const E = (i, j) => (rowT[i] * colT[j]) / N;
     const val = {
       count: (i, j) => fmt(n[i][j]), total: (i, j) => lvPct(100 * n[i][j] / N), col: (i, j) => lvPct(colT[j] ? 100 * n[i][j] / colT[j] : NaN), row: (i, j) => lvPct(rowT[i] ? 100 * n[i][j] / rowT[i] : NaN),
-      expected: (i, j) => fmt(E[i][j], { sig: 6 }), deviation: (i, j) => fmt(n[i][j] - E[i][j], { sig: 6 }), cellchi: (i, j) => fmt(res.cellchi[i][j], { sig: 5 }),
+      expected: (i, j) => fmt(E(i, j), { sig: 6 }), deviation: (i, j) => fmt(n[i][j] - E(i, j), { sig: 6 }), cellchi: (i, j) => fmt(E(i, j) > 0 ? (n[i][j] - E(i, j)) ** 2 / E(i, j) : NaN, { sig: 5 }),
     };
     const shown = CELLS.filter(([k]) => cells.includes(k));
     const stack = (arr) => el('div', { class: 'sm-biv-stack' }, ...arr.map((t) => el('div', { text: t })));
-    const head = el('tr', null, el('th', { class: 'sm-l sm-biv-corner', scope: 'col' }, stack(shown.map(([, l]) => l))), ...res.y_levels.map((v) => el('th', { scope: 'col', text: lvText(y, v) })), el('th', { scope: 'col', text: 'Total' }));
+    const head = el('tr', null, el('th', { class: 'sm-l sm-biv-corner', scope: 'col' }, stack(shown.map(([, l]) => l))), ...yl.map((v) => el('th', { scope: 'col', text: lvText(y, v) })), el('th', { scope: 'col', text: 'Total' }));
     const body = el('tbody');
     for (let i = 0; i < R; i++) {
       body.append(el('tr', null, el('th', { class: 'sm-l', scope: 'row', text: lvText(x, res.x_levels[i]) }),
-        ...res.y_levels.map((_, j) => el('td', null, stack(shown.map(([k]) => val[k](i, j))))),
+        ...yl.map((_, j) => el('td', null, stack(shown.map(([k]) => val[k](i, j))))),
         el('td', { class: 'sm-biv-margin' }, stack([fmt(rowT[i]), lvPct(100 * rowT[i] / N)]))));
     }
-    body.append(el('tr', { class: 'sm-biv-margin' }, el('th', { class: 'sm-l', scope: 'row', text: 'Total' }), ...colT.map((c) => el('td', null, stack([fmt(c), lvPct(100 * c / N)]))), el('td', null, stack([fmt(N), '']))));
+    body.append(el('tr', { class: 'sm-biv-margin' }, el('th', { class: 'sm-l', scope: 'row', text: 'Total' }), ...colT.slice(0, C).map((c) => el('td', null, stack([fmt(c), lvPct(100 * c / N)]))), el('td', null, stack([fmt(N), '']))));
     const cap = el('caption', { text: `${x.name} by ${y.name}` });
-    return el('div', { class: 'sm-biv-scroll' }, el('table', { class: 'sm-rt sm-biv-ct' }, cap, el('thead', null, head), body));
+    const table = el('div', { class: 'sm-biv-scroll' }, el('table', { class: 'sm-rt sm-biv-ct' }, cap, el('thead', null, head), body));
+    const cut = [[x, allR, R], [y, allC, C]].filter(([, all, k]) => k < all);
+    return cut.length ? [ctx.note(`${cut.map(([c, all]) => `${c.name} has ${all} levels`).join(' and ')}; the table shows the first ${cut[0][2]}${cut.length > 1 ? ' of each' : ''}. Its totals are of all levels.`), table] : [table];
   }
 
   async function contingency(ctx, y, x, host, sc) {
@@ -1684,7 +1694,7 @@
       const cells = o('cells', ['count', 'total', 'col', 'row']);
       const tog = (key, label) => ({ label, checked: cells.includes(key), action: () => ctx.set('cells', cells.includes(key) ? cells.filter((z) => z !== key) : CELLS.map(([kk]) => kk).filter((kk) => kk === key || cells.includes(kk)), sc) });
       const ob = ctx.outline('Contingency Table', { parent: host, key: `ct:${sc}`, menu: () => CELLS.map(([k, l]) => tog(k, l)) });
-      ob.add(crossTable(ctx, res, y, x, cells));
+      ob.add(...crossTable(ctx, res, y, x, cells));
     }
     if (o('tests', true)) {
       const ob = ctx.outline('Tests', { parent: host, key: `tests:${sc}`, info: 'p:bivariate:contingency' });
@@ -1975,6 +1985,7 @@
         { heading: 'Beyond JMP', text: 'From statsmodels: Nonparametric ▸ Brunner-Munzel Test and Equivalence Test ▸ Probability of Superiority, Compare Rates for counts with an exposure (Oneway); the Two Sample Test for Proportions by every method statsmodels has and Breslow-Day beside Cochran Mantel Haenszel (Contingency). From the published methods: Effect Size (Cohen\'s d, Hedges\' g, η², ε², ω² with exact intervals), Bayes Factor (the JZS t test; the correlation\'s in Bivariate) and Compare Means ▸ All Pairs, Games-Howell (Oneway). Each (i) says how they differ from JMP\'s closest.' },
         { heading: 'Weight and Freq', text: 'The least-squares fits use both, with the residual degrees of freedom counted from Freq. Where statsmodels or scipy takes no weights (rank tests, robust, quantile and LOWESS fits, MNLogit, OrderedModel) whole-number frequencies are counted by repeating rows and Weight is not used; the report says so.' },
         { heading: 'Linking', text: 'Points, bars and mosaic cells select their rows; selected rows are highlighted in every graph.' },
+        { heading: 'Columns with many levels', text: 'A Mosaic Plot with more than 60 levels of Y has no legend: point at a cell for its levels. A Contingency Table of more than 10,000 cells shows the first ones, such as 100 levels by 100, and a note over it says so; its totals, the tests and the Python code are of all levels.' },
       ],
       more: { label: 'Bivariate Analysis', id: 'help-p-bivariate' },
     },

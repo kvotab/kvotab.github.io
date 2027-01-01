@@ -463,6 +463,15 @@ async def main():
     check('two nominal columns are a Contingency', r['title'], 'Contingency Analysis of response By treatment')
     check('the count of a cell', int(r['cell']), r['want'])
     check.near('Pearson chi-square = the one computed here', r['pearson'], r['wantChi'], 1e-6)
+    r2 = await page.ev('''(async () => { const rep = __bva.rep(), t = rep.table, X = t.col('treatment').values, Y = t.col('response').values;
+      const cell = (i, j) => { const x = ['placebo', 'drug'][i], y = ['no', 'yes'][j], n = X.filter((v, k) => v === x && Y[k] === y).length, e = X.filter(v => v === x).length * Y.filter(v => v === y).length / X.length; return [n, e, n - e, (n - e) ** 2 / e]; };
+      for (const s of ['Total %', 'Col %', 'Row %', 'Expected', 'Deviation', 'Cell Chi^2']) { __bva.pick('Contingency Table', [s]); await __bva.sleep(900); }
+      const tb = __bva.tableUnder('Contingency Table', 0, __bva.rep()), got = [0, 1].flatMap(i => [0, 1].map(j => tb[1 + i][1 + j].split(/\\s+/).map(__bva.num)));
+      const out = { corner: tb[0][0].split(/\\s+/).join(' '), got, want: [0, 1].flatMap(i => [0, 1].map(j => cell(i, j))) };
+      for (const s of ['Total %', 'Col %', 'Row %', 'Expected', 'Deviation', 'Cell Chi^2']) { __bva.pick('Contingency Table', [s]); await __bva.sleep(900); }
+      return out; })()''')
+    check('the table with Count, Expected, Deviation and Cell Chi^2', r2['corner'], 'Count Expected Deviation Cell Chi^2')
+    check.near('... as counted here, cell by cell', max(abs(a - b) / max(1, abs(b)) for g, w in zip(r2['got'], r2['want']) for a, b in zip(g, w)) if all(len(g) == 4 for g in r2['got']) else r2['got'], 0, 1e-4)
     check('Mosaic Plot, Contingency Table, Tests, Fisher', [h for h in r['heads'] if h in ('Mosaic Plot', 'Contingency Table', 'Tests', 'Fisher\'s Exact Test')], ['Mosaic Plot', 'Contingency Table', 'Tests', 'Fisher\'s Exact Test'])
     r = await page.ev('''(async () => { const rep = __bva.rep(); const p = rep.plots[0]; const t = rep.table;
       p._click({ points: [{ curveNumber: 1, pointNumber: 0 }], event: {} }); const sel = t.selectedRows();

@@ -209,6 +209,20 @@ async def checks(page):
         check('... its code runs, with as many cells and the same legend', (err, got), (None, [(1500 + 1) * 4 if x == 'person' else 5 * 1500, legend, True]))
         await ev(page, 'SM.app.closeReport(_ct);')
 
+    # ---- its Contingency Table: 10,000 cells at most
+    for y, x, want in (('region', 'person', [1500, 4, []]), ('person', 'g30', [30, 333, ['person has 1500 levels; the table shows the first 333. Its totals are of all levels.']]),
+                       ('person', 'id', [100, 100, ['id has 1500 levels and person has 1500 levels; the table shows the first 100 of each. Its totals are of all levels.']])):
+        r = await ev(page, f'''const t = _rep.table; if (!t.col('id')) t.addColumn(new SM.Column({{ name: 'id', dataType: 'character', values: t.col('person').values.map(v => 'Q' + v) }})); let longest = 0, last = performance.now(); const beat = setInterval(() => {{ const now = performance.now(); longest = Math.max(longest, now - last); last = now; }}, 50);
+          const t0 = performance.now(), rep = window._ct = SM.app.openReport(SM.platforms.get('bivariate'), {{ roles: {{ y: [t.col('{y}').id], x: [t.col('{x}').id] }}, options: {{}} }}, t); await new Promise(r => rep.on('done', r));
+          for (let i = 0; i < 500 && !rep.plots[0].drawn; i++) await new Promise(r => setTimeout(r, 20)); await settle(); clearInterval(beat); const ms = performance.now() - t0;
+          const tb = rep.body.querySelector('.sm-biv-ct'), body = [...tb.tBodies[0].rows], X = t.col('{x}').values, Y = t.col('{y}').values, head = [...tb.tHead.rows[0].cells].slice(1, -1).map(c => c.textContent), first = (c) => Number(c.innerText.split(/\\s+/)[0]);
+          const right = body.slice(0, 5).every(q => head.slice(0, 5).every((h, j) => first(q.cells[1 + j]) === X.filter((v, k) => v === q.cells[0].textContent && Y[k] === h).length));
+          const out = {{ quick: ms < 15000, longest: longest < 4000, rows: body.length - 1, cols: head.length, right, total: first(body[body.length - 1].cells[1 + head.length]), rowTotal: first(body[0].cells[1 + head.length]), wantRow: X.filter(v => v === body[0].cells[0].textContent).length,
+            notes: [...rep.body.querySelectorAll('.sm-ob-note')].map(e => e.textContent).filter(s => /the table shows/.test(s)), above: !!rep.body.querySelector('.sm-biv-scroll').previousElementSibling?.matches('.sm-ob-note'), err: rep.body.querySelectorAll('.sm-error').length }}; SM.app.closeReport(rep); return out;''')
+        check(f'Contingency Table, {y} by {x}: its rows and columns, and the note over it', ([r['rows'], r['cols'], r['notes']], r['above']), (want, bool(want[2])))
+        check('... its counts, and its totals of all rows', (r['right'], r['total'], r['rowTotal'], r['err']), (True, 1500, r['wantRow'], 0))
+        check('... within 15 seconds, the page never still for 4', (r['quick'], r['longest']), (True, True))
+
 
 async def main():
     page = await open_page(f'{BASE}/smui.html?example=schooling')
