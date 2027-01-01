@@ -3184,6 +3184,8 @@
     }
 
     /* ---- the graph ---- */
+    /* Its width: the one it was given (Graph Size…, the grip), whatever the
+       window, or one that fits the window. */
     width() {
       const S = this.S;
       if (S.size && S.size.w) return clamp(S.size.w, 240, 2400);
@@ -3192,6 +3194,18 @@
       const narrow = full < 700;
       const chrome = S.done ? 0 : (narrow ? 0 : 210 + 34 + 34 + 150 + 30);
       return clamp(Math.round(full - chrome), 280, 900);
+    }
+
+    /* The room between the zones: 0 while the frame is not on show, and no
+       limit to a width that was given. The graph's own column is as wide as
+       the graph that is in it, so the whole frame is measured, less what its
+       other columns take. */
+    room() {
+      if (this.S.size && this.S.size.w) return Infinity;
+      const cs = getComputedStyle(this.frame), cols = cs.gridTemplateColumns.split(' ').map(parseFloat);
+      const inner = this.frame.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const all = cols.reduce((a, b) => a + b, 0) + (cols.length - 1) * parseFloat(cs.columnGap);
+      return inner > 0 ? Math.floor(inner - (all - this.plotWrap.offsetWidth)) : 0;
     }
 
     height(nR = 1) {
@@ -3277,8 +3291,9 @@
     }
 
     show(fig, code) {
-      const ctx = this.ctx;
+      const ctx = this.ctx, S = this.S;
       if (this._shown) { this._shown(); this._shown = null; }
+      this.frame.classList.toggle('is-fixed', !!(S.size && S.size.w) && !fig.empty);      // (with nothing to draw yet, it fits the window)
       if (fig.empty) {
         this.discard(this.pendingBox);
         this.pendingBox = null;
@@ -3290,15 +3305,22 @@
         this.status.replaceChildren();
         return;
       }
-      const S = this.S;
       const box = ctx.plot(fig.traces, fig.layout, {
         width: fig.width, height: fig.height, title: fig.title,
         config: { edits: { titleText: !!S.show.title, axisTitleText: !!fig.editAxes } },
         onDraw: (gd) => this.onDraw(gd),
         axes: this.axisProvider(fig), clocks: fig.clocks,
         plotMenu: () => this.graphItems(),
-        // the corner grip sets the builder's own Graph Size (kept in its state, as the Graph Size… dialog)
-        sizer: { set: (w, h) => this.update((st) => { st.size = { w, h }; }), reset: () => this.update((st) => { st.size = null; }) },
+        // the corner grip sets the builder's own Graph Size (kept in its state, as the Graph Size… dialog); a width that was
+        // not changed, or by no more than a hand that drags it taller does, is not given and goes on fitting the window
+        sizer: {
+          set: (w, h) => this.update((st) => { const given = (st.size && st.size.w) || null; st.size = { w: Math.abs(w - (given || box._plot.width)) < 4 ? given : w, h }; }),
+          reset: () => this.update((st) => { st.size = null; }),
+          room: () => this.room(),
+          width: () => this.width(),
+          redraw: () => this.schedule(),
+          over: this.root,
+        },
       });
       link(box, fig.links, { maskColors: fig.mask });
       if (fig.geoPoints) pointStates(box, fig.geoPoints);
@@ -3332,7 +3354,11 @@
       this.pendingBox = null;
       box.classList.remove('is-pending');
       if (box._code) box._code.hidden = false;
+      // (the grip's arrow keys go on working: the keyboard goes from the old graph's grip to the new one's, which stays in view)
+      const grip = old && old.querySelector(':scope > .sm-plot-grip:focus') && box.querySelector(':scope > .sm-plot-grip');
+      if (grip) grip.focus({ preventScroll: true });
       if (old && old !== box) this.discard(old);
+      if (grip) grip.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
 
     discard(box) {
@@ -3576,7 +3602,7 @@
     ['Legend Position', 'Right (the default; under the graph when it is narrow), Bottom, or Inside the plot\'s top right corner.'],
     ['Set Alpha Level', 'α for every interval in the graph: the bands of Line of Fit and of the smoother, the Confidence Interval error bars and the Confidence Diamond are at 1 − α (0.05, the default, gives 95%). Other… takes any value between 0 and 0.5.'],
     ['Edit Title and Axis Titles…', 'Your own title, and titles for the first X and Y columns; an empty one is automatic again.'],
-    ['Graph Size…', 'A fixed width and height in pixels; empty fits the graph to the window.'],
+    ['Graph Size…', 'A fixed width and height in pixels, as dragging the graph\'s lower right corner gives them; where the window is too narrow for it, the graph scrolls sideways with its zones. Empty fits the graph to the window.'],
     ['Marker Size', 'The points\' size: **Automatic** (6 pixels across, 4 above 2000 rows), JMP\'s sizes 0 (Dot, 2 pixels) to 6 (XXXL, 16), or **Other…** in pixels. With a Size column it scales the sizes Size gives.'],
     ['Transparency', 'As JMP\'s: 1 draws the points opaque, 0 not at all; between them the points behind show through. **Automatic**: the graph\'s own (0.9, 0.65 above 2000 rows, 0.7 with a Size column).'],
     ['Background Map', '**World** or **US States** under Points whose X is a longitude and Y a latitude (continuous columns): each panel becomes a map, zoomed to its points, with Plotly\'s boundaries (from cdn.plot.ly); only Points and Map Shapes are drawn on it. **None** (the default): no map. With a Map Shape column the map is there anyway.'],

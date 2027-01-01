@@ -3,8 +3,8 @@
 
 The suites of the page itself (SUITES below: its grid, its keyboard, its
 files, its reports' tables), those of times of day and of dates, with their
-graphs and the engine's statistics, that of what comes late, and that of a
-column with very many levels, whole, with
+graphs and the engine's statistics, that of what comes late, that of a column
+with very many levels and that of the size of Graph Maker's graph, whole, with
 the checks they have for Chrome. This puts Safari's engine where cdp.py has Chrome: WKWebViews that are on no screen
 (webkit-page.swift, built here with swiftc). Presses and keys are real ones,
 sent to the page's own window, and nobody else's keyboard or mouse is touched.
@@ -41,7 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cdp  # noqa: E402
 
-SUITES = ['cells', 'colpanel', 'keyboard', 'undo', 'find', 'paste', 'import', 'files', 'reportbar', 'filter', 'save', 'times', 'dates', 'late', 'manylevels']
+SUITES = ['cells', 'colpanel', 'keyboard', 'undo', 'find', 'paste', 'import', 'files', 'reportbar', 'filter', 'save', 'times', 'dates', 'late', 'manylevels', 'graphsize']
 SHOTS = os.environ.get('SMUI_WK_SHOTS')
 
 # What the page has to say of itself, before its own scripts; and what cannot

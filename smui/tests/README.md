@@ -106,8 +106,8 @@ midnight; 08:30:00 in the CSV): code that uses one gets, after its
 code, and `SM.report.datedCode` for code the page writes); code that parses
 the column itself (`pd.to_datetime(df[...])`, a Time ID) is left to it.
 
-Browser suites, and their checks on 2027-01-01: association 56, bivariate 669, bootstrap 58, calculators 58, cells 112, circular 276, colpanel 53, compare 194, copula 249, core 259, counts 304, dates 86, dates-all 540, distribution 192, dnd 123, dock 92, doe 298, embedding 124, ensemble 407, far 594, files 40, filter 56, find 89, fitmodel 846, gam 387, gaussproc 217, graph 1185, hdf5 70, hostile 16, import 62, io 12, jsl 24, keyboard 39, large 14, late 96, learners 598, manylevels 110, manymodels 297, mediation 398, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, open 100, partition 695, paste 36, pls 684, profiler 32, quality 539, reportbar 51, save 19, scripts 59, search 104, sensitivity 84, session 121, survival 414, tables 252, text 390, times 97, timeseries 1639, treatment 346, undo 36, uplift 232
-(18,539 in 66 suites in all).
+Browser suites, and their checks on 2027-01-01: association 56, bivariate 669, bootstrap 58, calculators 58, cells 112, circular 276, colpanel 53, compare 194, copula 249, core 259, counts 304, dates 86, dates-all 540, distribution 192, dnd 123, dock 92, doe 298, embedding 124, ensemble 407, far 594, files 40, filter 56, find 89, fitmodel 846, gam 387, gaussproc 217, graph 1185, graphsize 40, hdf5 70, hostile 16, import 62, io 12, jsl 24, keyboard 39, large 14, late 96, learners 598, manylevels 110, manymodels 297, mediation 398, meta 431, mixed 196, mixtures 297, multits 464, multivariate 1526, neural 346, notebook 49, open 100, partition 695, paste 36, pls 684, profiler 32, quality 539, reportbar 51, save 19, scripts 59, search 104, sensitivity 84, session 121, survival 414, tables 252, text 390, times 97, timeseries 1639, treatment 346, undo 36, uplift 232
+(18,579 in 67 suites in all).
 
 Browser tests drive headless Chrome over the DevTools protocol (`cdp.py`,
 needs the `websockets` package). Start a server on the repository root and
@@ -173,17 +173,18 @@ every run fetches the page's own files fresh.
 
 ## In Safari's engine
 
-    python3 smui/tests/test-webkit.py                    # fifteen suites, two at a time
+    python3 smui/tests/test-webkit.py                    # sixteen suites, two at a time
     python3 smui/tests/test-webkit.py cells keyboard     # those named
 
-`test-webkit.py` runs fifteen of the browser suites whole, with their checks, in
+`test-webkit.py` runs sixteen of the browser suites whole, with their checks, in
 the engine that Safari has, on a Mac: in WKWebViews that are on no screen.
 They are in a program of its own, `webkit-page.swift`, which it builds with
 `swiftc` (Xcode's command line tools). It takes the same server and no Chrome.
 They are the suites of what the page does by itself and a browser may do
 in another way: cells 111, colpanel 52, keyboard 39, undo 36, find 89, paste 36,
 import 52, files 40, reportbar 51, filter 53 and save 19; and times 97, dates 86,
-late 95 and manylevels 110, with graphs and the engine's statistics: 966 checks.
+late 95, manylevels 110 and graphsize 40, with graphs and the engine's
+statistics: 1,006 checks.
 
 Presses and keys are real ones, sent to the page's own window, and what is
 copied goes to a clipboard of the program's own. A right click, a tap and the
@@ -481,10 +482,15 @@ it builds outlines into the report:
   `spec.options.plotSizes` by the graph's key (`SM.axis.keyOf`), the
   graph's code draws its figure in the same proportions (its one
   `figsize`, `SM.axis.sizedCode`), and a platform that keeps its own size
-  (Graph Maker's Graph Size) passes `sizer: { set(w, h), reset() }`,
-  which the grip calls when it is let go. The room a graph fits into is
-  measured past a parent that only hugs it (a box of a graph and its code),
-  so a graph made narrower by a narrow window grows back.
+  (Graph Maker's Graph Size) passes `sizer: { set(w, h), reset(), room(),
+  width(), redraw(), over }`: what the grip calls when it is let go, the room
+  there is for the graph, how wide it would be drawn now (it is drawn again
+  where that is more than it was drawn at), and the element that the outline
+  of a drag is laid over. The room a graph fits into is measured past a
+  parent that only hugs it (a box of a graph and its code, Graph Maker's
+  column between its zones), so a graph made narrower by a narrow window
+  grows back. In the saved document, which Print prints too, a graph wider
+  than the page is made as small as the page needs.
 - A platform's own `Plotly.restyle` of x or y goes through
   `SM.report.restyle(gd, update, traces)`: Plotly 2.27 guesses the axis
   types again after such a restyle (a Pareto's causes that look like
@@ -968,6 +974,8 @@ JSL to Python: `jsl.convert` returns the script with a marker line where each an
 `test-ui-scripts.py`: table scripts; a DOE split plot's Model script opens Fit Model with its random effect, by a real click; Save Script to Data Table and the script run back (the same outlines, a closed one, the numbers), replaced by name; Rename and Delete by a real right click, Undo and Redo; a column renamed inside the scripts; missing columns; projects and Save Table; a hostile table JSON; names kept on one line (a CSV header, a JSON table name, a pasted line break); a JMP table's JSL scripts (JMPReader.jl's compact_UInt8.jmp with its script block rewritten in place, from `local/jmp/`): listed with their JSL mark, an analysis run into its report by a real click, an Open() of a file into JSL to Python, Show JSL, Save Table, a hostile JSL script, a column rename; dark theme and phone width.
 
 `test-ui-io.py` (12): tables read by File > Open (`SM.io.readFile`, smui-io.js): a CSV table of 200,000 rows (the widest row, once spread into Math.max, ran past the stack at some 125,000); workbooks whose rows and cells leave out their place (`r`), as the format allows, each value where it belongs; a value in Excel's last row; a value in column XFD, without the empty columns before it; a row with a value in all 16,384 columns, whose names are made unique without gathering them again for each (smui-table.js; the work counted, not timed); a formatted empty cell at XFD1048576 stretching nothing; a cell past XFD, a row past 1,048,576 and values over more than 10,000,000 cells from A1 refused and said, and a workbook's other sheets opening, their notes saying which was not read.
+
+`test-ui-graphsize.py` (40): the size of Graph Maker's graph, which Graph Maker keeps itself. The graph stands between its zones, in a column as wide as the graph, and the room for it was once read off that column: it could be made narrower and never wider. Its corner is dragged with the mouse, wider, past the room that there is, narrower and wider again: the graph is as wide as the outline that followed the pointer, which nothing cuts off; its zones stand as far beside it as before, and what stands furthest right can be brought into view and pressed; where the window is too narrow the zones scroll sideways with the graph, and the page does not. Dragged taller only, its width goes on following the window. Then Undo, a double-click on the corner, its arrow keys pressed faster than a graph is drawn (the new graph's corner has the keyboard, and stays in view), Graph Size… in the red triangle's menu, the window made narrower and wider with a width given and with none, a graph made behind another tab, one opened again with its report, Start Over, the graph without the control panel, and a phone. The saved document, in a frame as wide as a sheet of paper, has a graph of 1400 pixels made as small as the paper needs, in its proportions, and one that fits as it was; another report's graph, in a row with its table, is made smaller too. `python3 test-ui-graphsize.py corner keys` runs only those parts.
 
 `test-ui-manylevels.py` (110): a column with 1500 levels, which held the page for minutes: Plotly measures every tick's name against the others, and a trace for each cell of a mosaic, or a panel for each level, takes longer still. `person` of the Schooling example is dragged to Y of Graph Maker with the mouse, and the names on show are then read off the screen: clear of each other, evenly spaced, each at its own level, all of them when zoomed in to thirty, more in a taller graph; then on X under every element. Of a Mosaic and a Heatmap the picture is looked at: cells thinner than a pixel are still painted, and a click on one of 1500 selects its rows. In Wrap (150 panels at most), Group X and Group Y (40 in a row or a column), and with two columns side by side, no word lies over another and no panel is lower or narrower than 6 pixels. The Contingency report of Bivariate Analysis, `person` by `region` and the other way round, draws its mosaic within 8 seconds, every column whole, with a legend of up to 60 levels. Its Contingency Table has 10,000 cells at most: 1500 levels by 4 are all there, by 30 the first 333, by 1500 the first 100 of each, with a note over it, and its counts and totals are those of all rows. A Oneway of `log wage` by `person`, a level for each row, is drawn within 8 seconds (fitted with a column for each level it took half a minute), its tables have all 1500 levels and no F Ratio, and 300 levels of five rows have the F counted in the test. With those 300 levels each of fourteen comparisons is drawn within 8 seconds, its 44,850 pairs (or a row for each level) all there and 5,000 of them on show under a note. The test counts them again: the differences of Student's t, the rank differences, shifts and limits of Wilcoxon Each Pair, the ratios of Compare Rates and the p of 0.05 at their limits. A heading sorts all the pairs; Copy Table, Make into Data Table and the workbook have all of them, the pairs of two By groups go into one data table, and Bootstrap says that there are too many. Dunnett's circles for levels of 3 to 105 rows are twelve traces, round on the screen, and each says its level. 1500 levels of one row are 1,124,250 pairs, drawn within 10 seconds. Two levels of 70,000 rows have 4.9 billion differences, more than a whole number of the browser's Python holds, and the shift and its limits stand at their places among them. The Python under each graph is run, and has the same names, cells and panels. 30 levels keep all their names however small the graph. A page that stands still fails its check after 30 s.
 

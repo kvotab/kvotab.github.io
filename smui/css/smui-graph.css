@@ -8,7 +8,7 @@
    ========================================================================== */
 
 /* ---- Graph Maker ---------------------------------------------------------- */
-.sm-gm { container: gm / inline-size; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sm-gm { container: gm / inline-size; position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .sm-gm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sm-gm-hint { flex: 1 1 260px; font-size: 11.5px; color: var(--text-muted); }
 .sm-gm-work { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: start; }
@@ -45,12 +45,15 @@
 .sm-gm-el[aria-disabled="true"] { opacity: 0.42; }
 .sm-gm-elname { text-align: center; white-space: normal; }
 
-/* the graph and the zones around it */
+/* the graph and the zones around it. A graph of a width that it was given is as wide as that:
+   where there is no room for it, it scrolls with its zones (the 3 px are for their focus rings) */
 .sm-gm-frame {
   display: grid; gap: 4px; justify-content: start; align-items: stretch;
-  grid-template-columns: 30px auto 30px 150px;
+  grid-template-columns: 30px var(--gm-plot, auto) 30px 150px;
   grid-template-areas: ".  gx   .  side" "y  plot gy side" ".  x    .  side";
+  overflow: auto hidden; margin: -3px; padding: 3px;
 }
+.sm-gm-frame.is-fixed { --gm-plot: max-content; }
 .sm-gm-z-groupX { grid-area: gx; }
 .sm-gm-z-y { grid-area: y; }
 .sm-gm-z-groupY { grid-area: gy; }
