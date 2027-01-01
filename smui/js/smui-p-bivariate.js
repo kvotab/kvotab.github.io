@@ -1598,6 +1598,7 @@
      ====================================================================== */
   const CELLS = [['count', 'Count'], ['total', 'Total %'], ['col', 'Col %'], ['row', 'Row %'], ['expected', 'Expected'], ['deviation', 'Deviation'], ['cellchi', 'Cell Chi^2']];
 
+  const LEGEND_LEVELS = 60;       // levels of Y with a legend (as the groups of a graph in Graph Maker)
   function mosaic(ctx, res, y, x, P) {
     const xl = res.x_levels, yl = res.y_levels;
     const R = xl.length;
@@ -1609,43 +1610,38 @@
     const cellRows = xl.map(() => yl.map(() => []));
     const colRows = yl.map(() => []);
     P.rows.forEach((r, k) => { const i = xi.get(keyOf(P.xv[k])), j = yi.get(keyOf(P.yv[k])); if (i == null || j == null) return; cellRows[i][j].push(r); colRows[j].push(r); });
-    const gap = 0.012;
+    // (as in bivariate.py's _mosaic_plot: the gaps never take more than half the width, and very many columns have none)
+    const gap = R > 250 ? 0 : Math.min(0.012, 0.5 / Math.max(1, R - 1));
     const avail = 1 - gap * (R - 1);
-    const traces = [];
     let start = 0;
-    const centers = [];
-    xl.forEach((xv, i) => {
-      const w = avail * rowT[i] / N;
-      const cx = start + w / 2;
-      centers.push(cx);
-      let base = 0;
-      yl.forEach((yv, j) => {
-        const h = rowT[i] > 0 ? n[i][j] / rowT[i] : 0;
-        const rs = cellRows[i][j];
-        traces.push({ type: 'bar', x: [cx], y: [h], base: [base], width: w, rows: [rs], rowsScale: rs.length ? h / rs.length : 1, marker: { color: PALETTE[j % PALETTE.length], line: { color: SM.util.themeColors().surface, width: 1 } },
-          hovertemplate: `${lvText(x, xv)}, ${lvText(y, yv)}: ${fmt(n[i][j])} (${(100 * h).toFixed(1)}%)<extra></extra>`, name: lvText(y, yv), legendgroup: `y${j}`, showlegend: i === 0 });
-        base += h;
-      });
+    const columns = xl.map((xv, i) => {
+      const w = avail * rowT[i] / N, c = { at: start + w / 2, w, n: n[i], of: rowT[i], rows: cellRows[i], name: `${lvText(x, xv)}, ` };
       start += w + gap;
+      return c;
     });
+    const centers = columns.map((c) => c.at);
     // the marginal distribution of Y, a narrow bar on the right
-    let base = 0;
-    const colT = yl.map((_, j) => n.reduce((a, r) => a + r[j], 0));
+    columns.push({ at: 1.07, w: 0.06, n: yl.map((_, j) => n.reduce((a, r) => a + r[j], 0)), of: N, rows: colRows, name: '' });
+    // A trace for each level of Y, over every column; of many levels, one for all the cells, without a legend.
+    const many = yl.length > LEGEND_LEVELS, traces = [], base = columns.map(() => 0), edge = SM.util.themeColors().surface;
     yl.forEach((yv, j) => {
-      const h = colT[j] / N;
-      const rs = colRows[j];
-      traces.push({ type: 'bar', x: [1.07], y: [h], base: [base], width: 0.06, rows: [rs], rowsScale: rs.length ? h / rs.length : 1, marker: { color: PALETTE[j % PALETTE.length], line: { color: SM.util.themeColors().surface, width: 1 } },
-        hovertemplate: `${lvText(y, yv)}: ${fmt(colT[j])} (${(100 * h).toFixed(1)}%)<extra></extra>`, legendgroup: `y${j}`, showlegend: false });
-      base += h;
+      const color = PALETTE[j % PALETTE.length];
+      if (!traces.length || !many) traces.push({ type: 'bar', x: [], y: [], base: [], width: [], rows: [], rowsScale: [], marker: { color: many ? [] : color, line: { color: edge, width: [] } }, hovertemplate: [], showlegend: !many, ...(many ? {} : { name: lvText(y, yv), legendgroup: `y${j}` }) });
+      const t = traces[traces.length - 1];
+      columns.forEach((c, i) => {
+        const h = c.of > 0 ? c.n[j] / c.of : 0, rs = c.rows[j];
+        if (many && !h) return;
+        t.x.push(c.at); t.y.push(h); t.base.push(base[i]); t.width.push(c.w); t.rows.push(rs); t.rowsScale.push(rs.length ? h / rs.length : 1);
+        t.marker.line.width.push(c.w > 0.01 && h > 0.01 ? 1 : 0);       // (a border as wide as its cell would hide it)
+        if (many) t.marker.color.push(color);
+        t.hovertemplate.push(`${c.name}${lvText(y, yv)}: ${fmt(c.n[j])} (${(100 * h).toFixed(1)}%)<extra></extra>`);
+        base[i] += h;
+      });
     });
-    const box = ctx.plot(traces, {
+    return ctx.plot(traces, {
       barmode: 'overlay', bargap: 0, xaxis: { range: [0, 1.11], tickvals: [...centers, 1.07], ticktext: [...xl.map((v) => lvText(x, v)), 'all'], title: { text: x.name }, showgrid: false, zeroline: false },
-      yaxis: { range: [0, 1], title: { text: y.name }, zeroline: false }, showlegend: true, legend: { traceorder: 'reversed', x: 1.02, xanchor: 'left', y: 1 }, margin: { l: 56, r: 110, t: 10, b: 44 },
+      yaxis: { range: [0, 1], title: { text: y.name }, zeroline: false }, showlegend: !many, legend: { traceorder: 'reversed', x: 1.02, xanchor: 'left', y: 1 }, margin: { l: 56, r: many ? 16 : 110, t: 10, b: 44 },
     }, { width: availWidth(ctx, 560), height: 360, title: `${y.name} by ${x.name} mosaic`, select: false });
-    // the selected part of a cell sits in the cell: give the companion bars their base
-    const plot = box._plot;
-    if (plot) for (const c of plot.companions) { const t = plot.traces[c.of]; if (t.base) plot.traces[c.at].base = t.base; plot.traces[c.at].width = t.width; }
-    return box;
   }
 
   function crossTable(ctx, res, y, x, cells) {

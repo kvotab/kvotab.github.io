@@ -631,6 +631,24 @@
      labelled by its range, as Make Binning Column labels it. code[r] is the
      group of row r, -1 when missing. */
   const LEVELS_AT_MOST = 10;
+  const MOST_PANELS = 150;        // (the time Plotly takes grows faster than their number: 1 s for 100 of them, 7 s for 300)
+  const MOST_ABREAST = 40;        // panels in a row or a column: more are too narrow to read
+  const MOST_GROUPS = 60;
+  // Every how manieth panel, at least, where n columns take turns: one that comes to each of them.
+  function inTurn(least, n) {
+    const shared = (a, b) => (b ? shared(b, a % b) : a);
+    let k = Math.ceil(least);
+    while (k > 1 && shared(k, n) > 1) k++;
+    return k;
+  }
+  // The roundest number from lo to hi: 10 from 8 to 19, 2.5 from 2.41 to 2.58.
+  function roundest(lo, hi) {
+    if (lo <= 0 && hi >= 0) return 0;
+    for (let e = Math.ceil(Math.log10(Math.max(-lo, hi))); e > -300; e--) {
+      for (const d of [10, 5, 2, 1]) { const step = d * 10 ** e, v = Math.ceil(lo / step - 1e-9) * step; if (v <= hi) return Number(v.toPrecision(12)); }
+    }
+    return lo;
+  }
   const BIN_LEVELS = [2, 40];
   function groupsOf(t, c, rows, spec = null) {
     const code = new Int32Array(t.nrows).fill(-1);
@@ -861,7 +879,7 @@
       this.rooms();
       this.fig.plan = this.plan();
       // the groups of the grouping zones as drawn (their bins, for Save Transform Column)
-      this.fig.groups = Object.fromEntries([this.wrap, this.gx, this.gy, this.G].filter(Boolean).map((G) => [G.col.name, G]));
+      this.fig.groups = Object.fromEntries([this.wrap, this.gx, this.gy, this.G].filter(Boolean).map((G) => [G.col.name, G.whole || G]));
     }
 
     /* A map (JMP's Map Shapes and Background Map): Map Shapes with a column
@@ -931,12 +949,13 @@
       this.wrap = wrapC ? groupsOf(t, wrapC, this.rows0, S.bins[wrapC.name]) : null;
       this.gx = gxC ? groupsOf(t, gxC, this.rows0, S.bins[gxC.name]) : null;
       this.gy = gyC ? groupsOf(t, gyC, this.rows0, S.bins[gyC.name]) : null;
+      this.fewerPanels(xSets.length, ySets.length);
       const panels = [];
       if (this.wrap) {
         const k = Math.max(1, this.wrap.labels.length);
         const nC = Math.ceil(Math.sqrt(k)), nR = Math.ceil(k / nC);
         const buckets = Array.from({ length: k }, () => []);
-        for (const r of this.rows0) { const w = this.wrap.code[r]; if (w >= 0) buckets[w].push(r); }
+        for (const r of this.rows0) { const w = this.wrap.code[r]; if (w >= 0 && w < k) buckets[w].push(r); }
         this.wrap.labels.forEach((lab, i) => panels.push({ r: Math.floor(i / nC), c: i % nC, rows: buckets[i], xset: xs, yset: ys, series: series(xs, ys), wrapLabel: lab }));
         this.nR = nR; this.nC = nC;
       } else {
@@ -972,6 +991,25 @@
       }
       this.panels = panels;
       this.nSeries = Math.max(1, ...panels.map((P) => P.series.length));
+    }
+
+    /* No more than MOST_PANELS panels, and MOST_ABREAST in a row or a column
+       of Group X or Group Y (nx X columns and ny Y columns side by side count
+       too): of a column with more levels the first ones, as a note says. Group
+       X by Group Y: the longer of the two gives way first. */
+    fewerPanels(nxs, nys) {
+      const k = (G) => (G ? G.labels.length : 1);
+      const first = (G, n) => {
+        if (!G || k(G) <= n) return G;
+        this.note(`${G.col.name} has ${k(G)} levels; the panels show the first ${n}.`);
+        return { ...G, labels: G.labels.slice(0, n), values: G.values.slice(0, n), whole: G };
+      };
+      this.wrap = first(this.wrap, MOST_PANELS);
+      const most = Math.max(1, Math.floor(MOST_PANELS / (nxs * nys))), even = Math.floor(Math.sqrt(most));
+      let nx = Math.min(k(this.gx), Math.max(1, Math.floor(MOST_ABREAST / nxs))), ny = Math.min(k(this.gy), Math.max(1, Math.floor(MOST_ABREAST / nys)));
+      if (nx * ny > most) [nx, ny] = [Math.min(nx, Math.floor(most / Math.min(ny, even))), Math.min(ny, Math.floor(most / Math.min(nx, even)))];
+      this.gx = first(this.gx, nx);
+      this.gy = first(this.gy, ny);
     }
 
     /* Each (panel, series, group) with its rows. */
@@ -1202,25 +1240,43 @@
       const legendPos = S.legendPos === 'right' && w < 520 ? 'bottom' : S.legendPos;
       const title = S.show.title ? (S.title != null ? S.title : defaultTitle(this.cols)) : null;
       const M = { l: 60, r: this.gy ? 44 : 14, t: (title ? 30 : 8) + (this.gx ? 38 : 0) + (this.wrap ? 40 : 0) + (this.extraTop || 0), b: 50 + (legendOn && legendPos === 'bottom' ? 36 : 0) };
-      const beside = legendOn && legendPos === 'right' ? 130 : 0, gapX = this.nC > 1 ? (this.xKind === 'cat' ? 16 : 34) : 0;
+      const beside = legendOn && legendPos === 'right' ? 130 : 0;
+      // Gaps between the panels, smaller where many panels stand abreast (which were else narrower than the gaps, or
+      // nothing at all); the names of Group X and Group Y are then turned where they are longer than their panels.
+      const fitted = (gap, room, k) => (k > 1 ? Math.min(gap, Math.max(4, room / k - gap)) : 0);
+      const longest = (G) => (G ? Math.min(120, Math.max(...G.labels.map(headWidth)) + 4) : 0);
+      const gapY0 = this.wrap ? 34 : 16, turnY = this.nR > 1 && !!this.gy && (h - M.t - M.b) / this.nR < 2 * gapY0 && longest(this.gy) > ((h - M.t - M.b) / this.nR) * (this.ySide ? this.cols.y.length : 1) - 8;
+      if (turnY) M.r += longest(this.gy) - HEAD_LINE;
+      const gapX0 = this.xKind === 'cat' ? 16 : 34, roomX = w - M.l - M.r - beside, gapX = fitted(gapX0, roomX, this.nC);
+      const tightX = this.nC > 1 && gapX < gapX0, turnX = tightX && !!this.gx && longest(this.gx) > ((roomX + gapX) / this.nC) * (this.xSide ? this.cols.x.length : 1) - 8;
+      if (turnX) M.t += longest(this.gx) - HEAD_LINE;
       // the names over the panels and beside them, with room for the lines they take
       const wide = (w - M.l - M.r - beside + gapX) / this.nC, more = (H) => HEAD_LINE * (H.lines - 1);
-      const headX = headsOf(this.gx, (this.xSide ? this.cols.x.length : 1) * wide - 8), headW = headsOf(this.wrap, wide - 8);
-      const gapY = this.nR > 1 ? (this.wrap ? 34 + more(headW) : 16) : 0;
+      const headX = turnX ? { lines: 1, text: esc } : headsOf(this.gx, (this.xSide ? this.cols.x.length : 1) * wide - 8), headW = headsOf(this.wrap, wide - 8);
       M.t += more(headX) + more(headW);
-      const headY = headsOf(this.gy, ((this.ySide ? this.cols.y.length : 1) * (h - M.t - M.b + gapY)) / this.nR - 8);
+      const gapY = this.wrap ? (this.nR > 1 ? Math.max(HEAD_LINE + 4 + more(headW), fitted(34 + more(headW), h - M.t - M.b, this.nR)) : 0) : fitted(16, h - M.t - M.b, this.nR);
+      const headY = turnY ? { lines: 1, text: esc } : headsOf(this.gy, ((this.ySide ? this.cols.y.length : 1) * (h - M.t - M.b + gapY)) / this.nR - 8);
       M.r += more(headY);
       const pw = Math.max(60, w - M.l - M.r - beside), ph = Math.max(60, h - M.t - M.b);
-      const afterY = this.gy ? 0.06 + more(headY) / pw : 0;       // what lies right of the panels lies right of their names
+      const afterY = this.gy ? 0.06 + (more(headY) + (turnY ? longest(this.gy) : 0)) / pw : 0;       // what lies right of the panels lies right of their names
       const cw = (pw - gapX * (this.nC - 1)) / this.nC, rh = (ph - gapY * (this.nR - 1)) / this.nR;
       this.cellPx = [cw, rh];
+      // Panels too small for several numbers on their axis: every how manieth has one (graph.code does the same).
+      const tightY = !this.wrap && this.nR > 1 && gapY < 16, lone = !this.ySide && this.nR > 1 && rh + gapY < 40;
+      // (48 px for a number; for a title under each too, as wide as it is. Plotly may make the panels somewhat narrower, for what stands beside them.)
+      const under = tightX && S.show.xTitle && (this.exclusive || this.xSide) ? Math.max(0, ...this.panels.slice(0, this.nC).map((P) => headWidth((this.axisTitle('x', P) || {}).text || ''))) * 1.4 + 8 : 0;
+      const along = tightY && this.ySide && this.gy && S.show.yTitle ? Math.max(0, ...this.panels.map((P) => headWidth((this.axisTitle('y', P) || {}).text || ''))) * 1.4 + 8 : 0;
+      this.slim = { x: tightX ? inTurn(Math.max(48, under) / (cw + gapX), this.xSide ? this.cols.x.length : 1) : 0, y: tightY ? inTurn(14 / (rh + gapY), this.ySide ? this.cols.y.length : 1) : 0, turnX, turnY, lone,
+        titles: along > rh + gapY ? inTurn(along / (rh + gapY), this.cols.y.length) : 0 };
+      this.crowded();
       this.legendOn = legendOn; this.legendAt = legendPos; this.titleText = title;
       const L = { margin: M, barmode: 'overlay', hovermode: 'closest', showlegend: legendOn, annotations: fig.annotations, shapes: fig.shapes };
       if (this.geo) L.dragmode = 'select';     // on a map as on a graph: a drag selects (the toolbar pans)
       if (title) L.title = { text: esc(title), x: 0.5, xanchor: 'center', y: 1, yanchor: 'top', yref: 'container', pad: { t: 8 }, font: { size: 13 } };
-      const colFirst = new Map(), rowFirst = new Map();
+      const colFirst = new Map(), rowFirst = new Map(), slim = [];       // (slim: the axes of panels too small for several numbers)
       // Panels side by side on one X column: one X title under them all.
       const sharedX = this.nC > 1 && !this.xSide && !this.exclusive && !this.geo;
+      const nextX = [];       // (by row, the column of the next panel with a number, where not every one has)
       for (const P of this.panels) {
         const x0 = (P.c * (cw + gapX)) / pw, x1 = (P.c * (cw + gapX) + cw) / pw;
         const y1 = 1 - (P.r * (rh + gapY)) / ph, y0 = y1 - rh / ph;
@@ -1244,13 +1300,20 @@
         const cKey = this.wrap ? 'all' : P.c, rKey = this.wrap ? 'all' : P.r;
         if (!P.freeX) { if (colFirst.has(cKey)) ax.matches = colFirst.get(cKey); else colFirst.set(cKey, P.xa); }
         if (!P.freeY) { if (rowFirst.has(rKey)) ay.matches = rowFirst.get(rKey); else rowFirst.set(rKey, P.ya); }
+        // narrow panels: a number under every second or third of them
+        const mute = P.bottom && tightX && (P.c < (nextX[P.r] || 0) || !P.rows.length);       // (a panel without rows is not drawn)
+        if (mute) ax.showticklabels = false; else if (P.bottom && tightX) { slim.push([kx, cw]); nextX[P.r] = P.c + this.slim.x; }
         if (!P.bottom) { ax.showticklabels = false; ax.title = undefined; } else if (!sharedX) {
           const tx = this.axisTitle('x', P);
-          if (tx && S.show.xTitle) { ax.title = { text: esc(tx.text), standoff: 6 }; fig.axisKeys[kx] = tx.key; }
+          if (tx && S.show.xTitle && !mute) { ax.title = { text: esc(tx.text), standoff: 6 }; fig.axisKeys[kx] = tx.key; }
         }
         if (!P.left) { ay.showticklabels = false; ay.title = undefined; } else {
           const ty = this.axisTitle('y', P);
-          if (ty && S.show.yTitle) { ay.title = { text: esc(ty.text), standoff: 6 }; fig.axisKeys[ky] = ty.key; }
+          if (tightY) { if (P.r % this.slim.y) ay.showticklabels = false; else slim.push([ky, rh]); }
+          if (ty && S.show.yTitle && !(lone && P.r !== Math.floor(this.nR / 2)) && !(this.slim.titles && P.r % this.slim.titles)) {       // (rows too low for a title each: one in the middle)
+            ay.title = { text: esc(ty.text), standoff: this.slim.titles ? 22 : 6 };       // (clear of the longer numbers of the rows beside it)
+            fig.axisKeys[ky] = ty.key;
+          }
         }
         if (this.exclusive === 'pie' || this.geo) { ax.visible = false; ay.visible = false; }
         if (this.geo) { L[P.geo] = this.geoLayout(P); delete fig.axisKeys[kx]; delete fig.axisKeys[ky]; }
@@ -1261,14 +1324,15 @@
         if (P.gxLabel != null && P.r === 0 && (!this.xSide || P.c % Math.max(1, this.cols.x.length) === 0)) {
           const span = this.xSide ? this.cols.x.length : 1;
           const xEnd = ((P.c + span - 1) * (cw + gapX) + cw) / pw;
-          fig.annotations.push({ text: headX.text(P.gxLabel), xref: 'paper', yref: 'paper', x: (P.dx[0] + clamp(xEnd, 0, 1)) / 2, y: 1, yanchor: 'bottom', yshift: 2, xanchor: 'center', showarrow: false, font: { size: 11 } });
+          fig.annotations.push({ text: headX.text(P.gxLabel), xref: 'paper', yref: 'paper', x: (P.dx[0] + clamp(xEnd, 0, 1)) / 2, y: 1, yanchor: 'bottom', yshift: 2, xanchor: 'center', ...(turnX ? { textangle: -90 } : {}), showarrow: false, font: { size: 11 } });
         }
         if (P.gyLabel != null && P.c === this.nC - 1 && (!this.ySide || P.r % Math.max(1, this.cols.y.length) === 0)) {
           const span = this.ySide ? this.cols.y.length : 1;
           const yEnd = 1 - ((P.r + span - 1) * (rh + gapY) + rh) / ph;
-          fig.annotations.push({ text: headY.text(P.gyLabel), xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 6, y: (P.dy[1] + clamp(yEnd, 0, 1)) / 2, yanchor: 'middle', textangle: 90, showarrow: false, font: { size: 11 } });
+          fig.annotations.push({ text: headY.text(P.gyLabel), xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 6, y: (P.dy[1] + clamp(yEnd, 0, 1)) / 2, yanchor: 'middle', textangle: turnY ? 0 : 90, showarrow: false, font: { size: 11 } });
         }
       }
+      for (const [k, px] of slim) this.fewTicks(L, k, px);
       if (sharedX && S.show.xTitle) {
         const tx = this.axisTitle('x', this.panels[0]);
         if (tx) fig.annotations.push({ text: esc(tx.text), xref: 'paper', yref: 'paper', x: 0.5, y: 0, yanchor: 'top', yshift: -24, showarrow: false, font: { size: 11 } });
@@ -1276,8 +1340,8 @@
       // Plotly offers to edit an axis title in place; with several panels the
       // titles are edited from the red triangle instead.
       fig.editAxes = this.panels.length === 1 && Object.keys(fig.axisKeys).length === 2;
-      if (this.gx) fig.annotations.push({ text: `<b>${esc(this.gx.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 20 + more(headX), showarrow: false, font: { size: 11 } });
-      if (this.gy) fig.annotations.push({ text: `<b>${esc(this.gy.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 24 + more(headY), y: 0.5, textangle: 90, showarrow: false, font: { size: 11 } });
+      if (this.gx) fig.annotations.push({ text: `<b>${esc(this.gx.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 20 + more(headX) + (turnX ? longest(this.gx) - HEAD_LINE : 0), showarrow: false, font: { size: 11 } });
+      if (this.gy) fig.annotations.push({ text: `<b>${esc(this.gy.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 1, xanchor: 'left', xshift: 24 + more(headY) + (turnY ? longest(this.gy) - HEAD_LINE : 0), y: 0.5, textangle: 90, showarrow: false, font: { size: 11 } });
       if (this.wrap) fig.annotations.push({ text: `<b>${esc(this.wrap.col.name)}</b>`, xref: 'paper', yref: 'paper', x: 0.5, y: 1, yanchor: 'bottom', yshift: 18 + more(headW), showarrow: false, font: { size: 11 } });
       for (const { tr, P } of this.pies || []) tr.domain = { x: P.dx, y: P.dy };
       if (headY.lines > 1) for (const tr of fig.traces) if (tr.colorbar) tr.colorbar.x = 1.02 + afterY;
@@ -1299,6 +1363,39 @@
       fig.width = w;
       fig.height = h;
       fig.title = title || 'Graph Maker';
+    }
+
+    /* The axis of a panel too small for several numbers gets one, the roundest
+       of its span; of names as many as there is room for. */
+    fewTicks(L, name, px) {
+      const A = L[name], T = A.tickvals;
+      if (Array.isArray(T)) {
+        if (SM.axis.namesStep(T.length, px) > 1) return;       // (smui-axis.js sees to them)
+        const step = Math.ceil((T.length * 11) / px), on = (_, i) => i % step === 0;
+        L[name] = { ...A, tickvals: T.filter(on), ticktext: Array.isArray(A.ticktext) ? A.ticktext.filter(on) : undefined };
+        return;
+      }
+      if (A.dtick != null || this.fig.clocks[name]) return;
+      const span = SM.axis.spanOf(this.fig, name, L);
+      if (!span) return;
+      const [lo, hi] = span[0] < span[1] ? span : A.type === 'log' ? [span[0] / 2, span[1] * 2] : [span[0] - 0.5, span[1] + 0.5];
+      Object.assign(A, { tickmode: 'array', tickvals: [roundest(lo, hi)] });
+    }
+
+    /* The categorical axis columns with more levels than there is room to
+       name (smui-axis.js leaves some out): a note, and for graph.code every
+       how manieth has its name. */
+    crowded() {
+      this.every = { x: {}, y: {} };
+      if (this.exclusive === 'pie' || this.geo) return;
+      const length = { x: this.cellPx[0], y: this.cellPx[1] };
+      for (const P of this.panels) for (const which of ['x', 'y']) {
+        const c = P[`${which}set`][0];
+        if (!c || !isCat(c) || (this.exclusive === 'mosaic' && which === 'y') || this.every[which][c.name]) continue;
+        const k = this.axisLevels(c).lv.length, step = SM.axis.namesStep(k, length[which]);
+        this.every[which][c.name] = step > 1 || !this.slim[which] ? step : Math.ceil((k * 11) / length[which]);
+        if (step > 1) this.note(`${c.name} has ${k} levels; its axis names as many as there is room for, and the others as you zoom in.`);
+      }
     }
 
     /* What the page drew, as graph.code takes it to write the Python that
@@ -1333,7 +1430,7 @@
         size: [this.fig.width, this.fig.height], title: this.titleText || null, freq: this.freqName, where: this.ctx.where || [],
         wrap: groupSpec(this.wrap), gx: groupSpec(this.gx), gy: groupSpec(this.gy),
         xsets: xsets.map((set) => set.map(name)), ysets: ysets.map((set) => set.map(name)), series,
-        kinds: { x: this.xKind, y: this.yKind }, levels, log: S.log || {}, group: G, color: C,
+        kinds: { x: this.xKind, y: this.yKind }, levels, every: this.every, slim: this.slim.x || this.slim.y || this.slim.lone ? this.slim : null, log: S.log || {}, group: G, color: C,
         sizecol: this.sizeCol && this.sizeRange ? { col: this.sizeCol.name, range: this.sizeRange } : null,
         many: this.rows0.length > 2000, nrows: this.rows0.length, elements: this.done,
         legend: { on: !!this.legendOn, pos: this.legendAt, title: this.legendTitle != null ? this.legendTitle : this.G ? this.G.col.name : null },
@@ -2047,10 +2144,11 @@
       grand += tot;
       cells.push({ P, z, rows, n, tot });
     }
+    const gaps = { xgap: hx.n > 150 ? 0 : 1, ygap: hy.n > 150 ? 0 : 1 };       // (a gap as wide as its cell would hide it)
     const label = cc ? `Mean(${cc.name})` : 'Count', own = isTimeCol(cc) || isDate(cc), few = cc ? (SM.util.digitsOf(cc).sig || 5) - 2 : 0;       // (a label in a cell has few digits)
     cells.forEach((cl, i) => {
       const { P } = cl;
-      const tr = { type: 'heatmap', x: hx.at, y: hy.at, z: cl.z, xaxis: P.xa, yaxis: P.ya, colorscale: cc ? RAMP : seqScale(), zmin: Number.isFinite(zmin) ? zmin : 0, zmax: Number.isFinite(zmax) ? zmax : 1, showscale: i === 0, xgap: 1, ygap: 1,
+      const tr = { type: 'heatmap', x: hx.at, y: hy.at, z: cl.z, xaxis: P.xa, yaxis: P.ya, colorscale: cc ? RAMP : seqScale(), zmin: Number.isFinite(zmin) ? zmin : 0, zmax: Number.isFinite(zmax) ? zmax : 1, showscale: i === 0, ...gaps,
         colorbar: { title: { text: esc(label), side: 'right' }, thickness: 12, len: 0.8, outlinewidth: 0, x: 1.02 + (E.gy ? 0.06 : 0) }, hovertemplate: `${esc(label)}: %{z}<extra></extra>` };
       if (e.label && e.label !== 'none') {
         tr.text = cl.z.map((row, iy) => row.map((v, ix) => (v == null ? '' : e.label === 'percent' ? `${(100 * cl.n[iy][ix] / (cl.tot || 1)).toFixed(1)}%` : own || !cc ? asIn(cc, v) : asIn(cc, +v.toPrecision(few)))));
@@ -2059,7 +2157,7 @@
       }
       if (own) { tr.hovertext = cl.z.map((row) => row.map((v) => (v == null ? '' : asIn(cc, v)))); tr.hovertemplate = `${esc(label)}: %{hovertext}<extra></extra>`; }
       const ti = E.fig.traces.push(tr) - 1;
-      const oi = E.fig.traces.push({ type: 'heatmap', x: hx.at, y: hy.at, z: cl.z.map((row) => row.map(() => null)), xaxis: P.xa, yaxis: P.ya, colorscale: [[0, rgba(SM.report.SELECTED, 0.3)], [1, rgba(SM.report.SELECTED, 0.9)]], zmin: 0, zmax: 1, showscale: false, hoverinfo: 'skip', xgap: 1, ygap: 1 }) - 1;
+      const oi = E.fig.traces.push({ type: 'heatmap', x: hx.at, y: hy.at, z: cl.z.map((row) => row.map(() => null)), xaxis: P.xa, yaxis: P.ya, colorscale: [[0, rgba(SM.report.SELECTED, 0.3)], [1, rgba(SM.report.SELECTED, 0.9)]], zmin: 0, zmax: 1, showscale: false, hoverinfo: 'skip', ...gaps }) - 1;
       E.fig.links.push({ trace: ti, overlay: oi, kind: 'cell', rows: cl.rows });
     });
     void grand;
@@ -2068,6 +2166,10 @@
   RENDER.mosaic = async (E, e) => {
     E.done.push({ type: 'mosaic', cellLabel: e.cellLabel || 'none', chisq: !!e.chisq });
     const tables = [];
+    const draw = (tr, rows) => {
+      const ti = E.fig.traces.push(tr) - 1, oi = E.fig.traces.push(overlayBar(tr)) - 1;
+      E.fig.links.push({ trace: ti, overlay: oi, kind: 'bar', rows, len: tr.y, horiz: false });
+    };
     for (const P of E.panels) {
       const s = P.series[0];
       const LX = E.axisLevels(s.xc), LY = E.axisLevels(s.yc);
@@ -2079,10 +2181,12 @@
       }
       const colTot = cnt.map((row) => row.reduce((a, b) => a + b, 0));
       const N = colTot.reduce((a, b) => a + b, 0) || 1;
-      const gap = 0.012;
+      const gap = (w) => (w < 0.004 ? 0 : Math.min(0.012, w / 2));       // (less between narrow columns, which it would hide)
       let x0 = 0;
       const xs = [], ws = [];
-      colTot.forEach((c) => { const w = c / N; xs.push(x0 + w / 2); ws.push(Math.max(0, w - gap)); x0 += w; });
+      colTot.forEach((c) => { const w = c / N; xs.push(x0 + w / 2); ws.push(w - gap(w)); x0 += w; });
+      // a trace for each level of Y, over every column; of many levels, one for all the cells, without a legend
+      const many = LY.lv.length > MOST_GROUPS, all = { x: [], y: [], base: [], width: [], color: [], edge: [], text: [], hovertext: [], rows: [] };
       LY.lv.forEach((_, j) => {
         const base = [], h = [], rows = [];
         cnt.forEach((row, i) => {
@@ -2093,14 +2197,20 @@
         });
         const color = PALETTE[j % PALETTE.length];
         const text = e.cellLabel === 'count' ? cnt.map((row) => (row[j] ? fmt(row[j]) : '')) : e.cellLabel === 'percent' ? h.map((v) => (v ? `${(100 * v).toFixed(1)}%` : '')) : undefined;
-        const tr = { type: 'bar', x: xs, y: h, base, width: ws, xaxis: P.xa, yaxis: P.ya, marker: { color: rgba(color, 0.85), line: { color: SM.util.themeColors().surface, width: 1 } }, text, textposition: text ? 'inside' : undefined, insidetextanchor: 'middle', textfont: { size: 10 },
+        const tr = { type: 'bar', x: xs, y: h, base, width: ws, xaxis: P.xa, yaxis: P.ya, marker: { color: rgba(color, 0.85), line: { color: SM.util.themeColors().surface, width: h.map((v, i) => (v > 0.01 && ws[i] > 0.01 ? 1 : 0)) } }, text, textposition: text ? 'inside' : undefined, insidetextanchor: 'middle', textfont: { size: 10 },
           hovertext: cnt.map((row, i) => `${esc(s.xc.name)}: ${esc(LX.labels[i])}<br>${esc(s.yc.name)}: ${esc(LY.labels[j])}<br>Count: ${fmt(row[j])} (${(100 * h[i]).toFixed(1)}%)`), hovertemplate: '%{hovertext}<extra></extra>',
           name: esc(LY.labels[j]), legendgroup: `m${j}`, showlegend: P.idx === 0 };
+        if (many) {
+          h.forEach((v, i) => { if (v) for (const [k, q] of Object.entries({ x: xs[i], y: v, base: base[i], width: ws[i], color: tr.marker.color, edge: tr.marker.line.width[i], text: text ? text[i] : '', hovertext: tr.hovertext[i], rows: rows[i] })) all[k].push(q); });
+          return;
+        }
         E.anyLegend = true;
-        const ti = E.fig.traces.push(tr) - 1;
-        const oi = E.fig.traces.push(overlayBar(tr)) - 1;
-        E.fig.links.push({ trace: ti, overlay: oi, kind: 'bar', rows, len: h, horiz: false });
+        draw(tr, rows);
       });
+      if (many) {
+        const { color, edge, rows, ...at } = all;
+        draw({ type: 'bar', ...at, xaxis: P.xa, yaxis: P.ya, marker: { color, line: { color: SM.util.themeColors().surface, width: edge } }, textposition: e.cellLabel && e.cellLabel !== 'none' ? 'inside' : 'none', insidetextanchor: 'middle', textfont: { size: 10 }, hovertemplate: '%{hovertext}<extra></extra>', showlegend: false }, rows);
+      }
       P.axes = {
         x: { range: [0, 1], tickmode: 'array', tickvals: xs, ticktext: LX.labels.map(esc), showgrid: false, zeroline: false, automargin: true },
         y: { range: [0, 1], tickformat: '.0%', showgrid: false, zeroline: false, automargin: true },
@@ -3438,8 +3548,8 @@
 
   const GM_ZONES = [
     ['X, Y', 'The axes, up to 4 columns on X and 6 on Y. With a continuous column on one axis and a categorical one on the other, the continuous one is the variable the elements summarize at each level. Several columns in a zone stand side by side, a panel each, or merge on one axis (right click the zone: Merge Columns); only continuous columns merge. The zone\'s menu also has Log Scale, for a continuous column that is not a date.'],
-    ['Group X, Group Y', 'Small multiples: a column of panels (Group X) or a row of them (Group Y) for each level, sharing their axes. A continuous column with more than 10 distinct values is cut into five bins of about equal counts (at JMP\'s quantiles), labelled by their ranges; the column\'s Levels menu changes them.'],
-    ['Wrap', 'A panel for each level, wrapped into a grid of about as many columns as rows. While Wrap has a column, Group X and Group Y wait.'],
+    ['Group X, Group Y', 'Small multiples: a column of panels (Group X) or a row of them (Group Y) for each level, sharing their axes. A continuous column with more than 10 distinct values is cut into five bins of about equal counts (at JMP\'s quantiles), labelled by their ranges; the column\'s Levels menu changes them. At most 40 panels stand in a row or a column, and 150 in all: of more levels the first ones, as a note under the graph says.'],
+    ['Wrap', 'A panel for each level, wrapped into a grid of about as many columns as rows, at most 150 of them. While Wrap has a column, Group X and Group Y wait.'],
     ['Overlay', 'Groups within each panel, each with its colour and legend entry and its own smoother, fit, bars, boxes or beans (up to 60 groups; a continuous column with many values is cut into five bins, as in Group X). Rows with no value are left out of the groups.'],
     ['Color', 'Colours the points: a blue-to-red gradient over a continuous column, with a colour bar (a Heatmap then shows its mean in each cell); a colour for each level of a categorical one, which also groups the elements as Overlay does. It wins over the rows\' own colours.'],
     ['Size', 'A continuous column: the larger its value, the larger the point, from 4 pixels across at the column\'s smallest value to 22 at its largest (a missing value gives a small point).'],
@@ -3456,7 +3566,7 @@
     ['Done', 'Hides the columns, the palette, the zones and the properties and leaves the graph; Show Control Panel above the graph (or in the red triangle) brings them back.'],
     ['Titles', 'With one panel, click the title or an axis title on the graph and type your own; Edit Title and Axis Titles… in the red triangle does it for any graph.'],
     ['Levels of a continuous grouping column', 'Right click the column in its zone: **Automatic** (five bins of about equal counts for more than 10 distinct values, else a level for each value), **Number of Levels…** (2 to 40), **Equal Counts (Quantiles)**, cut at JMP\'s quantiles so each bin holds about as many rows (fewer bins when values tie at a cut), or **Equal Width**, bins of one round width (about that many). A bin holds its lower cut and not its upper one, the last its maximum, as Make Binning Column cuts. **Save Transform Column** adds those bins to the table as a formula column (ordinal, labelled by the ranges), with Make Binning Column\'s formula at the same cuts.'],
-    ['Axes', 'Double-click a continuous axis (its tick labels) for Axis Settings: its scale, minimum, maximum, increment, order and reference lines; right click it for the same and Log Scale, Reverse Order and Add Reference Line…; the X and Y zones\' columns have Axis Settings… in their menus too. The settings go with the column on the axis, and apply to every panel it is on. Right click a categorical axis for **Order By**: its levels by the Mean (or with Order Statistic the Median or Sum) of a numeric column, or by their count of rows, ascending or descending; Original Order puts back the table\'s.'],
+    ['Axes', 'Double-click a continuous axis (its tick labels) for Axis Settings: its scale, minimum, maximum, increment, order and reference lines; right click it for the same and Log Scale, Reverse Order and Add Reference Line…; the X and Y zones\' columns have Axis Settings… in their menus too. The settings go with the column on the axis, and apply to every panel it is on. Right click a categorical axis for **Order By**: its levels by the Mean (or with Order Statistic the Median or Sum) of a numeric column, or by their count of rows, ascending or descending; Original Order puts back the table\'s. An axis with more levels than it has room to name names some of them, evenly spaced, and the others as you zoom in.'],
     ['New columns from the list', 'Right click a column in the list for Transform (Log, Square Root, Standardize, …), Distributional (Rank, Normal Quantile, …) and, for a date, Date Time (Year, Month, Day of Week, …): each makes a formula column in the table, right after the column (Undo takes it away); it is selected in the list, so a click on a zone (or a drag) puts it there.'],
     ['Right click the graph', 'Marker Size, Transparency and Background Map, as in the red triangle.'],
   ];

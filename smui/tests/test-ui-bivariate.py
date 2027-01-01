@@ -1310,8 +1310,8 @@ async def chart_code(page):
                 check(f'{lab}: the curve of {t["name"]}', find_line(ax, t['x'], t['y'], rel=1e-9, abs_=1e-12) is not None, True)
             check(f'{lab}: the legend', F['legend'], [t['name'] for t in curves])
         elif g['label'].endswith('mosaic'):
-            cells = [t for t in g['traces'] if t.get('type') == 'bar' and t.get('x') and len(t['x']) == 1 and t.get('y') and len(t['y']) == 1 and t.get('base')]
-            want = sorted((round(t['x'][0], 9), round(t['base'][0], 9), round(t['y'][0], 9), round(t['width'] if not isinstance(t['width'], list) else t['width'][0], 9)) for t in cells)
+            cells = [q for t in g['traces'] if t.get('type') == 'bar' and t.get('base') and t.get('name') for q in zip(t['x'], t['base'], t['y'], t['width'])]     # (a trace for each level of Y)
+            want = sorted(tuple(round(v, 9) for v in q) for q in cells)
             got = sorted((round(b['x'] + b['w'] / 2, 9), round(b['y'], 9), round(b['h'], 9), round(b['w'], 9)) for b in ax['bars'])
             check(f'{lab}: every cell, where the page draws it', got, want)
             check(f'{lab}: the titles', (ax['title'], ax['xlabel'], ax['ylabel']), (g['label'], g['titles']['x'], g['titles']['y']))

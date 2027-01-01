@@ -3822,25 +3822,28 @@ def _mosaic_plot(table, rows, where, table_name, y, x, xl, yl, weight, freq):
     """Contingency's Mosaic Plot: a column for each level of X, as wide as its
     share of the rows, split by the shares of Y's levels in it; Y's overall
     shares in the narrow column on the right."""
+    gap = 0 if len(xl) > 250 else min(0.012, 0.5 / max(1, len(xl) - 1))      # (as on the page: smui-p-bivariate.js, mosaic())
+    if len(xl) < 30:
+        ticks = ['ax.set_xticks([*centers, 1.07], xnames + ["all"])']
+    else:            # (the names that stand 11 pixels apart, as on the page's axis)
+        ticks = ['named = [0]   # the levels with their names: as many as there is room for', 'for i, v in enumerate(centers):',
+                 '    if v - centers[named[-1]] >= 0.031:', '        named.append(i)', 'ax.set_xticks([*centers[named], 1.07], [xnames[i] for i in named] + ["all"], rotation=90, fontsize=8)']
+    legend = [] if len(yl) > 60 else ['handles, texts = ax.get_legend_handles_labels()',
+                                      'ax.legend(handles[::-1], texts[::-1], loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False, fontsize=8)']
     c = _plot_head(table, rows, where, table_name) + _frame_code([y, x, weight, freq], weight, freq) + _counts_code(y, x, xl, yl, weight, freq)
     c += [f'xnames, ynames = {J(_level_names(table, x, xl, None))}, {J(_level_names(table, y, yl, None))}',
           'N, rowT, colT = cnt.sum(), cnt.sum(axis=1), cnt.sum(axis=0)', f'colors = {J(PALETTE)}',
           _figure(560, 360),
-          'gap = 0.012; avail = 1 - gap * (len(xl) - 1); start = 0.0; centers = []',
-          'for i in range(len(xl)):',
-          '    w = avail * rowT[i] / N; centers.append(start + w / 2); base = 0.0',
-          '    for j in range(len(yl)):',
-          '        h = cnt[i, j] / rowT[i] if rowT[i] > 0 else 0.0',
-          '        ax.bar(start + w / 2, h, width=w, bottom=base, color=colors[j % len(colors)], edgecolor="white", linewidth=0.7, label=ynames[j] if i == 0 else "_nolegend_")',
-          '        base += h',
-          '    start += w + gap',
-          'base = 0.0',
-          'for j in range(len(yl)):   # the overall shares of the levels of Y',
-          '    ax.bar(1.07, colT[j] / N, width=0.06, bottom=base, color=colors[j % len(colors)], edgecolor="white", linewidth=0.7)',
-          '    base += colT[j] / N',
-          'ax.set_xlim(0, 1.11); ax.set_ylim(0, 1)', 'ax.set_xticks(centers + [1.07], xnames + ["all"])',
-          'handles, texts = ax.get_legend_handles_labels()',
-          'ax.legend(handles[::-1], texts[::-1], loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False, fontsize=8)',
+          f'gap = {gap}   # between the columns',
+          'w = (1 - gap * (len(xl) - 1)) * rowT / N   # a column for each level of X, as wide as its share',
+          'centers = np.cumsum(w + gap) - gap - w / 2',
+          'x, w = np.append(centers, 1.07), np.append(w, 0.06)   # and the overall shares of the levels of Y, on the right',
+          'h = np.vstack([cnt, colT]) / np.append(np.where(rowT > 0, rowT, 1), N)[:, None]',
+          'base = np.cumsum(h, axis=1) - h',
+          'for j in range(len(yl)):',
+          '    edge = np.where((w > 0.01) & (h[:, j] > 0.01), 0.7, 0)   # no border around a cell no wider than it',
+          '    ax.bar(x, h[:, j], width=w, bottom=base[:, j], color=colors[j % len(colors)], edgecolor="white", linewidth=edge, label=ynames[j])',
+          'ax.set_xlim(0, 1.11); ax.set_ylim(0, 1)', *ticks, *legend,
           f'ax.set_xlabel({J(x)})', f'ax.set_ylabel({J(y)})', f'ax.set_title({J(f"{y} by {x} mosaic")})', 'plt.show()']
     return '\n'.join(c)
 

@@ -433,8 +433,65 @@
   function clocks(p, L) {
     p.clock = null;
     if (p.opts.clocks !== false) timed(p, L);
+    named(p, L);
     inFull(p, L);
     for (const name of Object.keys(L).filter(isAxis)) oneEnd(p, name, L);
+  }
+
+  /* ---- axes whose ticks are names ----
+     An axis of levels (of columns, of rows) has a tick with a name for each.
+     Plotly measures every one it is given against the others, in a time that
+     grows as the square of their number: the page stood still for minutes
+     over a column with 1500 names. Such an axis names as many of them as
+     stand clear of each other, from the first one on, and others as that
+     changes (a zoom, another size): p.names keeps, for each, all its places
+     and names, which of them are on show, and the view they are for. An axis
+     with few names keeps them all. */
+  const NAME_PX = 11, FEW_NAMES = 30;
+  // Every how manieth of k names, evenly spaced over so many pixels, is on show (1: all of them).
+  const namesStep = (k, length) => (k > FEW_NAMES ? Math.max(1, Math.ceil((k * NAME_PX) / Math.max(1, length) - 1e-9)) : 1);
+
+  // The names on show between lo and hi over so many pixels (and as far again on either side, for who moves the axis).
+  function namesFor(N, lo, hi, length) {
+    const wide = hi - lo, clear = ((wide * NAME_PX) / Math.max(1, length)) * (1 - 1e-9), at = [];
+    let last = -Infinity;
+    for (const i of N.order) {
+      const v = N.vals[i];
+      if (v - last < clear) continue;
+      last = v;
+      if (v >= lo - wide && v <= hi + wide) at.push(i);
+    }
+    return at;
+  }
+
+  function named(p, L) {
+    p.names = null;
+    for (const name of Object.keys(L).filter(isAxis)) {
+      const A = L[name], vals = A.tickvals, text = A.ticktext;
+      if (!['linear', '-', undefined, null].includes(A.type) || (p.clock && p.clock[name])) continue;
+      if (!Array.isArray(vals) || !Array.isArray(text) || vals.length <= FEW_NAMES || text.length !== vals.length || !vals.every(finite)) continue;
+      const N = { vals, text, order: vals.map((_, i) => i).sort((a, b) => vals[a] - vals[b]), view: null };
+      const r = Array.isArray(A.range) && A.range.length === 2 && A.range.every(finite) ? A.range : [vals[N.order[0]] - 0.5, vals[N.order[vals.length - 1]] + 0.5];
+      const D = Array.isArray(A.domain) ? A.domain[1] - A.domain[0] : 1;
+      N.at = namesFor(N, Math.min(...r), Math.max(...r), D * Math.max(60, name[0] === 'x' ? p.width - 70 : p.height - 50));
+      if (N.at.length < vals.length) Object.assign(A, { tickvals: N.at.map((i) => vals[i]), ticktext: N.at.map((i) => text[i]) });
+      (p.names = p.names || {})[name] = N;
+    }
+  }
+
+  // The same for what a drawn graph shows now, once for a view of a graph of one size (see clockAgain): into upd, for Plotly.
+  function namesAgain(p, fl, upd) {
+    for (const [name, N] of Object.entries(p.names || {})) {
+      const A = fl[name];
+      if (!A || !Array.isArray(A.range) || !A.range.every(finite)) continue;
+      const r = [Math.min(...A.range), Math.max(...A.range)], size = `${fl.width} × ${fl.height}`, V = N.view;
+      if (V && V.size === size && r.every((v, i) => Math.abs(v - V.r[i]) < 0.05 * (r[1] - r[0]))) continue;
+      N.view = { r, size };
+      const at = namesFor(N, ...r, A._length || (name[0] === 'x' ? p.width : p.height));
+      if (at.length === N.at.length && at.every((i, k) => i === N.at[k])) continue;
+      N.at = at;
+      Object.assign(upd, { [`${name}.tickvals`]: at.map((i) => N.vals[i]), [`${name}.ticktext`]: at.map((i) => N.text[i]) });
+    }
   }
 
   /* The axes whose numbers all lie far from zero beside what is between them
@@ -609,8 +666,9 @@
      the first the view may be worked out again, a few times.) */
   function clockAgain(p) {
     const fl = p.box && p.box._fullLayout, upd = {};
-    if (!p.clock || !fl) return;
-    for (const [name, C] of Object.entries(p.clock)) {
+    if (!(p.clock || p.names) || !fl) return;
+    namesAgain(p, fl, upd);
+    for (const [name, C] of Object.entries(p.clock || {})) {
       const A = fl[name];
       if (!A || A.type !== (C.log ? 'log' : 'linear') || !Array.isArray(A.range) || !A.range.every(finite)) continue;
       const r = [Math.min(...A.range), Math.max(...A.range)], size = `${fl.width} × ${fl.height}`, V = C.view;
@@ -1268,5 +1326,5 @@
     });
   }
 
-  SM.axis = Object.freeze({ layout, clocks, clockNamed, clockAgain, clockOf, clockTicks, clockStep, evenStep, evenStart, roomOf, timeSizes, barCode, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
+  SM.axis = Object.freeze({ layout, clocks, namesStep, spanOf, clockNamed, clockAgain, clockOf, clockTicks, clockStep, evenStep, evenStart, roomOf, timeSizes, barCode, wire, amend, settle, open, menuItems, info, axisAt, patch, refShapes, applyAll, clean, keyOf, get, put, pyAxis, codeOf, reportItem, paperLayout, sizeItems, sizeDialog, sizedCode, imageItems, copyGraph, saveGraph, COLORS, DASHES, colorOf });
 }(typeof self !== 'undefined' ? self : this));

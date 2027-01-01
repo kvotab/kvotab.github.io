@@ -743,13 +743,13 @@ def bivariate_checks(check, run, np, pd, stats, call, table, data):
         R, C = cnt.shape
         N = cnt.sum()
         bars = ax['bars']
-        cells = bars[:R * C]
+        cells = [bars[j * (R + 1) + i] for i in range(R) for j in range(C)]       # (drawn by level of Y, the column on the right last in each)
         want_h = [cnt[i, j] / cnt[i].sum() for i in range(R) for j in range(C)]
         check.near(f'{tag}: the heights are the shares of Y in each X level', md([b['h'] for b in cells], want_h), 0.0, abs_=1e-12)
         avail = 1 - 0.012 * (R - 1)
         want_w = [avail * cnt[i].sum() / N for i in range(R) for j in range(C)]
         check.near(f'{tag}: the widths are the X levels\' shares of the rows', md([b['w'] for b in cells], want_w), 0.0, abs_=1e-12)
-        check.near(f'{tag}: the column on the right: Y\'s overall shares', md([b['h'] for b in bars[R * C:]], cnt.sum(0) / N), 0.0, abs_=1e-12)
+        check.near(f'{tag}: the column on the right: Y\'s overall shares', md([b['h'] for b in bars[R::R + 1]], cnt.sum(0) / N), 0.0, abs_=1e-12)
         check(f'{tag}: the levels, the legend, the titles', ([t for t in ax['xticklabels'] if t], ax['legend'], ax['xlabel'], ax['ylabel'], ax['title']),
               (['b1', 'b2', 'b3', 'all'], ['hi', 'mid', 'lo'], 'blk', 'grp', 'grp by blk mosaic'))
     r = call('bivariate.contingency_anomp', table=tid, y='resp', x='grp', freq='f')

@@ -49,6 +49,7 @@ QUANTILES = [0.0, 0.005, 0.025, 0.10, 0.25, 0.50, 0.75, 0.90, 0.975, 0.995, 1.0]
 QUANTILE_KEYS = ['q0', 'q005', 'q025', 'q10', 'q25', 'q50', 'q75', 'q90', 'q975', 'q995', 'q100']
 BOOTSTRAP = 100          # resamples for the smoother's Confidence of Fit (fewer for many points)
 EXACT_KDE = 1500         # above this many points the 2-D density is binned (FFT)
+NAME_PX = 11             # the room for a level's name along its axis, in pixels (as in smui-axis.js)
 HDR_GRID = 161           # the score plane's grid for the HDR boxplot's bands, per axis
 BD2_COUNTED = 400        # the most curves the band depth is counted for (O(n^3 p))
 
@@ -1438,6 +1439,16 @@ _HELPERS = {
         '    kernel = np.exp(-0.5 * (P[0, 0] * ox * ox + 2 * P[0, 1] * ox * oy + P[1, 1] * oy * oy)) / (2 * np.pi * np.sqrt(np.linalg.det(cov)))',
         '    return np.maximum(fftconvolve(counts, kernel, mode="same") / w.sum(), 0)[::refine, ::refine]'],
 }
+_HELPERS['roundest'] = [
+    'def roundest(lo, hi):',
+    '    """The roundest number from lo to hi: 10 from 8 to 19, 2.5 from 2.41 to 2.58."""',
+    '    step = 10 ** np.ceil(np.log10(max(abs(lo), abs(hi), 1e-300)))',
+    '    while lo * hi > 0:',
+    '        for s in (step, step / 2, step / 5):',
+    '            if np.ceil(lo / s) * s <= hi:',
+    '                return float(f"{np.ceil(lo / s) * s:.12g}")',
+    '        step /= 10',
+    '    return 0.0']
 _HELPERS['ticks'] = [
     'def ticks_every(lo, hi, step, start=0.0, log=False):',
     '    """The ticks from lo to hi as the graph above has them (Axis Settings\' Increment): at start + k·step, or on a log scale at start·step^k."""',
@@ -1878,6 +1889,7 @@ class _GB:
             sx = 'True' if wrap else ('False' if excl == 'mosaic' else '"col"')
             sy = 'True' if wrap else '"row"'
             head = wrap or gx
+            slim = P.get('slim') or {}
             if head or gy:
                 w(f'fig = plt.figure({size}, layout="constrained")')
                 if title:
@@ -1889,6 +1901,8 @@ class _GB:
                     w('sub = fig.subfigures()   # the panels, under the name of the column that makes them')
                 if head:
                     w(f'sub.suptitle({_j(head["col"])}, fontsize=9, fontweight="bold")')
+                if slim.get('x') or slim.get('y'):
+                    w(f'fig.get_layout_engine().set({", ".join(f"{b}_pad=0.01, {b}space=0" for b, a in (("w", "x"), ("h", "y")) if slim.get(a))})   # little between so many panels')
                 w(f'axes = sub.subplots({nR}, {nC}, sharex={sx}, sharey={sy}, squeeze=False)')
             else:
                 w(f'fig, axes = plt.subplots({nR}, {nC}, {size}, sharex={sx}, sharey={sy}, squeeze=False, layout="constrained")')
@@ -1919,10 +1933,11 @@ class _GB:
             return
         # Group Y by Group X, and the X and Y columns side by side
         xs_side, ys_side = NX > 1, NY > 1
+        upright, level = (', rotation=90' if slim.get('turnX') else ''), ('0' if slim.get('turnY') else '-90')      # the names of panels narrower, or lower, than they are
         opened = []
         conds = []
         if gy:
-            vals, labs, col = self.panel_values(gy, (H - 90) / len(gy['values']) - 8)
+            vals, labs, col = self.panel_values(gy, math.inf if slim.get('turnY') else (H - 90) / len(gy['values']) - 8)
             if not gx and not xs_side and not ys_side:
                 opened.append(w.block(f'for ax, b, blabel in zip(axes[:, 0], {vals}, {labs}):   # Group Y: a row of panels for each level of {gy["col"]}'))
             else:
@@ -1930,7 +1945,7 @@ class _GB:
             opened[-1].__enter__()
             conds.append(f'(df[{col}] == b)')
         if gx:
-            vals, labs, col = self.panel_values(gx, (W - 50) / len(gx['values']) - 8)
+            vals, labs, col = self.panel_values(gx, math.inf if slim.get('turnX') else (W - 50) / len(gx['values']) - 8)
             if not gy and not xs_side and not ys_side:
                 opened.append(w.block(f'for ax, a, alabel in zip(axes[0], {vals}, {labs}):   # Group X: a column of panels for each level of {gx["col"]}'))
             else:
@@ -1960,12 +1975,12 @@ class _GB:
             first = [t for t in ('r == 0' if gy else None, 'j == 0' if xs_side else None, 'i == 0' if ys_side else None) if t]
             if first:
                 with w.block(f'if {" and ".join(first)}:'):
-                    w('ax.set_title(alabel, fontsize=9)')
+                    w(f'ax.set_title(alabel, fontsize=9{upright})')
             else:
-                w('ax.set_title(alabel, fontsize=9)')
+                w(f'ax.set_title(alabel, fontsize=9{upright})')
         if gy:
             last = [t for t in (f'c == {len(gx["values"]) - 1}' if gx else None, f'j == {NX - 1}' if xs_side else None, 'i == 0' if ys_side else None) if t]
-            note = 'ax.annotate(blabel, (1, 0.5), xycoords="axes fraction", xytext=(4, 0), textcoords="offset points", rotation=-90, ha="left", va="center", fontsize=9)'
+            note = f'ax.annotate(blabel, (1, 0.5), xycoords="axes fraction", xytext=(4, 0), textcoords="offset points", rotation={level}, ha="left", va="center", fontsize=9)'
             if last:
                 with w.block(f'if {" and ".join(last)}:'):
                     w(note)
@@ -2802,7 +2817,7 @@ class _GB:
               f'Z = np.full(({ny}, {nx}), np.nan)',
               'Z[n.index.get_level_values(0).astype(int), n.index.get_level_values(1).astype(int)] = n   # a cell without rows is left out',
               'N = np.nan_to_num(Z)')
-        w(f'meshes.append(ax.pcolormesh({xedges}, {yedges}, Z, cmap={"ramp" if cc else "counts_map"}, edgecolors="white", linewidth={_lw(1)}))')
+        w(f'meshes.append(ax.pcolormesh({xedges}, {yedges}, Z, cmap={"ramp" if cc else "counts_map"}, edgecolors={'"none"' if max(nx, ny) > 150 else '"white"'}, linewidth={_lw(1)}))')
         label = e.get('label') or 'none'
         if label != 'none':
             with w.block('for i, j in zip(*np.nonzero(~np.isnan(Z))):'):
@@ -2813,7 +2828,7 @@ class _GB:
 
     # ---- Mosaic ------------------------------------------------------------------------------------------
     def el_mosaic(self, e):
-        w = self.w
+        w, P = self.w, self.P
         X, Y = [_j(v) if v else None for v in self.series[0][0][0]]
         x_name, y_name = self.series[0][0][0]
         xl = self.levels.get(x_name, {})
@@ -2828,16 +2843,26 @@ class _GB:
             w('widths = n.sum(axis=1) / n.sum()   # each X level\'s share of the rows',
               'left = np.cumsum(widths) - widths',
               'mids = left + widths / 2',
+              'gap = np.where(widths < 0.004, 0, np.minimum(0.012, widths / 2))   # between the columns, less between narrow ones',
               'heights = n / np.where(n.sum(axis=1, keepdims=True) > 0, n.sum(axis=1, keepdims=True), 1)   # the shares of the Y levels within each X level',
               'bottoms = np.cumsum(heights, axis=1) - heights')
             with w.block(f'for j in range(n.shape[1]):   # a colour for each level of {y_name}, the page\'s palette'):
-                w(f'bars = ax.bar(mids, heights[:, j], width=np.maximum(0, widths - 0.012), bottom=bottoms[:, j], color=to_rgba({_py(PALETTE)}[j % {len(PALETTE)}], 0.85), edgecolor="{SURFACE}", linewidth={_lw(1)})')
+                w(f'edge = np.where((widths - gap > 0.01) & (heights[:, j] > 0.01), {_lw(1)}, 0)   # no border around a cell no wider than it',
+                  f'bars = ax.bar(mids, heights[:, j], width=widths - gap, bottom=bottoms[:, j], color=to_rgba({_py(PALETTE)}[j % {len(PALETTE)}], 0.85), edgecolor="{SURFACE}", linewidth=edge)')
                 if lab == 'count':
                     self.need('fmt')
                     w('ax.bar_label(bars, labels=[fmt(q) if q else "" for q in n[:, j]], label_type="center", fontsize=7)   # Label by Count')
                 elif lab == 'percent':
                     w('ax.bar_label(bars, labels=[f"{100 * q:.1f}%" if q else "" for q in heights[:, j]], label_type="center", fontsize=7)   # Label by Percent')
-            w(f'ax.set_xticks(mids, {_py(labels)})')
+            if self.every('x', X) > 1:
+                wide = (P.get('panel') or [400, 300])[0]
+                w('named = [0]   # the levels with their names: as many as there is room for')
+                with w.block('for i, mid in enumerate(mids):'):
+                    with w.block(f'if mid - mids[named[-1]] >= {NAME_PX} / {_nm(wide)}:'):
+                        w('named.append(i)')
+                w(f'names = {_py(labels)}', 'ax.set_xticks(mids[named], [names[i] for i in named], rotation=90, fontsize=8)')
+            else:
+                w(f'ax.set_xticks(mids, {_py(labels)})')
         self.imp('from matplotlib.ticker import PercentFormatter')
         w('ax.set_xlim(0, 1)', 'ax.set_ylim(0, 1)', 'ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))')
         if e.get('chisq'):
@@ -3325,6 +3350,14 @@ class _GB:
             return f'[{_py(dict(zip([str(v) for v in spec.get("values", [])], labels)))}[str(v)] for v in levels[{col}]]'
         return _py(labels)
 
+    def every(self, axis, col):
+        """Every how manieth level of an axis column has its name on the axis, as the page found room for them
+        (1: all of them); for a column of the loop the Python of it, by name."""
+        steps = (self.P.get('every') or {}).get(axis) or {}
+        if col.startswith('"'):
+            return steps.get(json.loads(col), 1)
+        return f'{_py(steps)}[{col}]' if any(k > 1 for k in steps.values()) else 1
+
     def axes_of_panel(self):
         w = self.w
         if self.geo:
@@ -3340,7 +3373,11 @@ class _GB:
             k = self.kind[axis]
             if k == 'cat' and col:
                 n = f'len(levels[{col}])'
-                w(f'ax.set_{axis}ticks(range({n}), {self.tick_labels(col)})')
+                step = self.every(axis, col)
+                if step == 1:
+                    w(f'ax.set_{axis}ticks(range({n}), {self.tick_labels(col)})')
+                else:
+                    w(f'ax.set_{axis}ticks(range(0, {n}, {step}), {self.tick_labels(col)}[::{step}]{", rotation=90" if axis == "x" else ""}, fontsize=8)   # as many names as there is room for')
                 w(f'ax.set_xlim(-0.5, {n} - 0.5)' if axis == 'x' else f'ax.set_ylim({n} - 0.5, -0.5)   # the first level at the top')
             elif k == 'none':
                 w(f'ax.set_{axis}ticks([])', f'ax.set_{axis}lim(-0.5, 0.5)   # no column on {axis.upper()}')
@@ -3461,6 +3498,28 @@ class _GB:
                 with w.block(f'for ax in axes[:, {k}::{n}].flat:   # the panels of {one_line(of)}' if a == 'x' else f'for ax in axes[{k}::{n}].flat:   # the panels of {one_line(of)}'):
                     w(line)
 
+    def slim_axes(self):
+        """Panels too small for several numbers on their axes: one on every second or third of them, as on the page."""
+        w, slim = self.w, self.P.get('slim') or {}
+        for a, on in (('x', 'axes[-1]'), ('y', 'axes[:, 0]')):
+            k = slim.get(a)
+            if not k:
+                continue
+            number = self.kind[a] not in ('cat', 'none') and not self.P.get('exclusive')
+            w('', f'# panels this {"narrow" if a == "x" else "low"}: {"one number, the roundest in view," if number else "names"} on {"each" if k == 1 else f"every {k}th"} of them')
+            with w.block(f'for k, ax in enumerate({on}):'):
+                for i in range(len(self.holds[a])) if number else []:
+                    n = len(self.holds[a])
+                    if self.kind_on(a, i) is None:
+                        self.need('roundest')
+                        line = f'ax.set_{a}ticks([roundest(*sorted(ax.get_{a}lim()))])'
+                        if n == 1:
+                            w(line)
+                        else:
+                            with w.block(f'if k % {n} == {i}:'):
+                                w(line)
+                w(f'ax.tick_params({"labelbottom" if a == "x" else "labelleft"}=k % {k} == 0)' if k > 1 else 'ax.minorticks_off()')
+
     def finish(self):
         w, P = self.w, self.P
         excl = P.get('exclusive')
@@ -3487,21 +3546,26 @@ class _GB:
                             w(f'axes.flat[i].set_xlabel({_j(tx[0])})')
                     else:
                         labs = [tx[c % NX] for c in range(self.nC)]
+                        each = (P.get('slim') or {}).get('x') or 1
                         if len(set(labs)) == 1:
-                            with w.block('for ax in axes[-1]:'):
+                            with w.block(f'for ax in axes[-1{f", ::{each}" if each > 1 else ""}]:'):
                                 w(f'ax.set_xlabel({_j(labs[0])})')
                         else:
-                            with w.block(f'for ax, title in zip(axes[-1], {_py(labs)}):'):
+                            with w.block(f'for ax, title in zip(axes[-1{f", ::{each}" if each > 1 else ""}], {_py(labs[::each])}):'):
                                 w('ax.set_xlabel(title)')
                 if ty and any(ty):
                     labs = [ty[r % NY] for r in range(self.nR)]
-                    if len(set(labs)) == 1:
+                    if (P.get('slim') or {}).get('lone'):
+                        w(f'axes[{self.nR // 2}, 0].set_ylabel({_j(labs[0])})   # (one title beside rows this low)')
+                    elif len(set(labs)) == 1:
                         with w.block('for ax in axes[:, 0]:'):
                             w(f'ax.set_ylabel({_j(labs[0])})')
                     else:
-                        with w.block(f'for ax, title in zip(axes[:, 0], {_py(labs)}):'):
-                            w('ax.set_ylabel(title)')
+                        each = (P.get('slim') or {}).get('titles') or 1
+                        with w.block(f'for ax, title in zip(axes[{f"::{each}" if each > 1 else ":"}, 0], {_py(labs[::each])}):'):
+                            w('ax.set_ylabel(title, rotation=0, ha="right", va="center")   # (upright it would take the height of several rows)' if each > 1 else 'ax.set_ylabel(title)')
         self.clock_axes()
+        self.slim_axes()
         where = 'ax' if self.single else 'axes'
 
         def bar(col, text, stat=None):

@@ -1110,6 +1110,7 @@
       if (!this.drawn) return;
       const L = merge(this.box.layout, layout);
       for (const name of Object.keys(this.clock || {})) if (L[name]) for (const k of ['tickvals', 'ticktext', 'tickmode']) delete L[name][k];
+      for (const [name, N] of Object.entries(this.names || {})) if (L[name] && !(layout[name] && layout[name].tickvals)) Object.assign(L[name], { tickvals: N.vals, ticktext: N.text });
       if (SM.axis) SM.axis.clocks(this, L);
       Plotly.react(this.box, this.traces, L);
     }
@@ -1192,7 +1193,9 @@
           }
         } catch (e) { console.warn('SM: restyle failed', e); }
       }
-      // Companions: the selected share of each bar.
+      // Companions: the selected share of each bar. All of them in one call for each set of attributes: a call each
+      // drew the graph again for every trace, and a mosaic's many held the page. One that had and has nothing is left alone.
+      const calls = new Map();
       for (const c of this.companions) {
         const i = c.of;
         const tr = this.traces[i];
@@ -1229,11 +1232,18 @@
           });
           if (widths) width = widths;
         }
-        const upd = horiz ? { x: [val], y: [pos] } : { x: [pos], y: [val] };
-        if (width) upd.width = [width];
-        if (bases) upd.base = [bases];
-        try { restyle(gd, upd, [c.at]); } catch (e) { console.warn('SM: restyle failed', e); }
+        if (!pos.length && !c.on) continue;
+        c.on = pos.length > 0;
+        const upd = horiz ? { x: val, y: pos } : { x: pos, y: val };
+        if (width) upd.width = width;
+        if (bases) upd.base = bases;
+        const sig = Object.keys(upd).join();
+        if (!calls.has(sig)) calls.set(sig, { upd: Object.fromEntries(Object.keys(upd).map((k) => [k, []])), idx: [] });
+        const call = calls.get(sig);
+        call.idx.push(c.at);
+        for (const [k, v] of Object.entries(upd)) call.upd[k].push(v);
       }
+      for (const { upd, idx } of calls.values()) { try { restyle(gd, upd, idx); } catch (e) { console.warn('SM: restyle failed', e); } }
     }
 
     retheme() {
