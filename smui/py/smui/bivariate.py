@@ -1669,13 +1669,44 @@ class _OW:
         y, code, _ = self.expanded()
         return [y[code == i] for i in range(self.k)]
 
-    def cell_means(self):
-        """The cell-means model, y on one indicator per level, with the
-        page's weights: means, pooled standard errors and intervals."""
-        X = np.zeros((len(self.y), self.k))
-        X[np.arange(len(self.y)), self.code] = 1.0
-        xy = _XY(self.y, None, self.w, self.f, self.rows, self.weight, self.freq)
-        return _fit_wls(X, self.y, xy)
+
+class _OneWayFit:
+    """The least squares fit of a one-way layout with the page's weights, the
+    residual df from Freq, under statsmodels' names: the level means, their
+    pooled standard errors and intervals, the sums of squares and the F test.
+    It is what OLS and WLS give (test_bivariate.py compares them), from the
+    sums of each level: their matrix has a column for every level, and 1500
+    levels took the page half a minute.
+
+    A level is counted from its first value, and the means from the first
+    level's: numbers far from zero keep their digits, and a level of equal
+    values has no error at all."""
+
+    k_constant = 1
+
+    def __init__(self, G):
+        nan = float('nan')
+        first = G.y[np.unique(G.code, return_index=True)[1]]
+        own = G.y - first[G.code]
+        self.sw = np.bincount(G.code, weights=G.wf)          # each level's weight
+        off = np.bincount(G.code, weights=G.wf * own) / self.sw
+        self.params = first + off
+        d = first - first[0] + off
+        d = d - np.average(d, weights=self.sw)               # each mean less that of all rows
+        self.ess = float(np.sum(self.sw * d ** 2))
+        self.ssr = float(np.sum(G.wf * (own - off[G.code]) ** 2))
+        self.centered_tss = self.ess + self.ssr
+        self.rsquared = self.ess / self.centered_tss if self.centered_tss > 0 else nan
+        self.df_model, self.df_resid = G.k - 1.0, G.N - G.k
+        self.mse_resid = self.ssr / self.df_resid if self.df_resid > 0 else nan
+        self.bse = np.sqrt(self.mse_resid / self.sw)
+        ms = self.ess / self.df_model
+        self.fvalue = ms / self.mse_resid if self.mse_resid > 0 else float('inf') if self.mse_resid == 0 and ms > 0 else nan
+        self.f_pvalue = float(stats.f.sf(self.fvalue, self.df_model, self.df_resid))
+
+    def conf_int(self, alpha):
+        half = stats.t.ppf(1 - alpha / 2, self.df_resid) * self.bse
+        return np.column_stack([self.params - half, self.params + half])
 
 
 def _ow_code(G, table_name, where, imports=()):
@@ -1839,7 +1870,12 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
         c.append(f'ax.axhline(np.average(d[{J(y)}], weights=wf), color="{GREY}", linewidth=0.7, linestyle=":")   # Grand Mean')
     if o('connect'):
         c.append(f'ax.plot({at}, means, color="{RED}", linewidth=1, marker="o", markersize=3.6)   # Connect Means')
-    c += ['ax.set_xticks(range(len(levels)), names)', 'ax.set_xlim(-0.6, len(levels) - 0.4)', f'ax.set_xlabel({J(x)})', f'ax.set_ylabel({J(y)})']
+    if k > 30:       # (the names that stand 11 pixels apart, as on the page's axis)
+        step = math.ceil((k + 0.2) * 11 / ((width - 74) * (0.78 if circ else 1)))
+        c.append(f'ax.set_xticks(range(0, len(levels), {step}), names[::{step}], rotation=90, fontsize=8)   # as many names as there is room for')
+    else:
+        c.append('ax.set_xticks(range(len(levels)), names)')
+    c += ['ax.set_xlim(-0.6, len(levels) - 0.4)', f'ax.set_xlabel({J(x)})', f'ax.set_ylabel({J(y)})']
     if circ:
         method = circ['method']
         if method == 'student':
@@ -1894,20 +1930,17 @@ def oneway(table, y, x, rows=None, weight=None, freq=None, block=None, alpha=0.0
             out['plot_code'] = _oneway_plot(G, out, plot, table, rows, where, table_name, alpha)
         return out
     # the cell-means model: weighted means with the pooled standard error
-    cm = G.cell_means()
-    ci = np.asarray(cm.conf_int(alpha))
+    cm = _OneWayFit(G)
+    ci = cm.conf_int(alpha)
     for i, s in enumerate(levels):
         s['mean'] = float(cm.params[i])
         s['se_pooled'] = float(cm.bse[i])
         s['lower_pooled'], s['upper_pooled'] = float(ci[i, 0]), float(ci[i, 1])
-    effects = [[x]] + ([[block]] if block else [])
-    d = models.build(table, y, effects, rows, weight, freq)
-    f = _freq_of(table, freq, d.df.index)
-    res = _fit_design(d, f)
-    wf = np.asarray(d.weights, float) if d.weights is not None else np.ones(len(d.df))
-    yv = d.df[d.y_alias].to_numpy(float)
-    count = float(np.sum(f)) if f is not None else float(len(d.df))
-    out['summary'] = _summary_of_fit(res, yv, wf, count if not weight else float(np.sum(wf)))
+    res = cm
+    if block:
+        d = models.build(table, y, [[x], [block]], rows, weight, freq)
+        res = _fit_design(d, _freq_of(table, freq, d.df.index))
+    out['summary'] = _summary_of_fit(res, G.y, G.wf, float(np.sum(G.wf)))
     for r_ in out['summary']['rows']:
         r_['stat'] = {'RSquare': 'Rsquare', 'RSquare Adj': 'Adj Rsquare'}.get(r_['stat'], r_['stat'])
     out['rmse'] = float(np.sqrt(res.mse_resid)) if res.df_resid > 0 else None
@@ -2023,10 +2056,11 @@ def oneway_effect(table, y, x, rows=None, weight=None, freq=None, block=None, al
     G = _OW(table, y, x, rows, weight, freq, block)
     if G.k < 2:
         return {'error': 'X has one level: no analysis of variance'}
-    effects = [[x]] + ([[block]] if block else [])
-    d = models.build(table, y, effects, rows, weight, freq)
-    f = _freq_of(table, freq, d.df.index)
-    res = _fit_design(d, f)
+    if block:
+        d = models.build(table, y, [[x], [block]], rows, weight, freq)
+        res = _fit_design(d, _freq_of(table, freq, d.df.index))
+    else:
+        res = _OneWayFit(G)
     df_e, ss_e = float(res.df_resid), float(res.ssr)
     if df_e <= 0:
         return {'error': 'no degrees of freedom for error'}
@@ -2037,8 +2071,10 @@ def oneway_effect(table, y, x, rows=None, weight=None, freq=None, block=None, al
         ss_x, df_x = float(res.ess), float(res.df_model)
     ms_e = ss_e / df_e
     N = df_x + df_e + 1          # the observations (Freq summed) in the one-way layout
-    count = float(np.sum(f)) if f is not None else float(len(d.df))
+    count = G.N
     ss_t = ss_x + ss_e
+    if not ss_t > 0:
+        return {'error': f'{y} has one value: no variation to explain'}
     F = (ss_x / df_x) / ms_e if ms_e > 0 else float('inf')
     lam_lo, lam_hi = ncf_interval(F, df_x, df_e, alpha) if math.isfinite(F) else (float('nan'), float('nan'))
     pop = lambda lam: lam / (lam + N)
@@ -2221,14 +2257,15 @@ def oneway_compare(table, y, x, method='student', control=None, rows=None, weigh
     if G.k < 2:
         return {'error': 'Compare Means needs two levels of X'}
     notes = []
-    cm = G.cell_means()
-    means = np.asarray(cm.params, float)
+    cm = _OneWayFit(G)
+    means, sw = cm.params, cm.sw
     dfe = float(cm.df_resid)
     mse = float(cm.mse_resid)
     n = np.array([G.f[G.code == i].sum() for i in range(G.k)])
-    sw = np.array([G.wf[G.code == i].sum() for i in range(G.k)])
     if dfe <= 0:
         return {'error': 'no degrees of freedom for error'}
+    if not mse > 0:
+        return {'error': 'no variation within the levels'}
     order = [int(i) for i in np.argsort(-means, kind='stable')]
     pairs = []
     out = {'method': method, 'alpha': alpha, 'df': dfe, 'mse': mse, 'order': order, 'means': means, 'n': n, 'levels': G.levels, 'notes': notes}
@@ -2236,11 +2273,9 @@ def oneway_compare(table, y, x, method='student', control=None, rows=None, weigh
     if method in ('student', 'tukey'):
         idx = [(i, j) for i in range(G.k) for j in range(i + 1, G.k)]
         if method == 'student':
-            L = np.zeros((len(idx), G.k))
-            for r, (i, j) in enumerate(idx):
-                L[r, i], L[r, j] = 1, -1
-            tt = cm.t_test(L)
-            diffs, ses, ps = np.asarray(tt.effect).ravel(), np.asarray(tt.sd).ravel(), np.asarray(tt.pvalue).ravel()
+            a, b = np.array(idx).T
+            diffs, ses = means[a] - means[b], np.sqrt(mse * (1 / sw[a] + 1 / sw[b]))
+            ps = 2 * stats.t.sf(np.abs(diffs / ses), dfe)
             crit = float(stats.t.ppf(1 - alpha / 2, dfe))
             out['quantile'] = {'label': 't', 'value': crit}
             c.append(f'res = smf.ols({J(_q(y) + " ~ C(" + _q(x) + ") - 1")}, d).fit()   # the cell means, pooled error')
@@ -2794,8 +2829,8 @@ def oneway_power(table, y, x, alpha=0.05, sigma=None, delta=None, nobs=None, row
     G = _OW(table, y, x, rows, weight, freq)
     if G.k < 2:
         return {'error': 'needs two levels of X'}
-    cm = G.cell_means()
-    means = np.asarray(cm.params, float)
+    cm = _OneWayFit(G)
+    means = cm.params
     n = np.array([G.f[G.code == i].sum() for i in range(G.k)])
     N = float(n.sum())
     gm = float(np.sum(n * means) / N)

@@ -15,7 +15,9 @@ panels. Here:
 - an axis of 30 levels, which keeps all its names, however small the graph;
 - Wrap, Group X, Group Y, and Group X by Group Y: the panels, their rows, the
   note, and Save Transform Column's bins, which stay whole;
-- the Python under the graph, run in the page: the same names and panels.
+- the Python under the graph, run in the page: the same names and panels;
+- Bivariate Analysis: a Contingency report's mosaic and its table, and a Oneway
+  with a level for each row, whose fit has a column for each in statsmodels.
 
 A page that stands still fails its check after LIMIT seconds, and ends the run.
 
@@ -70,6 +72,14 @@ window.over = (p) => {
 // How wide and how high the narrowest panel is.
 window.least = (p) => { const f = p.box._fullLayout, k = Object.keys(f).filter(q => /^[xy]axis\d*$/.test(q)); return ['x', 'y'].map(w => Math.round(Math.min(...k.filter(q => q[0] === w).map(q => f[q]._length)))); };
 window.notes = () => _rep.body.innerText.split('\n').filter(s => /levels; /.test(s));
+// Oneway of log wage by a column: the report, how long until it was drawn, what it warns of, its analysis of variance and its tables of levels.
+window.oneway = async (x, options = {}) => {
+  if (window._ow) SM.app.closeReport(_ow);
+  const t = _rep.table, t0 = performance.now(), rep = window._ow = SM.app.openReport(SM.platforms.get('bivariate'), { roles: { y: [t.col('log wage').id], x: [t.col(x).id] }, options }, t); await new Promise(r => rep.on('done', r));
+  for (let i = 0; i < 1000 && !rep.plots[0].drawn; i++) await new Promise(r => setTimeout(r, 20)); const ms = performance.now() - t0; await settle();
+  const tables = [...rep.body.querySelectorAll('table.sm-rt')].map(q => [q.tHead, q.tBodies[0]].map(h => [...h.rows].map(r => [...r.cells].map(c => c.textContent))));
+  return { rep, ms, say: [...rep.body.querySelectorAll('.sm-ob-warn, .sm-ob-error')].map(e => e.textContent), aov: (tables.find(([h]) => h[0].includes('F Ratio')) || [])[1], levels: tables.filter(([h]) => h[0][0] === 'Level').map(q => q[1]) };
+};
 window.panels = (p) => ({ n: Object.keys(p.userLayout).filter(k => /^xaxis\d*$/.test(k)).length, rows: new Set(p.rows.flat().filter(r => r != null)).size });
 '''
 
@@ -222,6 +232,26 @@ async def checks(page):
         check(f'Contingency Table, {y} by {x}: its rows and columns, and the note over it', ([r['rows'], r['cols'], r['notes']], r['above']), (want, bool(want[2])))
         check('... its counts, and its totals of all rows', (r['right'], r['total'], r['rowTotal'], r['err']), (True, 1500, r['wantRow'], 0))
         check('... within 15 seconds, the page never still for 4', (r['quick'], r['longest']), (True, True))
+
+    # ---- Oneway: log wage by person, a level for each row
+    r = await ev(page, '''const r = await oneway('person'), p = r.rep.plots[0], V = _rep.table.col('log wage').values, d = p.box.data[0];
+      return { quick: r.ms < 8000, points: d.y.length, right: d.y.every((v, i) => v === V[p.rows[0][i]]), say: r.say, over: over(p), shown: p.box.layout.xaxis.ticktext, ...names(p, 'x') };''')
+    check('Oneway, log wage by person: drawn within 8 seconds, a point for each person', (r['quick'], r['points'], r['right'], r['say']), (True, 1500, True, []))
+    check('... names clear of each other, each at its own level', (30 < r['n'] < 90, r['first'], r['clear'], r['home'], r['over']), (True, 'P0001', True, True, []))
+    code = strip_show(await ev(page, 'return _ow.body.querySelector(".sm-code code").textContent;'))
+    out = await page.ev(f'__gr.run({json.dumps(code + chr(10) + "import json as _json; print(" + chr(34) + "SMUI-FIGURES " + chr(34) + " + _json.dumps([t.get_text() for t in plt.gcf().axes[0].get_xticklabels()])); plt.close()" + chr(10))}, _rep.table)', timeout=90)
+    got, err = figures_from_outputs(out.get('outputs')) if isinstance(out, dict) else (None, out)
+    check('... its code draws the same names', (err, got), (None, r['shown']))
+    r = await ev(page, '''const r = await oneway('person', { anova: true, diamonds: true, quantiles: true, box: true, meansd: true, meanLines: true, errorBars: true, sdLines: true }), V = _rep.table.col('log wage').values;
+      return { quick: r.ms < 15000, say: r.say, aov: r.aov, tables: r.levels.map(q => q.length), means: r.levels.every(q => q.every((c, i) => c[0] === _rep.table.col('person').values[i])), first: r.levels.map(q => q[0].slice(1).find(c => c !== '1')), want: SM.util.fmt(V[0]) };''')
+    check('... with Means/Anova, Quantiles, and Means and Std Dev: within 15 seconds, 1500 levels in each of the three tables', (r['quick'], r['say'], r['tables'], r['means'], set(r['first'])), (True, [], [1500] * 3, True, {r['want']}))
+    check('... and no error to test them by: no F Ratio', ([v[:2] for v in r['aov']], r['aov'][0][4:], r['aov'][1][2:]), ([['person', '1499'], ['Error', '0'], ['C. Total', '1499']], ['.', '.'], ['0', '.', '.', '.']))
+    r = await ev(page, '''const t = _rep.table, V = t.col('log wage').values, k = 300; if (!t.col('g300')) t.addColumn(new SM.Column({ name: 'g300', dataType: 'character', values: V.map((_, i) => `g${String(i % k).padStart(3, '0')}`) }));
+      const r = await oneway('g300', { anova: true, diamonds: true }), n = V.length, m = Array.from({ length: k }, (_, j) => V.filter((_, i) => i % k === j).reduce((a, b) => a + b, 0) / (n / k)), all = V.reduce((a, b) => a + b, 0) / n;
+      const F = (m.reduce((a, v) => a + (n / k) * (v - all) ** 2, 0) / (k - 1)) / (V.reduce((a, v, i) => a + (v - m[i % k]) ** 2, 0) / (n - k));
+      return { quick: r.ms < 8000, say: r.say, df: r.aov.map(v => v[1]), f: Number(r.aov[0][4]), want: F, diamonds: r.rep.plots[0].box.data.length - 1 };''')
+    check('Oneway by 300 levels of five: the analysis of variance, and a diamond for each level', (r['quick'], r['say'], r['df'], r['diamonds']), (True, [], ['299', '1200', '1499'], 300))
+    check.near('... its F Ratio as counted here', r['f'], r['want'], 1e-4)
 
 
 async def main():

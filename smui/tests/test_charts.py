@@ -655,6 +655,14 @@ def bivariate_checks(check, run, np, pd, stats, call, table, data):
             check.near(f'{tag}: the circles\' centres, the level means', md([e['center'][1] for e in ells], cmp['means']), 0.0, abs_=1e-9)
             check(f'{tag}: the circles are round on the page', all(abs(e['w'] / e['h'] - ells[0]['w'] / ells[0]['h']) < 1e-9 for e in ells) and 0 < ells[0]['w'] < 2.1, True)
 
+    # more levels than names fit: as many of them as the page shows, clear of each other
+    many, per = 70, 4
+    tm = table({'y': np.random.default_rng(5).normal(size=many * per), 'g': [f'level {i:02d}' for i in range(many) for _ in range(per)]})
+    for circ, step in ((None, 2), ({'method': 'student'}, 3)):
+        r = call('bivariate.oneway', table=tm, y='y', x='g', plot={'points': True, 'diamonds': True, 'circles': circ, 'width': 480, 'height': 380}, table_name='data')
+        ax = run(f'Oneway, {many} levels{", circles" if circ else ""}', r['plot_code'], tm)['axes'][0]
+        check(f'Oneway, {many} levels{", circles" if circ else ""}: names 11 pixels apart, each at its own level', ([t for t in ax['xticklabels'] if t], ax['xticks']), ([f'level {i:02d}' for i in range(0, many, step)], [float(i) for i in range(0, many, step)]))
+
     # ---- Analysis of Means, Densities
     for weight, freq in ((None, None), (None, 'f')):
         r = call('bivariate.oneway_anom', table=tid, y='y', x='grp', weight=weight, freq=freq, labels=labels)
