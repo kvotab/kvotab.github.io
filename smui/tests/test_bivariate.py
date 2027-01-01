@@ -1008,7 +1008,7 @@ with np.errstate(divide='ignore'):   # statsmodels divides by the zero rate on t
     p_at_lower = float(smr.test_poisson_2indep(5, 3, 0, 3, value=pz['lower'], method='score').pvalue)
 check.near('zero events: at the lower limit the score test gives p = 0.05', p_at_lower, 0.05, rel=1e-6)
 check.near('zero events: the lower limit in closed form, count₁·(units₂/units₁)/z²', pz['lower'], 5 / stats.norm.ppf(0.975) ** 2, rel=1e-8)
-check('zero events: the LR test from the totals, with a note', (rz['lr']['source'], any('no events' in t for t in rz['notes'])), ('totals', True))
+check('zero events: the LR test is the limit of the GLM\'s, with a note', (round(rz['lr']['chisq'], 12), any('its limit' in t for t in rz['notes'])), (round(2 * 5 * math.log(2), 12), True))
 check('zero events: no warnings reach the report', 'warnings' in rz, False)
 check('counts only', 'error' in call('bivariate.oneway_rates', table=table({'y': [0.5, 1, 2], 'g': ['a', 'b', 'a']}), y='y', x='g'), True)
 check('a method for the other comparison is refused', 'error' in call('bivariate.oneway_rates', table=tgu, y='events', x='arm', compare='diff', method='exact-cond'), True)
@@ -1290,8 +1290,8 @@ cols = {'score': sc_lv * 2, 'trt': ['new'] * 5 + ['active'] * 5, 'n': new_n + ac
 res_ = call('bivariate.oneway_brunner', table=tmh, y='score', x='trt', freq='n', tost={'low': 0.4, 'upp': 0.6})
 ns = code_ns(cols, res_['code'], 'Brunner-Munzel with Freq')
 if 'r' in ns:
-    check.near('its code: the probability of superiority', float(ns['r'].prob1), res_['pairs'][0]['prob'])
-    check.near('its code: the Brunner-Munzel p', float(ns['r'].pvalue), res_['pairs'][0]['p'])
+    check.near('its code: the probability of superiority', float(ns['r'].prob1), res_['tost']['pairs'][0]['prob'])
+    check.near('its code: the Brunner-Munzel p', float(ns['r'].pvalue), call('bivariate.oneway_brunner', table=tmh, y='score', x='trt', freq='n')['pairs'][0]['p'])
 cols = {'y': yk, 'g': gk.tolist(), 'e': ek, 'f': fk}
 res_ = call('bivariate.oneway_rates', table=tk, y='y', x='g', exposure='e', freq='f')
 ns = code_ns(cols, res_['code'], 'Compare Rates with exposure and Freq')

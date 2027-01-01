@@ -9,11 +9,14 @@ page calls them, through registry.dispatch and a JSON round trip.
 Run the tests with a Python that has numpy, scipy, pandas, patsy and
 statsmodels (0.14.x, as in Pyodide).
 """
+import base64
 import importlib
 import json
 import math
 import os
 import sys
+
+import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = os.path.abspath(os.path.join(HERE, '..', 'py'))
@@ -65,8 +68,31 @@ def table(columns, types=None, levels=None, tid=None):
     return tid
 
 
+def columns(t):
+    """The columns of a table of very many rows (util.Rows), {key: array}, None
+    for a column with nothing in it: what the page's SM.report.rowsOf reads."""
+    return {k: None if v is None else np.frombuffer(base64.b64decode(v[1]), '<' + v[0]) for k, v in t['columns'].items()}
+
+
+def _rows(o):
+    """... and its rows, as SM.report.rowsOf gives them: what a shorter table
+    comes as."""
+    if set(o) != {'packed', 'columns'}:
+        return o
+
+    def value(v):
+        return None if math.isnan(v) else v if math.isfinite(v) else 'Infinity' if v > 0 else '-Infinity'
+    cols = {k: [None] * o['packed'] if v is None else [value(x) for x in v.tolist()] if v.dtype.kind == 'f' else v.tolist() for k, v in columns(o).items()}
+    return [dict(zip(cols, r)) for r in zip(*cols.values())]
+
+
 def call(fn, **payload):
     """Run a backend function as the page does; the result as the page gets it."""
+    return json.loads(registry.dispatch(fn, json.dumps(payload)), object_hook=_rows)
+
+
+def call_packed(fn, **payload):
+    """... with the tables of very many rows as they come, for columns()."""
     return json.loads(registry.dispatch(fn, json.dumps(payload)))
 
 

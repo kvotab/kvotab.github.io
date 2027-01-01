@@ -141,6 +141,26 @@
   const notesOf = (ctx, arr) => (arr || []).map((t) => ctx.note(t));
   const kvOf = (ctx, t, y = null) => ctx.kv(t.rows.map((r) => [r.stat, r.value]), { units: [y, '~Root Mean Square Error', 'Mean of Response'] });
   const rtFixed = (ctx, t, opts = {}) => ctx.rt(t, { sortable: false, ...opts });
+  const count = (n) => n.toLocaleString('en-US');
+
+  /* The table of a comparison of every two levels, named by nm(i). 300 levels
+     make 44,850 pairs, and the page would stand still over that many rows: it
+     shows MOST_PAIRS of them, at first those that `first` says, with a note
+     over it. All of them are there to sort and to make a data table of. */
+  const MOST_PAIRS = 5000;
+  function pairTable(ctx, pairs, nm, columns, opts = {}, first = 'with the smallest p-values') {
+    const rows = SM.report.rowsOf(pairs, { a: (p) => nm(p.i), b: (p) => nm(p.j) });
+    const t = ctx.rt({ columns, rows }, { maxRows: MOST_PAIRS, ...opts });
+    if (rows.length <= MOST_PAIRS) return [t];
+    const low = rows.reduce((n, p) => n + (p.p != null && p.p < ctx.alpha ? 1 : 0), 0);
+    return [ctx.note(`${count(rows.length)} pairs, ${low ? count(low) : 'none'} of them with a p-value below ${ctx.alpha}. The table shows ${count(MOST_PAIRS)}, at first those ${first}: a click on a heading sorts all the pairs by that column, and a right click makes them a data table.`), t];
+  }
+
+  // Whether a comparison's pairs have this column.
+  const given = (pairs, key) => (Array.isArray(pairs) ? pairs.some((p) => p[key] != null) : !!pairs.columns[key]);
+
+  // A threshold matrix has the first levels only where there are very many: what it says then.
+  const firstLevels = (ctx, M, all) => (M.length < all ? [ctx.note(`The matrix shows the first ${M.length} of the ${count(all)} levels, in the order of their means.`)] : []);
 
   /* The equation of a fit of y (a column; null for a transformed one) on x: with a y of dates its intercept is a date, and a slope a length of time. */
   function equation(yname, terms, y, x) {
@@ -741,6 +761,8 @@
      ONEWAY
      ====================================================================== */
   const TH = Array.from({ length: 73 }, (_, i) => (2 * Math.PI * i) / 72);
+  // One coordinate of several circles in a line with a gap between two: at(circle) gives it from the angle.
+  const rings = (list, at) => list.flatMap((c, n) => [...(n ? [null] : []), ...TH.map(at(c))]);
 
   async function oneway(ctx, y, x, host, sc) {
     const o = (k, d) => ctx.opt(k, d, sc);
@@ -813,14 +835,15 @@
     };
     if (circ) {
       const q = circ.res.quantile.value;
-      const se = (i) => Math.sqrt(circ.res.mse / (circ.res.n[i] || 1));
+      const radius = levels.map((_, i) => q * Math.sqrt(circ.res.mse / (circ.res.n[i] || 1)));
       layout.xaxis.domain = [0, 0.78];
       layout.xaxis2 = { domain: [0.82, 1], range: [-1.05, 1.05], showticklabels: false, showgrid: false, zeroline: false, showline: false, ticks: '', title: { text: circ.c.method === 'tukey' ? 'Tukey' : circ.c.method === 'dunnett' ? 'Dunnett' : circ.c.method === 'hsu' ? 'Hsu MCB' : 'Student\'s t', font: { size: 10 } } };
-      levels.forEach((l, i) => {
-        const r = q * se(i);
-        circles.push({ at: traces.length, r });
-        traces.push({ type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y', x: TH.map((t) => 0.3 * Math.cos(t)), y: TH.map((t) => circ.res.means[i] + r * Math.sin(t)), line: { color: PALETTE[i % PALETTE.length], width: 1.3 }, hovertemplate: `${names[i]}: mean ${asIn(y, circ.res.means[i])}, radius ${asApart(y, r)}<extra></extra>`, showlegend: false });
-      });
+      // the circles of one colour are one trace: Plotly takes seconds over a trace for each of many levels
+      for (let c = 0; c < Math.min(k, PALETTE.length); c++) {
+        const of = levels.map((_, i) => i).filter((i) => i % PALETTE.length === c), said = of.map((i) => `${names[i]}: mean ${asIn(y, circ.res.means[i])}, radius ${asApart(y, radius[i])}<extra></extra>`);
+        circles.push({ at: traces.length, r: of.map((i) => radius[i]) });
+        traces.push({ type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y', x: rings(of, () => (t) => 0.3 * Math.cos(t)), y: rings(of, (i) => (t) => circ.res.means[i] + radius[i] * Math.sin(t)), line: { color: PALETTE[c], width: 1.3 }, hovertemplate: of.length > 1 ? rings(said, (s) => () => s) : said[0], showlegend: false });
+      }
     }
     host.add(ctx.plot(traces, layout, {
       width, height: 380, title: `${y.name} by ${x.name}`,
@@ -829,7 +852,7 @@
         if (!fl || !fl._size || !fl.yaxis || !fl.yaxis.range) return;
         const yr = fl.yaxis.range;
         const ux = 2.1 / (fl._size.w * 0.18), uy = (yr[1] - yr[0]) / fl._size.h;
-        try { SM.report.restyle(gd, { x: circles.map((c) => TH.map((t) => (c.r / uy) * ux * Math.cos(t))) }, circles.map((c) => c.at)); } catch (e) { /* the graph was redrawn */ }
+        try { SM.report.restyle(gd, { x: circles.map((c) => rings(c.r, (r) => (t) => (r / uy) * ux * Math.cos(t))) }, circles.map((c) => c.at)); } catch (e) { /* the graph was redrawn */ }
       } : null,
     }), ctx.code(res.plot_code));
     // ---- the reports, in JMP's order
@@ -940,14 +963,15 @@
     for (const part of [r, c.min].filter(Boolean)) {
       const mx = part.vs === 'max';
       const what = mx ? 'Max' : 'Min';
-      const cols = [{ key: 'lv', label: '', fmt: 'text' }, ...part.order.map((i) => ({ key: `c${i}`, label: names[i] }))];
-      const rows = part.order.map((i, a) => { const row = { lv: names[i] }; part.order.forEach((j, b) => { row[`c${j}`] = part.mcb_matrix[a][b]; }); return row; });
+      const top = part.order.slice(0, part.mcb_matrix.length);
+      const cols = [{ key: 'lv', label: '', fmt: 'text' }, ...top.map((i) => ({ key: `c${i}`, label: names[i] }))];
+      const rows = top.map((i, a) => { const row = { lv: names[i] }; top.forEach((j, b) => { row[`c${j}`] = part.mcb_matrix[a][b]; }); return row; });
       const t = ctx.rt({ columns: cols, rows }, { sortable: false, cellClass: mx ? markNegative : markPositive, units: [y, ...cols.map((q) => `~${q.key}`)] });
       ctx.outline(`Comparison with ${what}`, { parent: ob, key: `mcb:${sc}:${part.vs}` }).add(
-        el('p', { class: 'sm-ob-note', text: mx ? 'Mean[i]-Mean[j]+LSD' : 'Mean[i]-Mean[j]-LSD' }), t,
+        el('p', { class: 'sm-ob-note', text: mx ? 'Mean[i]-Mean[j]+LSD' : 'Mean[i]-Mean[j]-LSD' }), firstLevels(ctx, top, names.length), t,
         ctx.note(mx ? 'A negative value in a row: that level\'s mean is significantly less than the column\'s, so it cannot be the largest.' : 'A positive value in a row: that level\'s mean is significantly greater than the column\'s, so it cannot be the smallest.'),
         ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'mean', label: 'Mean' }, { key: 'diff', label: `Mean - ${what}(others)` }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }],
-          rows: part.mcb.map((m) => ({ ...m, lv: names[m.index] })) }, { sortable: false, units: [y, 'mean', '~diff', '~lower', '~upper'], caption: `Each mean less the ${mx ? 'largest' : 'smallest'} of the others, Hsu's constrained intervals` }),
+          rows: SM.report.rowsOf(part.mcb, { lv: (m) => names[m.index] }) }, { sortable: false, maxRows: MOST_PAIRS, units: [y, 'mean', '~diff', '~lower', '~upper'], caption: `Each mean less the ${mx ? 'largest' : 'smallest'} of the others, Hsu's constrained intervals` }),
         ctx.note(mx ? 'A level whose upper limit is 0 is significantly below the best (its p-value below α); the levels whose intervals reach above 0 may be the best.' : 'A level whose lower limit is 0 is significantly above the smallest; the levels whose intervals reach below 0 may be the smallest.'),
         ctx.code(part.code));
     }
@@ -963,16 +987,17 @@
     if (r.quantile.value != null) ob.add(ctx.rt({ columns: [{ key: 'q', label: r.quantile.label }, { key: 'a', label: 'Alpha' }], rows: [{ q: r.quantile.value, a: r.alpha }] }, { sortable: false, caption: 'Confidence Quantile' }));
     else ob.add(ctx.kv([['Alpha', r.alpha]]), ctx.note('Each pair has its own quantile q*, from its own degrees of freedom: see the Ordered Differences Report (right click it for q*). No comparison circles: they need one quantile and one standard error per level.'));
     if (r.matrix) {
-      const cols = [{ key: 'lv', label: '', fmt: 'text' }, ...r.order.map((i) => ({ key: `c${i}`, label: names[i] }))];
-      const rows = r.order.map((i, a) => { const row = { lv: names[i] }; r.order.forEach((j, b) => { row[`c${j}`] = r.matrix[a][b]; }); return row; });
+      const top = r.order.slice(0, r.matrix.length);
+      const cols = [{ key: 'lv', label: '', fmt: 'text' }, ...top.map((i) => ({ key: `c${i}`, label: names[i] }))];
+      const rows = top.map((i, a) => { const row = { lv: names[i] }; top.forEach((j, b) => { row[`c${j}`] = r.matrix[a][b]; }); return row; });
       const what = c.c.method === 'tukey' ? 'HSD' : gh ? 'q*·SE' : 'LSD';
       const mt = ctx.outline(`${gh ? 'Games-Howell' : c.c.method === 'tukey' ? 'HSD' : 'LSD'} Threshold Matrix`, { parent: ob, key: `thr:${sc}:${c.c.method}` });
-      mt.add(el('p', { class: 'sm-ob-note', text: `Abs(Dif)-${what}` }), ctx.rt({ columns: cols, rows }, { sortable: false, cellClass: markPositive, units: [y, ...cols.map((q) => `~${q.key}`)] }), ctx.note(`Positive values show pairs of means that are significantly different.${gh ? ' Each pair with its own standard error and q*; the diagonal with twice the level\'s own variance.' : ''}`));
+      mt.add(el('p', { class: 'sm-ob-note', text: `Abs(Dif)-${what}` }), firstLevels(ctx, top, names.length), ctx.rt({ columns: cols, rows }, { sortable: false, cellClass: markPositive, units: [y, ...cols.map((q) => `~${q.key}`)] }), ctx.note(`Positive values show pairs of means that are significantly different.${gh ? ' Each pair with its own standard error and q*; the diagonal with twice the level\'s own variance.' : ''}`));
     }
     if (r.matrix_control) {
       const mt = ctx.outline('LSD Threshold Matrix', { parent: ob, key: `thr:${sc}:${c.c.method}` });
       mt.add(el('p', { class: 'sm-ob-note', text: `Abs(Dif)-LSD against the control ${names[r.control]}` }),
-        ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'v', label: `vs ${names[r.control]}` }], rows: r.matrix_control.map((m) => ({ lv: names[m.index], v: m.value })) }, { sortable: false, cellClass: markPositive, units: [y, '~v'] }),
+        ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'v', label: `vs ${names[r.control]}` }], rows: SM.report.rowsOf(r.matrix_control, { lv: (m) => names[m.index], v: (m) => m.value }) }, { sortable: false, maxRows: MOST_PAIRS, cellClass: markPositive, units: [y, '~v'] }),
         ctx.note('Positive values show levels significantly different from the control.'));
     }
     if (r.letters) {
@@ -980,11 +1005,13 @@
       const t = ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'letters', label: '', fmt: 'text' }, { key: 'mean', label: 'Mean' }], rows: r.letters.map((l) => ({ lv: names[l.index], letters: l.letters, mean: l.mean })) }, { sortable: false, units: [y, 'mean'] });
       t.classList.add('sm-biv-letters');
       cl.add(t, ctx.note('Levels not connected by the same letter are significantly different.'));
+    } else if (r.most_letters) {
+      ctx.outline('Connecting Letters Report', { parent: ob, key: `cl:${sc}:${c.c.method}` }).add(ctx.note(`These ${count(names.length)} means would need more than ${r.most_letters} letters, too many to read: the Ordered Differences Report says which pairs differ.`));
     }
     const od = ctx.outline(r.control != null ? 'Comparisons with a control' : 'Ordered Differences Report', { parent: ob, key: `od:${sc}:${c.c.method}` });
     const ocols = [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' }, { key: 'p', label: 'p-Value', fmt: 'p' }];
     if (gh) { ocols.splice(4, 0, { key: 'df', label: 'DF' }); ocols.push({ key: 'q', label: 'q*', hidden: true }); }
-    od.add(ctx.rt({ columns: ocols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { sortable: true, units: [y, '~diff', '~se', '~lower', '~upper'] }));
+    od.add(pairTable(ctx, r.pairs, (i) => names[i], ocols, { units: [y, '~diff', '~se', '~lower', '~upper'] }, 'with the largest differences'));
     ob.add(notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
@@ -1025,11 +1052,11 @@
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_nonpar_mc', { ...base, method: m.method, control: m.control ?? null });
     if (error) { ob.add(problem(ctx, error)); return; }
     if (r.quantile) ob.add(ctx.kv([['q*', r.quantile], ['Alpha', r.alpha]]));
-    const hl = r.pairs.some((p) => p.hl != null);
+    const hl = given(r.pairs, 'hl');
     const cols = [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Score Mean Difference' }, { key: 'se', label: 'Std Err Dif' }, { key: 'z', label: 'Z' }, { key: 'p', label: 'p-Value', fmt: 'p' }];
     if (hl) cols.push({ key: 'hl', label: 'Hodges-Lehmann' }, { key: 'lower', label: 'Lower CL' }, { key: 'upper', label: 'Upper CL' });
-    if (r.pairs.some((p) => p.p_raw != null)) cols.push({ key: 'p_raw', label: 'Unadjusted p', fmt: 'p', hidden: true });
-    ob.add(ctx.rt({ columns: cols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { units: [y, '~hl', '~lower', '~upper'] }), notesOf(ctx, r.notes), ctx.code(r.code));
+    if (given(r.pairs, 'p_raw')) cols.push({ key: 'p_raw', label: 'Unadjusted p', fmt: 'p', hidden: true });
+    ob.add(pairTable(ctx, r.pairs, (i) => names[i], cols, { units: [y, '~hl', '~lower', '~upper'] }), notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
   async function unequalReport(ctx, host, sc, base, names, y) {
@@ -1049,9 +1076,8 @@
     const { res: r, error } = await safeCall(ctx, 'bivariate.oneway_equivalence', { ...base, delta: eq.delta });
     if (error) { ob.add(problem(ctx, error)); return; }
     ob.add(ctx.kv([['Difference considered practically zero', r.delta], ['Alpha', r.alpha]], { units: [y, '~Difference considered practically zero'] }),
-      ctx.rt({ columns: [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'lower', label: `Lower ${fmt(100 * (1 - 2 * r.alpha))}% CL` }, { key: 'upper', label: `Upper ${fmt(100 * (1 - 2 * r.alpha))}% CL` },
-        { key: 't_lower', label: 't Ratio (lower)' }, { key: 'p_lower', label: 'p (lower)', fmt: 'p' }, { key: 't_upper', label: 't Ratio (upper)' }, { key: 'p_upper', label: 'p (upper)', fmt: 'p' }, { key: 'p', label: 'Max p-Value', fmt: 'p' }],
-      rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { units: [y, '~diff', '~lower', '~upper'] }),
+      pairTable(ctx, r.pairs, (i) => names[i], [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: '- Level', fmt: 'text' }, { key: 'diff', label: 'Difference' }, { key: 'lower', label: `Lower ${fmt(100 * (1 - 2 * r.alpha))}% CL` }, { key: 'upper', label: `Upper ${fmt(100 * (1 - 2 * r.alpha))}% CL` },
+        { key: 't_lower', label: 't Ratio (lower)' }, { key: 'p_lower', label: 'p (lower)', fmt: 'p' }, { key: 't_upper', label: 't Ratio (upper)' }, { key: 'p_upper', label: 'p (upper)', fmt: 'p' }, { key: 'p', label: 'Max p-Value', fmt: 'p' }], { units: [y, '~diff', '~lower', '~upper'] }),
       ctx.note(`Two one-sided t tests: a pair is equivalent at α = ${r.alpha} when both reject, so when the Max p-Value is below α (the ${fmt(100 * (1 - 2 * r.alpha))}% interval lies inside ±${asApart(y, r.delta)}).`), notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
@@ -1069,8 +1095,8 @@
       { key: 'lower', label: `Lower ${lvl}` }, { key: 'upper', label: `Upper ${lvl}` }, { key: 'stat', label: 'Brunner-Munzel t' }, { key: 'df', label: 'DF' },
       { key: 'p', label: 'Prob>|t|', fmt: 'p' }, { key: 'p_greater', label: 'Prob>t', fmt: 'p', hidden: true }, { key: 'p_less', label: 'Prob<t', fmt: 'p', hidden: true },
       { key: 'somersd', label: 'Somers\' D (2P − 1)', hidden: true }, { key: 'n1', label: 'N Level', fmt: 'int', hidden: true }, { key: 'n2', label: 'N vs Level', fmt: 'int', hidden: true }];
-    if (r.pairs.some((p) => p.p_holm != null)) cols.push({ key: 'p_holm', label: 'Holm-adjusted p', fmt: 'p', hidden: true });
-    ob.add(ctx.rt({ columns: cols, rows: r.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }, { sortable: r.pairs.length > 2 }),
+    if (given(r.pairs, 'p_holm')) cols.push({ key: 'p_holm', label: 'Holm-adjusted p', fmt: 'p', hidden: true });
+    ob.add(pairTable(ctx, r.pairs, (i) => names[i], cols),
       ctx.note('P(Level>vs Level) is P(Y₁ > Y₂) + ½P(Y₁ = Y₂) from the ranks, the Mann-Whitney U/(n₁n₂). The Brunner-Munzel test of P = ½ does not assume, as the Wilcoxon test does, that the two distributions are the same under the null; t with Welch-Satterthwaite degrees of freedom. Not in JMP, whose closest is the Wilcoxon test (its null hypothesis: identical distributions). Right click for one-sided p-values, Somers\' D and Holm-adjusted p-values.'),
       notesOf(ctx, r.notes), ctx.code(r.code));
   }
@@ -1083,10 +1109,9 @@
     const t = r.tost;
     const lv2 = `${fmt(100 * (1 - 2 * r.alpha))}%`;
     ob.add(ctx.kv([['Lower bound', t.low], ['Upper bound', t.upp], ['Alpha', r.alpha]]),
-      ctx.rt({ columns: [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: 'vs Level', fmt: 'text' }, { key: 'prob', label: 'P(Level>vs Level)' },
+      pairTable(ctx, t.pairs, (i) => names[i], [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: 'vs Level', fmt: 'text' }, { key: 'prob', label: 'P(Level>vs Level)' },
         { key: 'lower', label: `Lower ${lv2}` }, { key: 'upper', label: `Upper ${lv2}` }, { key: 't_lower', label: 't (lower)' }, { key: 'p_lower', label: 'p (lower)', fmt: 'p' },
-        { key: 't_upper', label: 't (upper)' }, { key: 'p_upper', label: 'p (upper)', fmt: 'p' }, { key: 'p', label: 'Max p-Value', fmt: 'p' }],
-      rows: t.pairs.map((p) => ({ ...p, a: names[p.i], b: names[p.j] })) }),
+        { key: 't_upper', label: 't (upper)' }, { key: 'p_upper', label: 'p (upper)', fmt: 'p' }, { key: 'p', label: 'Max p-Value', fmt: 'p' }]),
       ctx.note(`Two one-sided Brunner-Munzel tests (statsmodels tost_prob_superior): the levels are stochastically equivalent at α = ${r.alpha} when both reject, so when the Max p-Value is below α (the ${lv2} interval lies inside ${fmt(t.low)} to ${fmt(t.upp)}). Not in JMP, whose Equivalence Test is for means (t tests).`),
       notesOf(ctx, r.notes), ctx.code(r.code));
   }
@@ -1177,9 +1202,9 @@
     const cols = [{ key: 'a', label: 'Level', fmt: 'text' }, { key: 'b', label: ratio ? '/ Level' : '- Level', fmt: 'text' }, { key: 'estimate', label: ratio ? 'Ratio' : 'Difference' },
       { key: 'lower', label: `Lower ${lvl}` }, { key: 'upper', label: `Upper ${lvl}` }, { key: 'stat', label: 'Z' }, { key: 'p', label: 'Prob>|Z|', fmt: 'p' },
       { key: 'p_greater', label: 'Prob>Z', fmt: 'p', hidden: true }, { key: 'p_less', label: 'Prob<Z', fmt: 'p', hidden: true }];
-    if (r.pairs.some((p) => p.p_holm != null)) cols.push({ key: 'p_holm', label: 'Holm-adjusted p', fmt: 'p', hidden: true });
-    pr.add(ctx.rt({ columns: cols, rows: r.pairs.map((p) => ({ ...p, a: nm(p.i), b: nm(p.j) })) }, { sortable: r.pairs.length > 2 }),
-      ctx.note(`Test: ${rateLabel(RATE_TESTS, r.method)}; interval: ${rateLabel(RATE_CIS, r.ci_method)} (statsmodels test_poisson_2indep and confint_poisson_2indep; the exact conditional test has no Z). Prob>Z is for ${ratio ? 'a ratio above 1' : 'a difference above 0'}; right click for it and the other one-sided p-value.`));
+    if (given(r.pairs, 'p_holm')) cols.push({ key: 'p_holm', label: 'Holm-adjusted p', fmt: 'p', hidden: true });
+    pr.add(pairTable(ctx, r.pairs, nm, cols),
+      ctx.note(`Test: ${rateLabel(RATE_TESTS, r.method)}; interval: ${rateLabel(RATE_CIS, r.ci_method)} (those of statsmodels' test_poisson_2indep and confint_poisson_2indep; the exact conditional test has no Z). Prob>Z is for ${ratio ? 'a ratio above 1' : 'a difference above 0'}; right click for it and the other one-sided p-value.`));
     if (r.lr) {
       const lo = ctx.outline('Likelihood Ratio Test', { parent: ob, key: `ratel:${sc}` });
       lo.add(ctx.rt({ columns: [{ key: 'source', label: 'Source', fmt: 'text' }, { key: 'df', label: 'DF', fmt: 'int' }, { key: 'chisq', label: 'L-R ChiSquare' }, { key: 'p', label: 'Prob>ChiSq', fmt: 'p' }],
@@ -1230,7 +1255,7 @@
     ob.add(ctx.rt({ columns: [{ key: 'lv', label: 'Level', fmt: 'text' }, { key: 'n', label: 'Number' }, { key: 'mean', label: 'Mean' }, { key: 'ldl', label: 'Lower Decision Limit' }, { key: 'udl', label: 'Upper Decision Limit' }, { key: 'flag', label: 'Outside', fmt: 'text' }],
       rows: L.map((l) => ({ ...l, lv: names[l.index], flag: l.out ? 'yes' : '' })) }, { sortable: false, units: [y, 'mean', 'ldl', 'udl'] }),
     ctx.kv([['Grand Mean', r.grand_mean], ['h (exact)', r.h], ['Alpha', r.alpha], ['Std Dev (pooled)', r.s], ['DF', r.df]], { units: [y, 'Grand Mean', '~Std Dev (pooled)'] }),
-    ctx.note('Decision limits: grand mean ± h·s·√((N − nᵢ)/(N nᵢ)). h is exact: the 1 − α point of the largest |Tᵢ| of the multivariate t of the ANOM statistics (scipy.stats.multivariate_t, quasi-Monte Carlo with a fixed seed).'),
+    ctx.note('Decision limits: grand mean ± h·s·√((N − nᵢ)/(N nᵢ)). h is exact: the 1 − α point of the largest |Tᵢ| of the multivariate t of the ANOM statistics' + (r.simulated ? ' (scipy.stats.multivariate_t, quasi-Monte Carlo with a fixed seed).' : ', integrated here over the one sum that ties the statistics together and the error variance (scipy.stats.multivariate_t would simulate it).')),
     notesOf(ctx, r.notes), ctx.code(r.code));
   }
 
@@ -1985,7 +2010,7 @@
         { heading: 'Beyond JMP', text: 'From statsmodels: Nonparametric ▸ Brunner-Munzel Test and Equivalence Test ▸ Probability of Superiority, Compare Rates for counts with an exposure (Oneway); the Two Sample Test for Proportions by every method statsmodels has and Breslow-Day beside Cochran Mantel Haenszel (Contingency). From the published methods: Effect Size (Cohen\'s d, Hedges\' g, η², ε², ω² with exact intervals), Bayes Factor (the JZS t test; the correlation\'s in Bivariate) and Compare Means ▸ All Pairs, Games-Howell (Oneway). Each (i) says how they differ from JMP\'s closest.' },
         { heading: 'Weight and Freq', text: 'The least-squares fits use both, with the residual degrees of freedom counted from Freq. Where statsmodels or scipy takes no weights (rank tests, robust, quantile and LOWESS fits, MNLogit, OrderedModel) whole-number frequencies are counted by repeating rows and Weight is not used; the report says so.' },
         { heading: 'Linking', text: 'Points, bars and mosaic cells select their rows; selected rows are highlighted in every graph.' },
-        { heading: 'Columns with many levels', text: 'A Mosaic Plot with more than 60 levels of Y has no legend: point at a cell for its levels. A Contingency Table of more than 10,000 cells shows the first ones, such as 100 levels by 100, and a note over it says so; its totals, the tests and the Python code are of all levels.' },
+        { heading: 'Columns with many levels', text: 'A Mosaic Plot with more than 60 levels of Y has no legend: point at a cell for its levels. A Contingency Table of more than 10,000 cells shows the first ones, such as 100 levels by 100, and a note over it says so; its totals, the tests and the Python code are of all levels. A Oneway analysis compares every pair of up to 2,000 levels, 2 million pairs: of more than 5,000 the table shows 5,000, a click on a heading sorts all of them by that column, and a right click makes them a data table. A threshold matrix shows the first 100 levels; connecting letters are left out when there would be more than 200.' },
       ],
       more: { label: 'Bivariate Analysis', id: 'help-p-bivariate' },
     },
@@ -2014,7 +2039,7 @@
       lead: 'Which pairs of means differ. Student\'s t does each pair at level α; Tukey-Kramer HSD holds α over all pairs; Hsu\'s MCB compares each level with the best of the others; Dunnett\'s compares each level with a control.',
       sections: [
         { heading: 'Reading the reports', list: ['The threshold matrix shows |difference| minus the least significant difference: positive for pairs that differ.', 'Levels that do not share a letter in the connecting letters report differ.', 'The comparison circles have radius quantile × standard error; circles of means that differ barely overlap or not at all.'] },
-        { heading: 'The numbers', text: 'Student\'s t: each difference over its standard error by the pooled variance of all levels. Tukey: the differences from statsmodels\' pairwise_tukeyhsd; q* and the p-values from scipy\'s studentized range distribution, which is exact where pairwise_tukeyhsd\'s approximation stops at p = 0.001. Dunnett: scipy.stats.dunnett.' },
+        { heading: 'The numbers', text: 'Student\'s t: each difference over its standard error by the pooled variance of all levels. Tukey: the differences and standard errors are those of statsmodels\' pairwise_tukeyhsd; q* and the p-values are from the studentized range distribution, as scipy gives it, which is exact where pairwise_tukeyhsd\'s approximation stops at p = 0.001. Dunnett: scipy.stats.dunnett, which simulates; with more than 20 levels the same distribution is integrated here.' },
         { heading: 'With Best, Hsu MCB', text: 'Each mean against the best of the others (Hsu\'s multiple comparisons with the best): against the largest of the others, and against the smallest. d is the one-sided Dunnett quantile of k − 1 comparisons (correlations ½, exact for equal group sizes). A level whose interval for its mean less the largest of the others has upper limit 0 is significantly below the best and cannot be the largest; the threshold matrix shows it as a negative value in its row. The comparison circles use d.' },
         { heading: 'Games-Howell', text: 'All pairs without assuming equal variances (Games and Howell 1976): each difference over its own standard error √(s²ᵢ/nᵢ + s²ⱼ/nⱼ), with the Welch-Satterthwaite degrees of freedom of the pair, and p-values and intervals from the studentized range of k levels on those degrees of freedom. Use it where Unequal Variances rejects equal variances and Tukey\'s pooled error would mislead. Each pair has its own q*, so there are no comparison circles. Not in JMP; Weight is not used.' },
       ],
@@ -2047,7 +2072,7 @@
       kicker: 'Oneway', title: 'Nonparametric tests',
       lead: 'Rank tests of whether the levels come from the same distribution: Wilcoxon (Kruskal-Wallis), the median test and van der Waerden\'s normal scores, as linear rank tests; Kolmogorov-Smirnov for two levels.',
       sections: [{ heading: 'Forms', text: 'The chi-square is (N−1)Σ nᵢ(meanᵢ − mean)²/Σ(a − mean)² of the scores a, which for Wilcoxon scores is Kruskal-Wallis\' H with ties corrected, and for median scores (N−1)/N times the Pearson chi-square of scipy\'s median_test. The two-sample Z of the Wilcoxon test has a continuity correction of 0.5.' },
-        { heading: 'Multiple comparisons', text: 'Wilcoxon each pair (no adjustment), Steel-Dwass (all pairs, studentized range), Steel with a control, and Dunn\'s joint-rank comparisons with Bonferroni adjustment (statsmodels multipletests).' },
+        { heading: 'Multiple comparisons', text: 'Wilcoxon each pair (no adjustment), Steel-Dwass (all pairs, studentized range), Steel with a control (the multivariate normal distribution of the comparisons), and Dunn\'s joint-rank comparisons with Bonferroni adjustment (statsmodels multipletests). Hodges-Lehmann is the median of all the differences between a value of the one level and a value of the other, and its limits come from the normal approximation of the Mann-Whitney distribution.' },
         { heading: 'Brunner-Munzel', text: 'The probability that a value of one level exceeds one of another, with its interval and a test that does not assume equal distributions; see its own (i).' }],
       more: { label: 'Bivariate Analysis', id: 'help-p-bivariate' },
     },
@@ -2067,7 +2092,7 @@
       lead: 'Y counts events (whole numbers of zero or more), each row a unit observed for its Exposure: time, person-years, area. A level\'s rate is its total count over its total exposure; without an exposure every row is one unit.',
       sections: [
         { heading: 'The comparisons', choices: [['Ratio', 'rate₁/rate₂; 1 is no difference. Score (the default), Wald, log-ratio, square-root, exact conditional (binomial, given the total count), mid-p and E-tests (Gu et al. 2008).'], ['Difference', 'rate₁ − rate₂; 0 is no difference. Score, Wald and E-tests (Ng et al. 2007).']] },
-        { heading: 'Intervals', text: 'The score interval inverts the score test; the exact conditional interval is the Clopper-Pearson interval of the binomial count₁ out of count₁ + count₂, turned into a ratio; MOVER combines each rate\'s own interval. With a zero count some intervals are not defined, and the score interval is found by root finding here when statsmodels\' own search fails.' },
+        { heading: 'Intervals', text: 'The score interval inverts the score test: at its limits the p-value of that test is α. The exact conditional interval is the Clopper-Pearson interval of the binomial count₁ out of count₁ + count₂, turned into a ratio; MOVER combines each rate\'s own interval. With a zero count a ratio may have no upper limit (∞), and some intervals are not defined.' },
         { heading: 'Every level together', text: 'The likelihood-ratio test of a Poisson GLM with the log exposure as offset: a rate for each level against one for all. Its Pearson χ²/DF well above 1 means overdispersion: the counts vary more than a Poisson allows and every test here is too optimistic; Count Regression fits a negative binomial.' },
         { heading: 'Not in JMP', text: 'JMP compares counts with a Poisson Generalized Linear Model in Fit Model; it has no exact, score or E-test comparison of two rates.' },
       ],
@@ -2160,11 +2185,11 @@
   SM.platforms.register({
     id: 'bivariate', label: 'Bivariate Analysis', menu: 'Analyze', order: 20, info: 'p:bivariate', topics: TOPICS,
     about: 'Each Y against each X, the analysis chosen by their modeling types: Bivariate (scatterplot with line, polynomial, special, spline, smoother, robust, orthogonal and quantile fits, density ellipses), Oneway (ANOVA, t tests, Student\'s, Tukey\'s, Hsu\'s MCB and Dunnett\'s comparisons, rank tests and their comparisons, unequal variances, equivalence, power, ANOM, blocks), Logistic (binary, nominal and ordinal, odds ratios, Lack of Fit, ROC and lift curves, the Decision Threshold, inverse prediction, saved probability formulas) and Contingency (mosaic plot, crosstab, chi-square and exact tests, measures of association, kappa, relative risk, Cochran-Mantel-Haenszel, trend test, correspondence analysis). Beyond JMP: the Brunner-Munzel test of the probability of superiority and its equivalence test, the comparison of Poisson rates (with an exposure) by score, exact, Wald and E-tests with a Poisson GLM test of every level, statsmodels\' methods for two proportions (difference, relative risk, odds ratio), the Breslow-Day test of equal odds ratios across strata, effect sizes with intervals (Cohen\'s d and Hedges\' g, exact from the noncentral t; d* for unequal variances; η², ε² and ω², exact from the noncentral F), JZS Bayes factors of the two-sample t test and Bayes factors of the correlation (two- and one-sided), and Games-Howell comparisons for unequal variances.',
-    uses: ['statsmodels OLS, WLS, RLM, QuantReg (fits); lowess', 'statsmodels.stats.multicomp.pairwise_tukeyhsd; weightstats (CompareMeans, ttost_ind)', 'statsmodels.stats.oneway.anova_oneway; power.FTestAnovaPower; multitest.multipletests',
-      'statsmodels.stats.nonparametric.rank_compare_2indep (Brunner-Munzel, tost_prob_superior)', 'statsmodels.stats.rates (test_poisson_2indep, confint_poisson_2indep, confint_poisson); GLM Poisson',
+    uses: ['statsmodels OLS, WLS, RLM, QuantReg (fits); lowess', 'statsmodels.stats.weightstats.CompareMeans', 'statsmodels.stats.oneway.anova_oneway; power.FTestAnovaPower; multitest.multipletests',
+      'statsmodels.stats.rates (test_poisson_2indep, confint_poisson_2indep, confint_poisson); GLM Poisson',
       'statsmodels Logit, GLM Binomial, MNLogit, OrderedModel', 'statsmodels.stats.contingency_tables (Table, Table2x2, SquareTable, StratifiedTable, mcnemar); inter_rater.cohens_kappa',
       'statsmodels.stats.proportion (test_proportions_2indep, confint_proportions_2indep)',
-      'scipy.stats (dunnett, studentized_range, kruskal, ks_2samp, levene, bartlett, chi2_contingency, fisher_exact, random_table, multivariate_t, gaussian_kde)', 'The one-way analysis of variance (without a Block) from the sums of each level, and Fisher\'s exact test of tables larger than 2×2, written here', 'scipy.interpolate.make_smoothing_spline',
+      'scipy.stats (dunnett, kruskal, ks_2samp, levene, bartlett, chi2_contingency, fisher_exact, random_table, multivariate_t, gaussian_kde)', 'The one-way analysis of variance (without a Block) from the sums of each level, and Fisher\'s exact test of tables larger than 2×2, written here', 'The comparisons of every pair of levels, written here for all pairs at once, with the results of scipy.stats.studentized_range and mannwhitneyu and of statsmodels\' pairwise_tukeyhsd, rank_compare_2indep (tost_prob_superior), ttost_ind and test_poisson_2indep', 'scipy.interpolate.make_smoothing_spline',
       'scipy.stats.nct, ncf (exact effect-size intervals); scipy.integrate.quad, scipy.special.hyp2f1 (Bayes factors)'],
     launch: {
       lead: 'Cast one or more columns into each role; every Y is analysed against every X. The modeling types of the pair choose the analysis:',

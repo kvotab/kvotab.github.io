@@ -275,6 +275,57 @@
   }
 
   /* ---- report tables --------------------------------------------------------------------- */
+  /* The rows of a result: the list they are, or of very many (util.Rows) the
+     columns that come instead, each the bytes of an array in base64. Their
+     rows are objects that read their values from the arrays: a hundred
+     thousand pairs of levels are there at once. more: columns made of the
+     others, { a: (row) => names[row.i] }. */
+  function rowsOf(t, more = null) {
+    if (Array.isArray(t)) return more ? t.map((r) => { const o = { ...r }; for (const k of Object.keys(more)) o[k] = more[k](r); return o; }) : t;
+    class Row { constructor(i) { this._i = i; } }
+    const has = (key, get) => Object.defineProperty(Row.prototype, key, { get, enumerable: true });
+    for (const key of Object.keys(t.columns)) {
+      // (the array stays in the result, which the report keeps, in place of its text)
+      if (Array.isArray(t.columns[key])) t.columns[key] = arrayOf(...t.columns[key]);
+      const v = t.columns[key];
+      if (!v) has(key, () => null);
+      else if (v instanceof Float64Array) has(key, function () { const x = v[this._i]; return Number.isFinite(x) ? x : Number.isNaN(x) ? null : x > 0 ? 'Infinity' : '-Infinity'; });
+      else has(key, function () { return v[this._i]; });
+    }
+    for (const key of Object.keys(more || {})) has(key, function () { return more[key](this); });
+    return Array.from({ length: t.packed }, (_, i) => new Row(i));
+  }
+
+  const ARRAYS = { f8: Float64Array, u2: Uint16Array, u4: Uint32Array };
+  function arrayOf(type, text) {
+    if (Uint8Array.fromBase64) return new ARRAYS[type](Uint8Array.fromBase64(text).buffer);
+    const s = atob(text), bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+    return new ARRAYS[type](bytes.buffer);
+  }
+
+  /* The rows sorted by a column, in place: the missing last, equal ones as
+     they stood. The values are taken out once, and each text is compared once
+     with the others there are, for the tables with very many rows. */
+  function sortRows(rows, key, dir) {
+    const vals = rows.map((r) => r[key]), is = (v) => v != null && !Number.isNaN(v);
+    let place;
+    if (vals.every((v) => v == null || typeof v === 'number' || v === 'Infinity' || v === '-Infinity')) place = Float64Array.from(vals, (v) => (v == null ? NaN : Number(v)));
+    else {
+      const compare = (x, y) => (typeof x === 'number' && typeof y === 'number' ? x - y : SM.table.collator.compare(String(x), String(y)));
+      const at = new Map();
+      let n = 0;
+      [...new Set(vals)].filter(is).sort(compare).forEach((v, i, all) => { if (i && compare(all[i - 1], v) !== 0) n++; at.set(v, n); });
+      place = Float64Array.from(vals, (v) => (is(v) ? at.get(v) : NaN));
+    }
+    const order = Uint32Array.from(rows, (_, i) => i).sort((i, j) => {
+      const a = place[i], b = place[j], none = Number.isNaN(a) - Number.isNaN(b);
+      return none || (a < b ? -dir : a > b ? dir : i - j);
+    });
+    const was = rows.slice();
+    order.forEach((i, to) => { rows[to] = was[i]; });
+  }
+
   /* A report table: t = { columns: [{ key, label, fmt, digits, hidden, title }],
      rows: [{ key: value }] }, and like, the format of a column of times or
      dates whose values these are (SM.report.like, apart; a function of the row where only some
@@ -337,7 +388,7 @@
         body.append(tr);
       }
       if (opts.maxRows && rows.length > opts.maxRows) {
-        body.append(el('tr', null, el('td', { class: 'sm-l', colspan: String(cols.length), text: `… ${rows.length - opts.maxRows} more rows (right click: Make into Data Table)` })));
+        body.append(el('tr', null, el('td', { class: 'sm-l', colspan: String(cols.length), text: `… ${(rows.length - opts.maxRows).toLocaleString('en-US')} more rows (right click: Make into Data Table)` })));
       }
       if (foot) foot.replaceChildren(el('tr', null, el('td', { colspan: String(cols.length), text: t.footer || opts.footer })));
     };
@@ -352,12 +403,7 @@
         if (opts.sortable !== false && rows.length > 2) {
           th.addEventListener('click', () => {
             if (sortKey === c.key) sortDir = -sortDir; else { sortKey = c.key; sortDir = 1; }
-            rows.sort((a, b) => {
-              const x = a[c.key], y = b[c.key];
-              if (x == null) return 1;
-              if (y == null) return -1;
-              return (typeof x === 'number' && typeof y === 'number' ? x - y : SM.table.collator.compare(String(x), String(y))) * sortDir;
-            });
+            sortRows(rows, c.key, sortDir);
             header();
             fill();
           });
@@ -418,7 +464,7 @@
     const first = tables[0]._rt;
     const columns = [{ key: '__group', label: 'By', fmt: 'text' }, ...first.columns];
     const rows = [];
-    for (const tb of tables) for (const r of tb._rt.rows) rows.push({ __group: tb.dataset.group, ...r });
+    for (const tb of tables) for (const r of tb._rt.rows) rows.push(Object.assign(Object.create(r), { __group: tb.dataset.group }));
     return tableFromRT({ columns, rows }, name);
   }
 
@@ -2720,5 +2766,5 @@
     if (tag) tag.addEventListener('load', () => { if (document.body) kickPlots(document.body); });
   }
 
-  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, smaller, paintedSvg, kv, like, apart, summed, perRow, formOf, estimatesLike, estimatesIn, estimateText, equationText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
+  SM.report = Object.freeze({ Report, Outline, Plot, Ctx, rt, rowsOf, combineRT, hasWebGL, scatterType, lineTrace, extent, divergingScale, rowLabels, plotlyText, smaller, paintedSvg, kv, like, apart, summed, perRow, formOf, estimatesLike, estimatesIn, estimateText, equationText, daysNote, PARAMETERS, likeIn, apartIn, likeOf, asIn, asApart, densityIn, axesIn, formatLike, formatApart, columnApart, code, codeHead, keepLines, withCode, datedCode, unbroken, note, warn, error, cellText, tableFromRT, copyText, niceBins, binsOf, kickPlots, filterRows, filterActive, renderFilter, restyle, SYMBOLS, SELECTED, get BASE() { return baseColor(); }, BAR, merge });
 }(typeof self !== 'undefined' ? self : this));

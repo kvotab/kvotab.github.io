@@ -41,14 +41,18 @@ import numpy as np
 import pandas as pd
 from scipy import special, stats
 
-from . import data, models
+from . import data, models, multcomp
 from .registry import api
-from .util import alike, code_head, col, density_unit, digits_for, enough_weight, lowess_units, one_line, plain_spline, shown, smoothing_spline, source_of, unit_of
+from .util import Rows, alike, code_head, col, density_unit, digits_for, enough_weight, lowess_units, one_line, plain_spline, shown, smoothing_spline, source_of, unit_of
 from .util import table as rtable
 
 J = json.dumps
 MAX_EXPANDED = 3_000_000     # rows after repeating Freq, at most
 SEED = 20260926              # quasi-Monte Carlo integrals, random tables and subsamples: the same numbers every time
+MOST_PAIRS = 2_000_000       # pairs of levels compared, at most: those of 2000 levels
+MOST_IN_MATRIX = 100         # levels in a threshold matrix, at most: a row and a column for each
+MOST_LETTERS = 200           # connecting letters, at most: a column for each
+SIMULATED = 20               # levels up to which Dunnett's test and the Analysis of Means are scipy's, simulated; with more they are integrated (multcomp.py)
 
 
 # ---- shared pieces -----------------------------------------------------------
@@ -423,81 +427,6 @@ def _fin(v):
     except (TypeError, ValueError):
         return None
     return None if math.isnan(f) else f
-
-
-def _invert_test(pfun, alpha, center, log=False, lo_lim=-np.inf, hi_lim=np.inf, span=None):
-    """A two-sided confidence interval by inverting a test: where the
-    p-value pfun(v) falls to alpha on either side of its largest value. The
-    p-value is scanned on a grid (log scale for ratios, v > 0) and each
-    crossing refined by brentq; a side where it stays above alpha up to its
-    limit gets the limit (0 or infinity for a ratio). Used when statsmodels'
-    own inversion fails (a zero count)."""
-    from scipy.optimize import brentq
-
-    def p(u):
-        v = math.exp(u) if log else u
-        with np.errstate(all='ignore'):
-            try:
-                pv = float(pfun(v))
-            except (ValueError, ZeroDivisionError, FloatingPointError):
-                pv = float('nan')
-        return pv if math.isfinite(pv) else 0.0
-    if log:
-        c = math.log(center) if center and center > 0 and math.isfinite(center) else 0.0
-        us = c + np.linspace(-(span or 25.0), span or 25.0, 1001)
-        lo_u, hi_u = -np.inf, np.inf
-    else:
-        s = span or 1.0
-        lo_u = lo_lim if math.isfinite(lo_lim) else center - 40 * s
-        hi_u = hi_lim if math.isfinite(hi_lim) else center + 40 * s
-        us = np.linspace(lo_u, hi_u, 2001)
-    ps = np.array([p(u) for u in us])
-    if not np.any(ps >= alpha):
-        return None, None
-    top = int(np.argmax(ps))
-    f = lambda u: p(u) - alpha
-    below = np.where(ps[:top] < alpha)[0]
-    above = np.where(ps[top:] < alpha)[0]
-    if len(below):
-        i = below[-1]
-        lo = brentq(f, us[i], us[i + 1], xtol=1e-13)
-        lo = math.exp(lo) if log else lo
-    else:
-        lo = 0.0 if log else lo_lim
-    if len(above):
-        i = top + above[0]
-        hi = brentq(f, us[i - 1], us[i], xtol=1e-13)
-        hi = math.exp(hi) if log else hi
-    else:
-        hi = np.inf if log else hi_lim
-    return float(lo), float(hi)
-
-
-def _ci_checked(ci, pfun, alpha, est, tol=1e-4):
-    """True when a confidence interval from statsmodels' test inversion is
-    one: it holds the estimate, its finite limits give the p-value alpha,
-    and inside it the p-value is above alpha. (With a zero count
-    statsmodels can return one root twice.)"""
-    try:
-        lo, hi = float(ci[0]), float(ci[1])
-    except (TypeError, ValueError):
-        return False
-    if math.isnan(lo) or math.isnan(hi) or not lo < hi:
-        return False
-    if est is not None and not (lo - 1e-9 * (1 + abs(lo)) <= est <= hi + 1e-9 * (1 + abs(hi))):
-        return False
-    with np.errstate(all='ignore'):
-        for v in (lo, hi):
-            if math.isfinite(v) and v != 0:
-                pv = float(pfun(v))
-                if not (math.isfinite(pv) and abs(pv - alpha) <= tol * max(alpha, 1e-3) * 10):
-                    return False
-        if math.isfinite(lo) and math.isfinite(hi):
-            mid = math.sqrt(lo * hi) if lo > 0 and hi > 0 else (lo + hi) / 2
-            pm = float(pfun(mid))
-            if not (math.isfinite(pm) and pm > alpha):
-                return False
-    return True
 
 
 # ---- Effect sizes and Bayes factors (Distribution's Test Mean uses them too) ----
@@ -1667,7 +1596,18 @@ class _OW:
 
     def samples(self):
         y, code, _ = self.expanded()
-        return [y[code == i] for i in range(self.k)]
+        return np.split(y[np.argsort(code, kind='stable')], np.cumsum(np.bincount(code, minlength=self.k))[:-1])
+
+    def moments(self):
+        """Each level's number of values (Freq counted by repeating rows), their
+        mean and the sum of squares about it. A level is counted from its
+        first value, as in _OneWayFit: equal values have no spread at all."""
+        y, code, _ = self.expanded()
+        n = np.bincount(code, minlength=self.k).astype(float)
+        first = y[np.unique(code, return_index=True)[1]]
+        own = y - first[code]
+        off = np.bincount(code, weights=own, minlength=self.k) / n
+        return n, first + off, np.bincount(code, weights=(own - off[code]) ** 2, minlength=self.k)
 
 
 class _OneWayFit:
@@ -1889,12 +1829,19 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
         else:
             ctl = circ.get('control')
             ci_ = next((i for i, v in enumerate(G.levels) if ctl is not None and _lvtext(v) == _lvtext(ctl)), 0)
-            c.append(f'smp = [e.loc[e[{J(x)}] == v, {J(y)}].to_numpy() for v in levels]; c0 = {ci_}   # Dunnett\'s: each level against the control {one_line(_level_names(table, x, [G.levels[ci_]], None)[0])}')
-            c.append('others = [i for i in range(len(levels)) if i != c0]')
-            c.append(f'dn = stats.dunnett(*[smp[i] for i in others], control=smp[c0], rng=np.random.default_rng({SEED}))')
-            c.append('mse = sum(((v - v.mean()) ** 2).sum() for v in smp) / (sum(len(v) for v in smp) - len(levels))')
-            c.append('se_ = np.array([np.sqrt(mse * (1 / len(smp[i]) + 1 / len(smp[c0]))) for i in others])')
-            c.append(f'q = np.median((dn.confidence_interval({1 - alpha!r}).high - np.array([smp[i].mean() - smp[c0].mean() for i in others])) / se_)   # the |d| of the intervals')
+            against = f'   # Dunnett\'s: each level against the control {one_line(_level_names(table, x, [G.levels[ci_]], None)[0])}'
+            if k <= SIMULATED:
+                c.append(f'smp = [e.loc[e[{J(x)}] == v, {J(y)}].to_numpy() for v in levels]; c0 = {ci_}{against}')
+                c.append('others = [i for i in range(len(levels)) if i != c0]')
+                c.append(f'dn = stats.dunnett(*[smp[i] for i in others], control=smp[c0], rng=np.random.default_rng({SEED}))')
+                c.append('mse = sum(((v - v.mean()) ** 2).sum() for v in smp) / (sum(len(v) for v in smp) - len(levels))')
+                c.append('se_ = np.array([np.sqrt(mse * (1 / len(smp[i]) + 1 / len(smp[c0]))) for i in others])')
+                c.append(f'q = np.median((dn.confidence_interval({1 - alpha!r}).high - np.array([smp[i].mean() - smp[c0].mean() for i in others])) / se_)   # the |d| of the intervals')
+            else:
+                c.append(f'c0 = {ci_}; others, n0, dfe = np.delete(n, c0).astype(float), float(n[c0]), float(n.sum() - len(levels)){against}')
+                c.append(f'mse = ((e[{J(y)}] - e.groupby({J(x)})[{J(y)}].transform("mean")) ** 2).sum() / dfe')
+                c += _STUDENTIZED_CODE + _control_code('others', 'n0')
+                c.append(f'tail = studentized(known, dfe); q = np.exp(brentq(lambda v: tail(np.exp(v)) - {alpha!r}, -3, 12))   # the |d| of the intervals')
         title = {'student': "Student's t", 'tukey': 'Tukey', 'dunnett': 'Dunnett', 'hsu': 'Hsu MCB', 'hsu_min': 'Hsu MCB'}[method]
         c += ['r = q * np.sqrt(mse / n)   # the comparison circles: two means differ when their circles cross at less than a right angle',
               f'colors = {J(PALETTE)}',
@@ -2211,291 +2158,293 @@ def oneway_bf(table, y, x, r=JZS_R, rows=None, weight=None, freq=None, alpha=0.0
 
 
 def _letters(order, sig):
-    """Connecting letters (the insert-absorb algorithm): levels in `order`
-    (by mean, highest first); sig[i][j] true when i and j differ. Levels
-    that share a letter are not significantly different. Returns each
-    level's letters as a string with one position per letter column (a
-    space where the level has not that letter), and the number of
-    columns."""
-    k = len(order)
-    cols = [set(order)]
-    for a in range(k):
-        for b in range(a + 1, k):
-            i, j = order[a], order[b]
-            if not sig[i][j]:
-                continue
-            new = []
-            for c in cols:
-                if i in c and j in c:
-                    new.append(c - {i})
-                    new.append(c - {j})
-                else:
-                    new.append(c)
-            kept = []
-            for c in sorted([c for c in new if c], key=len, reverse=True):
-                if not any(c <= d for d in kept):
-                    kept.append(c)
-            cols = kept
-    pos = {lv: n for n, lv in enumerate(order)}
-    cols.sort(key=lambda c: (min(pos[v] for v in c), -len(c)))
+    """Connecting letters: levels in `order` (by mean, highest first);
+    sig[i][j] true when i and j differ. Levels that share a letter are not
+    significantly different. Returns each level's letters as a string with
+    one position per letter column (a space where the level has not that
+    letter), and the number of columns; (None, None) where there would be
+    more than MOST_LETTERS."""
+    sets = multcomp.letters(~np.asarray(sig, bool)[np.ix_(order, order)], MOST_LETTERS)
+    if sets is None:
+        return None, None
     alphabet = [chr(65 + i) for i in range(26)] + [chr(97 + i) for i in range(26)]
-    names = [alphabet[n] if n < len(alphabet) else f'[{n + 1}]' for n in range(len(cols))]
-    out = {lv: ' '.join(names[n] if lv in c else ' ' * len(names[n]) for n, c in enumerate(cols)).rstrip() for lv in order}
-    return out, len(cols)
+    names = [alphabet[n] if n < len(alphabet) else f'[{n + 1}]' for n in range(len(sets))]
+    has = np.zeros((len(order), len(sets)), bool)
+    for n, s in enumerate(sets):
+        has[s, n] = True
+    return {int(lv): ' '.join(nm if h else ' ' * len(nm) for h, nm in zip(row, names)).rstrip() for lv, row in zip(order, has.tolist())}, len(sets)
+
+
+def _too_many(k, instead='Compare each level with a control instead, or join levels first (Cols > Recode).'):
+    """What to say of more pairs than there is room for, or None."""
+    n = k * (k - 1) // 2
+    return {'error': f'{k} levels make {n:,} pairs, more than the {MOST_PAIRS:,} there is room for. {instead}'} if n > MOST_PAIRS else None
+
+
+def _by_p(columns):
+    """The pairs in the order of the levels; where the page does not list them
+    all, those with the smallest p-values first."""
+    if len(columns['p']) > Rows.LISTED:
+        at = np.argsort(columns['p'], kind='stable')
+        columns = {c: v[at] for c, v in columns.items()}
+    return Rows(columns)
+
+
+def _ordered(out, means, i, j, se, quantile, p, own, alpha, **more):
+    """The report on every pair i < j of levels with these means: the ordered
+    differences with their intervals (quantile: one for all, or each pair's),
+    the threshold matrix Abs(Dif) - quantile x se, its diagonal of `own`, and
+    the connecting letters, both in the order of the means."""
+    k = len(means)
+    d = means[i] - means[j]
+    size, half = np.abs(d), quantile * se
+    order = np.argsort(-means, kind='stable')
+    at = np.argsort(-size, kind='stable')
+    first = np.where(d >= 0, i, j)
+    columns = {'i': first, 'j': i + j - first, 'diff': size, 'se': se, 'lower': size - half, 'upper': size + half, 'p': p, **more}
+    top = order[:MOST_IN_MATRIX]
+    a, b = np.minimum(top[:, None], top), np.maximum(top[:, None], top)
+    half = np.where(a == b, own[a], half[np.where(a == b, 0, a * (2 * k - a - 1) // 2 + b - a - 1)])      # the pair (a, b) among all i < j
+    differ = np.zeros((k, k), bool)
+    differ[i, j] = differ[j, i] = p < alpha
+    lets, _ = _letters(order, differ)
+    out.update({'order': order, 'matrix': np.abs(means[top, None] - means[top]) - half, 'pairs': Rows({c: np.asarray(v)[at] for c, v in columns.items()}),
+                'letters': None if lets is None else [{'index': int(v), 'letters': lets[int(v)], 'mean': float(means[v])} for v in order]})
+    if lets is None:
+        out['most_letters'] = MOST_LETTERS
+
+
+def _cell_means_code(G):
+    """The level means with the pooled error, from statsmodels, Weight and Freq counted as the report counts them."""
+    y, x, _, weight, freq = G.names
+    formula, w = J(_q(y) + ' ~ C(' + _q(x) + ') - 1'), _wexpr(weight, freq)
+    if not freq:
+        return [f'res = smf.{"wls" if w else "ols"}({formula}, d{", weights=" + w if w else ""}).fit()   # the cell means, pooled error']
+    return [f'mod = smf.wls({formula}, d, weights={w}); mod.df_resid = d[{J(freq)}].sum() - d[{J(x)}].nunique()   # Freq counts rows',
+            'res = mod.fit()   # the cell means, pooled error']
+
+
+# The distributions of Dunnett's test and the Analysis of Means for many
+# levels, as multcomp.py has them, for the code shown.
+_STUDENTIZED_CODE = [
+    'from scipy import special; from scipy.interpolate import make_interp_spline; from scipy.optimize import brentq',
+    'def studentized(known, df):',
+    '    """The tail P(W/s > q) for an array q, from the tail known(w) = P(W > w) of W with the variance known; s² is chi-square(df)/df: a sum over log s."""',
+    '    h = min(0.02, 0.5 / np.sqrt(2 * df)); r = 42 / df; t = np.arange(-r - np.sqrt(r), min(np.sqrt(r), 2.5), h); f = np.exp(df * (t - np.expm1(2 * t) / 2))',
+    '    x = np.arange(-3, 3, 0.02); g = make_interp_spline(x, np.log(-np.log1p(-np.clip(known(np.exp(x)), 1e-300, 1 - 1e-16))), k=5)   # smooth in log w',
+    '    return lambda q: -np.expm1(-np.exp(g(np.clip(np.log(np.maximum(q, 1e-9))[..., None] + t, x[0], x[-1])))) @ f / f.sum()',
+]
+
+
+def _control_code(n, n0):
+    """known(w) for the comparisons of means of n values (an array in the code) with a control's of n0."""
+    return [f'v, c_ = np.unique({n}, return_counts=True); a, b = np.sqrt(v / (v + {n0})), np.sqrt({n0} / (v + {n0}))   # the levels\' sizes, and how many have each',
+            f'h_ = min(0.05, max(0.0005 + 0.0002 * len(v), 0.18 * np.sqrt({n0} / v.max()))); u = np.arange(0, 30, h_); fu = 2 * h_ * stats.norm.pdf(u); fu[0] /= 2',
+            'def known(w):',
+            '    """P(the largest |Z| > w): given the control\'s mean u the comparisons are independent, and the sum is over u."""',
+            '    out = lambda ai, bi: special.ndtr((ai * u - w[:, None]) / bi) + special.ndtr(-(ai * u + w[:, None]) / bi)',
+            '    return -np.expm1(sum(ci * np.log1p(-np.minimum(out(ai, bi), 1 - 1e-16)) for ai, bi, ci in zip(a, b, c_))) @ fu']
+
+
+def _mean_code(reach):
+    """known(w) for the level means less the mean of all (the Analysis of Means), of n values (an array in the code) out of N."""
+    return ['v, c_ = np.unique(n, return_counts=True)   # the levels\' sizes, and how many have each',
+            f'u = np.arange(0, {reach:g}, 0.25); fu = np.full(len(u), 0.5 / np.sqrt(2 * np.pi)); fu[0] /= 2',
+            'def known(w):',
+            '    """P(the largest |Z| > w): the Z would be independent but for their weighted sum, which is zero; its density there is the integral of a product of characteristic functions."""',
+            '    def one(s):',
+            '        b, a = u * np.sqrt(s), w[:, None] * np.sqrt(1 - s)',
+            '        return np.exp(-b * b / 2) - np.exp(-a * a / 2) * (np.exp(1j * a * b) * special.wofz((b + 1j * a) / np.sqrt(2))).real',
+            '    each = 2 * len(n) * special.ndtr(-w)   # far out the sum of the single tails is exact',
+            '    return np.where(each < 1e-7, each, 1 - np.prod([one(vi / N) ** ci for vi, ci in zip(v, c_)], axis=0) @ fu)']
 
 
 @api('bivariate.oneway_compare')
 def oneway_compare(table, y, x, method='student', control=None, rows=None, weight=None, freq=None, alpha=0.05, where=None, table_name='data'):
     """Compare Means: Each Pair, Student's t (pooled error, no
-    adjustment); All Pairs, Tukey HSD (Tukey-Kramer: pairwise_tukeyhsd for
-    the differences, scipy's studentized range for q* and the p-values);
+    adjustment); All Pairs, Tukey HSD (Tukey-Kramer: the differences of
+    pairwise_tukeyhsd, the studentized range for q* and the p-values);
     All Pairs, Games-Howell (unequal variances: each pair's Welch standard
     error and degrees of freedom, the studentized range); With Control,
-    Dunnett's (scipy.stats.dunnett)."""
-    from statsmodels.stats.multicomp import pairwise_tukeyhsd
+    Dunnett's (scipy.stats.dunnett, with many levels the same distribution
+    integrated); With Best, Hsu's MCB against the largest of the others
+    ('hsu') or the smallest ('hsu_min')."""
     G = _OW(table, y, x, rows, weight, freq)
     if G.k < 2:
         return {'error': 'Compare Means needs two levels of X'}
-    notes = []
+    compare = {'student': _student, 'tukey': _tukey, 'gameshowell': _games_howell, 'dunnett': _dunnett, 'hsu': _hsu, 'hsu_min': _hsu}.get(method)
+    if compare is None:
+        return {'error': f'unknown comparison {method!r}'}
     cm = _OneWayFit(G)
-    means, sw = cm.params, cm.sw
-    dfe = float(cm.df_resid)
-    mse = float(cm.mse_resid)
-    n = np.array([G.f[G.code == i].sum() for i in range(G.k)])
+    dfe, mse = float(cm.df_resid), float(cm.mse_resid)
     if dfe <= 0:
         return {'error': 'no degrees of freedom for error'}
     if not mse > 0:
         return {'error': 'no variation within the levels'}
-    order = [int(i) for i in np.argsort(-means, kind='stable')]
-    pairs = []
-    out = {'method': method, 'alpha': alpha, 'df': dfe, 'mse': mse, 'order': order, 'means': means, 'n': n, 'levels': G.levels, 'notes': notes}
-    c = _ow_code(G, table_name, where)
-    if method in ('student', 'tukey'):
-        idx = [(i, j) for i in range(G.k) for j in range(i + 1, G.k)]
-        if method == 'student':
-            a, b = np.array(idx).T
-            diffs, ses = means[a] - means[b], np.sqrt(mse * (1 / sw[a] + 1 / sw[b]))
-            ps = 2 * stats.t.sf(np.abs(diffs / ses), dfe)
-            crit = float(stats.t.ppf(1 - alpha / 2, dfe))
-            out['quantile'] = {'label': 't', 'value': crit}
-            c.append(f'res = smf.ols({J(_q(y) + " ~ C(" + _q(x) + ") - 1")}, d).fit()   # the cell means, pooled error')
-            c.append('print(res.t_test_pairwise(res.model.data.design_info.term_names[0]).result_frame)   # every pair, no adjustment')
-        else:
-            if weight:
-                notes.append('pairwise_tukeyhsd takes no weights: Weight is not used here.')
-            ye, ce, _ = G.expanded()
-            tk = pairwise_tukeyhsd(ye, ce, alpha=alpha)
-            gu = [int(v) for v in tk.groupsunique]
-            k = len(gu)
-            dfe = float(tk.df_total)
-            md = np.asarray(tk.meandiffs, float)
-            sp = np.asarray(tk.std_pairs, float)
-            # statsmodels' pairs are (a, b) for a < b in groupsunique, the difference b - a
-            pos = {}
-            m = 0
-            for a in range(k):
-                for b in range(a + 1, k):
-                    pos[(gu[a], gu[b])] = m
-                    m += 1
-            diffs, ses = np.zeros(len(idx)), np.zeros(len(idx))
-            for r, (i, j) in enumerate(idx):
-                q = pos[(i, j)]
-                diffs[r] = -md[q]          # mean_i - mean_j
-                ses[r] = sp[q] * math.sqrt(2)
-            qcrit = float(stats.studentized_range.ppf(1 - alpha, k, dfe))
-            crit = qcrit / math.sqrt(2)
-            if len(idx) <= 300:
-                ps = stats.studentized_range.sf(np.abs(diffs) / ses * math.sqrt(2), k, dfe)
-            else:
-                from statsmodels.stats.libqsturng import psturng
-                ps = np.atleast_1d(psturng(np.abs(diffs) / ses * math.sqrt(2), k, dfe))
-                notes.append('With more than 300 pairs the p-values are statsmodels\' psturng approximation (at least 0.001).')
-            out['quantile'] = {'label': 'q*', 'value': crit}
-            out['df'] = dfe
-            notes.append('The differences are statsmodels\' pairwise_tukeyhsd; q* and the p-values are scipy\'s studentized range distribution (pairwise_tukeyhsd\'s own psturng approximation keeps p-values between 0.001 and 0.9).')
-            c.append('from statsmodels.stats.multicomp import pairwise_tukeyhsd')
-            c.append(f'tk = pairwise_tukeyhsd(d[{J(y)}], d[{J(x)}], alpha={alpha!r}); print(tk.summary())')
-            c.append(f'from scipy import stats; print(stats.studentized_range.ppf({1 - alpha!r}, {k}, {dfe:g}) / np.sqrt(2))   # q*')
-        for r, (i, j) in enumerate(idx):
-            a, b = (i, j) if diffs[r] >= 0 else (j, i)
-            dv = abs(float(diffs[r]))
-            pairs.append({'i': a, 'j': b, 'diff': dv, 'se': float(ses[r]), 'lower': dv - crit * float(ses[r]), 'upper': dv + crit * float(ses[r]), 'p': float(ps[r])})
-        pairs.sort(key=lambda p: -p['diff'])
-        # the threshold matrix, Abs(Dif) - LSD, in the order of the means
-        se_of = {}
-        for p_ in pairs:
-            se_of[(p_['i'], p_['j'])] = se_of[(p_['j'], p_['i'])] = p_['se']
-        M = []
-        for i in order:
-            row = []
-            for j in order:
-                se_ij = se_of.get((i, j)) if i != j else math.sqrt(mse * 2 / sw[i]) if method == 'student' else math.sqrt(mse * 2 / n[i])
-                row.append(abs(means[i] - means[j]) - crit * se_ij)
-            M.append(row)
-        out['matrix'] = M
-        sig = [[False] * G.k for _ in range(G.k)]
-        for p_ in pairs:
-            if p_['p'] < alpha:
-                sig[p_['i']][p_['j']] = sig[p_['j']][p_['i']] = True
-        lets, ncols = _letters(order, sig)
-        out['letters'] = [{'index': i, 'letters': lets[i], 'mean': float(means[i])} for i in order]
-        out['pairs'] = pairs
-    elif method == 'gameshowell':
-        # Games and Howell (1976): each pair with its own (Welch) standard
-        # error and degrees of freedom, p and intervals from the studentized
-        # range of k levels on those degrees of freedom
-        if weight:
-            notes.append('Games-Howell uses each level\'s own variance and takes no weights: Weight is not used here.')
-        smp = G.samples()
-        if any(len(s) < 2 for s in smp):
-            return {'error': 'Games-Howell needs two values in every level (it uses each level\'s own variance)'}
-        mh = np.array([float(s.mean()) for s in smp])
-        vh = np.array([float(s.var(ddof=1)) for s in smp])
-        nh = np.array([float(len(s)) for s in smp])
-        if not np.all(vh > 0):
-            return {'error': 'a level has no variation: Games-Howell divides by each level\'s variance'}
-        u = vh / nh
-
-        def pair(i, j):
-            se = math.sqrt(u[i] + u[j])
-            dfw = (u[i] + u[j]) ** 2 / (u[i] ** 2 / (nh[i] - 1) + u[j] ** 2 / (nh[j] - 1))
-            return se, dfw, float(stats.studentized_range.ppf(1 - alpha, G.k, dfw)) / math.sqrt(2)
-        order = [int(i) for i in np.argsort(-mh, kind='stable')]
-        out.update({'order': order, 'means': mh, 'n': nh, 'quantile': {'label': 'q* (each pair\'s)', 'value': None}})
-        for i in range(G.k):
-            for j in range(i + 1, G.k):
-                se, dfw, crit = pair(i, j)
-                a, b = (i, j) if mh[i] >= mh[j] else (j, i)
-                dv = abs(float(mh[i] - mh[j]))
-                pv = float(stats.studentized_range.sf(dv / se * math.sqrt(2), G.k, dfw))
-                pairs.append({'i': a, 'j': b, 'diff': dv, 'se': se, 'lower': dv - crit * se, 'upper': dv + crit * se, 'p': min(1.0, max(0.0, pv)), 'df': dfw, 'q': crit})
-        pairs.sort(key=lambda p: -p['diff'])
-        M = []
-        for i in order:
-            row = []
-            for j in order:
-                se, dfw, crit = pair(i, j) if i != j else (math.sqrt(2 * u[i]), 2 * (nh[i] - 1), float(stats.studentized_range.ppf(1 - alpha, G.k, 2 * (nh[i] - 1))) / math.sqrt(2))
-                row.append(abs(mh[i] - mh[j]) - crit * se)
-            M.append(row)
-        out['matrix'] = M
-        sig = [[False] * G.k for _ in range(G.k)]
-        for p_ in pairs:
-            if p_['p'] < alpha:
-                sig[p_['i']][p_['j']] = sig[p_['j']][p_['i']] = True
-        lets, ncols = _letters(order, sig)
-        out['letters'] = [{'index': i, 'letters': lets[i], 'mean': float(mh[i])} for i in order]
-        out['pairs'] = pairs
-        notes.append('Games-Howell: each difference over its own standard error √(s²ᵢ/nᵢ + s²ⱼ/nⱼ), with the Welch-Satterthwaite degrees of freedom of the pair; p-values and intervals from scipy\'s studentized range distribution of k levels on those degrees of freedom. It does not assume equal variances.')
-        c = _ow_code(G, table_name, where, ['from scipy import stats', 'import itertools'])
-        if freq:
-            c.append(_repeat_code(freq))
-        c.append(f'g = d.groupby({J(x)}, observed=True)[{J(y)}]; m, v, n = g.mean(), g.var(), g.count(); k = len(m)')
-        c.append('for i, j in itertools.combinations(m.index, 2):   # Games-Howell, each pair')
-        c.append('    a, b = v[i]/n[i], v[j]/n[j]; se = np.sqrt(a + b); df_ = (a + b)**2 / (a**2/(n[i] - 1) + b**2/(n[j] - 1))')
-        c.append(f'    q = stats.studentized_range.ppf({1 - alpha!r}, k, df_) / np.sqrt(2)   # the pair\'s own quantile')
-        c.append('    print(i, j, m[i] - m[j], se, df_, stats.studentized_range.sf(abs(m[i] - m[j]) / se * np.sqrt(2), k, df_), m[i] - m[j] - q*se, m[i] - m[j] + q*se)')
-    elif method == 'dunnett':
-        ci_ = G.levels.index(control) if control in G.levels else 0
-        if weight:
-            notes.append('scipy\'s dunnett takes no weights: Weight is not used here.')
-        smp = G.samples()
-        others = [i for i in range(G.k) if i != ci_]
-        if any(len(smp[i]) < 1 for i in range(G.k)) or len(smp[ci_]) < 1:
-            return {'error': 'every level needs values'}
-        rs = stats.dunnett(*[smp[i] for i in others], control=smp[ci_], rng=np.random.default_rng(SEED))
-        ci = rs.confidence_interval(1 - alpha)
-        mse_e = float(np.sum([np.sum((s - s.mean()) ** 2) for s in smp]) / (sum(len(s) for s in smp) - G.k))
-        dfe = float(sum(len(s) for s in smp) - G.k)
-        n0 = len(smp[ci_])
-        for r, i in enumerate(others):
-            dv = float(smp[i].mean() - smp[ci_].mean())
-            se = math.sqrt(mse_e * (1 / len(smp[i]) + 1 / n0))
-            pairs.append({'i': i, 'j': ci_, 'diff': dv, 'se': se, 'lower': float(ci.low[r]), 'upper': float(ci.high[r]), 'p': float(rs.pvalue[r])})
-        dcrit = float(np.median([(p_['upper'] - p_['diff']) / p_['se'] for p_ in pairs])) if pairs else None
-        out['quantile'] = {'label': '|d|', 'value': dcrit}
-        out['control'] = ci_
-        out['df'] = dfe
-        out['mse'] = mse_e
-        out['pairs'] = sorted(pairs, key=lambda p: -p['diff'])
-        out['matrix_control'] = [{'index': p_['i'], 'value': abs(p_['diff']) - dcrit * p_['se']} for p_ in pairs]
-        notes.append('scipy.stats.dunnett computes the p-values and intervals from the multivariate t distribution by quasi-Monte Carlo integration (fixed seed).')
-        c.append(f'from scipy import stats; s = {{k: g[{J(y)}].to_numpy() for k, g in d.groupby({J(x)}, observed=True)}}; ctrl = s.pop({J(control) if control is not None else "list(s)[0]"})')
-        c.append(f'r = stats.dunnett(*s.values(), control=ctrl, rng=np.random.default_rng({SEED})); print(r.pvalue, r.confidence_interval({1 - alpha!r}))')
-    elif method in ('hsu', 'hsu_min'):
-        # Hsu's MCB (Hsu 1984, 1996): each mean against the best of the others, the largest (With Best) or the smallest,
-        # constrained intervals from the one-sided Dunnett quantile of k - 1 comparisons (equal correlations 1/2)
-        vs_max = method == 'hsu'
-        k = G.k
-        d_ = _mcb_quantile(k - 1, dfe, alpha)
-        se = lambda i, j: math.sqrt(mse * (1 / sw[i] + 1 / sw[j]))
-        rows_ = []
-        M = []
-        for i in range(k):
-            oth = [j for j in range(k) if j != i]
-            D = [means[i] - means[j] for j in oth]
-            S = [se(i, j) for j in oth]
-            if vs_max:
-                lo = min(0.0, min(Dj - d_ * Sj for Dj, Sj in zip(D, S)))
-                hi = max(0.0, min(Dj + d_ * Sj for Dj, Sj in zip(D, S)))
-                tstat = max(-Dj / Sj for Dj, Sj in zip(D, S))     # how far below the best of the others
-                best = means[i] - max(means[j] for j in oth)
-            else:
-                lo = min(0.0, max(Dj - d_ * Sj for Dj, Sj in zip(D, S)))
-                hi = max(0.0, max(Dj + d_ * Sj for Dj, Sj in zip(D, S)))
-                tstat = max(Dj / Sj for Dj, Sj in zip(D, S))      # how far above the smallest of the others
-                best = means[i] - min(means[j] for j in oth)
-            rows_.append({'index': i, 'mean': float(means[i]), 'diff': float(best), 'lower': float(lo), 'upper': float(hi),
-                          'p': float(1 - _max_t_cdf(tstat, k - 1, dfe))})
-        for i in order:
-            M.append([float(means[i] - means[j] + (d_ if vs_max else -d_) * (se(i, j) if i != j else math.sqrt(2 * mse / sw[i]))) for j in order])
-        out.update({'quantile': {'label': 'd', 'value': d_}, 'mcb': rows_, 'mcb_matrix': M, 'vs': 'max' if vs_max else 'min'})
-        notes.append('Hsu\'s MCB: the quantile d is the one-sided Dunnett quantile of k − 1 comparisons with the correlations ½ that equal '
-                     'group sizes give (computed by integrating the multivariate t, not simulated); with unequal sizes it approximates '
-                     'the exact correlations. Each interval is the constrained one, [min(0, ·), max(0, ·)], of the mean less the best of the others.')
-        we_ = _wexpr(weight, freq)
-        c = _ow_code(G, table_name, where, ['from scipy import stats', 'from scipy.integrate import quad'])
-        c.append(f'res = smf.{"wls" if we_ else "ols"}({J(_q(y) + " ~ C(" + _q(x) + ") - 1")}, d{", weights=" + we_ if we_ else ""}).fit()   # the cell means, pooled error')
-        c.append('m, mse, dfe = res.params.to_numpy(), res.mse_resid, res.df_resid')
-        wg_ = _wexpr(weight, freq, 'g')
-        c.append(f'n = d.groupby({J(x)}, observed=True).apply(lambda g: {"(" + wg_ + ").sum()" if wg_ else "len(g)"}).to_numpy()   # each level\'s weight')
-        c += _MCB_CODE
-        c.append(f'k = len(m); dq = mcb_quantile(k - 1, dfe, {alpha!r}); print("d", dq)')
-        c.append('for i in range(k):   # ' + ('each mean less the largest of the others' if vs_max else 'each mean less the smallest of the others'))
-        c.append('    oth = [j for j in range(k) if j != i]; D = m[i] - m[oth]; S = np.sqrt(mse * (1 / n[i] + 1 / n[oth]))')
-        if vs_max:
-            c.append('    lo, hi = min(0, np.min(D - dq * S)), max(0, np.min(D + dq * S)); p = 1 - max_t_cdf(np.max(-D / S), k - 1, dfe)')
-        else:
-            c.append('    lo, hi = min(0, np.max(D - dq * S)), max(0, np.max(D + dq * S)); p = 1 - max_t_cdf(np.max(D / S), k - 1, dfe)')
-        c.append('    print(res.params.index[i], m[i], lo, hi, p)')
-    else:
-        return {'error': f'unknown comparison {method!r}'}
-    out['code'] = '\n'.join(c)
+    if method in ('student', 'tukey', 'gameshowell') and _too_many(G.k):
+        return _too_many(G.k)
+    out = {'method': method, 'alpha': alpha, 'df': dfe, 'mse': mse, 'order': np.argsort(-cm.params, kind='stable'), 'means': cm.params,
+           'n': np.bincount(G.code, weights=G.f), 'levels': G.levels, 'notes': []}
+    code = compare(G, cm, out, control)
+    if isinstance(code, dict):
+        return code
+    head = _ow_code(G, table_name, where, out.pop('imports', ()))
+    out['code'] = '\n'.join(head + code)
     return out
 
 
-def _max_t_cdf(c, m, df, rho=0.5):
-    """P(the largest of m t variables on df degrees of freedom, equally
-    correlated rho, is at most c): Gauss-Hermite quadrature over their common
-    normal part, the chi of the variance by adaptive quadrature. Deterministic
-    (scipy's dunnett simulates)."""
-    from scipy.integrate import quad
-    z, wz = np.polynomial.hermite_e.hermegauss(96)
-    wz = wz / math.sqrt(2 * math.pi)
-    a, b = math.sqrt(rho), math.sqrt(1 - rho)
+# Each takes the layout G, its fit cm and the report `out` to fill in, and
+# returns the lines of its code (or what is wrong).
 
-    def G(cs):
-        return float(np.sum(wz * stats.norm.cdf((cs - a * z) / b) ** m))
-    if not np.isfinite(df) or df > 1e6:
-        return G(c)
-    r = math.sqrt(df)
-    val = quad(lambda s: G(c * s) * stats.chi.pdf(s * r, df) * r, 0, np.inf, limit=200, epsabs=1e-12, epsrel=1e-10)[0]
-    return min(max(val, 0.0), 1.0)
+def _student(G, cm, out, control):
+    alpha, dfe, mse = out['alpha'], out['df'], out['mse']
+    i, j = np.triu_indices(G.k, 1)
+    se = np.sqrt(mse * (1 / cm.sw[i] + 1 / cm.sw[j]))
+    t = float(stats.t.ppf(1 - alpha / 2, dfe))
+    out['quantile'] = {'label': 't', 'value': t}
+    _ordered(out, cm.params, i, j, se, t, 2 * stats.t.sf(np.abs(cm.params[i] - cm.params[j]) / se, dfe), t * np.sqrt(2 * mse / cm.sw), alpha)
+    return _cell_means_code(G) + ['print(res.t_test_pairwise(res.model.data.design_info.term_names[0]).result_frame)   # every pair, no adjustment']
+
+
+def _tukey(G, cm, out, control):
+    alpha, k, (y, x, _, weight, freq) = out['alpha'], G.k, G.names
+    n, means, ss = G.moments()
+    dfe = float(n.sum() - k)
+    mse = float(ss.sum() / dfe)
+    if not mse > 0:
+        return {'error': 'no variation within the levels'}
+    i, j = np.triu_indices(k, 1)
+    se = np.sqrt(mse * (1 / n[i] + 1 / n[j]))
+    T = multcomp.Studentized(multcomp.range_tail(k))
+    q = T.isf(alpha, dfe) / math.sqrt(2)
+    out.update({'quantile': {'label': 'q*', 'value': q}, 'df': dfe})
+    _ordered(out, means, i, j, se, q, T.sf(np.abs(means[i] - means[j]) / se * math.sqrt(2), dfe), q * np.sqrt(2 * mse / n), alpha)
+    if weight:
+        out['notes'].append('pairwise_tukeyhsd takes no weights: Weight is not used here.')
+    out['notes'].append('The differences and their standard errors are those of statsmodels\' pairwise_tukeyhsd; q* and the p-values are from the studentized range distribution, as scipy.stats.studentized_range gives it '
+                        '(pairwise_tukeyhsd\'s own approximation keeps p-values between 0.001 and 0.9).')
+    c = [_repeat_code(freq)] if freq else []
+    return c + ['from statsmodels.stats.multicomp import pairwise_tukeyhsd',
+                f'tk = pairwise_tukeyhsd(d[{J(y)}], d[{J(x)}], alpha={alpha!r}); print(tk.summary())',
+                f'from scipy import stats; print(stats.studentized_range.ppf({1 - alpha!r}, {k}, {dfe:g}) / np.sqrt(2))   # q*',
+                f'# the p-values of the report, an integral for each pair: stats.studentized_range.sf(np.abs(tk.meandiffs) / tk.std_pairs, {k}, {dfe:g})']
+
+
+def _games_howell(G, cm, out, control):
+    """Games and Howell (1976): each pair with its own (Welch) standard error
+    and degrees of freedom, p and intervals from the studentized range of k
+    levels on those degrees of freedom."""
+    alpha, k, (y, x, _, weight, freq) = out['alpha'], G.k, G.names
+    n, means, ss = G.moments()
+    if np.any(n < 2):
+        return {'error': 'Games-Howell needs two values in every level (it uses each level\'s own variance)'}
+    if not np.all(ss > 0):
+        return {'error': 'a level has no variation: Games-Howell divides by each level\'s variance'}
+    u = ss / (n - 1) / n                                  # the variance of each mean
+    i, j = np.triu_indices(k, 1)
+    se = np.sqrt(u[i] + u[j])
+    df = (u[i] + u[j]) ** 2 / (u[i] ** 2 / (n[i] - 1) + u[j] ** 2 / (n[j] - 1))
+    T = multcomp.Studentized(multcomp.range_tail(k))
+    q = T.isf_each(alpha, np.concatenate([df, 2 * (n - 1)])) / math.sqrt(2)          # each pair's, and each level's with itself
+    out.update({'means': means, 'n': n, 'quantile': {'label': 'q* (each pair\'s)', 'value': None}})
+    _ordered(out, means, i, j, se, q[:len(i)], T.sf_each(np.abs(means[i] - means[j]) / se * math.sqrt(2), df), q[len(i):] * np.sqrt(2 * u), alpha, df=df, q=q[:len(i)])
+    if weight:
+        out['notes'].append('Games-Howell uses each level\'s own variance and takes no weights: Weight is not used here.')
+    out['notes'].append('Games-Howell: each difference over its own standard error √(s²ᵢ/nᵢ + s²ⱼ/nⱼ), with the Welch-Satterthwaite degrees of freedom of the pair; p-values and intervals from the studentized range distribution '
+                        'of k levels on those degrees of freedom, as scipy.stats.studentized_range gives it. It does not assume equal variances.')
+    out['imports'] = ['from scipy import stats', 'import itertools']
+    c = [_repeat_code(freq)] if freq else []
+    return c + [f'g = d.groupby({J(x)}, observed=True)[{J(y)}]; m, v, n = g.mean(), g.var(), g.count(); k = len(m)',
+                'for i, j in itertools.combinations(m.index, 2):   # Games-Howell, each pair',
+                '    a, b = v[i]/n[i], v[j]/n[j]; se = np.sqrt(a + b); df_ = (a + b)**2 / (a**2/(n[i] - 1) + b**2/(n[j] - 1))',
+                f'    q = stats.studentized_range.ppf({1 - alpha!r}, k, df_) / np.sqrt(2)   # the pair\'s own quantile',
+                '    print(i, j, m[i] - m[j], se, df_, stats.studentized_range.sf(abs(m[i] - m[j]) / se * np.sqrt(2), k, df_), m[i] - m[j] - q*se, m[i] - m[j] + q*se)']
+
+
+def _dunnett(G, cm, out, control):
+    alpha, k, (y, x, _, weight, freq) = out['alpha'], G.k, G.names
+    n, means, ss = G.moments()
+    dfe = float(n.sum() - k)
+    mse = float(ss.sum() / dfe)
+    c0 = G.levels.index(control) if control in G.levels else 0
+    others = np.delete(np.arange(k), c0)
+    d, se = means[others] - means[c0], np.sqrt(mse * (1 / n[others] + 1 / n[c0]))
+    if weight:
+        out['notes'].append('Dunnett\'s comparisons take no weights: Weight is not used here.')
+    c = [_repeat_code(freq)] if freq else []
+    c.append(f'from scipy import stats; s = {{k: g[{J(y)}].to_numpy() for k, g in d.groupby({J(x)}, observed=True)}}; ctrl = s.pop({_lvcode(G.levels[c0])})')
+    if k <= SIMULATED:
+        smp = G.samples()
+        r = stats.dunnett(*[smp[i] for i in others], control=smp[c0], rng=np.random.default_rng(SEED))
+        ci = r.confidence_interval(1 - alpha)
+        p, lower, upper = r.pvalue, ci.low, ci.high
+        q = float(np.median((upper - d) / se))
+        out['notes'].append('scipy.stats.dunnett computes the p-values and intervals from the multivariate t distribution by quasi-Monte Carlo integration (fixed seed).')
+        c.append(f'r = stats.dunnett(*s.values(), control=ctrl, rng=np.random.default_rng({SEED})); print(r.pvalue, r.confidence_interval({1 - alpha!r}))')
+    else:
+        T = multcomp.Studentized(multcomp.control_tail(n[others], n[c0]))
+        q = T.isf(alpha, dfe)
+        p, lower, upper = T.sf(np.abs(d) / se, dfe), d - q * se, d + q * se
+        out['notes'].append(f'With more than {SIMULATED} levels the multivariate t distribution of the comparisons is integrated here (over the control\'s mean, which they have in common, and the error variance), not simulated as scipy.stats.dunnett does it.')
+        c += ['n, n0 = np.array([len(v) for v in s.values()], float), len(ctrl); dfe = n.sum() + n0 - len(n) - 1',
+              'mse = (sum(((v - v.mean())**2).sum() for v in s.values()) + ((ctrl - ctrl.mean())**2).sum()) / dfe; dif = np.array([v.mean() for v in s.values()]) - ctrl.mean(); se = np.sqrt(mse * (1/n + 1/n0))']
+        c += _STUDENTIZED_CODE + _control_code('n', 'n0')
+        c += [f'tail = studentized(known, dfe); q = np.exp(brentq(lambda v: tail(np.exp(v)) - {alpha!r}, -3, 12))   # |d|',
+              'print(pd.DataFrame({"dif": dif, "se": se, "lower": dif - q*se, "upper": dif + q*se, "p": tail(np.abs(dif) / se)}, index=list(s)))']
+    at = np.argsort(-d, kind='stable')
+    out.update({'quantile': {'label': '|d|', 'value': q}, 'control': c0, 'df': dfe, 'mse': mse,
+                'pairs': Rows({'i': others[at], 'j': np.full(k - 1, c0), 'diff': d[at], 'se': se[at], 'lower': lower[at], 'upper': upper[at], 'p': p[at]}),
+                'matrix_control': Rows({'index': others, 'value': np.abs(d) - q * se})})
+    return c
+
+
+def _hsu(G, cm, out, control):
+    """Hsu's MCB (Hsu 1984, 1996): each mean against the best of the others,
+    the largest (With Best) or the smallest; constrained intervals from the
+    one-sided Dunnett quantile of k - 1 comparisons (equal correlations
+    1/2)."""
+    alpha, dfe, mse, k, (y, x, _, weight, freq) = out['alpha'], out['df'], out['mse'], G.k, G.names
+    vs_max = out['method'] == 'hsu'
+    sign = 1 if vs_max else -1                            # against the smallest: the largest of the means with their signs turned
+    m, sw = sign * cm.params, cm.sw
+    tail, quantile = multcomp.best(k - 1)
+    d = quantile(alpha, dfe)
+    best, low, high, t = np.empty((4, k))
+    step = max(1, multcomp.BLOCK // k)
+    for a in range(0, k, step):
+        b = np.arange(a, min(k, a + step))
+        D = m[b, None] - m
+        D[np.arange(len(b)), b] = np.inf                  # not with itself
+        S = np.sqrt(mse * (1 / sw[b, None] + 1 / sw))
+        best[b], low[b], high[b], t[b] = D.min(axis=1), (D - d * S).min(axis=1), (D + d * S).min(axis=1), (-D / S).max(axis=1)
+    low, high = np.minimum(0, low), np.maximum(0, high)
+    if not vs_max:
+        low, high = 0.0 - high, 0.0 - low
+    top = out['order'][:MOST_IN_MATRIX]
+    M = cm.params[top, None] - cm.params[top] + sign * d * np.sqrt(mse * (1 / sw[top, None] + 1 / sw[top]))
+    out.update({'quantile': {'label': 'd', 'value': d}, 'mcb_matrix': M, 'vs': 'max' if vs_max else 'min',
+                'mcb': Rows({'index': np.arange(k), 'mean': cm.params, 'diff': sign * best, 'lower': low, 'upper': high, 'p': tail(t, dfe)})})
+    out['notes'].append('Hsu\'s MCB: the quantile d is the one-sided Dunnett quantile of k − 1 comparisons with the correlations ½ that equal '
+                        'group sizes give (computed by integrating the multivariate t, not simulated); with unequal sizes it approximates '
+                        'the exact correlations. Each interval is the constrained one, [min(0, ·), max(0, ·)], of the mean less the best of the others.')
+    out['imports'] = ['from scipy import stats', 'from scipy.integrate import quad']
+    wg = _wexpr(weight, freq, 'g')
+    c = _cell_means_code(G) + ['m, mse, dfe = res.params.to_numpy(), res.mse_resid, res.df_resid',
+                               f'n = d.groupby({J(x)}, observed=True).apply(lambda g: {"(" + wg + ").sum()" if wg else "len(g)"}).to_numpy()   # each level\'s weight'] + _MCB_CODE
+    c += [f'k = len(m); dq = mcb_quantile(k - 1, dfe, {alpha!r}); print("d", dq)',
+          'for i in range(k):   # ' + ('each mean less the largest of the others' if vs_max else 'each mean less the smallest of the others'),
+          '    oth = [j for j in range(k) if j != i]; D = m[i] - m[oth]; S = np.sqrt(mse * (1 / n[i] + 1 / n[oth]))']
+    if vs_max:
+        c.append('    lo, hi = min(0, np.min(D - dq * S)), max(0, np.min(D + dq * S)); p = 1 - max_t_cdf(np.max(-D / S), k - 1, dfe)')
+    else:
+        c.append('    lo, hi = min(0, np.max(D - dq * S)), max(0, np.max(D + dq * S)); p = 1 - max_t_cdf(np.max(D / S), k - 1, dfe)')
+    c.append('    print(res.params.index[i], m[i], lo, hi, p)')
+    return c
 
 
 def _mcb_quantile(m, df, alpha):
     """The one-sided Dunnett quantile d of m comparisons: P(max <= d) = 1 - alpha."""
-    from scipy.optimize import brentq
-    return float(brentq(lambda c: _max_t_cdf(c, m, df) - (1 - alpha), 0.0, 20.0, xtol=1e-10))
+    return multcomp.best(m)[1](alpha, df)
 
 
 _MCB_CODE = [
@@ -2616,41 +2565,6 @@ def oneway_ks(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, where=
     return out
 
 
-def _pair_z(a, b, continuity):
-    """The Wilcoxon statistic of a against b with the two ranked together:
-    the difference of mean ranks, its standard error and Z (ties
-    corrected)."""
-    y = np.concatenate([a, b])
-    N = len(y)
-    r = stats.rankdata(y, method='average')
-    ra, rb = r[:len(a)], r[len(a):]
-    s2 = float(np.sum((r - r.mean()) ** 2) / (N - 1))
-    S = float(ra.sum())
-    E = len(a) * (N + 1) / 2
-    V = len(a) * len(b) * s2 / N
-    dev = S - E
-    if continuity and dev != 0:
-        dev -= 0.5 * np.sign(dev)
-    z = dev / math.sqrt(V) if V > 0 else 0.0
-    return float(ra.mean() - rb.mean()), math.sqrt(s2 * (1 / len(a) + 1 / len(b))), z
-
-
-def _hodges_lehmann(a, b, alpha):
-    """The Hodges-Lehmann estimate of the shift a - b, with the distribution
-    free interval from the Mann-Whitney distribution's normal
-    approximation. None for very large groups."""
-    n1, n2 = len(a), len(b)
-    if n1 * n2 > 4_000_000:
-        return None, None, None
-    d = np.sort(np.subtract.outer(a, b).ravel())
-    est = float(np.median(d))
-    z = stats.norm.ppf(1 - alpha / 2)
-    k = int(math.floor(n1 * n2 / 2 - z * math.sqrt(n1 * n2 * (n1 + n2 + 1) / 12)))
-    if k < 1 or k > len(d):
-        return est, None, None
-    return est, float(d[k - 1]), float(d[len(d) - k])
-
-
 @api('bivariate.oneway_nonpar_mc')
 def oneway_nonpar_mc(table, y, x, method='wilcoxon', control=None, rows=None, weight=None, freq=None, alpha=0.05, where=None, table_name='data'):
     """Nonparametric Multiple Comparisons: Wilcoxon Each Pair (no
@@ -2659,74 +2573,64 @@ def oneway_nonpar_mc(table, y, x, method='wilcoxon', control=None, rows=None, we
     comparisons), Dunn All Pairs and Dunn With Control for joint ranks
     (Bonferroni adjusted with statsmodels' multipletests)."""
     from statsmodels.stats.multitest import multipletests
+    if method not in ('wilcoxon', 'steel_dwass', 'steel_control', 'dunn_all', 'dunn_control'):
+        return {'error': f'unknown method {method!r}'}
     G = _OW(table, y, x, rows, weight, freq)
-    if G.k < 2:
-        return {'error': 'needs two levels of X'}
-    smp = G.samples()
     k = G.k
-    ci_ = G.levels.index(control) if control in G.levels else 0
-    pairs = []
+    if k < 2:
+        return {'error': 'needs two levels of X'}
+    c0 = G.levels.index(control) if control in G.levels else 0
+    if method.endswith('_control'):
+        i = np.delete(np.arange(k), c0)
+        j = np.full(k - 1, c0)
+    elif _too_many(k):
+        return _too_many(k)
+    else:
+        i, j = np.triu_indices(k, 1)
+    yv, code, _ = G.expanded()
     notes = ['Weight is not used by the rank comparisons.'] if weight else []
+    out = {'method': method, 'k': k, 'control': c0, 'alpha': alpha, 'notes': notes}
     c = _ow_code(G, table_name, where, ['from scipy import stats'])
+    if freq:
+        c.append(_repeat_code(freq))
     c.append(f'groups = {{lv: g[{J(y)}].to_numpy() for lv, g in d.groupby({J(x)}, observed=True)}}')
-    if method in ('wilcoxon', 'steel_dwass', 'steel_control'):
-        if method == 'steel_control':
-            idx = [(i, ci_) for i in range(k) if i != ci_]
-        else:
-            idx = [(i, j) for i in range(k) for j in range(i + 1, k)]
-        zs = []
-        for i, j in idx:
-            md, se, z = _pair_z(smp[i], smp[j], continuity=(method == 'wilcoxon'))
-            hl, lo, hi = _hodges_lehmann(smp[i], smp[j], alpha)
-            pairs.append({'i': i, 'j': j, 'diff': md, 'se': se, 'z': z, 'hl': hl, 'lower': lo, 'upper': hi})
-            zs.append(z)
-        zs = np.abs(np.array(zs))
-        if method == 'wilcoxon':
-            ps = 2 * stats.norm.sf(zs)
-            c.append('a, b = list(groups.values())[:2]; print(stats.mannwhitneyu(a, b, use_continuity=True, method="asymptotic"))   # one pair; repeat for each')
-        elif method == 'steel_dwass':
-            ps = stats.studentized_range.sf(zs * math.sqrt(2), k, np.inf)
-            notes.append('Steel-Dwass: each pair ranked on its own, Z without a continuity correction, p = P(Q > √2|Z|) for the studentized range of k levels with infinite degrees of freedom.')
-            c.append(f'# each pair: z from the ranks of the two groups; p = stats.studentized_range.sf(np.sqrt(2) * abs(z), {k}, np.inf)')
-        else:
-            ns = np.array([len(s) for s in smp], float)
-            oth = [i for i in range(k) if i != ci_]
-            lam = np.sqrt(ns[oth] / (ns[oth] + ns[ci_]))
-            R = np.outer(lam, lam)
-            np.fill_diagonal(R, 1.0)
-            mvn = stats.multivariate_normal(cov=R)
-            ps = np.array([1 - mvn.cdf(np.full(len(oth), z), lower_limit=np.full(len(oth), -z), rng=np.random.default_rng(SEED)) for z in zs])
-            ps = np.clip(ps, 0, 1)
-            notes.append('Steel with control: each level ranked with the control, p from the multivariate normal of the comparisons (correlations √(n_i n_j/((n_i+n_0)(n_j+n_0)))), scipy\'s quasi-Monte Carlo integration.')
-        for p_, pv in zip(pairs, ps):
-            p_['p'] = float(pv)
-    elif method in ('dunn_all', 'dunn_control'):
-        yv, code, _ = G.expanded()
+    if method.startswith('dunn'):
         N = len(yv)
         r = stats.rankdata(yv, method='average')
-        _, tc = np.unique(yv, return_counts=True)
-        s2 = N * (N + 1) / 12 - float(np.sum(tc ** 3 - tc)) / (12 * (N - 1))
-        rbar = np.array([r[code == i].mean() for i in range(k)])
-        ns = np.array([np.sum(code == i) for i in range(k)], float)
-        idx = [(i, ci_) for i in range(k) if i != ci_] if method == 'dunn_control' else [(i, j) for i in range(k) for j in range(i + 1, k)]
-        raw = []
-        for i, j in idx:
-            se = math.sqrt(s2 * (1 / ns[i] + 1 / ns[j]))
-            z = (rbar[i] - rbar[j]) / se
-            pairs.append({'i': i, 'j': j, 'diff': float(rbar[i] - rbar[j]), 'se': se, 'z': float(z)})
-            raw.append(2 * stats.norm.sf(abs(z)))
-        adj = multipletests(raw, method='bonferroni')[1] if raw else []
-        for p_, pv, pr in zip(pairs, adj, raw):
-            p_['p'] = float(pv)
-            p_['p_raw'] = float(pr)
+        t = np.unique(yv, return_counts=True)[1].astype(float)
+        s2 = N * (N + 1) / 12 - float(np.sum(t ** 3 - t)) / (12 * (N - 1))
+        n = np.bincount(code, minlength=k).astype(float)
+        rbar = np.bincount(code, weights=r, minlength=k) / n
+        d, se = rbar[i] - rbar[j], np.sqrt(s2 * (1 / n[i] + 1 / n[j]))
+        z = np.divide(d, se, out=np.zeros(len(d)), where=se > 0)
+        raw = 2 * stats.norm.sf(np.abs(z))
+        columns = {'i': i, 'j': j, 'diff': d, 'se': se, 'z': z, 'p': multipletests(raw, method='bonferroni')[1], 'p_raw': raw}
         notes.append('Dunn\'s test: the levels\' mean ranks in the joint ranking; the p-values are Bonferroni adjusted (statsmodels multipletests) over the comparisons shown.')
         c.append(f'r = stats.rankdata(d[{J(y)}]); rb = pd.Series(r).groupby(d[{J(x)}].to_numpy()).agg(["mean", "count"])')
         c.append('# z = (rb_i - rb_j) / sqrt(s2 (1/n_i + 1/n_j)), s2 = N(N+1)/12 - sum(t^3-t)/(12(N-1)); from statsmodels.stats.multitest import multipletests')
     else:
-        return {'error': f'unknown method {method!r}'}
-    out = {'method': method, 'pairs': pairs, 'k': k, 'control': ci_, 'alpha': alpha, 'notes': notes}
-    if method == 'steel_dwass':
-        out['quantile'] = float(stats.studentized_range.ppf(1 - alpha, k, np.inf) / math.sqrt(2))
+        R = multcomp.PairRanks(yv, code, k, control=c0 if method == 'steel_control' else None)
+        d, se, z = R.wilcoxon(i, j, continuity=method == 'wilcoxon')
+        hl, lower, upper = multcomp.hodges_lehmann(yv[np.lexsort((yv, code))], R.n, i, j, stats.norm.ppf(1 - alpha / 2))
+        if method == 'wilcoxon':
+            p = 2 * stats.norm.sf(np.abs(z))
+            c.append('a, b = list(groups.values())[:2]; print(stats.mannwhitneyu(a, b, use_continuity=True, method="asymptotic"))   # one pair; repeat for each')
+        elif method == 'steel_dwass':
+            T = multcomp.Studentized(multcomp.range_tail(k))
+            p = T.sf(np.abs(z) * math.sqrt(2))
+            out['quantile'] = T.isf(alpha) / math.sqrt(2)
+            notes.append('Steel-Dwass: each pair ranked on its own, Z without a continuity correction, p = P(Q > √2|Z|) for the studentized range of k levels with infinite degrees of freedom.')
+            c.append(f'# each pair: z from the ranks of the two groups; p = stats.studentized_range.sf(np.sqrt(2) * abs(z), {k}, np.inf)')
+        else:
+            p = multcomp.Studentized(multcomp.control_tail(R.n[i], R.n[c0])).sf(np.abs(z))
+            notes.append('Steel with control: each level ranked with the control, p from the multivariate normal of the comparisons (correlations √(n_i n_j/((n_i+n_0)(n_j+n_0)))), integrated over the part that they have in common.')
+            c.append(f'from scipy import special; ctrl = groups.pop({_lvcode(G.levels[c0])}); n, n0 = np.array([len(g) for g in groups.values()], float), len(ctrl)')
+            c += ['def score(a, b):   # Z of the rank sum of a, ranked together with b',
+                  '    r = stats.rankdata(np.r_[a, b]); V = len(a) * len(b) * r.var(ddof=1) / len(r); return (r[:len(a)].sum() - len(a) * (len(r) + 1) / 2) / np.sqrt(V) if V > 0 else 0.0']
+            c += _control_code('n', 'n0')
+            c.append('z = np.array([score(g, ctrl) for g in groups.values()]); print(pd.DataFrame({"z": z, "p": known(np.abs(z))}, index=list(groups)))')
+        columns = {'i': i, 'j': j, 'diff': d, 'se': se, 'z': z, 'hl': hl, 'lower': lower, 'upper': upper, 'p': p}
+    out['pairs'] = _by_p(columns)
     out['code'] = '\n'.join(c)
     return out
 
@@ -2784,36 +2688,53 @@ def oneway_unequal_var(table, y, x, rows=None, weight=None, freq=None, alpha=0.0
 @api('bivariate.oneway_equivalence')
 def oneway_equivalence(table, y, x, delta=1.0, rows=None, weight=None, freq=None, alpha=0.05, where=None, table_name='data'):
     """Equivalence Test ▸ Means: for every pair, two one-sided t tests that
-    the difference lies within ±delta (statsmodels ttost_ind, the pair's
-    pooled variance)."""
-    from statsmodels.stats.weightstats import ttost_ind
+    the difference lies within ±delta, with the pair's pooled variance
+    (what statsmodels' ttost_ind gives for two samples)."""
     G = _OW(table, y, x, rows, weight, freq)
     if G.k < 2:
         return {'error': 'needs two levels of X'}
     if not delta or delta <= 0:
         return {'error': 'the difference considered practically zero must be positive'}
-    smp = G.samples()
-    rows_out = []
-    for i in range(G.k):
-        for j in range(i + 1, G.k):
-            a, b = smp[j], smp[i]
-            if len(a) < 2 or len(b) < 2:
-                continue
-            p, lower, upper = ttost_ind(a, b, -delta, delta, usevar='pooled')
-            dfree = len(a) + len(b) - 2
-            sp = math.sqrt(((len(a) - 1) * a.var(ddof=1) + (len(b) - 1) * b.var(ddof=1)) / dfree)
-            se = sp * math.sqrt(1 / len(a) + 1 / len(b))
-            diff = float(a.mean() - b.mean())
-            t = stats.t.ppf(1 - alpha, dfree)
-            rows_out.append({'i': j, 'j': i, 'diff': diff, 'se': se, 't_lower': float(lower[0]), 'p_lower': float(lower[1]), 't_upper': float(upper[0]),
-                             'p_upper': float(upper[1]), 'p': float(p), 'df': float(dfree), 'lower': diff - t * se, 'upper': diff + t * se})
-    out = {'delta': delta, 'alpha': alpha, 'pairs': rows_out,
-           'notes': ['Each pair uses its own pooled variance (statsmodels ttost_ind); with more than two levels JMP pools the error of all levels.'] + (['Weight is not used here.'] if weight else [])}
+    n, means, ss = G.moments()
+    notes = ['Each pair uses its own pooled variance (statsmodels ttost_ind); with more than two levels JMP pools the error of all levels.'] + (['Weight is not used here.'] if weight else [])
+    use = np.flatnonzero(n > 1)                           # a level of one value has no variance
+    if len(use) < G.k:
+        notes.append(_left_out(G, n < 2, 'has one value: it is not compared, as it has no variance', 'have one value: they are not compared, as they have no variance'))
+    if _too_many(len(use)):
+        return _too_many(len(use), 'Join levels first (Cols > Recode).')
+    b, a = np.triu_indices(len(use), 1)
+    i, j = use[a], use[b]                                 # the later level less the earlier
+    df = n[i] + n[j] - 2
+    d, se = means[i] - means[j], np.sqrt((ss[i] + ss[j]) / df * (1 / n[i] + 1 / n[j]))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        above, below = (d + delta) / se, (d - delta) / se
+    p_above, p_below, half = stats.t.sf(above, df), stats.t.cdf(below, df), stats.t.ppf(1 - alpha, df) * se
+    out = {'delta': delta, 'alpha': alpha, 'notes': notes,
+           'pairs': _by_p({'i': i, 'j': j, 'diff': d, 'se': se, 't_lower': above, 'p_lower': p_above, 't_upper': below, 'p_upper': p_below,
+                           'p': np.maximum(p_above, p_below), 'df': df, 'lower': d - half, 'upper': d + half})}
     c = _ow_code(G, table_name, where, ['from statsmodels.stats.weightstats import ttost_ind'])
+    if freq:
+        c.append(_repeat_code(freq))
     c.append(f'g = [s[{J(y)}].to_numpy() for _, s in d.groupby({J(x)}, observed=True)]')
     c.append(f'print(ttost_ind(g[1], g[0], {-delta!r}, {delta!r}, usevar="pooled"))   # p, (t, p, df) lower, (t, p, df) upper')
     out['code'] = '\n'.join(c)
     return out
+
+
+def _left_out(G, which, one, several):
+    """A note on the levels that a comparison leaves out: their names, or of more than five their number."""
+    at = np.flatnonzero(which)
+    names = _level_names(G.table, G.names[1], [G.levels[v] for v in at[:5]], None)
+    return f'{names[0]} {one}.' if len(at) == 1 else f'{", ".join(names) if len(at) <= 5 else f"{len(at)} of the {G.k} levels"} {several}.'
+
+
+def _pairs_without(names, i, j, which, what):
+    """Notes on the pairs i, j that have no test: each by the names of its
+    levels, or of more than five their number."""
+    of = np.flatnonzero(which)
+    if len(of) > 5:
+        return [f'For {len(of):,} of the {len(which):,} pairs {what}']
+    return [f'{names[i[v]]} against {names[j[v]]}: {what}' for v in of]
 
 
 @api('bivariate.oneway_power')
@@ -2876,11 +2797,14 @@ def _anom_h(n, alpha, df=None):
     the multivariate t (df None: normal) of (mean_i - mean)/(s sqrt((N -
     n_i)/(N n_i))), whose correlations are -sqrt(n_i n_j/((N - n_i)(N -
     n_j))). scipy's quasi-Monte Carlo integral does not take the singular
-    matrix, so it gets the matrix plus 1e-8 on the diagonal."""
+    matrix, so it gets the matrix plus 1e-8 on the diagonal. Of more than
+    SIMULATED levels the integral is multcomp's."""
     from scipy.optimize import brentq
     n = np.asarray(n, float)
     N = n.sum()
     k = len(n)
+    if k > SIMULATED:
+        return multcomp.Studentized(multcomp.mean_tail(n)).isf(alpha, np.inf if df is None else df)
     lam = np.sqrt(n / (N - n))
     R = -np.outer(lam, lam)
     np.fill_diagonal(R, 1.0)
@@ -2905,37 +2829,47 @@ def oneway_anom(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, labe
     G = _OW(table, y, x, rows, weight, freq)
     if G.k < 2:
         return {'error': 'needs two levels of X'}
-    smp = G.samples()
-    n = np.array([len(s) for s in smp], float)
+    n, means, ss = G.moments()
     N = n.sum()
     dfe = N - G.k
     if dfe <= 0:
         return {'error': 'no degrees of freedom for error'}
-    means = np.array([s.mean() for s in smp])
     gm = float(np.sum(n * means) / N)
-    s = math.sqrt(sum(np.sum((v - v.mean()) ** 2) for v in smp) / dfe)
+    s = math.sqrt(ss.sum() / dfe)
     h = _anom_h(n, alpha, dfe)
-    lv = []
-    for i in range(G.k):
-        half = h * s * math.sqrt((N - n[i]) / (N * n[i]))
-        lv.append({'index': i, 'n': float(n[i]), 'mean': float(means[i]), 'ldl': gm - half, 'udl': gm + half, 'out': bool(abs(means[i] - gm) > half)})
-    out = {'levels': lv, 'grand_mean': gm, 'h': h, 's': s, 'df': dfe, 'alpha': alpha, 'notes': ['Weight is not used here.'] if weight else []}
+    half = h * s * np.sqrt((N - n) / (N * n))
+    lv = [{'index': i, 'n': v[0], 'mean': v[1], 'ldl': gm - v[2], 'udl': gm + v[2], 'out': abs(v[1] - gm) > v[2]} for i, v in enumerate(zip(n.tolist(), means.tolist(), half.tolist()))]
+    out = {'levels': lv, 'grand_mean': gm, 'h': h, 'simulated': G.k <= SIMULATED, 's': s, 'df': dfe, 'alpha': alpha, 'notes': ['Weight is not used here.'] if weight else []}
     c = _ow_code(G, table_name, where, ['from scipy import stats'])
-    c.append(f'g = d.groupby({J(x)}, observed=True)[{J(y)}]; n, m = g.count().to_numpy(), g.mean().to_numpy(); N, k = n.sum(), len(n)')
-    c.append('s = np.sqrt(g.var().to_numpy().dot(n - 1) / (N - k)); lam = np.sqrt(n / (N - n)); R = -np.outer(lam, lam); np.fill_diagonal(R, 1 + 1e-8)')
-    c.append(f'mv = stats.multivariate_t(shape=R / (1 + 1e-8), df=N - k)   # then solve mv.cdf(h*ones, lower_limit=-h*ones) = {1 - alpha} for h')
-    c.append(f'h = {h!r}; print(m.dot(n) / N - h * s * np.sqrt((N - n) / (N * n)), m.dot(n) / N + h * s * np.sqrt((N - n) / (N * n)))   # decision limits')
+    if freq:
+        c.append(_repeat_code(freq))
+    c.append(f'g = d.groupby({J(x)}, observed=True)[{J(y)}]; n, m = g.count().to_numpy(float), g.mean().to_numpy(); N, k = n.sum(), len(n)')
+    c.append('s = np.sqrt(np.nan_to_num(g.var().to_numpy()).dot(n - 1) / (N - k))   # the pooled standard deviation')
+    if G.k <= SIMULATED:
+        c.append('lam = np.sqrt(n / (N - n)); R = -np.outer(lam, lam); np.fill_diagonal(R, 1 + 1e-8)')
+        c.append(f'mv = stats.multivariate_t(shape=R / (1 + 1e-8), df=N - k)   # then solve mv.cdf(h*ones, lower_limit=-h*ones) = {1 - alpha} for h')
+        c.append(f'h = {h!r}')
+    else:
+        c += _anom_h_code(alpha, 'N - k', n)
+    c.append('print(m.dot(n) / N - h * s * np.sqrt((N - n) / (N * n)), m.dot(n) / N + h * s * np.sqrt((N - n) / (N * n)))   # decision limits')
     out['code'] = '\n'.join(c)
     out['plot_code'] = _anom_plot(G.names[1], G.levels, _level_names(table, x, G.levels, labels), table, rows, where, table_name, alpha,
                                   _frame_code([y, x, weight, freq], weight, freq) + ([_repeat_code(freq)] if freq else []),
                                   [f'g = d.groupby({J(x)})[{J(y)}]; n, m = g.count().reindex(levels).to_numpy(float), g.mean().reindex(levels).to_numpy()   # Freq counted by repeating rows',
                                    'N, k = n.sum(), len(n)', 's = np.sqrt((np.nan_to_num(g.var().reindex(levels).to_numpy()) * (n - 1)).sum() / (N - k))   # the pooled standard deviation'],
-                                  'N - k', 'Mean', 'Analysis of Means')
+                                  n, 'N - k', 'Mean', 'Analysis of Means')
     return out
 
 
-def _anom_h_code(alpha, df):
-    """The lines that find the exact ANOM critical value h, as _anom_h does."""
+def _anom_h_code(alpha, df, n):
+    """The lines that find the exact ANOM critical value h, as _anom_h does for
+    levels of n values (df: what the code calls them, None for infinite)."""
+    if len(n) > SIMULATED:
+        c = ['from scipy import special; from scipy.optimize import brentq'] if df is None else _STUDENTIZED_CODE
+        c = c + _mean_code(multcomp.mean_tail(n).reach)
+        if df is None:
+            return c + [f'h = brentq(lambda v: known(np.array([v]))[0] - {alpha!r}, 0.1, 20, xtol=1e-12)   # P(max |Z| > h) = {alpha:g}']
+        return c + [f'tail = studentized(known, {df}); h = np.exp(brentq(lambda v: tail(np.exp(v)) - {alpha!r}, -3, 12))   # P(max |T| > h) = {alpha:g}']
     c = ['lam = np.sqrt(n / (N - n)); R = -np.outer(lam, lam); np.fill_diagonal(R, 1.0)',
          'R = R + 1e-8 * np.eye(k); R = R / np.sqrt(np.outer(np.diag(R), np.diag(R)))   # the correlations of the ANOM statistics (made regular)']
     if df is None:
@@ -2948,13 +2882,13 @@ def _anom_h_code(alpha, df):
     return c
 
 
-def _anom_plot(x, levels, names, table, rows, where, table_name, alpha, frame, stats_lines, df, ylabel, title, proportion=False):
+def _anom_plot(x, levels, names, table, rows, where, table_name, alpha, frame, stats_lines, n, df, ylabel, title, proportion=False):
     """An Analysis of Means chart: each level's mean (or proportion) with the
     decision limits about the overall one."""
     c = _plot_head(table, rows, where, table_name, ['from scipy import stats, optimize']) + frame
     c.append(f'levels = [{", ".join(_lvcode(v) for v in levels)}]   # the levels of {x}, in the table\'s order')
     c += stats_lines
-    c += _anom_h_code(alpha, None if proportion else df)
+    c += _anom_h_code(alpha, None if proportion else df, n)
     if proportion:
         c += ['half = h * np.sqrt(pbar * (1 - pbar) * (N - n) / (N * n))', 'ldl, udl = np.maximum(0, pbar - half), np.minimum(1, pbar + half)', 'm, gm = p, pbar']
     else:
@@ -3032,70 +2966,71 @@ def oneway_brunner(table, y, x, rows=None, weight=None, freq=None, alpha=0.05, t
     level against an earlier one) the probability of superiority p =
     P(Y_a > Y_b) + P(Y_a = Y_b)/2 from the ranks, its confidence interval
     and the Brunner-Munzel test of p = 1/2, which does not assume that the
-    two distributions are the same under the null (statsmodels
-    rank_compare_2indep, t with Welch-Satterthwaite type degrees of
-    freedom). With tost = {low, upp}: the equivalence test low < p < upp
-    (tost_prob_superior), two one-sided tests."""
+    two distributions are the same under the null (the numbers of
+    statsmodels' rank_compare_2indep, t with Welch-Satterthwaite type
+    degrees of freedom). With tost = {low, upp} instead the equivalence test
+    low < p < upp (tost_prob_superior), two one-sided tests."""
     from statsmodels.stats.multitest import multipletests
-    from statsmodels.stats.nonparametric import rank_compare_2indep
     G = _OW(table, y, x, rows, weight, freq)
     if G.k < 2:
         return {'error': 'the Brunner-Munzel test needs two levels of X'}
-    smp = G.samples()
     low = upp = None
     if tost:
         low, upp = float(tost.get('low')), float(tost.get('upp'))
         if not (0 <= low < upp <= 1):
             return {'error': 'the equivalence bounds must satisfy 0 ≤ lower < upper ≤ 1'}
+    yv, code, _ = G.expanded()
+    n = np.bincount(code, minlength=G.k)
     notes = []
-    names = _level_names(table, x, G.levels, None)
-    pairs, eq = [], []
-    for i in range(G.k):
-        for j in range(i + 1, G.k):
-            a, b = smp[j], smp[i]
-            if len(a) < 2 or len(b) < 2:
-                notes.append(f'{names[j]} and {names[i]}: each level needs two values.')
-                continue
-            # a zero variance (the levels do not overlap, or every value is
-            # the same) makes the statistic infinite: reported below
-            with np.errstate(divide='ignore', invalid='ignore'):
-                r = rank_compare_2indep(a, b, use_t=True)
-            row = {'i': j, 'j': i, 'n1': len(a), 'n2': len(b), 'prob': float(r.prob1), 'somersd': float(r.somersd1)}
-            if not r.var > 0:
-                row.update({'se': 0.0, 'lower': None, 'upper': None, 'stat': None, 'df': None, 'p': None, 'p_greater': None, 'p_less': None})
-                notes.append(f'{names[j]} against {names[i]}: the rank variance is zero (the levels do not overlap, or every value is the same), so there is no Brunner-Munzel test or interval.')
-                pairs.append(row)
-                continue
-            lo, hi = r.conf_int(alpha=alpha)
-            dlo, dhi = r.confint_lintransf(const=-1, slope=2, alpha=alpha)
-            row.update({'se': float(math.sqrt(r.var_prob)), 'lower': float(lo), 'upper': float(hi), 'stat': float(r.statistic), 'df': float(r.df),
-                        'p': float(r.pvalue), 'p_greater': float(r.test_prob_superior(0.5, alternative='larger').pvalue),
-                        'p_less': float(r.test_prob_superior(0.5, alternative='smaller').pvalue), 'd_lower': float(dlo), 'd_upper': float(dhi)})
-            pairs.append(row)
-            if tost:
-                tt = r.tost_prob_superior(low, upp)
-                lo2, hi2 = r.conf_int(alpha=2 * alpha)
-                eq.append({'i': j, 'j': i, 'prob': float(r.prob1), 'lower': float(lo2), 'upper': float(hi2),
-                           't_lower': float(tt.results_larger.statistic), 'p_lower': float(tt.results_larger.pvalue),
-                           't_upper': float(tt.results_smaller.statistic), 'p_upper': float(tt.results_smaller.pvalue), 'p': float(tt.pvalue), 'df': float(r.df)})
-    ps = [p_['p'] for p_ in pairs if p_['p'] is not None]
-    if len(ps) > 1:
-        adj = iter(multipletests(ps, method='holm')[1])
-        for p_ in pairs:
-            if p_['p'] is not None:
-                p_['p_holm'] = float(next(adj))
+    use = np.flatnonzero(n > 1)
+    if len(use) < G.k:
+        notes.append(_left_out(G, n < 2, 'has one value: each level needs two', 'have one value: each level needs two'))
+    if _too_many(len(use)):
+        return _too_many(len(use), 'Join levels first (Cols > Recode).')
+    # the later level of each pair against the earlier, among the levels that are used
+    place = np.full(G.k, -1)
+    place[use] = np.arange(len(use))
+    keep = place[code] >= 0
+    b, a = np.triu_indices(len(use), 1)
+    i, j = use[a], use[b]
+    columns = {}
+    if len(a):
+        R = multcomp.PairRanks(yv[keep], place[code[keep]], len(use), spread=True)
+        prob, var, df = R.brunner(a, b)
+        # a zero variance (the levels do not overlap, or every value is the
+        # same) makes the statistic infinite: no test, no interval
+        none = ~(var > 0)
+        se, df = np.sqrt(np.where(none, np.nan, var)), np.where(none, np.nan, df)
+        if tost:
+            at = np.flatnonzero(~none)
+            if len(at):
+                i, j, prob, se, df = i[at], j[at], prob[at], se[at], df[at]
+                above, below, half = (prob - low) / se, (prob - upp) / se, stats.t.ppf(1 - alpha, df) * se
+                p_above, p_below = stats.t.sf(above, df), stats.t.cdf(below, df)
+                columns = {'i': i, 'j': j, 'prob': prob, 'lower': prob - half, 'upper': prob + half, 't_lower': above, 'p_lower': p_above, 't_upper': below, 'p_upper': p_below,
+                           'p': np.maximum(p_above, p_below), 'df': df}
+        else:
+            t, half = (prob - 0.5) / se, stats.t.ppf(1 - alpha / 2, df) * se
+            p = 2 * stats.t.sf(np.abs(t), df)
+            columns = {'i': i, 'j': j, 'n1': n[i], 'n2': n[j], 'prob': prob, 'somersd': 2 * prob - 1, 'se': np.where(none, 0.0, se), 'lower': prob - half, 'upper': prob + half,
+                       'stat': t, 'df': df, 'p': p, 'p_greater': stats.t.sf(t, df), 'p_less': stats.t.cdf(t, df)}
+            if (~none).sum() > 1:
+                columns['p_holm'] = np.full(len(p), np.nan)
+                columns['p_holm'][~none] = multipletests(p[~none], method='holm')[1]
+        notes += _pairs_without(_level_names(table, x, G.levels, None), use[a], use[b], none,
+                                'the rank variance is zero (the levels do not overlap, or every value is the same), so there is no Brunner-Munzel test or interval.')
     if weight:
         notes.append('Weight is not used by the rank statistics; Freq is counted by repeating rows.')
-    out = {'pairs': pairs, 'alpha': alpha, 'k': G.k, 'levels': G.levels, 'notes': notes}
-    if tost:
-        out['tost'] = {'low': low, 'upp': upp, 'pairs': eq}
+    pairs = _by_p(columns) if columns else []
+    out = {'alpha': alpha, 'k': G.k, 'levels': G.levels, 'notes': notes, **({'tost': {'low': low, 'upp': upp, 'pairs': pairs}} if tost else {'pairs': pairs})}
     c = _ow_code(G, table_name, where, ['from statsmodels.stats.nonparametric import rank_compare_2indep'])
     if freq:
         c.append(_repeat_code(freq))
     c.append(f'g = {{lv: s.to_numpy() for lv, s in d.groupby({J(x)}, observed=True)[{J(y)}]}}')
-    if pairs:
-        a_, b_ = G.levels[pairs[0]['i']], G.levels[pairs[0]['j']]
-        c.append(f'r = rank_compare_2indep(g[{_lvcode(a_)}], g[{_lvcode(b_)}])   # P({one_line(names[pairs[0]["i"]])} > {one_line(names[pairs[0]["j"]])}) + P(=)/2; the same for each pair')
+    if len(a):
+        a_, b_ = G.levels[use[a[0]]], G.levels[use[b[0]]]
+        said = _level_names(table, x, [a_, b_], None)
+        c.append(f'r = rank_compare_2indep(g[{_lvcode(a_)}], g[{_lvcode(b_)}])   # P({one_line(said[0])} > {one_line(said[1])}) + P(=)/2; the same for each pair')
         c.append(f'print(r.prob1, r.conf_int(alpha={alpha!r}), r.statistic, r.df, r.pvalue)   # estimate, interval, Brunner-Munzel t, DF, Prob>|t|')
         if tost:
             c.append(f'print(r.tost_prob_superior({low!r}, {upp!r}))   # the equivalence test: p, then the two one-sided tests')
@@ -3108,77 +3043,11 @@ RATE_TESTS = {'ratio': ['score', 'wald', 'score-log', 'wald-log', 'sqrt', 'exact
               'diff': ['score', 'wald', 'waldccv', 'etest-score', 'etest-wald']}
 RATE_CIS = {'ratio': ['score', 'score-log', 'wald-log', 'waldcc', 'sqrtcc', 'mover', 'exact-cond'],
             'diff': ['score', 'wald', 'waldccv', 'mover']}
-ETEST_MAX_MEAN = 1000.0     # the E-test sums over a grid of counts squared: larger expected counts are too big for the browser
+ETEST_MOST = 1000           # the E-tests sum over the counts there may be: with more events than this in a level the score test is as good
 
 
 def _counts_check(yv):
     return bool(len(yv)) and bool(np.all(yv >= 0)) and bool(np.all(np.abs(yv - np.rint(yv)) < 1e-9))
-
-
-def _rate_test(c1, e1, c2, e2, method, ci_method, compare, alpha):
-    """One comparison of two Poisson rates, count1/exposure1 against
-    count2/exposure2: test_poisson_2indep two-sided and one-sided, and the
-    interval confint_poisson_2indep ('exact-cond': the Clopper-Pearson
-    interval of the conditional binomial, which statsmodels does not give).
-    An interval that inverts a test is checked against that test; with a
-    zero count statsmodels' inversion can fail, and the test is inverted
-    here instead. Returns the row and notes."""
-    from statsmodels.stats.proportion import proportion_confint
-    from statsmodels.stats.rates import confint_poisson_2indep, test_poisson_2indep
-    notes = []
-    row = {'count1': c1, 'exposure1': e1, 'count2': c2, 'exposure2': e2, 'rate1': c1 / e1, 'rate2': c2 / e2,
-           'stat': None, 'p': None, 'p_greater': None, 'p_less': None, 'lower': None, 'upper': None}
-    r1, r2 = c1 / e1, c2 / e2
-    if compare == 'ratio':
-        row['estimate'] = r1 / r2 if r2 > 0 else (np.inf if r1 > 0 else None)
-    else:
-        row['estimate'] = r1 - r2
-    if c1 + c2 == 0:
-        notes.append('No events in either level: no test or interval.')
-        return row, notes
-    zero = c1 == 0 or c2 == 0
-    m = method
-    if compare == 'ratio' and zero and m in ('score-log', 'wald-log'):
-        notes.append(f'The {m} test takes the logs of both counts: it is not defined with no events in one level.')
-        m = None
-    if m and m.startswith('etest'):
-        mean = max(c1, c2, (c1 + c2) / 2)
-        if mean > ETEST_MAX_MEAN:
-            notes.append(f'The E-test sums over every pair of counts up to about {mean:.0f}; above {ETEST_MAX_MEAN:.0f} that grid is too large here. At such counts the score test is accurate.')
-            m = None
-    if m:
-        with np.errstate(divide='ignore', invalid='ignore'):
-            t2 = test_poisson_2indep(c1, e1, c2, e2, method=m, compare=compare)
-            tg = test_poisson_2indep(c1, e1, c2, e2, method=m, compare=compare, alternative='larger')
-            tl = test_poisson_2indep(c1, e1, c2, e2, method=m, compare=compare, alternative='smaller')
-        row.update({'stat': _fin(t2.statistic), 'p': _fin(t2.pvalue), 'p_greater': _fin(tg.pvalue), 'p_less': _fin(tl.pvalue)})
-    cm = ci_method
-    if compare == 'ratio' and zero and cm in ('score-log', 'wald-log'):
-        notes.append(f'The {cm} interval takes the logs of both counts: it is not defined with no events in one level.')
-        cm = None
-    if cm == 'exact-cond':
-        pl, pu = proportion_confint(c1, c1 + c2, alpha=alpha, method='beta')
-        row['lower'] = pl / (1 - pl) * e2 / e1
-        row['upper'] = pu / (1 - pu) * e2 / e1 if pu < 1 else np.inf
-    elif cm:
-        with np.errstate(divide='ignore', invalid='ignore'):
-            try:
-                ci = confint_poisson_2indep(c1, e1, c2, e2, method=cm, compare=compare, alpha=alpha)
-            except (ValueError, ZeroDivisionError, FloatingPointError):
-                ci = (np.nan, np.nan)
-        if cm in ('score', 'score-log'):
-            pf = lambda v: test_poisson_2indep(c1, e1, c2, e2, value=v, method=cm, compare=compare).pvalue
-            est = row['estimate'] if row['estimate'] is not None else None
-            if not _ci_checked(ci, pf, alpha, est):
-                if compare == 'ratio':
-                    center = (c1 + 0.5) / (c2 + 0.5) * e2 / e1
-                    ci = _invert_test(pf, alpha, center, log=True)
-                else:
-                    span = math.sqrt((c1 + 0.5) / e1 ** 2 + (c2 + 0.5) / e2 ** 2)
-                    ci = _invert_test(pf, alpha, r1 - r2, span=span)
-                notes.append(f'statsmodels\' {cm} interval failed (a zero count); the interval is its test inverted by root finding here.')
-        row['lower'], row['upper'] = _fin(ci[0]), _fin(ci[1])
-    return row, notes
 
 
 @api('bivariate.oneway_rates')
@@ -3191,8 +3060,7 @@ def oneway_rates(table, y, x, exposure=None, compare='ratio', method='score', ci
     the ratio or the difference of the rates (statsmodels
     test_poisson_2indep, confint_poisson_2indep), and all levels together
     by the likelihood-ratio test of a Poisson GLM with the log exposure as
-    offset."""
-    import statsmodels.api as sm
+    offset, whose fit is each level's rate."""
     from statsmodels.stats.multitest import multipletests
     from statsmodels.stats.rates import confint_poisson
     if compare not in RATE_TESTS:
@@ -3231,63 +3099,64 @@ def oneway_rates(table, y, x, exposure=None, compare='ratio', method='score', ci
     C = np.bincount(code, weights=fr * yv, minlength=k)
     E = np.bincount(code, weights=fr * ev, minlength=k)
     Nu = np.bincount(code, weights=fr, minlength=k)
-    lv_rows = []
-    for i in range(k):
-        lo, hi = confint_poisson(C[i], E[i], method='exact-c', alpha=alpha)
-        lv_rows.append({'index': i, 'level': levels[i], 'n': float(Nu[i]), 'count': float(C[i]), 'exposure': float(E[i]), 'rate': float(C[i] / E[i]),
-                        'lower': float(lo), 'upper': float(hi)})
+    low, high = confint_poisson(C, E, method='exact-c', alpha=alpha)
+    lv_rows = [dict(zip(('index', 'n', 'count', 'exposure', 'rate', 'lower', 'upper'), v), level=lv) for lv, v in zip(levels, zip(range(k), *(v.tolist() for v in (Nu, C, E, C / E, low, high))))]
     ci_ = None
     if control is not None:
         for i, lv in enumerate(levels):
             if _lvtext(lv) == _lvtext(control):
                 ci_ = i
-    idx = [(i, ci_) for i in range(k) if i != ci_] if ci_ is not None else [(j, i) for i in range(k) for j in range(i + 1, k)]
-    pairs = []
-    seen = set()
-    for a, b in idx:
-        row, nts = _rate_test(float(C[a]), float(E[a]), float(C[b]), float(E[b]), method, ci_method, compare, alpha)
-        row.update({'i': a, 'j': b})
-        pairs.append(row)
-        for t in nts:
-            key = t
-            if key not in seen:
-                seen.add(key)
-                notes.append(' against '.join(_level_names(table, x, [levels[a], levels[b]], None)) + f': {t}' if len(idx) > 1 else t)
-    ps = [p_['p'] for p_ in pairs if p_['p'] is not None]
-    if len(ps) > 1:
-        adj = iter(multipletests(ps, method='holm')[1])
-        for p_ in pairs:
-            if p_['p'] is not None:
-                p_['p_holm'] = float(next(adj))
-    # every level together: the Poisson GLM of the rows, log exposure as offset
-    X = np.zeros((len(yv), k))
-    X[np.arange(len(yv)), code] = 1.0
+    if ci_ is not None:
+        i = np.delete(np.arange(k), ci_)
+        j = np.full(k - 1, ci_)
+    elif _too_many(k):
+        return _too_many(k)
+    else:
+        j, i = np.triu_indices(k, 1)                        # the later level against the earlier
+    # levels with the same count and exposure have the same comparisons: each two that are not alike once
+    alike = np.unique(np.c_[C, E], axis=0, return_inverse=True)[1].ravel().astype(np.int64)      # (whole numbers are of 32 bits in the browser)
+    _, once, back = np.unique(alike[i] * k + alike[j], return_index=True, return_inverse=True)
+    c1, e1, c2, e2 = C[i[once]], E[i[once]], C[j[once]], E[j[once]]
+    events, zero = c1 + c2 > 0, (c1 == 0) | (c2 == 0)
+    logs = ('score-log', 'wald-log') if compare == 'ratio' else ()
+    tested = events & ~(zero & (method in logs)) & ~((np.maximum(c1, c2) > ETEST_MOST) & method.startswith('etest'))
+    limited = events & ~(zero & (ci_method in logs))
+    test, limits = np.full((4, len(once)), np.nan), np.full((2, len(once)), np.nan)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        if tested.any():
+            test[:, tested] = multcomp.rate_test(c1[tested], e1[tested], c2[tested], e2[tested], method, compare)
+        if limited.any():
+            limits[:, limited] = multcomp.rate_interval(c1[limited], e1[limited], c2[limited], e2[limited], ci_method, compare, alpha)
+        estimate = (c1 / e1) / (c2 / e2) if compare == 'ratio' else c1 / e1 - c2 / e2      # (the ratio infinite with no events in the second, missing with none in both)
+    names = _level_names(table, x, levels, None)
+    for which, what in ((~events, 'there are no events in either level, so no test and no interval of the ratio.' if compare == 'ratio' else 'there are no events in either level, so no test and no interval.'),
+                        (events & zero & (method in logs), f'the {method} test takes the logs of both counts, and one level has no events.'),
+                        (events & zero & (ci_method in logs), f'the {ci_method} interval takes the logs of both counts, and one level has no events.'),
+                        (events & ~tested & method.startswith('etest'), f'there is no E-test, as a level has more than {ETEST_MOST:,} events: the score test is accurate there.')):
+        notes += _pairs_without(names, i, j, which[back], what)
+    columns = {'i': i, 'j': j, **{c: v[back] for c, v in zip(('estimate', 'lower', 'upper', 'stat', 'p', 'p_greater', 'p_less'), (estimate, *limits, *test))}}
+    given = np.isfinite(columns['p'])
+    if given.sum() > 1:
+        columns['p_holm'] = np.full(len(i), np.nan)
+        columns['p_holm'][given] = multipletests(columns['p'][given], method='holm')[1]
+    # every level together: the Poisson GLM of the rows with the log exposure as
+    # offset, a rate for each level against one for all. Its fit is the rates
+    # themselves, so its likelihood ratio and Pearson's chi-square are sums.
     lr = None
     if C.sum() > 0:
-        if np.all(C > 0):
-            full = sm.GLM(yv, X, family=sm.families.Poisson(), exposure=ev, freq_weights=fr).fit()
-            null = sm.GLM(yv, np.ones((len(yv), 1)), family=sm.families.Poisson(), exposure=ev, freq_weights=fr).fit()
-            stat = float(2 * (full.llf - null.llf))
-            disp = float(full.pearson_chi2 / full.df_resid) if full.df_resid > 0 else None
-            lr = {'chisq': max(stat, 0.0), 'df': k - 1, 'p': float(stats.chi2.sf(max(stat, 0.0), k - 1)), 'dispersion': disp, 'df_resid': float(full.df_resid), 'source': 'glm'}
-        else:
-            # a level without events: the GLM's estimate for it is minus
-            # infinity; the likelihood ratio is its limit, from the totals
-            rbar = C.sum() / E.sum()
-            with np.errstate(divide='ignore', invalid='ignore'):
-                terms = np.where(C > 0, C * np.log(C / (E * rbar)), 0.0)
-            stat = float(2 * terms.sum())
+        with np.errstate(divide='ignore', invalid='ignore'):
+            stat = max(0.0, float(2 * np.sum(np.where(C > 0, C * np.log(C / (E * (C.sum() / E.sum()))), 0.0))))
             mu = ev * (C / E)[code]
-            dfr = float(fr.sum() - k)
-            with np.errstate(divide='ignore', invalid='ignore'):
-                pear = float(np.sum(np.where(mu > 0, fr * (yv - mu) ** 2 / mu, 0.0)))
-            lr = {'chisq': stat, 'df': k - 1, 'p': float(stats.chi2.sf(stat, k - 1)), 'dispersion': pear / dfr if dfr > 0 else None, 'df_resid': dfr, 'source': 'totals'}
-            notes.append('A level has no events: its GLM estimate would be minus infinity, so the likelihood ratio is computed from the totals, its limit.')
+            pearson = float(np.sum(np.where(mu > 0, fr * (yv - mu) ** 2 / mu, 0.0)))
+        dfr = float(fr.sum() - k)
+        lr = {'chisq': stat, 'df': k - 1, 'p': float(stats.chi2.sf(stat, k - 1)), 'dispersion': pearson / dfr if dfr > 0 else None, 'df_resid': dfr}
+        if np.any(C == 0):
+            notes.append('A level has no events: its GLM estimate would be minus infinity, and the likelihood ratio is its limit.')
     if lr and lr['dispersion'] is not None and lr['dispersion'] > 1.5:
         notes.append(f'The Pearson χ²/DF of the Poisson model is {lr["dispersion"]:.3g}: the counts vary more than a Poisson allows, and these tests treat the evidence as stronger than it is. A negative binomial model (Count Regression) allows for it.')
     if weight:
         notes.append('Weight is not used; Freq is counted as that many units.')
-    out = {'levels': lv_rows, 'pairs': pairs, 'lr': lr, 'compare': compare, 'method': method, 'ci_method': ci_method, 'control': ci_, 'k': k,
+    out = {'levels': lv_rows, 'pairs': _by_p(columns), 'lr': lr, 'compare': compare, 'method': method, 'ci_method': ci_method, 'control': ci_, 'k': k,
            'alpha': alpha, 'exposure': exposure, 'level_values': levels, 'notes': notes}
     # the code: totals per level, the pair tests, the GLM
     c = _head(table_name, where, ['from statsmodels.stats.rates import test_poisson_2indep, confint_poisson_2indep'], table=table, rows=rows)
@@ -3298,15 +3167,30 @@ def oneway_rates(table, y, x, exposure=None, compare='ratio', method='score', ci
     ex = f'd[{J(exposure)}]' if exposure else '1'
     c.append(f'd = d.assign(_count=d[{J(y)}] * {fw}, _exposure={ex} * {fw})')
     c.append(f't = d.groupby({J(x)}, observed=True)[["_count", "_exposure"]].sum(); print(t.assign(rate=t._count / t._exposure))   # each level\'s total count, exposure and rate')
-    if pairs:
-        a_, b_ = levels[pairs[0]['i']], levels[pairs[0]['j']]
-        c.append(f'c1, e1 = t.loc[{_lvcode(a_)}]; c2, e2 = t.loc[{_lvcode(b_)}]   # {one_line(" against ".join(_level_names(table, x, [a_, b_], None)))}; the same for each pair')
+    both = (tested & limited)[back]
+    first = int(np.argmax(both if both.any() else events[back]))             # a pair that has the test and the interval, if one does
+    a_, b_ = levels[i[first]], levels[j[first]]
+    c.append(f'c1, e1 = t.loc[{_lvcode(a_)}]; c2, e2 = t.loc[{_lvcode(b_)}]   # {one_line(" against ".join(_level_names(table, x, [a_, b_], None)))}; the same for each pair')
+    if tested[back[first]]:
         c.append(f'print(test_poisson_2indep(c1, e1, c2, e2, method={J(method)}, compare={J(compare)}))')
-        if ci_method == 'exact-cond':
-            c.append('from statsmodels.stats.proportion import proportion_confint')
-            c.append(f'pl, pu = proportion_confint(c1, c1 + c2, alpha={alpha!r}, method="beta"); print(pl / (1 - pl) * e2 / e1, pu / (1 - pu) * e2 / e1)   # exact conditional interval of the ratio')
-        else:
-            c.append(f'print(confint_poisson_2indep(c1, e1, c2, e2, method={J(ci_method)}, compare={J(compare)}, alpha={alpha!r}))')
+    if not limited[back[first]]:
+        pass
+    elif (compare, ci_method) == ('ratio', 'score'):
+        c.append(f'from scipy import stats; z = stats.norm.isf({alpha / 2!r}); n = c1 + c2; b = 2 * c1 * c2 + z**2 * n + z * np.sqrt(n * (4 * c1 * c2 + z**2 * n))')
+        c.append('print(2 * c1**2 / b * e2 / e1, b / (2 * c2**2) * e2 / e1 if c2 else np.inf)   # the score interval: the ratios at which the score test\'s statistic is z and -z')
+    elif (compare, ci_method) == ('diff', 'score'):
+        c.append(f'from scipy.optimize import brentq; dif = c1 / e1 - c2 / e2; w = 20 * np.sqrt(c1 / e1**2 + c2 / e2**2) + 100 / min(e1, e2); gap = lambda v: test_poisson_2indep(c1, e1, c2, e2, value=v, method="score", compare="diff").pvalue - {alpha!r}')
+        c.append(f'print(brentq(gap, dif - w, dif, xtol=1e-15 * w), brentq(gap, dif, dif + w, xtol=1e-15 * w))   # the score interval: the differences at which the score test\'s p-value is {alpha:g}')
+    elif ci_method == 'score-log':
+        c.append(f'from scipy import stats; from scipy.optimize import brentq; a, b = np.log(c1 / c2), 2 * stats.norm.isf({alpha / 2!r}) / np.sqrt(c1 + c2); m = 2 * np.arcsinh(2 / b)')
+        c.append('near = lambda a: brentq(lambda u: u - a - b * np.cosh(u / 2), a, m, xtol=1e-14) if m > a and m - a >= b * np.cosh(m / 2) else np.inf')
+        c.append(f'print(np.exp(-near(-a)) * e2 / e1, np.exp(near(a)) * e2 / e1)   # the score interval of the log ratio: the nearest ratios at which its test\'s p-value is {alpha:g}')
+    elif ci_method == 'exact-cond':
+        c.append('from statsmodels.stats.proportion import proportion_confint')
+        c.append(f'pl, pu = proportion_confint(c1, c1 + c2, alpha={alpha!r}, method="beta"); print(pl / (1 - pl) * e2 / e1, pu / (1 - pu) * e2 / e1 if pu < 1 else np.inf)   # exact conditional interval of the ratio')
+    else:
+        none = "   # nan: no upper limit, as the second level has no events" if (compare, ci_method) == ('ratio', 'mover') and C[j[first]] == 0 else ''
+        c.append(f'print(confint_poisson_2indep(c1, e1, c2, e2, method={J(ci_method)}, compare={J(compare)}, alpha={alpha!r})){none}')
     glm_kw = f'family=sm.families.Poisson(){", exposure=d[" + J(exposure) + "]" if exposure else ""}{", freq_weights=d[" + J(freq) + "]" if freq else ""}'
     c.append(f'full = smf.glm({J(_q(y) + " ~ C(" + _q(x) + ")")}, d, {glm_kw}).fit()')
     c.append(f'null = smf.glm({J(_q(y) + " ~ 1")}, d, {glm_kw}).fit()')
@@ -4575,7 +4459,7 @@ def contingency_anomp(table, y, x, event=None, rows=None, weight=None, freq=None
         f'n = cnt.sum(axis=1); p = cnt[:, {j}] / n; pbar = cnt[:, {j}].sum() / n.sum()   # the proportion of {one_line(yname)} in each level, and overall',
         'N, k = n.sum(), len(n)']
     frame = _frame_code([y, x, weight, freq], weight, freq)
-    plot = _anom_plot(x, xl, _level_names(table, x, xl, None), table, rows, where, table_name, alpha, frame, stats_lines, None,
+    plot = _anom_plot(x, xl, _level_names(table, x, xl, None), table, rows, where, table_name, alpha, frame, stats_lines, ni, None,
                       f'Proportion of {yname}', 'Analysis of Means for Proportions', proportion=True)
     return {'levels': lv, 'event': j, 'y_levels': yl, 'pbar': pbar, 'h': h, 'alpha': alpha, 'code': '\n'.join(c), 'plot_code': plot}
 

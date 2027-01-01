@@ -33,6 +33,10 @@
   'use strict';
   const SM = root.SM || (root.SM = {});
 
+  // A table with more rows than this, one for each pair of many levels, is not copied whole: its text would take the page's memory.
+  const MOST = 100000;
+  const count = (n) => n.toLocaleString('en-US');
+
   const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   // a number's minus sign as a keyboard has it
   const plain = (s) => s.replace(/−(?=[\d.∞])/g, '-');
@@ -104,7 +108,10 @@
     const names = cut ? null : namesOf(headRows, bodyRows);
     const s = { head: rowsOf(headRows), body: rowsOf(bodyRows, names), left: [] };
     if (names) Object.assign(s, { stacked: true, head: [['', '', ...[...headRows[0].cells].slice(1).map((c) => oneLine(c.textContent))].map((text) => ({ text, span: 1, down: 1 }))] });
-    if (cut) s.body = rt.rows.map((r) => rt.columns.map((c) => ({ text: SM.report.cellText(r[c.key], c.fmt || 'num', c), value: r[c.key], span: 1, down: 1 })));
+    if (cut) {
+      s.body = rt.rows.slice(0, MOST).map((r) => rt.columns.map((c) => ({ text: SM.report.cellText(r[c.key], c.fmt || 'num', c), value: r[c.key], span: 1, down: 1 })));
+      if (rt.rows.length > MOST) s.body.push(rt.columns.map((_, j) => ({ text: j ? '' : `… ${count(rt.rows.length - MOST)} more rows`, span: 1, down: 1 })));
+    }
     else if (rt && s.body.length === bodyRows.length) withValues(s.body, bodyRows, rt);
     const n = wide(s), sample = cut ? null : bodyRows[0];
     let j = 0;
@@ -268,13 +275,14 @@
       t.source = 'made from a report table';
       return t;
     };
+    const copy = (run) => () => (rt && rt.rows.length > MOST ? SM.ui.toast(`This table has ${count(rt.rows.length)} rows, more than the ${count(MOST)} that are copied: make a data table of it instead`, { error: true }) : run());
     return [
-      { label: 'Copy Table', title: 'As a table for a document or a spreadsheet, with the digits shown', action: () => { const s = of(table); return put('Table copied', text(s), html(s)); } },
+      { label: 'Copy Table', title: 'As a table for a document or a spreadsheet, with the digits shown', action: copy(() => { const s = of(table); return put('Table copied', text(s), html(s)); }) },
       { label: 'Copy Table As', submenu: () => [
-        { label: 'With All Digits', disabled: !rt, title: 'Each number with all its digits, for a spreadsheet', action: () => { const s = digits(rt, { header: !kv }); return put('Table copied, with all digits', text(s), html(s)); } },
-        { label: 'With True Minus Signs (−)', title: 'For a document; a spreadsheet may take −4.5 for a text', action: () => { const s = of(table); return put('Table copied, with true minus signs', text(s), html(s, { minus: '−' })); } },
-        { label: 'Markdown', action: () => put('Table copied as Markdown', markdown(of(table))) },
-        { label: 'LaTeX', action: () => put('Table copied as LaTeX', latex(of(table))) },
+        { label: 'With All Digits', disabled: !rt, title: 'Each number with all its digits, for a spreadsheet', action: copy(() => { const s = digits(rt, { header: !kv }); return put('Table copied, with all digits', text(s), html(s)); }) },
+        { label: 'With True Minus Signs (−)', title: 'For a document; a spreadsheet may take −4.5 for a text', action: copy(() => { const s = of(table); return put('Table copied, with true minus signs', text(s), html(s, { minus: '−' })); }) },
+        { label: 'Markdown', action: copy(() => put('Table copied as Markdown', markdown(of(table)))) },
+        { label: 'LaTeX', action: copy(() => put('Table copied as LaTeX', latex(of(table)))) },
       ] },
       { label: 'Make into Data Table', disabled: !SM.app, action: () => SM.app.addUnique(made()) },
     ];

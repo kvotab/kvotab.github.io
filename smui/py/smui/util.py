@@ -1,4 +1,5 @@
 """JSON out, and small helpers every analysis module uses."""
+import base64
 import functools
 import hashlib
 import json
@@ -39,11 +40,39 @@ def clean(obj):
         return [{str(k): clean(v) for k, v in row.items()} for row in obj.to_dict('records')]
     if isinstance(obj, (pd.Timestamp, np.datetime64)):
         return str(obj)
+    if isinstance(obj, Rows):
+        return obj.plain()
     return str(obj)
 
 
 def to_json(obj):
     return json.dumps(clean(obj), allow_nan=False)
+
+
+class Rows:
+    """The rows of a result, kept as their columns: arrays of one length, NaN
+    where a number is missing. The page gets them as a list of rows; of more
+    than LISTED, whose JSON would take it seconds to read, as the bytes of
+    each column in base64, with its type ('f8' numbers, 'u2' or 'u4' whole
+    numbers of zero or more), or None where every value is missing.
+    SM.report.rowsOf (smui-report.js) reads both."""
+    LISTED = 5000
+
+    def __init__(self, columns):
+        self.columns = {k: np.asarray(v) for k, v in columns.items()}
+
+    def __len__(self):
+        return len(next(iter(self.columns.values())))
+
+    def plain(self):
+        if len(self) <= self.LISTED:
+            return [dict(zip(self.columns, row)) for row in zip(*(clean(v) for v in self.columns.values()))]
+        out = {}
+        for key, v in self.columns.items():
+            whole = v.dtype.kind in 'iu'
+            v = v.astype(('<u2' if v.max() < 65536 else '<u4') if whole else '<f8')
+            out[key] = None if not whole and np.isnan(v).all() else [v.dtype.str[1:], base64.b64encode(v).decode('ascii')]
+        return {'packed': len(self), 'columns': out}
 
 
 def table(columns, rows, **extra):

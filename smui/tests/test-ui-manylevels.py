@@ -17,7 +17,10 @@ panels. Here:
   note, and Save Transform Column's bins, which stay whole;
 - the Python under the graph, run in the page: the same names and panels;
 - Bivariate Analysis: a Contingency report's mosaic and its table, and a Oneway
-  with a level for each row, whose fit has a column for each in statsmodels.
+  with a level for each row, whose fit has a column for each in statsmodels;
+- its comparisons of every two levels: 44,850 pairs of 300 levels, 1,124,250 of
+  1500. The table shows 5,000 and has them all to sort, to copy and to make a
+  data table of; the numbers of every pair against what is counted here.
 
 A page that stands still fails its check after LIMIT seconds, and ends the run.
 
@@ -80,6 +83,20 @@ window.oneway = async (x, options = {}) => {
   const tables = [...rep.body.querySelectorAll('table.sm-rt')].map(q => [q.tHead, q.tBodies[0]].map(h => [...h.rows].map(r => [...r.cells].map(c => c.textContent))));
   return { rep, ms, say: [...rep.body.querySelectorAll('.sm-ob-warn, .sm-ob-error')].map(e => e.textContent), aov: (tables.find(([h]) => h[0].includes('F Ratio')) || [])[1], levels: tables.filter(([h]) => h[0][0] === 'Level').map(q => q[1]) };
 };
+// Of that Oneway: the table of the most rows, its first rows as they are read, a press on a heading, what its notes say of something.
+window.pairsOf = (rep = _ow) => [...rep.body.querySelectorAll('table.sm-rt')].sort((a, b) => b._rt.rows.length - a._rt.rows.length)[0];
+window.reads = (tb, n = 1) => [...tb.tBodies[0].rows].slice(0, n).map(r => [...r.cells].map(c => c.textContent));
+window.press = (tb, heading) => { [...tb.tHead.rows[0].cells].find(c => c.textContent.startsWith(heading)).click(); return reads(tb)[0]; };
+window.saying = (re) => [..._ow.body.querySelectorAll('.sm-ob-note')].map(e => e.textContent).filter(s => re.test(s));
+// An item of a table's menu, through its submenus: what the page says of it then, or that there is no such item.
+window.item = async (tb, ...path) => {
+  document.querySelectorAll('.sm-toast').forEach(e => e.remove()); tb.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+  for (const label of path) { await settle(); const q = [...[...document.querySelectorAll('.sm-menu')].pop().querySelectorAll('button')].find(e => e.querySelector('.sm-label')?.textContent === label); if (!q) return `no ${label}`; q.click(); }
+  await settle(); return [...document.querySelectorAll('.sm-toast')].map(e => e.textContent).pop() || null;
+};
+// The values of each level of a column, level after level, and the median of the differences of two lists and its limits at 95 %.
+window.groups = (x, y = 'log wage') => { const t = _rep.table, X = t.col(x).values, Y = t.col(y).values, m = new Map(t.levels(t.col(x)).map(v => [v, []])); X.forEach((v, i) => m.get(v).push(Y[i])); return [...m.values()]; };
+window.shiftOf = (a, b) => { const d = Float64Array.from(a.flatMap(u => b.map(v => u - v))).sort(), m = d.length, c = Math.floor(m / 2 - 1.959963984540054 * Math.sqrt(m * (a.length + b.length + 1) / 12)); return [(d[(m - 1) >> 1] + d[m >> 1]) / 2, c < 1 ? null : d[c - 1], c < 1 ? null : d[m - c]]; };
 window.panels = (p) => ({ n: Object.keys(p.userLayout).filter(k => /^xaxis\d*$/.test(k)).length, rows: new Set(p.rows.flat().filter(r => r != null)).size });
 '''
 
@@ -252,6 +269,108 @@ async def checks(page):
       return { quick: r.ms < 8000, say: r.say, df: r.aov.map(v => v[1]), f: Number(r.aov[0][4]), want: F, diamonds: r.rep.plots[0].box.data.length - 1 };''')
     check('Oneway by 300 levels of five: the analysis of variance, and a diamond for each level', (r['quick'], r['say'], r['df'], r['diamonds']), (True, [], ['299', '1200', '1499'], 300))
     check.near('... its F Ratio as counted here', r['f'], r['want'], 1e-4)
+
+    await compared(page)
+
+
+# A comparison, its option, and the rows of its longest table with 300 levels.
+ONE = {'control': None}
+COMPARISONS = [
+    ("Student's t", {'compare': [{'method': 'student', **ONE}]}, 44850), ('Tukey HSD', {'compare': [{'method': 'tukey', **ONE}]}, 44850), ('Games-Howell', {'compare': [{'method': 'gameshowell', **ONE}]}, 44850),
+    ('Hsu MCB', {'compare': [{'method': 'hsu', **ONE}]}, 300), ('Dunnett', {'compare': [{'method': 'dunnett', **ONE}]}, 299), ('Analysis of Means', {'anom': True}, 300),
+    ('Wilcoxon Each Pair', {'npmc': [{'method': 'wilcoxon', **ONE}]}, 44850), ('Steel-Dwass', {'npmc': [{'method': 'steel_dwass', **ONE}]}, 44850), ('Steel With Control', {'npmc': [{'method': 'steel_control', **ONE}]}, 299),
+    ('Dunn All Pairs', {'npmc': [{'method': 'dunn_all', **ONE}]}, 44850), ('Dunn With Control', {'npmc': [{'method': 'dunn_control', **ONE}]}, 299), ('Equivalence Test', {'equiv': {'delta': 0.5}}, 44850),
+    ('Brunner-Munzel', {'bm': True}, 44850), ('its equivalence test', {'bmTost': {'low': 0.4, 'upp': 0.6}}, 44850),
+]
+
+
+async def compared(page):
+    """The comparisons of every two levels of a Oneway."""
+    apart = await ev(page, "const r = groups('g300').map(g => [Math.min(...g), Math.max(...g)]); let n = 0; for (let i = 0; i < 300; i++) for (let j = 0; j < i; j++) n += r[i][0] > r[j][1] || r[j][0] > r[i][1]; return n;")
+    for name, options, rows in COMPARISONS:
+        r = await ev(page, f'''const r = await oneway('g300', {json.dumps(options)}), tb = pairsOf(); return {{ quick: r.ms < 8000, say: r.say, rows: tb._rt.rows.length, shown: tb.tBodies[0].rows.length, notes: saying(/The table shows/).length, missing: tb._rt.rows.filter(q => q.p === null).length, none: saying(/^For \\d+ of the 44,850 pairs the rank variance is zero/).map(s => Number(s.split(' ')[1])) }};''')
+        none = {'Brunner-Munzel': apart, 'its equivalence test': apart}.get(name, 0)          # (two levels that do not overlap have no such test)
+        if name == 'its equivalence test': rows -= none
+        check(f'{name}, 300 levels: drawn within 8 seconds, {rows:,} rows, a p-value in each' + (f' but {none}, and the note' if none else ''), (r['quick'], r['say'], r['rows'], r['missing'], r['none']), (True, [], rows, none if rows == 44850 else 0, [none] if none else []))
+        check('... 5,000 of them on show, and a note that says so' if rows > 5000 else '... all of them on show', (r['shown'], r['notes']), (5001, 1) if rows > 5000 else (rows, 0))
+
+    # ---- Student's t: the numbers of every pair, the order, the matrix and the letters
+    r = await ev(page, '''await oneway('g300', { compare: [{ method: 'student', control: null }] }); const tb = pairsOf(), G = groups('g300'), rows = tb._rt.rows, mean = G.map(g => g.reduce((a, b) => a + b, 0) / g.length), names = _rep.table.levels(_rep.table.col('g300'));
+      const s2 = G.reduce((a, g, i) => a + g.reduce((c, v) => c + (v - mean[i]) ** 2, 0), 0) / 1200, se = Math.sqrt(s2 * 2 / 5), near = (a, b) => Math.abs(a - b) < 1e-9, seen = new Set(rows.map(q => Math.min(q.i, q.j) * 300 + Math.max(q.i, q.j)));
+      const M = [..._ow.body.querySelectorAll('table.sm-rt')].map(q => q._rt).find(q => q.columns.length === 101), order = mean.map((_, i) => i).sort((a, b) => mean[b] - mean[a]), low = rows.filter(q => q.p < 0.05).length;
+      return { pairs: seen.size, diff: rows.every(q => q.diff >= 0 && near(q.diff, mean[q.i] - mean[q.j]) && near(q.se, se)), names: rows.every(q => q.a === names[q.i] && q.b === names[q.j]), falling: rows.every((q, i) => !i || rows[i - 1].diff >= q.diff),
+        first: reads(tb)[0], want: [names[order[0]], names[order[299]], SM.util.fmt(mean[order[0]] - mean[order[299]])], limits: rows.every(q => near(q.upper - q.diff, q.diff - q.lower) && near(q.upper - q.diff, rows[0].upper - rows[0].diff)), low, signs: rows.every(q => (q.p < 0.05) === (q.lower > 0)),
+        matrix: [M.rows.length, M.rows[0].lv === names[order[0]], M.rows[99].lv === names[order[99]], near(M.rows[0]['c' + order[99]], rows.find(q => q.i === order[0] && q.j === order[99]).lower)], said: saying(/first 100 of the 300|The table shows/) };''')
+    check("Student's t: each pair once, its difference and standard error as counted here, its limits alike on both sides", (r['pairs'], r['diff'], r['limits'], r['names']), (44850, True, True, True))
+    check('... the largest differences first, and p below 0.05 where the limits leave 0 out', (r['falling'], r['first'][:3], r['signs']), (True, r['want'], True))
+    check('... the matrix of the 100 largest means, with the limits of their pairs', r['matrix'], [100, True, True, True])
+    check('... and notes that say how many pairs there are and what is left out', r['said'], ['The matrix shows the first 100 of the 300 levels, in the order of their means.',
+          f"44,850 pairs, {r['low']:,} of them with a p-value below 0.05. The table shows 5,000, at first those with the largest differences: a click on a heading sorts all the pairs by that column, and a right click makes them a data table."])
+
+    # ---- Wilcoxon Each Pair: the ranks and the shifts of every pair; the table sorted, copied, made a data table
+    r = await ev(page, '''await oneway('g300', { npmc: [{ method: 'wilcoxon', control: null }] }); const tb = pairsOf(), G = groups('g300'), rows = tb._rt.rows, near = (a, b) => Math.abs(a - b) < 1e-9, out = { bad: 0, rising: rows.every((q, i) => !i || rows[i - 1].p <= q.p) };
+      for (const q of rows) { const a = G[q.i], b = G[q.j]; let w = 0; for (const u of a) for (const v of b) w += u > v ? 1 : u === v ? 0.5 : 0; const [mid, low, high] = shiftOf(a, b); if (!(near(q.diff, (w / 25 - 0.5) * 10) && near(q.hl, mid) && near(q.lower, low) && near(q.upper, high))) out.bad++; }
+      const most = (key, sign) => rows.reduce((a, q) => (sign * q[key] > sign * a ? q[key] : a), -sign * 1e9), up = most('hl', -1), down = most('hl', 1);
+      out.up = press(tb, 'Hodges-Lehmann')[6] === SM.util.fmt(up); out.down = press(tb, 'Hodges-Lehmann')[6] === SM.util.fmt(down); out.names = [press(tb, 'Level')[0], press(tb, 'Level')[0]]; out.shown = tb.tBodies[0].rows.length; out.still = rows.length;
+      out.last = [...tb.tBodies[0].rows].pop().textContent; return out;''')
+    check('Wilcoxon Each Pair: the rank differences, the shifts and their limits of all 44,850 pairs are those of every difference', (r['bad'], r['rising']), (0, True))
+    check('... a heading sorts all of them, and back: the least shift and the greatest come to the top', (r['up'], r['down'], r['names']), (True, True, ['g000', 'g298']))
+    check('... 5,000 shown as before, and how many more there are', (r['shown'], r['still'], r['last']), (5001, 44850, '… 39,850 more rows (right click: Make into Data Table)'))
+    r = await ev(page, '''const tb = pairsOf(), rows = tb._rt.rows, out = {}; let clip = null; const was = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async (items) => { clip = await (await items[0].getType('text/plain')).text(); }, writeText: async (s) => { clip = s; } } });
+      const said = await item(tb, 'Copy Table'); for (let i = 0; i < 300 && !clip; i++) await new Promise(r => setTimeout(r, 20)); if (was) Object.defineProperty(navigator, 'clipboard', was); else delete navigator.clipboard;
+      const lines = (clip || '').trimEnd().split('\\n'); out.copied = [lines.length, lines[1].split('\\t').slice(0, 2), lines[44850].split('\\t').slice(0, 2)]; out.want = [[rows[0].a, rows[0].b], [rows[44849].a, rows[44849].b]];
+      const n = SM.app.tables.length; await item(tb, 'Make into Data Table'); for (let i = 0; i < 300 && SM.app.tables.length === n; i++) await new Promise(r => setTimeout(r, 20)); const t = SM.app.tables[SM.app.tables.length - 1];
+      out.made = [t.nrows, t.columns.map(c => c.name), t.columns.map(c => c.dataType)]; out.same = rows.every((q, i) => t.columns[0].values[i] === q.a && t.columns[1].values[i] === q.b && t.columns[5].values[i] === q.p && t.columns[6].values[i] === q.hl); out.boot = await item(tb.querySelector('tbody td:nth-child(7)'), 'Bootstrap Hodges-Lehmann…');
+      const [back] = await SM.io.readFile(new File([await SM.xlsx.report(_ow)], 'report.xlsx')); out.excel = back.nrows; return out;''')
+    check('... copied: every pair, in the order of the table', r['copied'], [44851, *r['want']])
+    check('... made a data table: every pair, with its numbers whole', (r['made'], r['same']), ([44850, ['Level', '- Level', 'Score Mean Difference', 'Std Err Dif', 'Z', 'p-Value', 'Hodges-Lehmann', 'Lower CL', 'Upper CL'], ['character'] * 2 + ['numeric'] * 7], True))
+    check('... in the report as a workbook, and not for Bootstrap, which says why', (r['excel'], r['boot']), (44850, 'Bootstrap makes a column of every row of the table, 44,850 here: it takes tables of 5,000 rows at most'))
+
+    # ---- a By column: the pairs of both groups in one data table
+    r = await ev(page, '''const t = _rep.table, ids = (n) => [t.col(n).id]; SM.app.closeReport(_ow); const rep = window._ow = SM.app.openReport(SM.platforms.get('bivariate'), { roles: { y: ids('log wage'), x: ids('g300'), by: ids('sex') }, options: { npmc: [{ method: 'dunn_all', control: null }] } }, t); await new Promise(r => rep.on('done', r)); await settle();
+      const X = t.col('g300').values, S = t.col('sex').values, of = {}; X.forEach((v, i) => { (of[S[i]] = of[S[i]] || new Set()).add(v); }); const k = Object.values(of).map(s => s.size * (s.size - 1) / 2), n = SM.app.tables.length;
+      await item(pairsOf(), 'Make Combined Data Table (2 groups)'); for (let i = 0; i < 300 && SM.app.tables.length === n; i++) await new Promise(r => setTimeout(r, 20)); const c = SM.app.tables[SM.app.tables.length - 1], by = {}; c.columns[0].values.forEach(v => { by[v] = (by[v] || 0) + 1; });
+      return { rows: c.nrows, want: k[0] + k[1], by: Object.values(by).sort(), each: k.sort(), names: c.columns.slice(0, 3).map(q => q.name), whole: c.columns.every(q => q.values.every(v => v != null)) };''')
+    check('By sex: the pairs of both groups in one data table, each with its group and all its values', (r['rows'], r['by'], r['names'], r['whole']), (r['want'], r['each'], ['By', 'Level', '- Level'], True))
+
+    # ---- the circles: one trace for each colour, each circle of its own level's size, and named
+    r = await ev(page, '''_rep.table.addColumn(new SM.Column({ name: 'u31', dataType: 'character', values: Array.from({ length: 1500 }, (_, i) => 'L' + String(Math.min(30, Math.floor((Math.sqrt(1 + 8 * i / 3) - 1) / 2))).padStart(2, '0')) }));     // (3, 6, 9, ... rows)
+      const r = await oneway('u31', { compare: [{ method: 'dunnett', control: null }] }), p = r.rep.plots[0], g = p.box, on = g.data.map((d, i) => [d, i]).filter(([d]) => d.xaxis === 'x2'), G = groups('u31'), mean = G.map(v => v.reduce((a, b) => a + b, 0) / v.length), F = g._fullLayout;
+      const s2 = G.reduce((a, v, i) => a + v.reduce((c, u) => c + (u - mean[i]) ** 2, 0), 0) / (1500 - 31), q = [..._ow.body.querySelectorAll('table.sm-rt')].map(x => x._rt).find(x => x.columns.some(c => c.label === '|d|')).rows[0].q, out = { traces: on.length, n: 0, wrong: 0, round: 0, said: 0 };
+      g.scrollIntoView({ block: 'center' });
+      for (const [d, at] of on) { let from = 0; for (let e = 0; e <= d.y.length; e++) if (e === d.y.length || d.y[e] == null) { const y = d.y.slice(from, e), x = d.x.slice(from, e), i = at - on[0][1] + 12 * Math.round(from / 74), lo = Math.min(...y), hi = Math.max(...y), r0 = q * Math.sqrt(s2 / G[i].length);
+          out.n++; if (Math.abs((lo + hi) / 2 - mean[i]) > 1e-9 || Math.abs((hi - lo) / 2 - r0) > 1e-9) out.wrong++;
+          const w = (Math.max(...x) - Math.min(...x)) * F.xaxis2._length / (F.xaxis2.range[1] - F.xaxis2.range[0]), h = (hi - lo) * F.yaxis._length / (F.yaxis.range[1] - F.yaxis.range[0]); if (Math.abs(w / h - 1) < 0.05) out.round++;
+          if (i % 7 === 0) { Plotly.Fx.hover(g, [{ curveNumber: at, pointNumber: from + 5 }], ['x2y']); await settle(); const s = [...g.querySelectorAll('.hoverlayer text')].map(e => e.textContent).join(' '); if (s.startsWith(`L${String(i).padStart(2, '0')}: mean ${SM.util.fmt(mean[i])}, radius ${SM.util.fmt(r0)}`)) out.said++; }
+          from = e + 1; }
+      } return out;''')
+    check("Dunnett's circles for 31 levels of 3 to 105 rows: twelve traces, and a circle for each level at its mean, with its own radius", (r['traces'], r['n'], r['wrong']), (12, 31, 0))
+    check('... round on the screen, and each says its level, its mean and its radius', (r['round'], r['said']), (31, 5))
+
+    # ---- 1500 levels of one row: every pair there is
+    r = await ev(page, '''let longest = 0, last = performance.now(); const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 50);
+      const r = await oneway('person', { npmc: [{ method: 'wilcoxon', control: null }] }), tb = pairsOf(), V = _rep.table.col('log wage').values, rows = tb._rt.rows; let bad = 0, most = -1e9; for (const q of rows) { const d = V[q.i] - V[q.j]; if (Math.abs(q.hl - d) > 1e-12 || q.diff !== Math.sign(d) || q.lower !== null) bad++; most = Math.max(most, q.hl); }
+      press(tb, 'Hodges-Lehmann'); const up = press(tb, 'Hodges-Lehmann')[6] === SM.util.fmt(most); clearInterval(beat); return { quick: r.ms < 10000, still: longest < 4000, rows: rows.length, shown: tb.tBodies[0].rows.length, bad, up, copy: await item(tb, 'Copy Table') };''')
+    check('Wilcoxon Each Pair of 1500 levels: drawn within 10 seconds, the page never still for 4', (r['quick'], r['still']), (True, True))
+    check('... 1,124,250 pairs, each with its own shift, 5,000 on show, and sorted by a press', (r['rows'], r['bad'], r['shown'], r['up']), (1124250, 0, 5001, True))
+    check('... too many to copy: said', r['copy'], 'This table has 1,124,250 rows, more than the 100,000 that are copied: make a data table of it instead')
+
+    # ---- Compare Rates
+    r = await ev(page, '''const t = _rep.table, ids = (n) => [t.col(n).id], t0 = performance.now(); SM.app.closeReport(_ow); const rep = window._ow = SM.app.openReport(SM.platforms.get('bivariate'), { roles: { y: ids('education'), x: ids('g300') }, options: { rates: { exposure: t.col('experience').id, compare: 'ratio', method: 'score', ci: 'score', control: null } } }, t); await new Promise(r => rep.on('done', r));
+      const ms = performance.now() - t0, tb = pairsOf(), X = t.col('g300').values, C = t.col('education').values, E = t.col('experience').values, names = t.levels(t.col('g300')), c = new Map(names.map(v => [v, 0])), e = new Map(c); X.forEach((v, i) => { if (E[i] > 0) { c.set(v, c.get(v) + C[i]); e.set(v, e.get(v) + E[i]); } });
+      const rows = tb._rt.rows, z = 1.959963984540054; let bad = 0; for (const q of rows) { const c1 = c.get(q.a), c2 = c.get(q.b), s = e.get(q.b) / e.get(q.a), n = c1 + c2; let d = Math.abs(q.estimate / (c1 / c2 * s) - 1); for (const v of [q.lower / s, q.upper / s]) d = Math.max(d, Math.abs((c1 - c2 * v) ** 2 / (z * z * n * v) - 1)); if (!(d < 1e-8)) bad++; }
+      return { quick: ms < 8000, rows: rows.length, shown: tb.tBodies[0].rows.length, bad, rising: rows.every((q, i) => !i || rows[i - 1].p <= q.p), said: saying(/^44,850 pairs, .* at first those with the smallest p-values/).length };''')
+    check('Compare Rates, 300 levels: within 8 seconds every pair, its ratio, and limits at which its score test gives 0.05', (r['quick'], r['rows'], r['bad']), (True, 44850, 0))
+    check('... the smallest p-values first, 5,000 on show, and the note', (r['rising'], r['shown'], r['said']), (True, 5001, 1))
+
+    # ---- two levels of 70,000 rows: counts that whole numbers of 32 bits, which the browser's Python has, do not hold
+    r = await ev(page, '''let s = 7; const u = () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648, n = 70000, part = (m) => Float64Array.from({ length: n }, () => Math.round(100 * (m + Math.sqrt(-2 * Math.log(u() + 1e-12)) * Math.cos(6.283185307 * u()))) / 100).sort(), a = part(0), b = part(0.05);
+      const t = SM.app.addUnique(new SM.Table({ name: 'two', columns: [new SM.Column({ name: 'v', dataType: 'numeric', values: [...a, ...b] }), new SM.Column({ name: 'h', dataType: 'character', values: Array.from({ length: 2 * n }, (_, i) => (i < n ? 'a' : 'b')) })] })), q = (await SM.engine.call('bivariate.oneway_nonpar_mc', { y: 'v', x: 'h', rows: null, method: 'wilcoxon', control: null }, t)).pairs[0];
+      const count = (d, equal) => { let total = 0; for (const v of b) { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1, e = a[mid] - v; if (e < d || (equal && e === d)) lo = mid + 1; else hi = mid; } total += lo; } return total; };
+      const m = n * n, c = Math.floor(m / 2 - 1.959963984540054 * Math.sqrt(m * (2 * n + 1) / 12)), wins = m - (count(0, false) + count(0, true)) / 2, at = (d, place) => count(d, false) <= place && place < count(d, true);
+      return { places: [at(q.hl, m / 2 - 1), at(q.hl, m / 2), at(q.lower, c - 1), at(q.upper, m - c)], ranks: Math.abs(q.diff - (wins / m - 0.5) * 2 * n) < 1e-6, low: q.lower < q.hl && q.hl < q.upper };''')
+    check('two levels of 70,000 rows: the shift and its limits stand at their places among 4.9 billion differences', r, {'places': [True] * 4, 'ranks': True, 'low': True})
 
 
 async def main():

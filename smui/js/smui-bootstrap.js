@@ -122,10 +122,13 @@
     return { label: named ? `Bootstrap ${column.label}…` : 'Bootstrap…', disabled: !ok, action: () => ask(tbl, column) };
   }
 
+  const MOST = 5000;      // rows of a table, each a column of the results
   async function ask(tbl, column) {
     const L = locate(tbl);
     const g = L && groupOf(L);
     if (!g) { SM.ui.toast('This table cannot be found again in its report', { error: true }); return; }
+    const n = tbl._rt.rows.length;
+    if (n > MOST) { SM.ui.toast(`Bootstrap makes a column of every row of the table, ${n.toLocaleString('en-US')} here: it takes tables of ${MOST.toLocaleString('en-US')} rows at most`, { error: true }); return; }
     const v = await SM.ui.form({
       title: 'Bootstrap', info: 'p:bootstrap',
       lead: `Resample the ${g.rows.length} rows of the report with replacement, run ${L.report.platform.label} again on each sample, and collect ${statName(L, column)} of every row of this table.`,

@@ -951,7 +951,7 @@ async def main():
     check('... the row of more rows spans it too', r['more'], [1, 3, '… 1 more rows (right click: Make into Data Table)'])
     check('... cellClass marks its cells as the others', r['marks'], [True, True, True])
     check('... the menu on its heading: Columns, Bootstrap of the column it draws; Sort by Column without it', (r['menu']['labels'][0], r['menu']['labels'][-1], r['menu']['sorts']), ('Columns', 'Bootstrap Amount…', ['Name', 'Amount']))
-    check('... sorting keeps the bars with their rows (missing last)', r['sorted'], [['c', '0', None], ['b', '0', None], ['g', '0.125', 12.5], ['f', '0.25', 25], ['a', '0.5', 50], ['e', '0', None], ['h', '1', 100]])
+    check('... sorting keeps the bars with their rows (missing last, and NaN with them)', r['sorted'], [['c', '0', None], ['b', '0', None], ['g', '0.125', 12.5], ['f', '0.25', 25], ['a', '0.5', 50], ['h', '1', 100], ['d', '0', None]])
     check('... no data: tbl._rt, Copy Table\'s text (every row of it), Make into Data Table', (r['data'], r['all'], r['text'][0], len(r['text']), r['made']), (['Name', 'Amount'], ['Name', 'Amount'], 'Name\tAmount', 9, ['Name', 'Amount']))
     check('... hidden: true starts it hidden, unchecked in Columns, which shows it', r['hidden'], {'before': [2, 0], 'checkedBefore': 'false', 'after': [3, 3, 1]})
     check('... every value zero: tracks and no bars', r['zero'], [2, 0, ['0', '0']])

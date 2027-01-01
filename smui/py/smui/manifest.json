@@ -11,6 +11,7 @@
     "xport.py",
     "jmp.py",
     "distribution.py",
+    "multcomp.py",
     "bivariate.py",
     "fit_model.py",
     "mixed.py",

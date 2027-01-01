@@ -3,7 +3,8 @@
 
 The suites of the page itself (SUITES below: its grid, its keyboard, its
 files, its reports' tables), those of times of day and of dates, with their
-graphs and the engine's statistics, and that of what comes late, whole, with
+graphs and the engine's statistics, that of what comes late, and that of a
+column with very many levels, whole, with
 the checks they have for Chrome. This puts Safari's engine where cdp.py has Chrome: WKWebViews that are on no screen
 (webkit-page.swift, built here with swiftc). Presses and keys are real ones,
 sent to the page's own window, and nobody else's keyboard or mouse is touched.
@@ -40,7 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cdp  # noqa: E402
 
-SUITES = ['cells', 'colpanel', 'keyboard', 'undo', 'find', 'paste', 'import', 'files', 'reportbar', 'filter', 'save', 'times', 'dates', 'late']
+SUITES = ['cells', 'colpanel', 'keyboard', 'undo', 'find', 'paste', 'import', 'files', 'reportbar', 'filter', 'save', 'times', 'dates', 'late', 'manylevels']
 SHOTS = os.environ.get('SMUI_WK_SHOTS')
 
 # What the page has to say of itself, before its own scripts; and what cannot
@@ -86,6 +87,18 @@ FIRST = r"""
     e.dispatchEvent(new PointerEvent('pointerdown', point(x, y, { ...finger, buttons: 1 })));
     e.dispatchEvent(new PointerEvent('pointerup', point(x, y, finger)));
     for (const kind of ['mousemove', 'mousedown', 'mouseup', 'click']) at(x, y).dispatchEvent(new MouseEvent(kind, point(x, y, { button: 0, buttons: kind === 'mousedown' ? 1 : 0, detail: kind === 'mousemove' ? 0 : 1 })));
+  };
+
+  /* A thing dragged and dropped; whether it can be dragged, and is taken there. */
+  window.__drag = (x0, y0, x1, y1) => {
+    const from = at(x0, y0), dataTransfer = new DataTransfer(), say = (e, kind, x, y) => e.dispatchEvent(new DragEvent(kind, point(x, y, { dataTransfer })));
+    if (!from.closest('[draggable="true"]') || !say(from, 'dragstart', x0, y0)) return false;
+    const to = at(x1, y1);
+    say(to, 'dragenter', x1, y1);
+    const taken = !say(to, 'dragover', x1, y1);
+    if (taken) say(to, 'drop', x1, y1);
+    say(from, 'dragend', x1, y1);
+    return taken;
   };
 
   /* A phone's styles, asked for: the rules that are for a finger are there without one. */
@@ -169,6 +182,7 @@ class Page(cdp.Page):
         self.first = [FIRST]
         self.phone = False
         self.finger = None
+        self.stands = False
 
     async def ev(self, expr, timeout=120):
         body = (f'const v = await (0, eval)({json.dumps(expr)}); return JSON.stringify([v === undefined ? null : v,'
@@ -184,7 +198,12 @@ class Page(cdp.Page):
     async def shot(self, path):
         await self.p.told('SHOT', self.number, os.path.abspath(path))
 
+    async def drag_to(self, x0, y0, x1, y1):
+        return await self.ev(f'__drag({x0}, {y0}, {x1}, {y1})')
+
     async def close(self):
+        if self.stands:
+            return
         await self.ev('0')      # (what the page still has to say)
         if SHOTS:
             os.makedirs(SHOTS, exist_ok=True)
@@ -213,6 +232,10 @@ class Page(cdp.Page):
         return {}
 
     _Emulation_setTouchEmulationEnabled = _Input_setInterceptDrags = _nothing
+
+    async def _Runtime_terminateExecution(self, p):
+        """A page that stands still cannot be stopped here: it ends with the program."""
+        self.stands = True
 
     async def _Page_navigate(self, p):
         await self.p.told('LOAD', self.number, p['url'])
