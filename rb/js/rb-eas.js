@@ -90,6 +90,36 @@ function openedOnlyHere(fileKey) {
 
 /* ── the archive ─────────────────────────────────────────────────────── */
 
+/** The letters past ASCII of code page 850, DOS's for western Europe: a Windows there still names files in archives by it. */
+const EAS_ZIP_CP850 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0';
+
+/** The letters and signs past ASCII that files have in their names there. */
+const EAS_ZIP_LETTERS = new Set('åäöÅÄÖéèêëüçàâæøÆØÉÜßáíóúñµ°²³±§½–');
+
+/**
+ * The names in an archive's directory, which says of a name that it is UTF-8 or
+ * nothing at all. UTF-8 it may be all the same, from a Mac or from Unix. Else
+ * it is in code page 850, as Windows' own ZIP folders and 7-Zip write it, or,
+ * from some programs, in Windows-1252. In the wrong one of the two hardly a
+ * letter comes out that names have, and one program wrote them all: they are
+ * read in the one that gives more of them, and where that does not tell, in
+ * the former.
+ *
+ * @param {Array<{called: Uint8Array, flags: number}>} found
+ * @returns {string[]}
+ */
+function easZipNames(found) {
+  const names = found.map(({ called, flags }) => {
+    try { return UTF8_STRICT.decode(called); } catch (_) { return flags & 0x0800 ? new TextDecoder('utf-8').decode(called) : null; }
+  });
+  const unsaid = found.filter((_, i) => names[i] === null).map(({ called }) => called);
+  const cp850 = (bytes) => Array.from(bytes, byte => (byte > 0x7f ? EAS_ZIP_CP850[byte - 0x80] : String.fromCharCode(byte))).join('');
+  const windows1252 = (bytes) => WINDOWS_1252.decode(bytes);
+  const lettersBy = (read) => unsaid.reduce((n, bytes) => n + [...read(bytes)].filter(letter => EAS_ZIP_LETTERS.has(letter)).length, 0);
+  const read = lettersBy(windows1252) > lettersBy(cp850) ? windows1252 : cp850;
+  return names.map((name, i) => (name === null ? read(found[i].called) : name).replace(/\\/g, '/'));
+}
+
 /**
  * The entries of a ZIP archive, by name, with forward slashes: Ecolego 5
  * wrote its archives on Windows with backslashes. Nothing is unpacked here.
@@ -127,8 +157,7 @@ function easZipEntries(bytes) {
     }
   }
 
-  const decoder = new TextDecoder('utf-8');
-  const entries = new Map();
+  const found = [];
   for (let i = 0; i < count; i++) {
     if (!Number.isSafeInteger(at) || at < 0 || at + 46 > bytes.length
         || view.getUint32(at, true) !== EAS_ZIP_CENTRAL) {
@@ -144,7 +173,7 @@ function easZipEntries(bytes) {
     let local = view.getUint32(at + 42, true);
     const next = at + 46 + nameLength + extraLength + commentLength;
     if (next > bytes.length) throw damaged('its directory runs past the end of the file');
-    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength)).replace(/\\/g, '/');
+    const called = bytes.subarray(at + 46, at + 46 + nameLength);
 
     // ZIP64 sizes, where the 32-bit ones are saturated: in this order, and
     // only those that are.
@@ -156,7 +185,7 @@ function easZipEntries(bytes) {
           let q = p + 4;
           const last = Math.min(p + 4 + length, stop);
           const take = () => {
-            if (q + 8 > last) throw damaged(`the sizes of ${name} are damaged`);
+            if (q + 8 > last) throw damaged(`the sizes of ${easZipNames([{ called, flags }])[0]} are damaged`);
             const v = Number(view.getBigUint64(q, true));
             q += 8;
             return v;
@@ -170,6 +199,11 @@ function easZipEntries(bytes) {
       }
     }
     at = next;
+    found.push({ called, flags, method, packed, size, local });
+  }
+  const entries = new Map();
+  for (const [i, name] of easZipNames(found).entries()) {
+    const { flags, method, packed, size, local } = found[i];
     if (!name.endsWith('/')) entries.set(name, { name, flags, method, packed, size, local });
   }
   return entries;

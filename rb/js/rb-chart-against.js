@@ -72,16 +72,18 @@ function vectorsNear(from, lengths) {
 
 /**
  * The places that a dataset near one drawn gives (placesOf). Of a file read a
- * piece at a time they may still have to come: null then, and the preview is
- * drawn again when they have.
+ * piece at a time they may still have to come, and of one in memory what
+ * unpacks them: null then, and the preview is drawn again when they have.
  */
 function placesAgainst(fileKey, path, data) {
-  const places = placesOf(fileKey, path);
+  const file = loadedFiles[fileKey];
+  const state = lazyStateOf(file);
+  const unpacks = state ? null : rbPluginsOf([FileService.get(file, path)]);
+  const places = unpacks ? undefined : placesOf(fileKey, path);
   if (places !== undefined) return places;
-  const state = lazyStateOf(loadedFiles[fileKey]);
-  if (!state || state.unread.has(path)) return null;
-  state.ensureGroup(rbLazyDirname(path)).then(() => state.ensureValues([path])).then(() => {
-    if (state.values.has(path) && currentPdfHistogramData === data) redrawHistogram();
+  if (!unpacks && (!state || state.unread.has(path))) return null;
+  (unpacks || state.ensureGroup(rbLazyDirname(path)).then(() => state.ensureValues([path])).then(() => state.values.has(path))).then((there) => {
+    if (there && currentPdfHistogramData === data) redrawHistogram();
   }).catch(e => ignoreFailure('placesAgainst', e));
   return null;
 }

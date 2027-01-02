@@ -815,16 +815,30 @@ function driveReadFailureText(file, err) {
 }
 
 /**
+ * What a Drive file is to be called here: what it is open as, where it is open
+ * already, and else a name that no other file open has. Two files of one name
+ * are two files, from two folders or from one (Drive lets one hold both): it
+ * is the ID that says which is which.
+ *
+ * @param {{id: string, name: string}} file - From driveDocument
+ * @returns {Partial<FileSource> & {name: string, as: string}} For fileCameFrom (rb-source.js)
+ */
+function driveFileSource(file) {
+  return _fileSources.find(({ drive, opens }) => drive === file.id && [...opens].some(([key, was]) => loadedFiles[key] === was))
+    || { name: file.name, as: freeFileName(file.name), drive: file.id };
+}
+
+/**
  * The worker, asked for one Drive file as rbLazyCall asks it, with what goes
  * wrong over the network said to the reader. (A failed open is said by
  * openDriveFiles.)
  *
- * @param {object} file - From driveDocument
+ * @param {string} name - What the file is called here
  * @returns {function(string, Object): Promise}
  */
-function driveLazyCall(file) {
+function driveLazyCall(name) {
   const ask = rbLazyCallTelling((why) => {
-    const text = driveReadFailureText(file, why);
+    const text = driveReadFailureText({ name }, why);
     if (text) reportFailure('googleDrive:read', new Error(why), { userMessage: text });
   });
   return (cmd, args) => {
@@ -854,7 +868,8 @@ async function openDriveFileLazily(file) {
   if (!request) {
     throw new Error('Google’s access has run out (it lasts an hour). Click Google Drive and pick the file again.');
   }
-  const call = driveLazyCall(file);
+  const source = driveFileSource(file);
+  const call = driveLazyCall(source.as);
   let opened;
   try {
     opened = await call('open', { remote: { url: request.url, headers: request.headers, size: file.size }, end });
@@ -862,7 +877,8 @@ async function openDriveFileLazily(file) {
     throw new Error(driveReadFailureText(file, err) || hdf5OpenError(file.name, err, head, file.size).message);
   }
   driveLazyFiles.set(opened.fid, file);
-  const name = await registerLazyFile(file.name, opened, call, 'googleDrive:lazy');
+  const name = await registerLazyFile(source.as, opened, call, 'googleDrive:lazy');
+  fileCameFrom(source, [name]);
   if (end) noteReadPastEnd(name, end, null);
   return name;
 }
@@ -964,8 +980,9 @@ async function openDriveFiles(files) {
           setFileLoadProgress(length ? read / length : null,
             `${count}${file.name} — ${kvotFormatBytes(read)}${length ? ` of ${kvotFormatBytes(length)}` : ''}`);
         });
-        await ingestFileBuffer(file.name, buffer, 'googleDrive:load');
-        kvotTrace('[googleDrive] Opened', file.name);
+        const source = driveFileSource(file);
+        fileCameFrom(source, await ingestFileBuffer(source.as, buffer, 'googleDrive:load'));
+        kvotTrace('[googleDrive] Opened', source.as);
       } catch (err) {
         reportFailure('googleDrive:load', err, { told: notOpened(file.name, err, ' from Google Drive') });
       }

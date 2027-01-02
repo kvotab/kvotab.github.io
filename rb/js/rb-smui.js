@@ -75,8 +75,8 @@ function rbSelectionPayload() {
   if (multiSelectMode && selectedDatasets.length) return { mode: 'multi', items: selectedDatasets.slice() };
   if (selectedGroups.length > 1) return { mode: 'groups', items: selectedGroups.slice() };
   if (!selectedDatasetPath) return null;
-  const files = getEffectiveFiles();
-  const node = files.length ? FileService.get(loadedFiles[files[0]], selectedDatasetPath) : null;
+  const fileKey = getEffectiveFiles().find(key => checkDatasetExistsInFile(loadedFiles[key], selectedDatasetPath));
+  const node = fileKey ? FileService.get(loadedFiles[fileKey], selectedDatasetPath) : null;
   const isGroup = node ? node.type === 'Group' : (selectedIsRadionuclidesGroup || !selectedDatasets.length);
   return { mode: isGroup ? 'group' : 'single', path: selectedDatasetPath };
 }
@@ -685,7 +685,7 @@ async function rbBuildPackage(plan, n, onProgress) {
       const called = plan.called(fk, timePath);
       const t = FileService.get(file, timePath);
       const lazy = lazyStateOf(file);
-      if (lazy && t && t.type === 'Dataset') await lazy.ensureValues([timePath]);
+      if (t && t.type === 'Dataset') await (lazy ? lazy.ensureValues([timePath]) : rbPluginsOf([t]));
       const v = t && t.type === 'Dataset' ? rbValuesOf(t) : {};
       if (!v.data || Array.isArray(v.data) || !Array.isArray(t.shape) || t.shape.length !== 1) {
         timeOf.set(key, null);
@@ -732,7 +732,7 @@ async function rbBuildPackage(plan, n, onProgress) {
     if (rbPdfSpecs(it.node)) {
       const lazy = lazyStateOf(file);
       if (lazy) await lazy.ensureValues([it.path]);
-      else await rbEnsurePlugins(it.node);
+      else await rbPluginsOf([it.node]);
     }
     const s = rbSamplesOf(it, n, notes);
     if (s) samples.push({ it, s });
@@ -826,7 +826,7 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
           else {
             const lazy = lazyStateOf(loadedFiles[child.item.fileKey]);
             if (lazy) await lazy.ensureValues([child.item.path]);
-            else await rbEnsurePlugins(child.item.node);
+            else await rbPluginsOf([child.item.node]);
             v = rbValuesOf(child.item.node);
           }
           if (!v.data) { notes.push(`${child.item.called}: ${v.why}`); unread++; continue; }
@@ -860,14 +860,6 @@ async function rbWritePackage(root, total, onProgress, notes, rootAttrs) {
   } finally {
     try { FS.unlink(path); } catch (e) { ignoreFailure('rbWritePackage', e); }
   }
-}
-
-/** The decompressors a dataset of a file in memory needs, installed before it is read. */
-async function rbEnsurePlugins(node) {
-  let filters = [];
-  try { filters = node.filters || []; } catch (_) { return; }
-  const wanted = filters.map(f => RB_PLUGIN_BY_FILTER[f.id]).filter(p => p && !_rbPluginsInstalled.has(p));
-  if (wanted.length) await Promise.all(wanted.map(rbInstallPlugin));
 }
 
 /* ── the tab in smui.html ───────────────────────────────────────────────── */

@@ -584,8 +584,10 @@ function chartBegins() {
  *
  * @returns {{what: string, path: string, fileKey: string, why: string, rest?: boolean}[]}
  *   what: 'dataset'; 'list', what a group holds, or with `rest` what else than
- *   can be listed; or 'time', the time points of what is drawn of a file: `why`
- *   is '' where the file has none (whyUnread)
+ *   can be listed; 'pdf', a dataset's distribution (pdfNotDrawn); 'time',
+ *   the time points of what is drawn of a file: `why` is '' where the file has
+ *   none (whyUnread); or 'realisations', `count` values of a dataset's that
+ *   are no numbers
  */
 function leftOutOfChart() {
   return _leftOut;
@@ -605,25 +607,36 @@ function leftOutText(list, traces = []) {
   const which = traces.length ? ', which' : '';
   const leaf = (path) => path.split('/').pop() || path;
   // A dataset by its name, or with its group's where the chart is of more groups than one
-  const groups = new Set([...list.filter(it => it.what === 'dataset').map(it => it.path), ...traces.map(t => t._path).filter(Boolean)].map(rbLazyDirname));
+  const groups = new Set([...list.filter(it => it.what === 'dataset' || it.what === 'realisations').map(it => it.path), ...traces.map(t => t._path).filter(Boolean)].map(rbLazyDirname));
   const named = (path) => (groups.size > 1 ? path.split('/').slice(-2).join('/') : leaf(path));
   const clauses = [];
+  const missing = traces.length ? list.filter(it => it.what === 'realisations') : [];
   const alike = new Map();   // the datasets left out for the same reason are named together
   for (const it of list) {
     if (it.what === 'list') clauses.push(`${it.rest ? 'what else' : 'what'} ${leaf(it.path)}${inFile(it)} holds${which} cannot be listed: ${it.why}`);
+    else if (it.what === 'realisations') continue;
+    else if (it.what === 'pdf') clauses.push(`the distribution of ${leaf(it.path)}${inFile(it)} cannot be drawn: ${it.why}`);
     else if (it.what === 'time' && traces.length) clauses.push(`${it.fileKey}, ${it.why ? `whose time points (${it.path}) cannot be read: ${it.why}` : `which has no time points (${it.path})`}`);
     else if (it.what === 'time') clauses.push(it.why ? `the time points (${it.path})${inFile(it)} cannot be read: ${it.why}` : `${several ? it.fileKey : 'the file'} has no time points (${it.path})`);
     else if (alike.has(it.why)) alike.get(it.why).push(it);
     else alike.set(it.why, [it]);
   }
-  for (const [why, items] of alike) {
+  const together = (items) => {
     const alone = new Set(items.map(it => `${named(it.path)}|${it.fileKey}`)).size === items.length;
     const names = items.map(it => `${alone ? named(it.path) : it.path}${inFile(it)}`);
     const shown = names.length > 8 ? [...names.slice(0, 7), `${names.length - 7} more`] : names;
-    clauses.unshift(`${shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0]}${which} cannot be read: ${why}`);
+    return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0];
+  };
+  for (const [why, items] of alike) clauses.unshift(`${together(items)}${which} cannot be read: ${why}`);
+  const unread = clauses.length > 0;
+  if (missing.length) {
+    const count = missing.reduce((n, it) => n + it.count, 0);
+    clauses.push(`${valuesCount(count)} value${count === 1 ? '' : 's'} among the realisations of ${together(missing)}, which ${count === 1 ? 'is no number' : 'are no numbers'}`);
   }
+  if (!clauses.length) return '';
   return `${traces.length ? 'Not in the chart' : 'No chart'}: ${clauses.join('; ')}.`
-    + (traces.some(t => t._summed) ? ' The Total is the sum of the others.' : '');
+    + (unread && traces.some(t => t._summed) ? ' The Total is the sum of the others.' : '')
+    + (missing.length ? ' Each mean and band is of the others.' : '');
 }
 
 /** The note above the chart of what it leaves out, or of why there is none; without any, none. */
@@ -631,7 +644,7 @@ function sayLeftOut(list = [], traces = []) {
   const note = document.getElementById('chartLeftOut');
   if (!note) return;
   note.textContent = leftOutText(list, traces);
-  note.hidden = !list.length;
+  note.hidden = !note.textContent;
   note.classList.remove('plain');
 }
 

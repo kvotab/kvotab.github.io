@@ -35,7 +35,10 @@ has among them, and one file sound and damaged in each of its ways -- and one it
 makes with h5py of what is awkward to carry: NaN, the infinities, -0, 64-bit
 integers past 2^53, text that is not ASCII, soft, broken and external links, a
 compound, a 2-D and an LZF dataset, and one stored in pieces, packed, with a
-scale along one of its dimensions and a label on the other. 11 checks.
+scale along one of its dimensions and a label on the other; and three that the
+site's `test-found.py` writes, of texts marked as ASCII, of numbers that h5wasm has
+no way to read and of datatypes with a name. The functions that both have are
+compared too, word for word. 15 checks.
 
 Needs the site's server and Chrome, as in `rb/tests/README.md`:
 

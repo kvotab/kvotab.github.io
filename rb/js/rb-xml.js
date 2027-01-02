@@ -48,24 +48,26 @@ function isXmlFile(fileName, buffer) {
   return docSniff(buffer) === 'xml';
 }
 
-/** A token's number, or undefined when it is not one. */
+/** A token's number (docNumber), or undefined when it is not one. */
 function xmlNumber(token) {
-  if (XML_NUMBER.test(token) && !XML_NOT_NUMBER.test(token)) return Number(token.replace(/[dD]/, 'e'));
+  if (XML_NUMBER.test(token) && !XML_NOT_NUMBER.test(token)) return docNumber(token.replace(/[dD]/, 'e'));
   if (XML_SPECIAL.test(token)) return /nan/i.test(token) ? NaN : token.startsWith('-') ? -Infinity : Infinity;
   return undefined;
 }
 
-/** Text that is numbers -- one, or a list between spaces, | or ; -- as doubles; else null. */
+/** Text that is numbers -- one, or a list between spaces, | or ; -- and the type they are written as; else null. */
 function xmlNumbers(text) {
   const tokens = text.split(/[\s|;]+/).filter(Boolean);
   if (!tokens.length || tokens.length > 1e8) return null;
   const out = new Float64Array(tokens.length);
+  let long = false;
   for (let k = 0; k < tokens.length; k++) {
     const v = xmlNumber(tokens[k]);
     if (v === undefined) return null;
-    out[k] = v;
+    if (typeof v === 'bigint') long = true;
+    else out[k] = v;
   }
-  return out;
+  return long ? docWholeNumbers(tokens.map(xmlNumber)) : { dtype: '<d', values: out };
 }
 
 /** An element's own text, beside its elements: its text and CDATA, trimmed and joined. */
@@ -101,7 +103,7 @@ function xmlIsRecord(el) {
 /** Text as the dataset it is written as: numbers when it is numbers, else a string. */
 function xmlTextDataset(ctx, text, attrs) {
   const numbers = xmlNumbers(text);
-  if (numbers) return docDataset(ctx, attrs, numbers.length === 1 ? [] : [numbers.length], '<d', () => numbers);
+  if (numbers) return docDataset(ctx, attrs, numbers.values.length === 1 ? [] : [numbers.values.length], numbers.dtype, () => numbers.values);
   return docDataset(ctx, attrs, [], 'S', () => [text]);
 }
 

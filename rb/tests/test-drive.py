@@ -49,6 +49,10 @@ Checked:
     read whole; a MAT-file still read whole; and when Google stops taking the
     token, the next read says so, and once Google gives a new one the worker
     reads on with it, the file open all the while;
+  - two files of one name, whole or a piece at a time, open side by side, each
+    with its own values; one of them picked again is read again in its place,
+    a file from the disk of that name opens beside them, neither is kept for
+    the next visit, and what is said of one names it as it is called here;
   - opened by "Open with" in Drive (its `state` in the address), the page
     opens the dialog by itself, saying what Drive asked for, takes the request
     out of the address, and asks Drive nothing before Open; Open asks Google
@@ -250,6 +254,16 @@ DRIVE_FILES = {
     'fileL': ('application/x-hdf5', fixture('sample-a.h5'), None),
     'fileB': ('application/x-hdf5', big_file(), None),
 }
+
+
+def first_value(fid):
+    """The first number of one dataset of a sample file, which its two fixtures have each their own of."""
+    import io
+    import h5py
+    with h5py.File(io.BytesIO(DRIVE_FILES[fid][1]), 'r') as f:
+        return float(f['/biosphere/vault_A/mire/total/Ac-227'][0, 0])
+
+
 # id: the name the Drive API gives the file, asked for its details
 DRIVE_NAMES = {'fileA': 'sample-a.h5', 'fileM': 'matlab-v7.mat', 'fileJ': 'runs.json',
                'fileS': 'results/b.h5', 'fileL': 'big-a.h5', 'fileB': 'big.h5'}
@@ -856,6 +870,60 @@ async def main():
             check('once Google gives a new token, the same read works', await page.ev(BIG % 1), 655360)
             check('with the new token', [d['auth'] for d in page.drive[seen:] if d['id'] == 'fileB'],
                   [f'Bearer {TOKEN2}'])
+            await page.ev("localStorage.removeItem('kvot-rb-lazy'); true")
+
+            # --- files of one name ---------------------------------------------
+            # Each of two folders can hold a results.h5; so can one folder, twice.
+            page.valid_tokens = {TOKEN}
+            FIRST = """(async (names) => {
+              const path = '/biosphere/vault_A/mire/total/Ac-227', first = [];
+              for (const name of names) {
+                const file = loadedFiles[name], lazy = file && lazyStateOf(file);
+                if (lazy) { await lazy.ensureGroup(path.slice(0, path.lastIndexOf('/'))); await lazy.ensureValues([path]); }
+                first.push(!file ? null : (lazy ? lazy.value(path) : file.get(path).value)[0]);
+              }
+              return first;
+            })(%s)"""
+            first_a, first_b = first_value('fileA'), first_value('fileS')
+            one = doc('fileA', 'results.h5', 'application/x-hdf5', size_a)
+            other = doc('fileS', 'results.h5', 'application/x-hdf5', len(DRIVE_FILES['fileS'][1]))
+            for n, how in ((16, 'whole'), (17, 'a piece at a time')):
+                await page.load(n, CONFIG_JS)
+                await page.ev("localStorage.%s; true" % ("removeItem('kvot-rb-lazy')" if how == 'whole' else "setItem('kvot-rb-lazy', 'always')"))
+                before = await pick(page, picked(one, other))
+                errors_before = len(page.errors)
+                await page.click(BUTTON)
+                await settle(page, f"!{CHOOSE}.disabled")
+                await page.click('#driveChooseBtn')
+                await opened(page, before)
+                two = ['results.h5', 'results (2).h5']
+                check(f'two files of one name, read {how}, are open side by side', await page.ev('fileOrder.slice()'), two)
+                check('  each with the values of its own', await page.ev(FIRST % json.dumps(two)), [first_a, first_b])
+                check('  neither is kept for the next visit, which could not open it', await page.ev('visitNow()'), None)
+                await page.ev('window.__were = fileOrder.map(name => loadedFiles[name]); true')
+                before = await pick(page, picked(other))
+                await page.click(BUTTON)
+                await opened(page, before)
+                check('  one of them picked again is read again in its own place',
+                      [await page.ev('fileOrder.slice()'), await page.ev('fileOrder.map((name, i) => loadedFiles[name] === window.__were[i])'),
+                       await page.ev(FIRST % json.dumps(two))], [two, [True, False], [first_a, first_b]])
+                await page.ev("""(async () => {
+                  const r = await fetch('./rb/tests/fixtures/sample-b.h5');
+                  await openFiles([new File([await r.arrayBuffer()], 'results.h5')]); return true; })()""")
+                three = [*two, 'results (3).h5']
+                check('  and a file from the disk of that name opens beside them',
+                      [await page.ev('fileOrder.slice()'), await page.ev(FIRST % json.dumps(three))], [three, [first_a, first_b, first_b]])
+                check('nothing went wrong on the way', new_errors(page, errors_before), '')
+            before = await pick(page, picked(doc('fileB', 'results.h5', 'application/x-hdf5', size_b)))
+            await page.click(BUTTON)
+            await opened(page, before)
+            page.valid_tokens = {TOKEN2}
+            await page.ev("hideFailureBanner(); true")
+            await page.ev("""(async () => { const s = lazyStateOf(loadedFiles['results (4).h5']);
+              await s.ensureGroup('/runs'); await s.ensureValues(['/runs/d1']); return true; })()""")
+            check('of a file that can be read no further the name is said that it has here', await settle(page,
+                  "((document.querySelector('#failureBanner.show .failure-banner-text') || {}).textContent || '')"
+                  ".startsWith('Google’s access to results (4).h5 has run out')", True, tries=50))
             await page.ev("localStorage.removeItem('kvot-rb-lazy'); true")
 
             # --- opened by "Open with" in Google Drive -------------------------

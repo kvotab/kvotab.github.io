@@ -112,6 +112,14 @@ wherever it is met. The reader of large files, `js/rb-lazy-worker.js`, and the
 extension's, `../rb-vscode/src/reader.mjs`, have the same code; a test keeps the
 three the same.
 
+HDF5 has numbers that h5wasm has no way to read: whole ones of 24, 40, 48, 56 or
+128 bits, those with a point of 16 bits in an attribute or a compound, and a
+compound in which only some numbers have their highest byte first. h5wasm is told
+of numbers that it can take in their place, and what HDF5 has read is laid out as
+those before h5wasm has it (`readOddNumbers`, called by `hearHdf5`). Whole numbers
+past 64 bits come as text. A text marked as ASCII, as HDF5 marks one unless it is
+told otherwise, is read by its bytes, which are nearly always UTF-8 (`withTexts`).
+
 ## Tests
 
 The tests drive the page in a headless Chrome. `tests/characterise.py` records

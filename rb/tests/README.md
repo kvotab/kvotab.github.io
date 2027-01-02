@@ -204,8 +204,11 @@ that cannot be acted on is said, with the picker offered instead; a file
 Drive will not show the page is said and the rest still open; Cancel lets
 Drive's files go. Last, the dialog makes no offer to add the Data Browser to
 Drive's Open with menu: a grant of `drive.install` asked for by the page
-installs nothing, so that takes the Google Workspace Marketplace. The file
-with the 5 MB datasets is made in the test with h5py and numpy. 124 checks.
+installs nothing, so that takes the Google Workspace Marketplace. And files of
+one name: two from Drive, or one from there and one from the disk, are open side
+by side, each with its own values, and one of them picked again takes its own
+place. The file with the 5 MB datasets is made in the test with h5py and numpy.
+138 checks.
 RB_TEST_HTTP and RB_TEST_CDP choose other ports than 8765 and 9222.
 
     python3 test-drive.py
@@ -627,7 +630,8 @@ session -- the tree, a group's chart, a dataset's, a multi-selection, groups a
 panel each, a search -- is run on a file opened lazily and on the same file in
 memory, and must come out the same with nothing read before it was fetched.
 The size rule (lazy from 256 MB, or `localStorage['kvot-rb-lazy']` set to
-`always` or `never`) is checked on stand-ins.
+`always` or `never`) is checked on stand-ins, and the functions that the worker
+has copies of, as it cannot share the page's scripts, word for word.
 
     python3 test-lazy.py
 
@@ -768,9 +772,10 @@ made them, the faded and the framed, the figure's size from its Position in
 pixels or characters. An object clicked in the drawing is selected in the
 tree, and the drawing saves as SVG and PNG. Six figures MATLAB R2023a wrote
 (`fig_fixtures.m`: lines and a legend, a subplot of each kind, a window of
-controls, two figures in a file, a compact one, a tiled layout); three the
+controls, two figures in a file, a compact one, a tiled layout); four the
 test writes itself: one as releases before R2014b saved them, its legend an
-axes of its own, a hostile one, one nested too deep; and a `.fig` that is an
+axes of its own, a hostile one, one nested too deep, one with a line break in a
+legend and an image of three columns; and a `.fig` that is an
 Xfig drawing, refused.
 
     python3 test-fig.py
@@ -1184,7 +1189,7 @@ h5py, NumPy and scipy. 74 checks.
 parts and the way to each, its search with the words marked where they stand, the version
 and *Report a problem* at its foot; and that what it says holds where that can be looked
 up: the names on the page's buttons, its numbers, its keys. It says what the page does
-and nothing of how it was. Parts: `parts`, `search`, `foot`, `text`. 36 checks.
+and nothing of how it was. Parts: `parts`, `search`, `foot`, `text`. 37 checks.
 
     python3 test-help.py
 
@@ -1244,6 +1249,30 @@ they come, with the others opened all the same. Parts: `types`, `links`,
 `exports`, `broken`. 78 checks.
 
     python3 test-odd-files.py
+
+`test-found.py` has the faults that reading random files showed, with the page on
+one side and h5py, NumPy, pandas and openpyxl on the other: each is a file the page
+misread, written by the test, and what it has to come to. The parts run alone when
+named. `texts`: letters past ASCII in texts marked as ASCII, and those filled up with
+spaces. `merged`: one thing in different units in two files, in the titles, the
+names of the lines, with a prefix on the axis and without, a CSV and Ratio. `tables`:
+a decimal comma in the only column, years as the names of columns, and what of a table
+is left out. `whole`: whole numbers that a double would round, in JSON, tables, XML and
+an attribute. `chance`: distributions
+cut off at a value or that cannot be drawn, and a realisation without a value.
+`books`: workbooks with infinity, more points than a sheet has rows, and times in
+several units. `records`: NumPy's arrays of records. `numbers`: those that h5wasm has
+no way to read (`readOddNumbers`), wherever they are met. `archives`: names in ZIP
+archives in the letters of Windows, a Mac and others. `kinds`: HDF5 that is called
+.mat, datatypes with a name, one packed number, a place typed past the end, and
+numbers of 32 and 64 bits compared. `packed`: times, scales and a background packed
+with LZF where the values drawn are not. `ways`: the progress of a download that was
+packed for the way, and a file among several from another page that cannot be opened.
+`reader`: the worker that reads large files, where it could not be fetched the first
+time. `axes`: limits from 0 on a log axis, an integral over times in several units,
+and colours that the styles name and nothing gives.
+
+    python3 test-found.py [part ...]
 
 `test-damaged.py` covers files that open and are not whole: what HDF5 cannot
 open, list or read is said to be so in the tree, the panel, the chart and its

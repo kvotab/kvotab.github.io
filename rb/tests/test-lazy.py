@@ -19,6 +19,9 @@ chart, a dataset's, a multi-selection, groups a panel each, a search -- is run
 on a file opened lazily and on the same file in memory, and must come out the
 same, with nothing read before it was fetched (that would be a warning).
 
+The worker has copies of some of the page's functions, as it cannot share its
+scripts: they are compared, word for word.
+
 The size rule itself is checked on a stand-in, since a file that size is not
 something to commit. Start the server and the browser as in README.md, then
 
@@ -33,7 +36,7 @@ import urllib.request
 
 import websockets
 
-from driver import open_page
+from driver import copies_apart, open_page
 
 failures = []
 checks = 0
@@ -177,6 +180,8 @@ async def main():
         })()""")
         check('a file from disk is read lazily from 256 MB, and never a smaller one unless asked',
               rule, [False, True, True, True, False])
+
+        check('what the worker has of the page it has word for word', copies_apart('rb/js/rb-utils.js', 'rb/js/rb-lazy-worker.js'), [])
 
         # --- compression ----------------------------------------------------
         for lazy in (False, True):

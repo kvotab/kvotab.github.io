@@ -86,7 +86,7 @@ function wantsLazyFile(file) {
 /* ── the worker ─────────────────────────────────────────────────────────── */
 
 /** Its address. (The copy for work without a network has it too: rb-offline.js.) */
-const RB_LAZY_WORKER = './rb/js/rb-lazy-worker.js?v=20261226';
+const RB_LAZY_WORKER = './rb/js/rb-lazy-worker.js?v=20270102';
 
 let _rbLazyWorker = null;
 let _rbLazySeq = 0;
@@ -94,21 +94,36 @@ const _rbLazyPending = new Map();
 
 function rbLazyWorker() {
   if (_rbLazyWorker) return _rbLazyWorker;
-  _rbLazyWorker = new Worker(RB_LAZY_WORKER);
-  _rbLazyWorker.onmessage = (event) => {
-    const { id, ok, err } = event.data || {};
+  const worker = new Worker(RB_LAZY_WORKER);
+  let answers = false;
+  const failAll = (error) => {
+    for (const pending of _rbLazyPending.values()) pending.reject(error);
+    _rbLazyPending.clear();
+  };
+  // One that could not be fetched, or could not fetch HDF5, is no use: the next file asks for another.
+  const giveUp = (error) => {
+    worker.onmessage = null;
+    worker.onerror = (event) => event.preventDefault();   // (Chrome can send one yet)
+    worker.terminate();
+    if (_rbLazyWorker === worker) _rbLazyWorker = null;
+    failAll(error);
+  };
+  worker.onmessage = (event) => {
+    const { id, ok, err, unready } = event.data || {};
+    if (unready) { giveUp(new Error(err)); return; }
+    answers = true;
     const pending = _rbLazyPending.get(id);
     if (!pending) return;
     _rbLazyPending.delete(id);
     if (err) pending.reject(new Error(err));
     else pending.resolve(ok);
   };
-  _rbLazyWorker.onerror = (event) => {
-    const error = new Error(event && event.message ? event.message : 'the file reader stopped');
-    for (const pending of _rbLazyPending.values()) pending.reject(error);
-    _rbLazyPending.clear();
+  worker.onerror = (event) => {
+    const error = new Error(event && event.message ? event.message : answers ? 'the file reader stopped' : 'the part of this page that reads large files could not be loaded');
+    (answers ? failAll : giveUp)(error);
   };
-  return _rbLazyWorker;
+  _rbLazyWorker = worker;
+  return worker;
 }
 
 function rbLazyCall(cmd, args) {
@@ -344,7 +359,7 @@ class RbLazyState {
     if (e.type === 'BrokenSoftLink') return { type: 'BrokenSoftLink', target: e.target };
     if (e.type === 'ExternalLink') return { type: 'ExternalLink', filename: e.filename, obj_path: e.obj_path };
     if (e.type === 'Damaged') return new RbDamaged(path, e.error);
-    return { type: e.type, path, attrs: rbLazyAttrs(e) };
+    return { type: e.type, path, attrs: rbLazyAttrs(e), dtype: e.dtype, metadata: e.metadata };
   }
 
   isDataset(path) {
@@ -613,13 +628,31 @@ function rbInstallPlugin(name) {
 
 /**
  * The plugins a selection in a file in memory needs and does not have yet,
- * being installed; null when it needs none, which is nearly always.
+ * being installed: for its datasets, and for what is read with them, as
+ * rbPrepareLazy has it of a file read a piece at a time -- the time points,
+ * what a dataset is along, and what a chart can have behind it.
+ *
+ * @returns {Promise<boolean>|null} See rbPluginsOf
  */
 function rbPluginsFor(file, path, isGroup) {
   let node = null;
   try { node = FileService.get(file, path); } catch (_) { return null; }
   if (!node) return null;
-  const datasets = isGroup && node.type === 'Group' ? rbChartDatasets(node, path).map(p => FileService.get(file, p)) : [node];
+  const members = isGroup && node.type === 'Group';
+  const beside = [timePathFor(file, path), ...scalesOf(node, file).map(scale => scale.path),
+    ...collectBackgroundSourceOptions(file, members ? path : rbLazyDirname(path)).map(source => source.value)];
+  return rbPluginsOf([...(members ? rbChartDatasets(node, path) : [path]), ...beside.filter(p => p && p.startsWith('/'))].map(p => FileService.get(file, p)));
+}
+
+/**
+ * The plugins that datasets of a file in memory need and that are not there
+ * yet, being installed.
+ *
+ * @param {Object[]} datasets
+ * @returns {Promise<boolean>|null} Whether they are there, once they have been fetched; null where
+ *   none is needed, which is nearly always
+ */
+function rbPluginsOf(datasets) {
   const needed = new Set();
   for (const ds of datasets) {
     if (!ds || ds.type !== 'Dataset') continue;
@@ -632,5 +665,5 @@ function rbPluginsFor(file, path, isGroup) {
       if (plugin && !_rbPluginsInstalled.has(plugin)) needed.add(plugin);
     }
   }
-  return needed.size ? Promise.all([...needed].map(rbInstallPlugin)) : null;
+  return needed.size ? Promise.all([...needed].map(rbInstallPlugin)).then(() => [...needed].every(plugin => _rbPluginsInstalled.has(plugin))) : null;
 }

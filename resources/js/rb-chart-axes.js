@@ -810,9 +810,10 @@ function changeAxisPrefix(axis) {
 
 /**
  * Redraw the time chart on screen with `axis` in units of 10^e, in place: its
- * traces from their values in the file's units, its title, its range over the
- * same stretch of data (a log y axis on auto range stays on it), the background
- * along a time axis, and Show Max's numbers. The preset selected stays so.
+ * traces from their values in the file's units, the units in their names
+ * (namesInUnits), its title, its range over the same stretch of data (a log y
+ * axis on auto range stays on it), the background along a time axis, and Show
+ * Max's numbers. The preset selected stays so.
  *
  * @param {string} axis - 'x' or 'y'
  * @param {number} e
@@ -863,7 +864,7 @@ async function redrawInAxisUnits(axis, e) {
 
   _suppressPresetSync = true;
   try {
-    await Plotly.update(plotDiv, { [axis]: values }, update);
+    await Plotly.update(plotDiv, { [axis]: values, ...namesInUnits(plotDiv.data, { ...units.exp, [axis]: e }) }, update);
   } finally {
     _suppressPresetSync = false;
   }

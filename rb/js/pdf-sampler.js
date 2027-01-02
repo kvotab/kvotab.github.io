@@ -309,11 +309,17 @@
 
   /**
    * A pdf attribute (JSON text) as an object, with the integers of a random
-   * state (128-bit) kept as text: JSON.parse would round them to Numbers.
+   * state (128-bit) kept as text: JSON.parse would round them to Numbers. And
+   * with the NaN and Infinity that Python's json module writes, for which JSON
+   * has no words: a distribution cut off at Infinity is cut off nowhere.
    */
   function parsePdf(text) {
     if (typeof text !== 'string') return text;
-    return JSON.parse(text.replace(/("(?:state|inc|uinteger)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'));
+    const json = text.replace(/("(?:state|inc|uinteger)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"');
+    if (!/NaN|Infinity/.test(json)) return JSON.parse(json);
+    return JSON.parse(json.replace(/"(?:[^"\\]|\\.)*"|-?\b(?:NaN|Infinity)\b/g,
+      (word) => (word[0] === '"' ? word : word.endsWith('NaN') ? '"\ue000NaN"' : word.replace('Infinity', '1e999'))),
+    (key, value) => (value === '\ue000NaN' ? NaN : value));
   }
 
   // ---------- inverse-CDF helpers ----------
@@ -348,6 +354,14 @@
     return arr[lo] + frac * (arr[hi] - arr[lo]);
   }
 
+  /** The probability below x among the values of an empirical distribution, as invEmpirical has them: on straight lines between one and the next. */
+  function cdfEmpirical(x, data) {
+    const arr = Array.from(data, toNumber).sort((a, b) => a - b);
+    const above = arr.findIndex(v => v > x);
+    if (above <= 0) return above === 0 || !arr.length ? 0 : 1;
+    return (above - 1 + (x - arr[above - 1]) / (arr[above] - arr[above - 1])) / (arr.length - 1);
+  }
+
   // ---------- CDF / PDF helpers ----------
   function cdfForDist(type, x, args) {
     switch (type) {
@@ -358,6 +372,18 @@
         const { a, b, m } = args;
         if (x <= a) return 0; if (x >= b) return 1;
         return x <= m ? (x - a) ** 2 / ((m - a) * (b - a)) : 1 - (b - x) ** 2 / ((b - a) * (b - m));
+      }
+      case 'dtriangular': case 'dtriang': {
+        const { a, b, m } = args;
+        if (x <= a) return 0; if (x >= b) return 1;
+        return x <= m ? 0.5 * ((x - a) / (m - a)) ** 2 : 1 - 0.5 * ((b - x) / (b - m)) ** 2;
+      }
+      // (of logarithms: the linear ones of the logarithms)
+      case 'logtriangular': case 'logt': case 'logtriang':
+      case 'logdtriangular': case 'logdt': case 'logdtriang': {
+        const { a, b, m } = args;
+        if (x <= a) return 0;
+        return cdfForDist(type.startsWith('logd') ? 'dtriang' : 'triang', Math.log(x), { a: Math.log(a), b: Math.log(b), m: Math.log(m) });
       }
       case 'normal': case 'norm': {
         // erfc rather than 1 + erf, which cancels in the lower tail
@@ -371,10 +397,25 @@
         const { a, b } = args; return x <= a ? 0 : x >= b ? 1 : (Math.log(x) - Math.log(a)) / (Math.log(b) - Math.log(a));
       }
       case 'lognormal': case 'logn': case 'lognorm': {
-        const { gm, gsd } = args; return 0.5 * erfc(-(Math.log(x) - Math.log(gm)) / (Math.log(gsd) * Math.SQRT2));
+        const { gm, gsd } = args;
+        return x <= 0 ? 0 : 0.5 * erfc(-(Math.log(x) - Math.log(gm)) / (Math.log(gsd) * Math.SQRT2));
       }
+      case 'empirical': case 'emp': return cdfEmpirical(x, args.data);
       default: return null;
     }
+  }
+
+  /**
+   * Between which probabilities a distribution is drawn: pmin and pmax,
+   * narrowed to those of trmin and trmax where they leave something between
+   * them. What is NaN is not said.
+   */
+  function probabilities(spec, typeKey) {
+    const said = (v, otherwise) => (v === undefined || v === null || Number.isNaN(v) ? otherwise : Number(v));
+    const pmin = said(spec.pmin, 0), pmax = said(spec.pmax, 1), trmin = said(spec.trmin, null), trmax = said(spec.trmax, null);
+    const from = trmin === null ? pmin : Math.max(pmin, cdfForDist(typeKey, trmin, spec) ?? pmin);
+    const to = trmax === null ? pmax : Math.min(pmax, cdfForDist(typeKey, trmax, spec) ?? pmax);
+    return from < to ? [from, to] : [pmin, pmax];
   }
 
   function pdfEval(type, x, args) {
@@ -468,18 +509,8 @@
     if (!invFn) return null;
 
     const args = { ...pdf }; delete args.type;
-    const pmin = pdf.pmin ?? 0, pmax = pdf.pmax ?? 1, trmin = pdf.trmin ?? null, trmax = pdf.trmax ?? null, shift = pdf.shift ?? 0;
-
-    let effPmin = pmin, effPmax = pmax;
-    if (trmin !== null) {
-      const c = cdfForDist(typeKey, trmin, args);
-      if (c !== null) effPmin = Math.max(effPmin, c);
-    }
-    if (trmax !== null) {
-      const c = cdfForDist(typeKey, trmax, args);
-      if (c !== null) effPmax = Math.min(effPmax, c);
-    }
-    if (effPmin >= effPmax) effPmin = pmin;
+    const shift = pdf.shift ?? 0;
+    const [effPmin, effPmax] = probabilities(pdf, typeKey);
 
     const samples = new Float64Array(n);
     for (let i = 0; i < n; i++) {
@@ -516,18 +547,7 @@
 
     const args = { ...spec };
     const shift = spec.shift ?? 0;
-    const pmin = spec.pmin ?? 0, pmax = spec.pmax ?? 1, trmin = spec.trmin ?? null, trmax = spec.trmax ?? null;
-
-    let effPmin = pmin, effPmax = pmax;
-    if (trmin !== null) {
-      const c = cdfForDist(typeKey, trmin, args);
-      if (c !== null) effPmin = Math.max(effPmin, c);
-    }
-    if (trmax !== null) {
-      const c = cdfForDist(typeKey, trmax, args);
-      if (c !== null) effPmax = Math.min(effPmax, c);
-    }
-    if (effPmin >= effPmax) { effPmin = pmin; effPmax = pmax; }
+    const [effPmin, effPmax] = probabilities(spec, typeKey);
 
     const eps = 1e-9;
     const xMin = invFn(Math.max(effPmin, eps), args) + shift;

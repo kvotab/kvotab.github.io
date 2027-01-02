@@ -269,37 +269,46 @@ function computeProbabilisticPercentile(yArray, timeData, percentile, stride) {
 }
 
 /**
- * Compute mean values from probabilistic data array
- * @param {Array} yArray - Raw data array (may contain realizations)
- * @param {Array} timeData - Time data for reference length
- * @returns {Array} Array of mean values per timestep
+ * The mean of the realisations at each time point: of those that have a value
+ * there, as the percentiles and the SEM band are. One without would leave the
+ * line with a gap, and its greatest value too low (missingRealisations says
+ * how many there are).
+ *
+ * @param {Array} yArray - The values: flat, realisations fastest, or an array per time point
+ * @param {Array} timeData - The time points
+ * @param {number} [stride] - Realisations per time point (getRealizationStride)
+ * @returns {number[]} A mean per time point; NaN where none is finite
  */
 function computeProbabilisticMean(yArray, timeData, stride) {
+  const meanOf = (from, to, valueAt) => {
+    let sum = 0;
+    let count = 0;
+    for (let i = from; i < to; i++) {
+      const v = PDFSampler.toNumber(valueAt(i));
+      if (Number.isFinite(v)) { sum += v; count++; }
+    }
+    return count ? sum / count : NaN;
+  };
   if (Array.isArray(yArray[0])) {
     // Array of arrays: each timeSlice has multiple realizations
-    return yArray.map(timeSlice => {
-      if (Array.isArray(timeSlice)) {
-        const sum = timeSlice.reduce((a, b) => a + PDFSampler.toNumber(b), 0);
-        return sum / timeSlice.length;
-      }
-      return PDFSampler.toNumber(timeSlice);
-    });
+    return yArray.map(timeSlice => (Array.isArray(timeSlice) ? meanOf(0, timeSlice.length, i => timeSlice[i]) : PDFSampler.toNumber(timeSlice)));
   }
   const flatStride = resolveStride(yArray.length, timeData.length, stride);
   if (flatStride) {
     /* Realizations are the fastest-varying index: flat[t * stride + r]. */
-    const numRealizations = flatStride;
-    const means = [];
-    for (let t = 0; t < timeData.length; t++) {
-      let sum = 0;
-      for (let r = 0; r < numRealizations; r++) {
-        sum += PDFSampler.toNumber(yArray[t * numRealizations + r]);
-      }
-      means.push(sum / numRealizations);
-    }
-    return means;
+    return Array.from({ length: timeData.length }, (_, t) => meanOf(t * flatStride, (t + 1) * flatStride, i => yArray[i]));
   }
   return yArray.map(PDFSampler.toNumber);
+}
+
+/** How many values among realisations are no numbers, and so in no mean and no band. */
+function missingRealisations(values) {
+  let missing = 0;
+  for (const v of values) {
+    if (Array.isArray(v)) missing += missingRealisations(v);
+    else if (typeof v === 'number' && !Number.isFinite(v)) missing++;
+  }
+  return missing;
 }
 
 /**

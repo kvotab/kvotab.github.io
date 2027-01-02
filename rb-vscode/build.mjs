@@ -54,7 +54,7 @@ const CACHE = path.join(HERE, '.cache');
   change with them: compare, then put the new hash here.
 */
 const READER_MIRRORS = {
-  'rb/js/rb-lazy-worker.js': 'sha256-zhji5baid9McRCT/gh80FjTuyJmbf8UI3+b79rePc5c='
+  'rb/js/rb-lazy-worker.js': 'sha256-yX8o1qdybGFbCrVr2uL7NySMBtCFhFyl79E25OzsdYE='
 };
 
 /* Files the site does not load but the extension ships, pinned here. */

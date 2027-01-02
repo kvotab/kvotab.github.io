@@ -107,19 +107,21 @@ const MAT_HOST_LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
  * Whether bytes handed over are a MATLAB MAT-file, or a figure file, which
  * is one (rb-fig.js).
  *
- * By name, or for bytes that arrive under another name -- a link that does
- * not end in .mat, a handoff named .h5 -- by the text MATLAB writes at the
- * head of a Level 5 or 7.3 file. A Level 4 file has none, so it is known by
- * its name alone.
+ * By the text MATLAB writes at the head of a Level 5 or 7.3 file, which tells
+ * it under another name too: a link that does not end in .mat, a handoff named
+ * .h5. Else by its name, as a Level 4 file has no such text and other programs
+ * write one of their own -- but not what is HDF5 and has none of MATLAB's,
+ * which is no MAT-file for all its name: Octave and h5py write such files.
  *
  * @param {string} fileName
- * @param {ArrayBuffer|null} buffer - null to decide by the name alone
+ * @param {ArrayBuffer|null} buffer - The file, or its first KIND_HEAD bytes; null to decide by the name alone
  * @returns {boolean}
  */
 function isMatFile(fileName, buffer) {
-  if (/\.(mat|fig)$/i.test(String(fileName || ''))) return true;
-  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 128) return false;
-  return /^MATLAB (5\.0|7\.3) MAT-file/.test(matLatin1(new Uint8Array(buffer, 0, 19)));
+  const named = /\.(mat|fig)$/i.test(String(fileName || ''));
+  if (!(buffer instanceof ArrayBuffer)) return named;
+  if (buffer.byteLength >= 128 && /^MATLAB (5\.0|7\.3) MAT-file/.test(matLatin1(new Uint8Array(buffer, 0, 19)))) return true;
+  return named && !validateHdf5Buffer(buffer).ok;
 }
 
 /* ── small helpers ───────────────────────────────────────────────────── */

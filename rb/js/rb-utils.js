@@ -120,7 +120,7 @@ const HDF5_READS = Object.freeze(['open', 'get_type', 'get_names', 'get_attribut
  *
  * @param {Object} lib - h5wasm, once it is ready
  */
-function hearHdf5({ FS, Module }) {
+function hearHdf5({ FS, Module, Datatype, Dataset }) {
   const stream = FS.getStream(2);
   const own = stream.stream_ops;
   if (own.hears) return;
@@ -161,17 +161,217 @@ function hearHdf5({ FS, Module }) {
       } finally {
         heard = null;
       }
-      if (!said.length && !(room[name] && answer < 0)) return answer;
+      const errors = said.map(bytes => new TextDecoder().decode(bytes)).join('').split(/(?=^HDF5-DIAG)/m)
+        .filter(text => text && !text.includes('operation not allowed after enum members are defined'));   // (readOddNumbers)
+      if (!errors.length && !(room[name] && answer < 0)) return answer;
       // (h5wasm frees the texts whose places it takes to be in that memory: none are)
       if (room[name]) {
         const at = Number(args[args.length - 1]);
         Module.HEAPU8.fill(0, at, at + room[name](...args));
       }
-      const error = new Error(`HDF5: ${hdf5Reason(said.map(bytes => new TextDecoder().decode(bytes)).join('')) || 'it cannot be read'}`);
+      const error = new Error(`HDF5: ${hdf5Reason(errors.join('')) || 'it cannot be read'}`);
       error.answer = answer;
       throw error;
     };
   }
+  readOddNumbers(Module);
+  tellNamedTypes({ Datatype, Dataset });
+}
+
+/* Numbers that h5wasm has no way to read. It takes what HDF5 has read for
+   numbers of 8, 16, 32 or 64 bits, the lowest byte of each first. A whole
+   number of 24 bits was an error to it, or three others; so was a
+   floating-point one of 16 bits in an attribute or a compound; and a compound
+   in which only some numbers have their highest byte first had those wrong:
+   HDF5 is asked to turn a type round, and is so only where all of it is.
+   Here h5wasm is told of numbers that it can take, and what HDF5 has read is
+   laid out as those before h5wasm has it. */
+
+/** The order of the bytes of a type's numbers, as HDF5 has it of a whole type: 'lowest' first, 'highest', 'both', or '' where it has none. */
+function byteOrder({ type, vlen, littleEndian, array_type, vlen_type, compound_type }) {
+  if (compound_type) return compound_type.members.map(byteOrder).filter(Boolean).reduce((all, one) => (!all || all === one ? one : 'both'), '');
+  if (array_type || vlen_type) return byteOrder(array_type || vlen_type);
+  // (a text of any length is a list of numbers to HDF5; one of a fixed length, bytes and a place in the file have no order)
+  return type < 3 || type === 4 || type === 8 || (type === 3 && vlen) ? (littleEndian ? 'lowest' : 'highest') : '';
+}
+
+/**
+ * A type as h5wasm can read it: whole numbers of another size as the next
+ * larger it has, or past 64 bits as text, and floating-point ones of 16 bits
+ * as those of 32. `stored` is the size in the file, in bytes, and `turned`
+ * that the highest byte comes first in what HDF5 reads.
+ *
+ * @param {Object} type - A dataset's, an attribute's, or one within another, as h5wasm gives it
+ * @param {{turns: boolean}} [hdf5] - Whether HDF5 turns round what it comes to. It goes from member to member, and no further than an enumeration
+ * @param {boolean} [inList] - Whether it is of the values of an array or a list: HDF5 goes on past an enumeration in one, which it turns no more than others
+ * @returns {Object|null} Null where h5wasm reads it as it is
+ */
+function readableType(type, hdf5 = { turns: byteOrder(type) === 'highest' }, inList = false) {
+  const { type: kind, size, array_type, vlen_type, compound_type } = type;
+  if (compound_type) {
+    let offset = 0;
+    let odd = false;
+    const members = compound_type.members.map((member) => {
+      const as = readableType(member, hdf5);
+      if (as) odd = true;
+      const laid = { ...(as || member), offset };
+      offset += laid.size;
+      return laid;
+    });
+    return odd ? { ...type, odd, size: offset, compound_type: { ...compound_type, members } } : null;
+  }
+  if (array_type || vlen_type) {
+    const as = readableType(array_type || vlen_type, hdf5, true);
+    return as && { ...type, odd: true, ...(array_type ? { size: as.size * array_type.total_size, array_type: as } : { vlen_type: as }) };
+  }
+  if (kind !== 0 && kind !== 1 && kind !== 8) return null;
+  if (kind === 8 && !inList) hdf5.turns = false;
+  const turned = !type.littleEndian && size > 1 && (kind === 8 || !hdf5.turns);
+  const as = { ...type, odd: true, turned, littleEndian: true };
+  if (kind !== 1 && size > 8) return { ...as, type: 3, cset: 1, strpad: 0, size: Math.ceil(size * 2.41) + 2, stored: size };
+  const wide = kind === 1 ? (size === 2 ? 4 : size) : 2 ** Math.ceil(Math.log2(size));
+  return wide !== size ? { ...as, size: wide, stored: size } : turned ? as : null;
+}
+
+/** A number of 16 bits with a point, by its bits. */
+function halfNumber(bits) {
+  const exponent = (bits >> 10) & 31;
+  const fraction = bits & 1023;
+  const size = exponent === 0 ? fraction * 2 ** -24
+    : exponent === 31 ? (fraction ? NaN : Infinity)
+    : (1 + fraction / 1024) * 2 ** (exponent - 15);
+  return bits & 0x8000 ? -size : size;
+}
+
+/**
+ * Values that HDF5 has read, laid out as h5wasm can read them.
+ *
+ * @param {Object} Module - h5wasm's, in whose memory they are laid
+ * @param {Object} type - Their own
+ * @param {Object} as - What h5wasm is told that they are (readableType)
+ * @param {number} n - How many they are
+ * @param {[Uint8Array, number, number]} here - What HDF5 has read, where in it the first is, and how far from one to the next
+ * @param {[number, number]} there - The same in the memory
+ */
+function layOut(Module, type, as, n, [from, at, step], [to, stride]) {
+  const { size, array_type, vlen_type, compound_type } = type;
+  if (as.odd && compound_type) {
+    compound_type.members.forEach((member, i) => {
+      const its = as.compound_type.members[i];
+      layOut(Module, member, its, n, [from, at + member.offset, step], [to + its.offset, stride]);
+    });
+    return;
+  }
+  if (as.odd && array_type) {
+    const { array_type: its } = as;
+    const many = array_type.total_size;
+    for (let i = 0; i < Math.min(n, many); i++) {
+      if (n < many) layOut(Module, array_type, its, many, [from, at + i * step, array_type.size], [to + i * stride, its.size]);
+      else layOut(Module, array_type, its, n, [from, at + i * array_type.size, step], [to + i * its.size, stride]);
+    }
+    return;
+  }
+  if (as.odd && vlen_type) {
+    // (of each list how many there are in it, and where)
+    const lists = new DataView(from.buffer, from.byteOffset);
+    for (let k = 0; k < n; k++) {
+      const many = lists.getUint32(at + k * step, true);
+      const place = lists.getUint32(at + k * step + 4, true);
+      const room = many ? Module._malloc(many * as.vlen_type.size) : 0;
+      if (many) {
+        layOut(Module, vlen_type, as.vlen_type, many, [Module.HEAPU8.slice(place, place + many * vlen_type.size), 0, vlen_type.size], [room, as.vlen_type.size]);
+        Module._free(place);
+      }
+      Module.HEAPU8.set(new Uint8Array(Uint32Array.of(many, room).buffer), to + k * stride);
+    }
+    return;
+  }
+  const { HEAPU8: memory } = Module;
+  const numbers = new DataView(memory.buffer);
+  // (from the lowest byte of a number to its highest)
+  const [lowest, way] = as.turned ? [size - 1, -1] : [0, 1];
+  for (let k = 0; k < n; k++) {
+    const first = at + k * step;
+    const place = to + k * stride;
+    if (!as.odd) {
+      memory.set(from.subarray(first, first + size), place);
+      continue;
+    }
+    const low = first + lowest;
+    const below = type.signed && from[low + (size - 1) * way] > 127;
+    if (as.type === 3) {
+      let value = below ? -1n : 0n;
+      for (let i = size - 1; i >= 0; i--) value = (value << 8n) | BigInt(from[low + i * way]);
+      memory.fill(0, place, place + as.size);
+      memory.set(new TextEncoder().encode(String(value)), place);
+    } else if (type.type === 1 && size === 2) {
+      numbers.setFloat32(place, halfNumber(from[low] | (from[low + way] << 8)), true);
+    } else {
+      for (let i = 0; i < size; i++) memory[place + i] = from[low + i * way];
+      for (let i = size; i < as.size; i++) memory[place + i] = below ? 255 : 0;
+    }
+  }
+}
+
+/**
+ * From here on h5wasm reads the numbers it had no way to read. And the type
+ * of an array it gets anew each time: it writes into the shape of one as it
+ * reads it, and read again the array came out with a level too many.
+ *
+ * @param {Object} Module - h5wasm's
+ */
+function readOddNumbers(Module) {
+  const withOwnArrays = (type) => {
+    const { array_type, vlen_type, compound_type } = type;
+    for (const inner of [array_type, vlen_type, ...(compound_type ? compound_type.members : [])]) if (inner) withOwnArrays(inner);
+    if (array_type) Object.defineProperty(type, 'array_type', { get: () => ({ ...array_type }), enumerable: true });
+    return type;
+  };
+  for (const [ask, take, names] of [['get_dataset_metadata', 'get_dataset_data', 2], ['get_attribute_metadata', 'get_attribute_data', 3]]) {
+    const typeOf = Module[ask];
+    const read = Module[take];
+    let last = { of: '' };   // (its values are most often read next)
+    const known = (args) => {
+      const type = typeOf(...args);
+      // (a dataset of floating-point numbers of 16 bits, and only that, is known as one: halfFloatValues)
+      last = { of: args.join(), type, as: names === 2 && type.type === 1 ? null : readableType(type) };
+      return last;
+    };
+    Module[ask] = (...args) => {
+      const { type, as } = known(args);
+      return withOwnArrays({ ...(as || type) });
+    };
+    Module[take] = (...args) => {
+      const of = args.slice(0, names);
+      const { type, as } = last.of === of.join() ? last : known(of);
+      if (!as) return read(...args);
+      const count = names === 2 && args[2];
+      const n = count ? count.reduce((product, c) => product * Number(c), 1) : type.total_size;
+      const at = Module._malloc(Math.max(1, n * Math.max(type.size, as.size)));
+      if (!at) throw new Error(`There is no memory for ${n} values`);
+      try {
+        const answer = read(...args.slice(0, -1), BigInt(at));
+        layOut(Module, type, as, n, [Module.HEAPU8.slice(at, at + n * type.size), 0, type.size], [Number(args[args.length - 1]), as.size]);
+        return answer;
+      } finally {
+        Module._free(at);
+      }
+    };
+  }
+}
+
+/**
+ * A type that stands by itself in a file, under a name: from here on h5wasm
+ * tells of it as of the type of a dataset, with a dtype.
+ *
+ * @param {Object} lib - h5wasm
+ */
+function tellNamedTypes({ Datatype, Dataset }) {
+  const typeOf = Object.getOwnPropertyDescriptor(Datatype.prototype, 'metadata').get;
+  Object.defineProperties(Datatype.prototype, {
+    metadata: { get() { const type = typeOf.call(this); return readableType(type) || type; } },
+    dtype: Object.getOwnPropertyDescriptor(Dataset.prototype, 'dtype')
+  });
 }
 
 /**
@@ -316,6 +516,65 @@ function unreadAttributes(node) {
    ATTRIBUTES AND VALUES
    ========================================================================== */
 
+/** The letters h5wasm gives for the bytes 0x80 to 0x9f of a text of a fixed length; any other byte's has the number of the byte. */
+const ASCII_HIGH = new TextDecoder('ascii').decode(Uint8Array.from({ length: 32 }, (_, i) => 0x80 + i));
+const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true });
+const UTF8_LENIENT = new TextDecoder('utf-8');
+const WINDOWS_1252 = new TextDecoder('windows-1252');
+
+/**
+ * A text marked as ASCII, read anew from its bytes. HDF5 marks every text so
+ * unless it is told otherwise, whatever letters are in it, and h5wasm then
+ * gives a letter for each byte: "GÃ¤vle" for "Gävle". Its bytes are nearly
+ * always UTF-8, and read as that, as h5py does; where they are not they are
+ * taken for Windows' letters, Latin-1's and a few more.
+ *
+ * @param {string} text - As h5wasm gives it
+ * @returns {string}
+ */
+function asciiText(text) {
+  if (!/[^\x00-\x7f]/.test(text)) return text;
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const high = ASCII_HIGH.indexOf(text[i]);
+    const byte = high < 0 ? text.charCodeAt(i) : 0x80 + high;
+    if (byte > 0xff) return text;   // (no letter for a byte: a text marked UTF-8, in a compound with others)
+    bytes[i] = byte;
+  }
+  try { return UTF8_STRICT.decode(bytes); } catch (e) { /* no UTF-8, or cut off within a letter */ }
+  const read = UTF8_LENIENT.decode(bytes);
+  const cut = read.indexOf('\uFFFD');
+  return cut === read.length - 1 && /[^\x00-\x7f]/.test(read.slice(0, cut)) ? read : WINDOWS_1252.decode(bytes);
+}
+
+/** How the texts of a type are marked, those in a compound, an array or a list among them: as ASCII, or filled up with spaces, as Fortran's are. */
+function textMarks({ type, cset, strpad, array_type, vlen_type, compound_type }, marks = { ascii: false, padded: false }) {
+  if (type === 3 && cset === 0) marks.ascii = true;
+  if (type === 3 && strpad === 2) marks.padded = true;
+  for (const inner of [array_type, vlen_type, ...(compound_type ? compound_type.members : [])]) if (inner) textMarks(inner, marks);
+  return marks;
+}
+
+/**
+ * Values as h5wasm gives them, with their texts as they were written
+ * (asciiText) and without the spaces that fill them up.
+ *
+ * @param {*} value
+ * @param {Object} [metadata] - h5wasm's of their type; without it they are as they should be (a lazy file's worker has seen to it)
+ * @returns {*}
+ */
+function withTexts(value, metadata) {
+  const { ascii, padded } = metadata ? textMarks(metadata) : {};
+  if (!ascii && !padded) return value;
+  const anew = (v) => {
+    if (Array.isArray(v)) return v.map(anew);
+    if (typeof v !== 'string') return v;
+    const text = ascii ? asciiText(v) : v;
+    return padded ? text.replace(/ +$/, '') : text;
+  };
+  return anew(value);
+}
+
 /**
  * An attribute as a node's `attrs` holds it: h5wasm wraps the value in an
  * object and reads it when `.value` is asked for, which can throw; a lazy
@@ -325,7 +584,7 @@ function unreadAttributes(node) {
  * @returns {*} The value
  */
 function attrValue(attr) {
-  return (attr && typeof attr === 'object' && 'value' in attr) ? attr.value : attr;
+  return (attr && typeof attr === 'object' && 'value' in attr) ? withTexts(attr.value, attr.metadata) : attr;
 }
 
 /**
@@ -352,7 +611,7 @@ function storedValues(node) {
   if (metadata && metadata.type === 1 && metadata.size === 2) return halfFloatValues(node);
   const value = node.value;
   if (metadata && metadata.type === 5 && ArrayBuffer.isView(value)) return opaqueValues(value, metadata.size);
-  if (typeof value !== 'undefined') return value;
+  if (typeof value !== 'undefined') return withTexts(value, metadata);
   return typeof node.toArray === 'function' ? node.toArray() : undefined;
 }
 
@@ -380,16 +639,8 @@ function halfFloatValues(node, ranges) {
   } finally {
     node._metadata = metadata;
   }
-  const number = (h) => {
-    const exponent = (h >> 10) & 31;
-    const fraction = h & 1023;
-    const size = exponent === 0 ? fraction * 2 ** -24
-      : exponent === 31 ? (fraction ? NaN : Infinity)
-      : (1 + fraction / 1024) * 2 ** (exponent - 15);
-    return h & 0x8000 ? -size : size;
-  };
   if (bits === null || bits === undefined) return bits;
-  return typeof bits === 'number' ? number(bits) : Float32Array.from(bits, number);
+  return typeof bits === 'number' ? halfNumber(bits) : Float32Array.from(bits, halfNumber);
 }
 
 /**
@@ -1390,6 +1641,8 @@ const EXCEL_TEXT_MAX = 32767;
  * begins with "=" would else be a formula, which a file from anywhere could
  * have Excel work out. And it goes without what Excel takes for damage to the
  * whole workbook: characters that XML has none of, and more than a cell holds.
+ * Infinity is text too: a cell has no such number, and xlsxwrite.js would
+ * write the greatest it has in its place.
  *
  * @param {Object} xlsx - The XlsxWriter workbook
  * @param {number} row
@@ -1399,6 +1652,7 @@ const EXCEL_TEXT_MAX = 32767;
  * @param {string} sheet
  */
 function writeCell(xlsx, row, col, value, format, sheet) {
+  if (value === Infinity || value === -Infinity) value = String(value);
   if (typeof value !== 'string') {
     xlsx.write(row, col, value, format, sheet);
     return;
@@ -1522,10 +1776,10 @@ function formatDataType(dtype, metadata = null, full = false) {
   }
 
   const name = String(dtype).replace(/^[<>|=]/, '');
-  if (NUMBER_TYPES[name]) {
-    const [kind, bits] = NUMBER_TYPES[name];
-    return full ? `${kind} (${bits}-bit)` : kind;
-  }
+  // (`stored`: whole numbers of a size that h5wasm has no letter for, readableType; and of floating-point ones it says "undefined")
+  const { type, size, signed, stored } = metadata || {};
+  const [kind, bits] = NUMBER_TYPES[name] || (stored && type !== 8 ? [signed ? 'Integer' : 'Unsigned integer'] : name === 'undefined' ? ['Float', size * 8] : []);
+  if (kind) return full && (stored || bits) ? `${kind} (${stored ? stored * 8 : bits}-bit)` : kind;
   const sized = /^([a-zA-Z])(\d+)$/.exec(name);
   if (sized && SIZED_NUMBER_TYPES[sized[1]]) {
     return full ? `${SIZED_NUMBER_TYPES[sized[1]]} (${Number(sized[2]) * 8}-bit)` : SIZED_NUMBER_TYPES[sized[1]];

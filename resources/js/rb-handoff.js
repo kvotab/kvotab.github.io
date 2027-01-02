@@ -29,7 +29,9 @@
      });
 
    Several files at once: send { kvot: 'rb-open', files: [{name, buffer}, …] }
-   and list every buffer in the transfer array.
+   and list every buffer in the transfer array. One that cannot be opened keeps
+   none of the others out: 'rb-opened' has in `names` what is open, and in
+   `failed` why the rest is not; 'rb-error' comes where nothing is.
 
    While the producing page is still building its data it can say so, as often
    as it likes, and the waiting tab will show it:
@@ -262,7 +264,8 @@ function handoffEntriesFromMessage(data) {
 
 /**
  * Handle an 'rb-open' message: mount every file it carries, refresh the tree,
- * and report back to the sender.
+ * and report back to the sender. Of a file that cannot be opened the reader is
+ * told, and the others open all the same, as they do from the disk.
  *
  * @param {MessageEvent} event
  * @returns {Promise<void>}
@@ -271,7 +274,11 @@ async function receiveHandoffMessage(event) {
   const data = event.data;
   const entries = handoffEntriesFromMessage(data);
   const loaded = [];
-  let fileName = 'The file from the other page';
+  const failed = [];
+  const tell = (fileName, err) => {
+    failed.push(err.message || String(err));
+    reportFailure('handoff:receive', err, { told: notOpened(fileName, err, ', as another page sent it') });
+  };
 
   /*
     Progress is reported per file and then per phase within a file. One big
@@ -287,29 +294,36 @@ async function receiveHandoffMessage(event) {
 
   try {
     for (let i = 0; i < entries.length; i++) {
-      fileName = sanitizeHandoffName(entries[i].name, i);
-      phase(i, `Receiving ${fileName}…`);
-      expectFile(`Opening ${fileName}…`);
+      const fileName = sanitizeHandoffName(entries[i].name, i);
+      try {
+        phase(i, `Receiving ${fileName}…`);
+        expectFile(`Opening ${fileName}…`);
 
-      const buffer = await handoffPayloadToBuffer(entries[i].payload);
-      if (!buffer) throw new Error(`${fileName}: no ArrayBuffer, typed array or Blob in the message.`);
-      if (buffer.byteLength > RB_HANDOFF_MAX_BYTES) {
-        throw new Error(`${fileName}: it has ${kvotFormatBytes(buffer.byteLength)}, and another page can send up to `
-                        + `${kvotFormatBytes(RB_HANDOFF_MAX_BYTES)}. Save it there, and open it here from the disk.`);
+        const buffer = await handoffPayloadToBuffer(entries[i].payload);
+        if (!buffer) throw new Error(`${fileName}: no ArrayBuffer, typed array or Blob in the message.`);
+        if (buffer.byteLength > RB_HANDOFF_MAX_BYTES) {
+          throw new Error(`${fileName}: it has ${kvotFormatBytes(buffer.byteLength)}, and another page can send up to `
+                          + `${kvotFormatBytes(RB_HANDOFF_MAX_BYTES)}. Save it there, and open it here from the disk.`);
+        }
+
+        phase(i, `Opening ${fileName} (${kvotFormatBytes(buffer.byteLength)})…`);
+        loaded.push(...await ingestFileBuffer(fileName, buffer, 'receiveHandoffMessage'));
+      } catch (err) {
+        tell(fileName, err);
       }
-
-      phase(i, `Opening ${fileName} (${kvotFormatBytes(buffer.byteLength)})…`);
-      loaded.push(...await ingestFileBuffer(fileName, buffer, 'receiveHandoffMessage'));
     }
 
-    await showOpenedFiles();
-
-    replyToHandoff(event, { kvot: 'rb-opened', names: loaded });
-    kvotTrace('[handoff] Opened', loaded.join(', '), 'from', event.origin);
+    if (loaded.length || !failed.length) await showOpenedFiles();
+    else hideFileLoadTicker();
   } catch (err) {
     hideFileLoadTicker();
-    replyToHandoff(event, { kvot: 'rb-error', message: err.message || String(err) });
-    reportFailure('handoff:receive', err, { told: notOpened(fileName, err, ', as another page sent it') });
+    tell('The file from the other page', err);
+  }
+  if (loaded.length || !failed.length) {
+    replyToHandoff(event, { kvot: 'rb-opened', names: loaded, ...(failed.length ? { failed } : {}) });
+    kvotTrace('[handoff] Opened', loaded.join(', '), 'from', event.origin);
+  } else {
+    replyToHandoff(event, { kvot: 'rb-error', message: failed.join(' ') });
   }
   expectFile('');
 }

@@ -13,7 +13,8 @@ tree of structs (rb-fig.js has the layout). The files read here:
     written by this script         a figure as releases before R2014b saved
                                    one, its legend an axes of its own; a
                                    hostile one; one nested too deep; a .fig
-                                   that is no MAT-file
+                                   that is no MAT-file; one with a line break
+                                   in a legend and an image of three columns
 
 The checks read the tree the page wrote and the SVG it draws: each object a
 group named by its place, type and label, its properties beside the objects
@@ -143,6 +144,19 @@ def old_release():
     return figure_file(fig)
 
 
+def line_breaks():
+    """A legend whose first text is two lines, labels of ticks of which one is, and an image of three columns."""
+    colours = ([1, 0, 0], [0, 0, 1], [0, 0.5, 0])
+    lines = [obj('graph2d.lineseries', 10 + k, {'XData': num([1, 2, 3]), 'YData': num([k, k + 1, k]), 'Color': num(colour)}) for k, colour in enumerate(colours)]
+    axes = obj('axes', 2, {'XLim': num([1, 3]), 'YLim': num([0, 4]), 'XTick': num([1, 2, 3]), 'XTickLabel': cell([text('one'), text('two\nand a bit'), text('three')]),
+                           'Position': num([0.1, 0.55, 0.8, 0.4])}, lines)
+    legend = obj('scribe.legend', 3, {'Position': num([0.5, 0.6, 0.3, 0.3]), 'PlotChildren': num([10, 11, 12]),
+                                      'String': cell([text('first,\nof two lines'), text('second'), text('third')])})
+    image = obj('image', 21, {'CData': num(range(10, 130, 10), [4, 3]), 'CDataMapping': text('scaled')})
+    below = obj('axes', 20, {'XLim': num([0.5, 3.5]), 'YLim': num([0.5, 4.5]), 'Position': num([0.1, 0.1, 0.8, 0.35])}, [image])
+    return figure_file(obj('figure', 1, {'Position': num([100, 100, 560, 420])}, [axes, legend, below]))
+
+
 XSS = '<img src=x onerror="window.__figXss=1">'
 
 
@@ -256,6 +270,7 @@ async def main():
         'old-release.fig': old_release(),
         'hostile.fig': hostile(),
         'deep.fig': deep(),
+        'line-breaks.fig': line_breaks(),
         'xfig.fig': b'#FIG 3.2  Produced by xfig version 3.2.8\nLandscape\nCenter\nMetric\n' * 4,
     }
     for name, data in written.items():
@@ -430,6 +445,34 @@ async def main():
             check('  its labels found by its axes\' special, \\muSv read, log ticks as powers of ten',
                   all(s in ''.join(d[0]['texts']) for s in ['Old release', 'Time [years]', 'Dose [μSv]']) and '3' in d[0]['texts'], True)
             await remove(page, 'old-release.fig')
+
+            # --- a line break in one of several texts, an image of three columns -------
+            await pick_files(page, [at('line-breaks.fig')])
+            await page.ev("__select('/', 'line-breaks.fig')")
+            rows = await page.ev(r"""(() => {
+                const g = [...document.querySelectorAll('#info g[data-fig-path]')].find(g => /legend/.test(g.getAttribute('data-fig-path').split('/').pop()));
+                const tokens = [...g.querySelectorAll('path')].map(p => [Number((/^M[\d.]+ ([\d.]+)H/.exec(p.getAttribute('d')) || [])[1]), p.getAttribute('stroke')]);
+                return [...g.querySelectorAll('g[transform]')].map(t => {
+                  const y = Number(/translate\([\d.]+ ([\d.]+)\)/.exec(t.getAttribute('transform'))[1]);
+                  return [[...t.querySelectorAll('text')].map(x => x.textContent), (tokens.find(([at]) => Math.abs(at - y) < 0.5) || [])[1], y];
+                }); })()""")
+            check('a legend whose first text is two lines: each line of the chart beside its own', [r[:2] for r in rows],
+                  [[['first,', 'of two lines'], 'rgb(255,0,0)'], [['second'], 'rgb(0,0,255)'], [['third'], 'rgb(0,128,0)']])
+            check('  which has the room of two', len(rows) == 3 and round((rows[1][2] - rows[0][2]) / (rows[2][2] - rows[1][2]), 2), 1.5)
+            check('a label of a tick, too: the third is still the third\'s', await page.ev("""(() => {
+                const at = (s) => [...document.querySelectorAll('#info text')].find(t => t.textContent === s);
+                const x = (s) => at(s) && at(s).getBoundingClientRect().left + at(s).getBoundingClientRect().width / 2;
+                return [Math.round((x('three') - x('two')) / (x('two') - x('one')) * 10) / 10, Math.abs(x('two') - x('and a bit')) < 1]; })()"""), [1, True])
+            check('an image of three columns has a colour for each of its values', await page.ev("""(async () => {
+                const image = new Image();
+                image.src = document.querySelector('#info image').getAttribute('href');
+                await image.decode();
+                const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(image, 0, 0);
+                const { data } = ctx.getImageData(0, 0, image.width, image.height);
+                return [image.width, image.height, new Set(Array.from({ length: data.length / 4 }, (_, k) => data.slice(4 * k, 4 * k + 3).join())).size]; })()"""), [3, 4, 12])
+            await remove(page, 'line-breaks.fig')
 
             # --- hostile, deep, not a figure -----------------------------------------
             await pick_files(page, [at('hostile.fig')])

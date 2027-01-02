@@ -344,8 +344,12 @@ def realisations(values, n, stride):
     return values[: n * stride].reshape(n, stride)` },
   { name: 'mean_over_realisations', needs: ['realisations'], code: String.raw`
 def mean_over_realisations(values, n, stride):
-    """The mean at each of the first n times of its realisations (computeProbabilisticMean)."""
-    return realisations(values, n, stride).mean(axis=1)` },
+    """The mean at each of the first n times of the realisations that have a value there
+    (computeProbabilisticMean); a time where none has is a gap."""
+    rows = realisations(values, n, stride)
+    finite = np.isfinite(rows)
+    count = finite.sum(axis=1)
+    return np.where(count > 0, np.where(finite, rows, 0.0).sum(axis=1) / np.maximum(count, 1), np.nan)` },
   { name: 'percentile', needs: [], code: String.raw`
 def percentile(rows, q):
     """The q-th percentile of each row's finite values, between the two nearest as the Data Browser

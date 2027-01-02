@@ -194,11 +194,10 @@ async function _applyAxisSettings(settings) {
     if (s.range === undefined) continue;
     if (s.range) {
       const onScale = s.scale || getScaleValue(axis);
-      const [lo, hi] = s.range.map(v => shiftDecimal(v, -exp[axis]));
-      update[key + '.range'] = onScale === 'log'
-        ? [Math.log10(lo), Math.log10(hi)]
-        : [lo, hi];
-      update[key + '.autorange'] = false;
+      const limits = s.range.map(v => shiftDecimal(v, -exp[axis]));
+      const range = onScale === 'log' ? limitsOnLogAxis(plotDiv, axis, limits) : limits;
+      if (range) update[key + '.range'] = range;
+      update[key + '.autorange'] = !range;
     } else {
       update[key + '.autorange'] = true;
     }
@@ -212,6 +211,33 @@ async function _applyAxisSettings(settings) {
 
   _suppressPresetSync = true;
   return Plotly.relayout('plotlyChart', forEveryPanel(plotDiv, update)).then(() => { _suppressPresetSync = false; refreshDynamicLegend(); return snapLogRangeToDecades(plotDiv); });
+}
+
+/**
+ * Limits on a log axis, as powers of ten. One of zero or below has no place
+ * there, and a preset that keeps the chart's scale can have it: the decade
+ * that the chart's own values begin at stands in for it, or where that is no
+ * lower than the other limit the decade under that. Null with no limit above
+ * zero.
+ *
+ * @param {HTMLElement} plotDiv
+ * @param {string} axis - 'x' or 'y'
+ * @param {number[]} limits - [min, max] in the units the axis shows
+ * @returns {number[]|null}
+ */
+function limitsOnLogAxis(plotDiv, axis, limits) {
+  const other = Math.log10(Math.max(...limits));
+  if (!Number.isFinite(other)) return null;
+  if (Math.min(...limits) > 0) return limits.map(Math.log10);
+  let begins = Infinity;
+  if (axis === 'y') {
+    for (const key of ownYAxes(plotDiv._fullLayout)) begins = Math.min(begins, (logYRangeOfData(tracesOnYAxis(plotDiv, key)) || [Infinity])[0]);
+  } else {
+    for (const t of plotDiv.data || []) for (const v of t.x || []) if (v > 0 && v < begins) begins = v;
+    begins = Math.floor(Math.log10(begins) + 1e-9);
+  }
+  const lowest = Math.min(begins, Math.ceil(other - 1e-9) - 1);
+  return limits.map(v => (v > 0 ? Math.log10(v) : lowest));
 }
 
 /**

@@ -165,6 +165,7 @@ function linesTable(plotDiv, asked) {
   const one = units.length === 1 ? units[0] : null;
   const after = (word, unit) => (unit ? `${word} (${unit})` : word);
   const fileTime = unitsWithPrefix(time.units, 0);
+  const mixed = time.units.length > 1;   // (each line's name then says what its own times are in)
   const columns = [
     { key: 'name', head: 'Line' },
     ...(one === null ? [{ key: 'unit', head: 'Unit' }] : []),
@@ -174,8 +175,8 @@ function linesTable(plotDiv, asked) {
     { key: 'value', head: after(`At ${at === null ? '–' : valuesShort(at)}${timeUnit ? ` ${timeUnit}` : ''}`, one),
       title: 'The value at that time, on the straight line between the time points beside it' },
     ...(totals.size ? [{ key: 'share', head: '% of Total', percent: true, title: 'How much of the total the line is at that time' }] : []),
-    { key: 'integral', head: after('Integral', one === null ? '' : integralUnit(one, fileTime)),
-      title: `The values summed over the times in view, by the straight lines between the time points${fileTime ? `, the time in ${fileTime}` : ''}` }
+    { key: 'integral', head: after('Integral', one === null || mixed ? '' : integralUnit(one, fileTime)),
+      title: `The values summed over the times in view, by the straight lines between the time points${mixed ? ', each line\'s over its own unit of time' : fileTime ? `, the time in ${fileTime}` : ''}` }
   ];
   return { columns, rows: orderLines(rows), at, all, view, timeUnit, asked: asked !== null, topIsTotal: top !== null && lines[top].isTotal };
 }

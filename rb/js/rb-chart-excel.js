@@ -324,7 +324,9 @@ function xlDates(values) {
 
 /**
  * The chart in the plot div, as what Excel needs: its panels, each with its
- * axes, label and lines, the lines' bands, and the background overlay.
+ * axes, label and lines, the lines' bands, and the background overlay. Where
+ * the lines have more points than a workbook has room for, their first ones
+ * are there, and `short` says how many.
  *
  * @param {HTMLElement} gd - The plot div
  * @returns {Object|null} null when nothing is drawn
@@ -375,6 +377,7 @@ function xlChartModel(gd) {
       rank: isFinite(ft.legendrank) ? Number(ft.legendrank) : 1000,   // the legend's order (rb sorts it by peak)
       bandKey: ut._bandKey || null,
       unit: ut._unit ? unitWithPrefix(String(ut._unit), yExp) : '',
+      timeUnit: ut._timeUnit && !dates ? unitWithPrefix(ut._timeUnit, xExp) : '',
       fileKey: ut._fileKey ? String(ut._fileKey) : '',
       probabilistic: !!ut._isProbabilistic,
       realizations: Number(ut._numRealizations) || null,
@@ -392,6 +395,15 @@ function xlChartModel(gd) {
     if (owner) owner.bands.push(band);
     else loose.push(Object.assign(band, { panel: b.panel }));
   }
+
+  // No more cells than a dataset's workbook has: with a time beside each value, that is never more rows than a sheet has
+  const parts = [...lines, ...lines.flatMap(l => l.bands), ...loose];
+  const points = parts.reduce((most, { x }) => Math.max(most, x.length), 0);
+  const room = Math.floor(EXCEL_CELLS_MAX / parts.reduce((n, { upper }) => n + (upper ? 2 : 1), 1));
+  if (points > room) {
+    for (const part of parts) for (const of of ['x', 'y', 'upper', 'lower']) if (part[of]) part[of] = part[of].slice(0, room);
+  }
+  const short = points > room ? `the first ${valuesCount(room)} of ${valuesCount(points)} points of each line` : '';
 
   // Panels, top to bottom.
   const panelKeys = [...new Set(lines.map(l => l.panel))];
@@ -455,7 +467,8 @@ function xlChartModel(gd) {
     margin: { l: margin.l || 80, r: right, t: margin.t || 25, b: margin.b || 60 },
     panels,
     phases,
-    dates
+    dates,
+    short
   };
 }
 
@@ -471,13 +484,16 @@ function xlSameValues(a, b) {
 /**
  * Where every value goes: a block of columns per time axis, each starting
  * with its time column; in a block, each line and then its band edges. The
- * series the charts draw are listed with the cells they refer to.
+ * series the charts draw are listed with the cells they refer to. Where the
+ * lines' times are in several units, each block says its own.
  */
 function xlDataLayout(model, firstRow) {
   const blocks = [];
-  const blockOf = (x) => {
-    let block = blocks.find(b => xlSameValues(b.x, x));
-    if (!block) blocks.push(block = { x, columns: [] });
+  const several = unitsOfLines(model.panels.flatMap(p => p.lines), 'timeUnit').length > 1;
+  const blockOf = (x, line) => {
+    const unit = several && line ? line.timeUnit : '';
+    let block = blocks.find(b => b.unit === unit && xlSameValues(b.x, x));
+    if (!block) blocks.push(block = { x, unit, columns: [] });
     return block;
   };
   const multiPanel = model.panels.length > 1;
@@ -495,13 +511,13 @@ function xlDataLayout(model, firstRow) {
     const axisUnit = xlUnitOf(panel.y.title);
     const panelUnit = axisUnit.includes(',') ? '' : axisUnit;
     for (const line of panel.lines) {
-      const block = blockOf(line.x);
+      const block = blockOf(line.x, line);
       const group = groupOf(panel, line);
       const unit = line.unit || panelUnit;
       block.columns.push({ header: line.name, group, unit, values: line.y, series: { panel, kind: 'line', line } });
       for (const band of line.bands) {
         const names = band.kind === 'ci' ? ['5%', '95%'] : ['− SEM', '+ SEM'];
-        const b = blockOf(band.x);
+        const b = blockOf(band.x, line);
         b.columns.push({ header: `${line.name} ${names[0]}`, group, unit, values: band.lower, series: { panel, kind: 'band', band, line, edge: 'lower' } });
         b.columns.push({ header: `${line.name} ${names[1]}`, group, unit, values: band.upper, series: { panel, kind: 'band', band, line, edge: 'upper' } });
       }
@@ -628,7 +644,7 @@ function xlWriteDataSheet(xlsx, model, layout, subject) {
   const timeFormat = model.dates && model.dates.format !== 'General' ? xlsx.addFormat({ numFormat: model.dates.format }) : f.general;
   for (const block of layout.blocks) {
     writeCell(xlsx, layout.nameRow, block.timeCol, timeName, f.name, S);
-    if (timeUnit) writeCell(xlsx, layout.unitRow, block.timeCol, timeUnit, f.unit, S);
+    if (block.unit || timeUnit) writeCell(xlsx, layout.unitRow, block.timeCol, block.unit || timeUnit, f.unit, S);
     block.x.forEach((v, i) => { if (v !== null) writeCell(xlsx, layout.dataRow + i, block.timeCol, v, timeFormat, S); });
     xlsx.setColumn(block.timeCol, block.timeCol, model.dates && model.dates.format.length > 10 ? 19 : 11, null, {}, S);
 
@@ -992,6 +1008,7 @@ function xlChartSubject(model) {
   }
   const leftOut = leftOutText(leftOutOfChart(), currentChartData.traces);
   if (leftOut) lines.push(leftOut);
+  if (model.short) lines.push(`Only ${model.short}: there is no room for more in a workbook.`);
   return { title: paths.join(', ') || 'Chart', lines, mode, paths, files };
 }
 
@@ -1045,6 +1062,7 @@ async function downloadChartDataAsExcel() {
     });
 
     await xlsx.saveAs(chartFileName('.xlsx', subject));
+    if (model.short) notifyUser(`The workbook has only ${model.short}: there is no room for more. Download CSV has them all.`);
   } catch (err) {
     reportFailure('downloadChartDataAsExcel', err, { userMessage: 'The chart could not be saved as an Excel file' });
   }

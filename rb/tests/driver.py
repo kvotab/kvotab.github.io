@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 import urllib.request
 
 import websockets
@@ -161,6 +162,26 @@ async def load_again(page, settle=6):
     await page.send('Page.reload', {})
     await asyncio.sleep(settle)
     await loaded(page.ev)
+
+
+def copies_apart(one, other, but=()):
+    """The functions and constants that two scripts, by their paths from the site's folder, both have and that are not
+    the same in them, word for word: a worker cannot share the page's scripts, so it has copies of some of them.
+
+    but  the names of those that are to be apart
+    """
+    site = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+
+    def parts(path):
+        with open(os.path.join(site, path), encoding='utf-8') as f:
+            text = f.read()
+        found = {m[1]: m[0] for m in re.finditer(r'^const (\w+) = .*?;$', text, re.M | re.S)}
+        found.update((m[1], m[0]) for m in re.finditer(r'^(?:async )?function (\w+)\(.*?^\}$', text, re.M | re.S))
+        return found
+    a, b = parts(one), parts(other)
+    both = sorted((a.keys() & b.keys()) - set(but))
+    assert len(both) > 10, f'{one} and {other} have only {both} in common'
+    return [name for name in both if a[name] != b[name]]
 
 
 def damaged(kind):

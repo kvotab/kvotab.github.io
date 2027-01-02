@@ -9,7 +9,8 @@
                            flow (m3/s), or in a row of its own under the
                            names, becomes the column's unit
        numbers             with a point or, where no comma parts the columns,
-                           a comma; what is empty or says NA is NaN
+                           a comma; what is empty or says NA is NaN. Whole
+                           ones too long for a double are of 64 bits
        dates, and times    seconds or days since 1970, with the unit that says
                            so; a column of dates with one of times after it
                            is one of both
@@ -72,7 +73,7 @@ function tableNumber(cell, comma) {
   if (/^[+-]?\d*\.\d+[+-]\d{3}$/.test(cell)) return Number(cell.replace(/([+-]\d{3})$/, 'e$1'));               // 0.123-100, as it writes what has no room
   if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d+$/.test(cell)) return Number(cell.replace(/,/g, ''));                      // 1,234.5
   if (/^[+-]?\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:\.\d+)?$/.test(cell)) return Number(cell.replace(/[ \u00a0\u202f]/g, ''));   // 1 234.5
-  if (/^[+-−]?inf(?:inity)?$/i.test(cell)) return /^[-−]/.test(cell) ? -Infinity : Infinity;
+  if (/^[-+−]?inf(?:inity)?$/i.test(cell)) return /^[-−]/.test(cell) ? -Infinity : Infinity;
   if (cell.startsWith('−')) return tableNumber(`-${cell.slice(1)}`, comma);
   return NaN;
 }
@@ -197,12 +198,31 @@ function tableMode(counts) {
 }
 
 /**
+ * Whether lines are one column of numbers with a decimal comma, as Excel saves
+ * one where commas are decimal, and not two with commas between them. Every
+ * line with a comma is a number with it, and something tells that the comma
+ * parts no columns: a line without one, which is their name or a whole number,
+ * or what is never written of a whole number, the 05 of 4,05.
+ *
+ * @param {string[]} lines
+ * @returns {{thousands: string}|null} `thousands`, one of them where each has
+ *   three digits after its comma, as 12,345 has: it can be a whole number too
+ */
+function tableOneColumn(lines) {
+  const numbers = lines.filter(line => line.includes(','));
+  if (!numbers.length || !numbers.every(line => /,\d/.test(line) && !Number.isNaN(tableNumber(line, true)))) return null;
+  if (numbers.length === lines.length && !numbers.some(line => /,0\d/.test(line))) return null;
+  return { thousands: numbers.every(line => /^[+-]?[1-9]\d{0,2},\d{3}$/.test(line)) ? numbers[0] : '' };
+}
+
+/**
  * How the table in a text is written: what parts its columns, how many they
  * are, and whether its numbers have a decimal comma. Told from lines at a few
  * places in it.
  *
  * @param {string} text
- * @returns {{between: string, called: string, columns: number, comma: boolean}|null} None where no table is seen
+ * @returns {{between: string, called: string, columns: number, comma: boolean, thousands?: string}|null} None
+ *   where no table is seen; `thousands` as of tableOneColumn
  */
 function tableWriting(text) {
   const starts = [];
@@ -222,7 +242,10 @@ function tableWriting(text) {
   }
   const cells = [];
   let best = null;
+  const oneColumn = tableOneColumn([...lines].map(at => text.slice(at, (text.indexOf('\n', at) + 1 || text.length + 1) - 1).trim())
+    .filter(line => line && !TABLE_REMARK.test(line)));
   for (const [between, called] of TABLE_BETWEEN) {
+    if (between === ',' && oneColumn) continue;
     const rows = [];
     for (const at of lines) {
       if (TABLE_REMARK.test(text.slice(at, at + 200))) continue;
@@ -241,7 +264,7 @@ function tableWriting(text) {
     const score = (alike / rows.length) * (0.1 + good / (told.length || 1)) * (columns > 1 ? 1 : 0.6);
     if (!best || score > best.score) best = { score, between, called, columns, comma, good };
   }
-  return best;
+  return best && oneColumn && best.columns === 1 ? { ...best, ...oneColumn } : best;
 }
 
 /** Whether words are a unit: m3/s, kg m-2, °C. `name` is what they would be the unit of. */
@@ -273,7 +296,7 @@ function tableName(text) {
  */
 async function tableRead(text, { between, columns, comma }, breathe = async () => {}) {
   const cells = [];
-  const table = { above: [], names: null, units: null, rows: 0, longer: 0, shorter: 0, columns: [] };
+  const table = { above: [], names: null, units: null, rows: 0, blank: 0, longer: 0, shorter: 0, columns: [] };
 
   // Above the table: remarks, and lines of another number of cells. It begins
   // where rows of its own number follow one another.
@@ -334,7 +357,14 @@ async function tableRead(text, { between, columns, comma }, breathe = async () =
     }
   }
   const firstKinds = first.cells.map(kindOf);
+  // Years over columns of numbers are their names: country, 2000, 2001. Two at
+  // the least, each after the one before, and no such years in the rows under them
+  const years = (row) => {
+    const these = row.filter((c, i) => firstKinds[i] === 'number').map(c => (/^(?:1[6-9]|2[01])\d\d$/.test(c) ? Number(c) : NaN));
+    return these.length > 1 && these.every((y, i) => (i ? y > these[i - 1] : y === y)) && (these.length > 2 || these[1] - these[0] <= 10);
+  };
   const named = looked.length > 0 && first.cells.some((c, i) => firstKinds[i] === 'text' && (numeric(i) || !kinds[i]))
+    || (looked.length > 0 && firstKinds.includes('text') && years(first.cells) && !looked.some(years))
     || (looked.length > 0 && first.cells[0] === '' && first.cells.slice(1).some(Boolean) && kinds[0] !== '')
     || (kinds.every(k => k === 'text' || !k) && looked.length > 0 && new Set(first.cells).size === columns && first.cells.every(Boolean));
   at = first.at;
@@ -369,9 +399,11 @@ async function tableRead(text, { between, columns, comma }, breathe = async () =
   let paused = performance.now();
   const rowsOf = async (each) => {
     let k = 0;
+    table.blank = 0;
     for (let p = start; p < text.length;) {
       const from = p;
       p = tableRow(text, p, between, cells);
+      if (cells.length > 1 && !cells.some(Boolean)) table.blank++;   // (what parts the columns is there, and nothing between)
       if (!cells.some(Boolean) || (text[from] === '#' && TABLE_REMARK.test(text.slice(from, from + 40)))) continue;
       each(k++);
       if ((k & 1023) === 0 && performance.now() - paused > 100) { await breathe(p / text.length); paused = performance.now(); }
@@ -396,14 +428,21 @@ async function tableRead(text, { between, columns, comma }, breathe = async () =
       if (value !== value) {
         if (tableMissing(cell)) col.missing++;
         else { col.odd++; if (col.odds.length < 3 && !col.odds.includes(cell)) col.odds.push(cell); }
+      } else if (cell.length > 15 && typeof docNumber(cell) === 'bigint') {
+        col.long = true;
       }
       if (r >= col.numbers.length) col.numbers = grown(col.numbers);
       col.numbers[r] = value;
     }
   });
-  const again = read.filter(col => col.numbers && col.odd > TABLE_ODD_SHARE * (n - col.missing));
+  const again = read.filter(col => col.numbers && (col.long || col.odd > TABLE_ODD_SHARE * (n - col.missing)));
   for (const col of again) Object.assign(col, { kind: 'text', numbers: null, dates: null, texts: [], odd: 0, missing: 0 });
   if (again.length) await rowsOf(() => { for (const col of again) { const cell = cells[col.c] ?? ''; if (cell === '') col.missing++; col.texts.push(cell); } });
+  // Whole numbers that doubles would round: all of them as they are, in 64 bits, or else text
+  for (const col of again) {
+    const whole = col.long ? docWholeNumbers(col.texts.map(cell => (cell === '' ? undefined : docNumber(cell)))) : null;
+    if (whole) Object.assign(col, { kind: 'number', numbers: whole.values, dtype: whole.dtype, texts: null });
+  }
   table.rows = n;
 
   // Dates, once the whole column has told whether the day or the month is first
@@ -429,7 +468,7 @@ function tableRises(values) {
   if (!values || values.length < 2) return false;
   const up = values[1] > values[0];
   for (let i = 1; i < values.length; i++) if (!(up ? values[i] > values[i - 1] : values[i] < values[i - 1])) return false;
-  return Number.isFinite(values[0]) && Number.isFinite(values[values.length - 1]);
+  return Number.isFinite(Number(values[0])) && Number.isFinite(Number(values[values.length - 1]));
 }
 
 /** A table as the tree that easWriteHdf5 writes. */
@@ -443,11 +482,18 @@ function tableTree(fileName, table, writing) {
   const told = read.map((col, c) => tableName((names && names[c]) || ''));
   const times = new Map();
   for (const [c, { name }] of told.entries()) if (!empty(read[c])) times.set(name, (times.get(name) || 0) + 1);
-  const said = [`${docCount(rows, 'row')} and ${docCount(shown.length, 'column')}, with ${writing.called} between them${writing.comma ? ' and a decimal comma in its numbers' : ''}`];
+  const written = [read.length > 1 && `${writing.called} between them`, writing.comma && 'a decimal comma in its numbers'].filter(Boolean).join(' and ');
+  const said = [`${docCount(rows, 'row')} and ${docCount(shown.length, 'column')}${written && `, with ${written}`}`];
   const notes = [];
+  if (writing.thousands) notes.push(`The commas are taken to be decimal ones, ${writing.thousands} to be ${writing.thousands.replace(',', '.')}, and not to part thousands.`);
   if (!names) notes.push('It has no names for its columns: they are numbered.');
   if (table.above.length) notes.push(`${docCount(table.above.length, 'line')} above the table ${table.above.length === 1 ? 'is' : 'are'} kept in the attribute before_the_table.`);
   if (table.longer) notes.push(`${docCount(table.longer, 'row')} ${table.longer === 1 ? 'has' : 'have'} more cells than there are columns: what comes after them is left out.`);
+  // (but for a last one that nobody has named: the rows end in what parts the columns)
+  const none = read.flatMap((col, c) => (!empty(col) ? [] : told[c].name ? [told[c].name]
+    : !names && read.slice(c + 1).some(other => !empty(other)) ? [`column ${c + 1}`] : []));
+  if (none.length) notes.push(`${docCount(none.length, 'column')} ${none.length === 1 ? 'has' : 'have'} no value and ${none.length === 1 ? 'is' : 'are'} left out: ${none.slice(0, 8).join(', ')}${none.length > 8 ? ', …' : ''}.`);
+  if (table.blank) notes.push(`${docCount(table.blank, 'row')} ${table.blank === 1 ? 'has' : 'have'} no value and ${table.blank === 1 ? 'is' : 'are'} left out.`);
   if (table.shorter) notes.push(`${docCount(table.shorter, 'row')} ${table.shorter === 1 ? 'has' : 'have'} fewer: what is missing is empty.`);
   const root = easGroup({ before_the_table: table.above.length ? table.above.slice(0, TABLE_ABOVE_MAX).join('\n') : undefined });
 
@@ -478,12 +524,13 @@ function tableTree(fileName, table, writing) {
     if (col.kind === 'clock' && !attrs.note) attrs.note = 'Hours, minutes and seconds in the file; seconds here.';
     if (col.missing) attrs.missing = col.missing.toLocaleString('en-US');
     if (col.odd) attrs.note = `${docCount(col.odd, 'cell')} ${col.odd === 1 ? 'is' : 'are'} no ${col.kind === 'number' ? 'number' : col.kind === 'date' ? 'date' : 'time'} (${col.odds.join(', ')}${col.odds.length < col.odd ? ', …' : ''}), and shown as NaN.`;
+    if (col.texts && col.long) attrs.note = DOC_LONG_NUMBERS;
     if (col.unsure) attrs.note = 'Dates of which the file does not tell whether the day or the month is first: shown as text.';
-    nodes.push({ called: called || numbered[c], attrs, numbers, texts: col.texts });
+    nodes.push({ called: called || numbered[c], attrs, numbers, dtype: col.dtype || '<d', texts: col.texts });
   }
   // What the others are drawn against: the first column, where it rises, or else dates that do
   const along = !nodes.length ? null : tableRises(nodes[0].numbers) ? nodes[0] : nodes.find(node => / since /.test(node.attrs.units || '') && tableRises(node.numbers));
-  const unnamed = !names && nodes.length > 1 && nodes.every(node => node.numbers);
+  const unnamed = !names && nodes.length > 1 && nodes.every(node => node.numbers instanceof Float64Array);
   if (unnamed) {
     matPut(root, 'matrix', docDataset(ctx, { note: 'The whole table: its rows, and its columns in the order of the file.' }, [rows, nodes.length], '<d', () => {
       const all = new Float64Array(rows * nodes.length);
@@ -494,8 +541,8 @@ function tableTree(fileName, table, writing) {
   let path = null;
   const put = (node) => {
     if (docFull(ctx)) return;
-    const { called, attrs, numbers, texts } = node;
-    const dataset = numbers ? docDataset(ctx, attrs, [rows], '<d', () => numbers) : docDataset(ctx, attrs, [rows], 'S', () => texts);
+    const { called, attrs, numbers, dtype, texts } = node;
+    const dataset = numbers ? docDataset(ctx, attrs, [rows], dtype, () => numbers) : docDataset(ctx, attrs, [rows], 'S', () => texts);
     const name = matFreeName(root, easLinkName(called));
     if (node === along) { dataset.scale = name; path = `/${name}`; }
     else if (along) dataset.along = [{ name: path.slice(1), scale: path }];
@@ -505,7 +552,7 @@ function tableTree(fileName, table, writing) {
     if (along) put(along);
     for (const node of nodes) if (node !== along) put(node);
   }
-  if (along) notes.push(`The columns are drawn against ${path.slice(1)}, which ${along.numbers[1] > along.numbers[0] ? 'rises' : 'falls'} all the way.`);
+  if (path) notes.push(`The columns are drawn against ${path.slice(1)}, which ${along.numbers[1] > along.numbers[0] ? 'rises' : 'falls'} all the way.`);
   root.attrs.Information = `<p>${e(fileName)}: a table of ${e(said.join('. '))}.</p>${notes.length ? `<p>${e(notes.join(' '))}</p>` : ''}`;
   return { tree: root, datasets: ctx.datasets };
 }
@@ -513,7 +560,8 @@ function tableTree(fileName, table, writing) {
 /**
  * The numbers of a text that is one line of them, however many: a vector.
  *
- * @returns {Float64Array|null} None where there is more than a line, or anything else in it
+ * @returns {{dtype: string, values: Float64Array|BigInt64Array|BigUint64Array}|null} None
+ *   where there is more than a line, or anything else in it
  */
 function tableOneLine(text, { between, comma }) {
   let only = null;
@@ -536,7 +584,8 @@ function tableOneLine(text, { between, comma }) {
     numbers[i] = tableNumber(cells[i], comma);
     if (numbers[i] !== numbers[i] && !tableMissing(cells[i])) return null;
   }
-  return numbers;
+  const long = cells.some(cell => cell.length > 15 && typeof docNumber(cell) === 'bigint');
+  return (long && docWholeNumbers(cells.map(docNumber))) || { dtype: '<d', values: numbers };
 }
 
 /** A file's text, in Windows' old encoding where it is not in Unicode, as Excel saves a CSV. */
@@ -596,8 +645,8 @@ async function ingestTableFile(fileName, buffer, context = 'ingestTableFile') {
   if (!writing || (!writing.good && !asked)) return null;
   const row = writing.columns > 1 ? tableOneLine(text, writing) : null;
   if (row) {
-    const root = easGroup({ Information: `<p>${escapeHtml(`${fileName}: ${row.length.toLocaleString('en-US')} numbers on one line, with ${writing.called} between them.`)}</p>` });
-    matPut(root, 'numbers', { kind: 'dataset', attrs: {}, shape: [row.length], dtype: '<d', make: () => row });
+    const root = easGroup({ Information: `<p>${escapeHtml(`${fileName}: ${row.values.length.toLocaleString('en-US')} numbers on one line, with ${writing.called} between them.`)}</p>` });
+    matPut(root, 'numbers', { kind: 'dataset', attrs: {}, shape: [row.values.length], dtype: row.dtype, make: () => row.values });
     return docOpen(fileName, root, 1, context);
   }
   if (writing.columns > TABLE_COLUMNS_MAX) {

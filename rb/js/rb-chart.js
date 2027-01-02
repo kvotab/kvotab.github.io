@@ -180,7 +180,8 @@ function annotateMaxWhenAsked(traces) {
  * @returns {Object} The series: trimmedTimeData and trimmedYData, as long as
  *   the shorter of the times and the values (minLength; valueCount is how
  *   many values there were); normalizedRawData; isProbabilistic, for
- *   realisations, and their stride; ciFromColumns and sdomInfo, the bands the
+ *   realisations, their stride, and missing, how many values of theirs are no
+ *   numbers (missingRealisations); ciFromColumns and sdomInfo, the bands the
  *   file gives; sawProbabilistic and sawSDOM, whether the chart has a use for
  *   the CI and the SEM toggle; py, the line's recipe (pySeriesRecipe)
  */
@@ -242,6 +243,7 @@ function computeSeries({ dataset, yData, datasetPath, timeData, nIter, fileKey, 
     trimmedYData: yArray.slice(0, minLength),
     isProbabilistic,
     stride,
+    missing: isProbabilistic ? missingRealisations(normalizedRawData) : 0,
     ciFromColumns,
     sdomInfo,
     sawProbabilistic,
@@ -432,26 +434,14 @@ function createPlotlyChart(path, savedAxisState) {
   let probTimeIterMax = 0;          // Maximum nIter across all prob-time files
   const selectedIterIdx = selectedIterationIndex();
 
-  let timeUnit = '';
-  let yAxisUnit = '';
   const yAxisName = path.split('/').pop();
   let backgroundSourceOptions = [{ value: '__none__', label: 'No background' }];
   let indexBackgroundSegments = [];
 
-  if (enabledFiles.length > 0) {
-    const firstFile = loadedFiles[enabledFiles[0]];
-    timeUnit = getTimeUnit(firstFile, path);
-
-    // Get y-axis unit from the first file's dataset (best-effort)
-    try {
-      const dataset = FileService.get(firstFile, path);
-      const unit = unitOf(dataset);
-      if (unit !== undefined && unit !== null) yAxisUnit = unit;
-    } catch (e) {
-      kvotWarn('Could not read unit from dataset:', e);
-    }
-
-    // Collect background source options from parent group or root IndexLists
+  // Collect background source options from parent group or root IndexLists of
+  // the first file that has the dataset
+  const firstFile = loadedFiles[enabledFiles.find(fileKey => checkDatasetExistsInFile(loadedFiles[fileKey], path))];
+  if (firstFile) {
     try {
       const parentPath = path.substring(0, path.lastIndexOf('/')) || '/';
       backgroundSourceOptions = collectBackgroundSourceOptions(firstFile, parentPath);
@@ -513,6 +503,7 @@ function createPlotlyChart(path, savedAxisState) {
       });
       hasProbabilistic = hasProbabilistic || series.sawProbabilistic;
       hasSDOM = hasSDOM || series.sawSDOM;
+      if (series.missing) leftOut.push({ what: 'realisations', path, fileKey, count: series.missing });
       if (timeData.length !== series.valueCount) {
         kvotWarn(`Time data length (${timeData.length}) doesn't match data length (${series.valueCount}) for ${fileKey}`);
       }
@@ -529,7 +520,7 @@ function createPlotlyChart(path, savedAxisState) {
 
   renderPlotlyChart({
     traces, path, savedAxisState, hasProbabilistic, hasProbTime,
-    hasSDOM, probTimeIterMax, indexBackgroundSegments, timeUnit, yAxisUnit,
+    hasSDOM, probTimeIterMax, indexBackgroundSegments,
     backgroundSourceOptions, backgroundSourceValue,
     wasCIChecked: before.wasCIChecked, wasSDOMChecked: before.wasSDOMChecked
   });
@@ -547,7 +538,7 @@ function createPlotlyChart(path, savedAxisState) {
 function renderPlotlyChart(ctx) {
   const {
     traces, path, savedAxisState, hasProbabilistic, hasProbTime,
-    hasSDOM, probTimeIterMax, indexBackgroundSegments, timeUnit, yAxisUnit
+    hasSDOM, probTimeIterMax, indexBackgroundSegments
   } = ctx;
 
   if (traces.length === 0) return hideChartSaying();
@@ -555,12 +546,13 @@ function renderPlotlyChart(ctx) {
   // In the units the axes show, with their prefixes; Show Max's too.
   const exp = axisExponents();
   inAxisUnits(traces, exp);
+  nameUnits(traces, exp);
   const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
   annotateMaxWhenAsked(traces);
 
   const titles = {
-    xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
-    yaxis: { name: 'Value', units: yAxisUnit ? [yAxisUnit] : [] }
+    xaxis: { name: 'Time', units: unitsOfLines(traces, '_timeUnit') },
+    yaxis: { name: 'Value', units: unitsOfLines(traces, '_unit') }
   };
   const layout = timeChartLayout({
     xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y),
@@ -665,24 +657,18 @@ function createMultiDatasetChart(items) {
   showDatasetChartControls();
 
   const traces = [];
-  const yAxisUnits = new Set();
   let hasProbabilistic = false;
   let hasSDOM = false;
   let hasProbTime = false;          // Any file has a time for each realisation (probTimeTrace)
   let probTimeIterMax = 0;
   const selectedIterIdx = selectedIterationIndex();
   const nIterByFile = {};
-  let timeUnit = '';
 
   const normalizedItems = selectionPerFile(items);
 
   // Collect unique file keys from items
   const uniqueFileKeys = [...new Set(normalizedItems.map(d => d.fileKey).filter(Boolean))];
   if (uniqueFileKeys.length === 0) return hideChart();
-
-  // Use first file for time unit
-  const firstFile = loadedFiles[uniqueFileKeys[0]];
-  if (firstFile) timeUnit = getTimeUnit(firstFile, (normalizedItems.find(d => d.fileKey === uniqueFileKeys[0]) || {}).path);
 
   // Color palette for different datasets
   const colors = [
@@ -730,14 +716,13 @@ function createMultiDatasetChart(items) {
       if (!isTimeDependent(dataset)) {
         const values = constantValuesOf(dataset, nIter);
         if (values) {
-          constants.push({ at: traces.length, values, nIter, unit: unitOf(dataset), fileKey, path,
+          const missing = missingRealisations(values);
+          if (missing) leftOut.push({ what: 'realisations', path, fileKey, count: missing });
+          constants.push({ at: traces.length, values, nIter, dataset, fileKey, path,
             name: traceName, line: lineFor(fileKey, baseColor) });
         }
         continue;
       }
-
-      const unitVal = unitOf(dataset);
-      if (unitVal !== undefined && unitVal !== null) yAxisUnits.add(unitVal);
 
       const timeData = getTimeData(file, path);
       if (!timeData) {
@@ -764,6 +749,7 @@ function createMultiDatasetChart(items) {
       });
       hasProbabilistic = hasProbabilistic || series.sawProbabilistic;
       hasSDOM = hasSDOM || series.sawSDOM;
+      if (series.missing) leftOut.push({ what: 'realisations', path, fileKey, count: series.missing });
 
       const traceObj = ChartService.timeSeriesTrace({ x: series.trimmedTimeData, y: series.trimmedYData, name: traceName, line, hovertemplate });
       markSeriesOnTrace(traceObj, series, { fileKey, dataset, nIter });
@@ -784,7 +770,8 @@ function createMultiDatasetChart(items) {
     for (const c of constants.reverse()) {
       const trace = constantTrace(c, span);
       trace._py = pyConstantRecipe({ fileKey: c.fileKey, path: c.path, series: timeSeries, n: span.length, nIter: c.nIter });
-      if (c.unit !== undefined && c.unit !== null) yAxisUnits.add(c.unit);
+      markTraceSource(trace, c.fileKey, c.dataset);
+      trace._timeUnit = '';   // (drawn at the other lines' times)
       if (trace._isProbabilistic) hasProbabilistic = true;
       if (trace._sdomLower) hasSDOM = true;
       traces.splice(c.at, 0, trace);
@@ -801,11 +788,12 @@ function createMultiDatasetChart(items) {
   // In the units the axes show, with their prefixes; Show Max's too.
   const exp = axisExponents();
   inAxisUnits(traces, exp);
+  nameUnits(traces, exp);
   annotateMaxWhenAsked(traces);
 
   const titles = {
-    xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
-    yaxis: { name: 'Value', units: Array.from(yAxisUnits) }
+    xaxis: { name: 'Time', units: unitsOfLines(traces, '_timeUnit') },
+    yaxis: { name: 'Value', units: unitsOfLines(traces, '_unit') }
   };
   const layout = timeChartLayout({
     xAxisTitle: axisTitle(titles.xaxis, exp.x), yAxisTitle: axisTitle(titles.yaxis, exp.y), traces, savedAxisState,
@@ -1113,13 +1101,12 @@ function accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, 
   if (!totalDataByFile[fileKey]) {
     totalDataByFile[fileKey] = {
       timeData: trimmedTimeData,
-      names: [],
+      timeUnit: String(getTimeUnit(loadedFiles[fileKey], path)),
       dataArrays: [],
       probabilisticSlices: null,
       nIter
     };
   }
-  totalDataByFile[fileKey].names.push(datasetKey);
   totalDataByFile[fileKey].dataArrays.push(trimmedYData);
   if (!totalDataByFile[fileKey].pyParts) totalDataByFile[fileKey].pyParts = [];
   totalDataByFile[fileKey].pyParts.push({
@@ -1208,19 +1195,112 @@ function unitAttrOf(node) {
 }
 
 /**
- * Say on a trace which file and unit its values are from, and which dataset.
- * The chart does not need them; the Excel export (rb-chart-excel.js) writes
- * the first two over the trace's column, since a chart can mix both, and the
- * table of the lines (rb-lines.js) goes to the dataset.
+ * Say on a trace which file and dataset it is of, and what its values and its
+ * times are in. The axes' titles say the units of all the lines on them
+ * (unitsOfLines), since a chart can mix them as it can mix files; the Excel
+ * export (rb-chart-excel.js) writes file and unit over the trace's column,
+ * and the table of the lines (rb-lines.js) goes to the dataset.
  */
 function markTraceSource(trace, fileKey, dataset) {
+  const file = loadedFiles[fileKey];
   trace._fileKey = fileKey;
   trace._unit = unitAttrOf(dataset);
+  trace._timeUnit = String(getTimeUnit(file, dataset.path));
   trace._path = dataset.path;
   // (what its numbers and its times are written with, where they are taken out of the chart)
-  const file = loadedFiles[fileKey];
   trace._digits = plainDigits(dataset);
   trace._digitsX = plainDigits(FileService.get(file, timePathFor(file, dataset.path)));
+}
+
+/**
+ * The units that lines are in, each once, for the title of their axis. Two
+ * ways to write one unit are one (year, yr, a).
+ *
+ * @param {Object[]} traces
+ * @param {string} of - '_unit', of their values, or '_timeUnit', of their times
+ * @returns {string[]}
+ */
+function unitsOfLines(traces, of) {
+  const units = [];
+  for (const { [of]: unit } of traces) {
+    if (unit && !units.some(other => unitShift(other, unit) === 0)) units.push(unit);
+  }
+  return units;
+}
+
+/**
+ * What each line is in, after its name -- dose (b.h5) [mBq] -- where files
+ * have one thing in different units, and where the lines' times are in
+ * different ones. They are drawn by the numbers in their files, and nothing
+ * else would tell that two lines at one height are not of one size. Lines of
+ * different things may well be in different units: the axis's title has them.
+ * As that title does, a name says them with the prefix its axis is given, and
+ * another one when the axis is (namesInUnits).
+ *
+ * @param {Object[]} traces - Those on one pair of axes; their names are changed
+ * @param {{x: number, y: number}} exp - The axes' prefixes (axisExponents)
+ * @param {boolean} [times] - Whether to say what the times are in
+ */
+function nameUnits(traces, exp, times = unitsOfLines(traces, '_timeUnit').length > 1) {
+  const sameThing = new Map();
+  for (const t of traces) {
+    const thing = t._datasetKey ?? t._path;
+    sameThing.set(thing, [...(sameThing.get(thing) || []), t]);
+  }
+  const values = [...sameThing.values()].some(lines => unitsOfLines(lines, '_unit').length > 1);
+  for (const t of traces) {
+    const named = { values: values && t._unit, times: times && t._timeUnit };
+    if (!named.values && !named.times) continue;
+    t._namedUnits = { ...named, as: unitsInName(named, exp) };
+    t.name += t._namedUnits.as;
+    if (t.hovertemplate) t.hovertemplate = t.hovertemplate.replace('</b>', () => `${inHoverLabel(t._namedUnits.as)}</b>`);
+  }
+}
+
+/** What nameUnits writes after a name, with the axes' prefixes: " [mBq, time in days]". */
+function unitsInName({ values, times }, exp) {
+  return ` [${[values && unitWithPrefix(values, exp.y), times && `time in ${unitWithPrefix(times, exp.x)}`].filter(Boolean).join(', ')}]`;
+}
+
+/** Units in the label at the pointer: their mark-up (m<sup>3</sup>) is drawn, as in an axis's title, but they are no place for a value there. */
+function inHoverLabel(units) {
+  return units.replace(/%\{/g, '%&#123;');
+}
+
+/**
+ * A line's name, or a text that ends in it or goes on after it, with the units
+ * that nameUnits wrote there said with other prefixes.
+ *
+ * @param {Object} trace
+ * @param {string} text
+ * @param {{x: number, y: number}} exp - 0 and 0 for the units as the file has them
+ * @returns {string}
+ */
+function nameInUnits({ _namedUnits: named }, text, exp) {
+  const at = named && text ? text.lastIndexOf(named.as) : -1;
+  return at < 0 ? text : text.slice(0, at) + unitsInName(named, exp) + text.slice(at + named.as.length);
+}
+
+/**
+ * The names of a chart's lines, and their labels at the pointer, where an axis
+ * of it is given another prefix (redrawInAxisUnits).
+ *
+ * @param {Object[]} traces - As they are drawn; what they keep of their names is changed
+ * @param {{x: number, y: number}} exp - The axes' prefixes from now on
+ * @returns {{name: string[], hovertemplate: string[]}|null} For Plotly.update; null where no name says a unit
+ */
+function namesInUnits(traces, exp) {
+  if (!traces.some(t => t._namedUnits)) return null;
+  const name = traces.map(t => nameInUnits(t, t.name, exp));
+  const hovertemplate = traces.map(t => (t._namedUnits && t.hovertemplate
+    ? t.hovertemplate.replace(`${inHoverLabel(t._namedUnits.as)}</b>`, () => `${inHoverLabel(unitsInName(t._namedUnits, exp))}</b>`) : t.hovertemplate));
+  for (const t of traces) {
+    if (!t._namedUnits) continue;
+    if (t._baseName) t._baseName = nameInUnits(t, t._baseName, exp);
+    if (t._exportName) t._exportName = nameInUnits(t, t._exportName, exp);
+    t._namedUnits = { ...t._namedUnits, as: unitsInName(t._namedUnits, exp) };
+  }
+  return { name, hovertemplate };
 }
 
 /**
@@ -1269,13 +1349,10 @@ function formatRatio(ratio) {
  *   for the caller to fold into its own flag
  */
 function insertTotalTraces(ctx) {
-  const { traces, totalDataByFile, enabledFiles, fileTraceStartIndex, hasTotalSubNode,
-          showRatioChecked, primaryFile, secondaryFile } = ctx;
+  const { traces, totalDataByFile, enabledFiles, fileTraceStartIndex, hasTotalSubNode } = ctx;
   let sawSDOM = false;
   const showTotalCheckbox = document.getElementById('showTotal');
   if (!hasTotalSubNode && showTotalCheckbox && showTotalCheckbox.checked) {
-    // Compute total per file and collect total max values for ratio
-    const totalMaxByFile = {}; // { fileKey: maxTotalValue }
     const totalTracesByFile = {}; // { fileKey: traceObject }
     for (const fileKey of Object.keys(totalDataByFile)) {
       const fileData = totalDataByFile[fileKey];
@@ -1296,8 +1373,6 @@ function insertTotalTraces(ctx) {
             }
           }
         }
-
-        totalMaxByFile[fileKey] = totalY.reduce((m, v) => v > m ? v : m, -Infinity);
 
         let traceName = 'Total';
         let lineWidth = 2;
@@ -1323,6 +1398,7 @@ function insertTotalTraces(ctx) {
           _summed: !saved,
           _fileKey: fileKey,
           _unit: fileData.unit || '',
+          _timeUnit: fileData.timeUnit,
           _py: saved ? saved.py : pyTotalRecipe({ parts: fileData.pyParts || [], n: timeData.length, nIter: fileData.nIter })
         };
 
@@ -1346,20 +1422,6 @@ function insertTotalTraces(ctx) {
             totalTracesByFile[fileKey]._nIter = fileData.nIter;
             sawSDOM = true;
           }
-        }
-      }
-    }
-
-    // If Show Ratio is checked, append ratio to the primary Total trace name
-    if (showRatioChecked && secondaryFile) {
-      const t = totalTracesByFile[primaryFile];
-      if (t && t.name === 'Total') {
-        const maxPrimary = totalMaxByFile[primaryFile];
-        const maxSecondary = totalMaxByFile[secondaryFile];
-        if (maxSecondary != null && maxSecondary !== 0) {
-          t.name = `Total (${formatRatio(maxPrimary / maxSecondary)})`;
-        } else if (maxSecondary === 0 && maxPrimary > 0) {
-          t.name = `Total (∞)`;
         }
       }
     }
@@ -1398,17 +1460,6 @@ function radionuclidePanels(path) {
   }));
 }
 
-/** A group's unit, from the first of its files that says one. */
-function groupUnitOf(panel) {
-  for (const fk of panel.files) {
-    const file = loadedFiles[fk];
-    if (!file || !checkDatasetExistsInFile(file, panel.path)) continue;
-    const unit = unitOf(FileService.get(file, panel.path));
-    if (unit !== undefined && unit !== null && String(unit) !== '') return String(unit);
-  }
-  return '';
-}
-
 /** What each panel is called: its group, and its file when that is one of several. */
 function panelLabels(panels) {
   const files = getEnabledFiles().length;
@@ -1431,7 +1482,8 @@ function panelLabels(panels) {
  * @param {{selectedIterIdx: number, ratio: boolean}} opts - `ratio` false leaves
  *   Show Ratio out, which has no one place to go on a chart of several groups
  * @returns {Promise<{traces: Object[], hasTotalSubNode: boolean,
- *   secondaryHasTraces: boolean, showRatioChecked: boolean}>}
+ *   ratioOffered: boolean, showRatioChecked: boolean}>} ratioOffered: whether
+ *   Show Ratio has anything to compare
  */
 async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIterIdx, ratio }) {
   const traces = [];
@@ -1537,6 +1589,7 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
             // per-dataset answer in with || matches the original assignments.
             shared.hasProbabilistic = shared.hasProbabilistic || series.sawProbabilistic;
             shared.hasSDOM = shared.hasSDOM || series.sawSDOM;
+            if (series.missing) leftOut.push({ what: 'realisations', path: `${path}/${datasetKey}`, fileKey, count: series.missing });
             accumulateRadionuclideTotal({ totalDataByFile, fileKey, nIter, series, dataset, datasetKey, path });
             traces.push(buildRadionuclideTrace({ series, dataset, datasetKey, fileKey, enabledFiles, nIter }));
           }
@@ -1561,74 +1614,18 @@ async function collectRadionuclideGroup(path, enabledFiles, shared, { selectedIt
     }
   }
 
-  // Whether "Show Ratio" has anything to compare: both files contributed data.
-  let secondaryHasTraces = false;
-  if (hasTwoFiles) {
-    const secondaryFile = enabledFiles[1];
-    const secondaryStart = fileTraceStartIndex[secondaryFile] != null ? fileTraceStartIndex[secondaryFile] : traces.length;
-    secondaryHasTraces = secondaryStart < traces.length;
-  }
-
-  // Collect max values per radionuclide per file (needed for ratio display)
-  const showRatioCheckbox = document.getElementById('showRatio');
-  const showRatioChecked = ratio && hasTwoFiles && showRatioCheckbox && showRatioCheckbox.checked;
-  const maxByFileAndName = {}; // { datasetKey: { fileKey: maxVal } }
-  if (showRatioChecked) {
-    for (const fileKey of enabledFiles) {
-      const fileData = totalDataByFile[fileKey];
-      if (!fileData) continue;
-      // (each by the name it was read under: not every member of the group has a series)
-      fileData.names.forEach((key, i) => {
-        const maxVal = fileData.dataArrays[i].reduce((m, v) => v > m ? v : m, -Infinity);
-        if (!maxByFileAndName[key]) maxByFileAndName[key] = {};
-        maxByFileAndName[key][fileKey] = maxVal;
-      });
-    }
-  }
-
-  const primaryFile = enabledFiles[0];
-  const secondaryFile = hasTwoFiles ? enabledFiles[1] : null;
-
-
   // Add total traces, each at the top of its corresponding file's group in the legend
   if (insertTotalTraces({
-    traces, totalDataByFile, enabledFiles, fileTraceStartIndex, hasTotalSubNode,
-    showRatioChecked, primaryFile, secondaryFile
+    traces, totalDataByFile, enabledFiles, fileTraceStartIndex, hasTotalSubNode
   })) shared.hasSDOM = true;
 
-  // Update thick-line trace names with ratio of max values if "Show Ratio" is checked
-  if (showRatioChecked) {
-    for (const trace of traces) {
-      // Thick-line traces are those from the primary file (no fileKey suffix, not Total)
-      for (const datasetKey of Object.keys(maxByFileAndName)) {
-        if (trace.name === datasetKey) {
-          const maxPrimary = maxByFileAndName[datasetKey][primaryFile];
-          const maxSecondary = maxByFileAndName[datasetKey][secondaryFile];
-          if (maxSecondary != null && maxSecondary !== 0) {
-            trace.name = `${datasetKey} (${formatRatio(maxPrimary / maxSecondary)})`;
-          } else if (maxSecondary === 0 && maxPrimary > 0) {
-            trace.name = `${datasetKey} (∞)`;
-          }
-          break;
-        }
-      }
-    }
-    
-    // Hide thin-line (secondary file) traces from legend — keep them visible in chart.
-    // Secondary file traces have halved line widths compared to primary ones.
-    for (const trace of traces) {
-      const w = trace.line && trace.line.width;
-      // Thick (primary) traces have width >= 2, thin (secondary) have width < 2
-      // Total traces: primary=2, secondary=1. Radionuclide traces: primary=original, secondary=original/2.
-      // We keep ratio-annotated traces and primary Total in the legend.
-      if (w != null && w < 2) {
-        trace.showlegend = false;
-        trace._hiddenFromLegend = true; // preserve across dynamic legend updates
-      }
-    }
-  }
+  // Show Ratio sets the first file's lines against the second's
+  const [first, second] = hasTwoFiles ? enabledFiles.map(fileKey => traces.filter(t => t._fileKey === fileKey)) : [[], []];
+  const ratioOffered = ratioPairs(first, second).length > 0;
+  const showRatioChecked = ratio && ratioOffered && !!document.getElementById('showRatio')?.checked;
+  if (showRatioChecked) applyRatio(first, second);
 
-  return { traces, hasTotalSubNode, secondaryHasTraces, showRatioChecked };
+  return { traces, hasTotalSubNode, ratioOffered, showRatioChecked };
 }
 
 /**
@@ -1700,12 +1697,6 @@ async function createRadionuclidesChart(path, savedAxisState) {
     leftOut: leftOutOfChart(),
   };
 
-  let timeUnit = '';
-  if (panels[0].files.length > 0) {
-    const firstFile = loadedFiles[panels[0].files[0]];
-    timeUnit = getTimeUnit(firstFile, panels[0].path);
-  }
-
   const built = [];
   for (const panel of panels) {
     built.push(await collectRadionuclideGroup(panel.path, panel.files, shared,
@@ -1714,48 +1705,44 @@ async function createRadionuclidesChart(path, savedAxisState) {
   }
 
   if (panels.length === 1) {
-    const { traces, hasTotalSubNode, secondaryHasTraces, showRatioChecked } = built[0];
-    const enabledFiles = panels[0].files;
+    const { traces, hasTotalSubNode, ratioOffered, showRatioChecked } = built[0];
     // Hide "Show Total" if a "Total" sub-node already exists in the group
     if (hasTotalSubNode) setShowTotalVisible(false);
-    // Show "Show Ratio" only if both files contributed data
-    if (enabledFiles.length === 2) setShowRatioVisible(secondaryHasTraces);
+    setShowRatioVisible(ratioOffered);
     // Hide "Show Max" when ratio is active
     setShowMaxVisible(!showRatioChecked);
     renderRadionuclidesChart({
-      traces, path, enabledFiles, chartContainer, savedAxisState,
+      traces, path, chartContainer, savedAxisState,
       hasProbabilistic: shared.hasProbabilistic, hasProbTime: shared.hasProbTime,
       hasSDOM: shared.hasSDOM, probTimeIterMax: shared.probTimeIterMax, showRatioChecked,
       backgroundSourceOptions: shared.backgroundSourceOptions,
       backgroundSourceValue: shared.backgroundSourceValue,
       indexBackgroundSegments: shared.indexBackgroundSegments,
-      timeUnit, yAxisName: path.split('/').pop(), wasCIChecked, wasSDOMChecked
+      yAxisName: path.split('/').pop(), wasCIChecked, wasSDOMChecked
     });
   } else if (overlay) {
     const traces = overlayRadionuclideGroups(built, panels);
     setShowTotalVisible(built.some(b => !b.hasTotalSubNode));
     // Show Ratio compares two groups as it compares two files: the first
     // group's maximum over the second's, in the thick line's name.
-    const secondaryHasTraces = built.length === 2 && built[1].traces.length > 0;
-    setShowRatioVisible(secondaryHasTraces);
-    const showRatioChecked = secondaryHasTraces && !!document.getElementById('showRatio')?.checked;
-    if (showRatioChecked) applyGroupRatio(traces);
+    const [first, second] = built.length === 2 ? built.map(b => b.traces) : [[], []];
+    const ratioOffered = ratioPairs(first, second).length > 0;
+    setShowRatioVisible(ratioOffered);
+    const showRatioChecked = ratioOffered && !!document.getElementById('showRatio')?.checked;
+    if (showRatioChecked) applyRatio(first, second);
     setShowMaxVisible(!showRatioChecked);
     // One y axis for all of them. It is named after the group, as a single
-    // group's is, when they all have one name (vault_A/total and vault_B/total);
-    // otherwise it is a value, in whichever units they are in.
-    const units = [...new Set(panels.map(groupUnitOf).filter(Boolean))];
+    // group's is, when they all have one name (vault_A/total and vault_B/total)
+    // and one unit; otherwise it is a value, in whichever units they are in.
     const names = new Set(panels.map(p => p.path.split('/').pop()));
-    const yAxisSpec = names.size > 1 || units.length > 1 ? { name: 'Value', units } : null;
     renderRadionuclidesChart({
-      traces, path: panels[0].path, enabledFiles: panels[0].files, chartContainer, savedAxisState,
+      traces, path: panels[0].path, chartContainer, savedAxisState,
       hasProbabilistic: shared.hasProbabilistic, hasProbTime: shared.hasProbTime,
       hasSDOM: shared.hasSDOM, probTimeIterMax: shared.probTimeIterMax, showRatioChecked,
       backgroundSourceOptions: shared.backgroundSourceOptions,
       backgroundSourceValue: shared.backgroundSourceValue,
       indexBackgroundSegments: shared.indexBackgroundSegments,
-      timeUnit, yAxisName: panels[0].path.split('/').pop(),
-      yAxisSpec,
+      yAxisName: names.size > 1 || unitsOfLines(traces, '_unit').length > 1 ? 'Value' : panels[0].path.split('/').pop(),
       wasCIChecked, wasSDOMChecked
     });
   } else {
@@ -1764,8 +1751,7 @@ async function createRadionuclidesChart(path, savedAxisState) {
     setShowTotalVisible(built.some(b => !b.hasTotalSubNode));
     setShowMaxVisible(false);
     renderRadionuclidePanels({
-      built, panels, chartContainer, savedAxisState, ...shared, timeUnit,
-      wasCIChecked, wasSDOMChecked
+      built, panels, chartContainer, savedAxisState, ...shared, wasCIChecked, wasSDOMChecked
     });
   }
   } catch (err) {
@@ -1784,9 +1770,9 @@ async function createRadionuclidesChart(path, savedAxisState) {
  */
 function renderRadionuclidesChart(ctx) {
   const {
-    traces, path, enabledFiles, chartContainer, savedAxisState, hasProbabilistic,
+    traces, path, chartContainer, savedAxisState, hasProbabilistic,
     hasProbTime, hasSDOM, probTimeIterMax, showRatioChecked, backgroundSourceOptions,
-    backgroundSourceValue, indexBackgroundSegments, timeUnit, yAxisName
+    backgroundSourceValue, indexBackgroundSegments, yAxisName
   } = ctx;
 
   if (traces.length === 0) return hideChartSaying();
@@ -1802,24 +1788,15 @@ function renderRadionuclidesChart(ctx) {
   // In the units the axes show, with their prefixes; Show Max's too.
   const exp = axisExponents();
   inAxisUnits(traces, exp);
+  nameUnits(traces, exp);
   const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
 
   // Show Max's numbers in the legend, unless Show Ratio has put its own there
   if (!showRatioChecked) annotateMaxWhenAsked(traces);
 
-  // The y axis is named after the group, in the unit the group says
-  let yAxisUnit = '';
-  try {
-    const group = loadedFiles[enabledFiles[0]].get(path);
-    const unit = unitOf(group);
-    if (unit !== undefined && unit !== null) yAxisUnit = unit;
-  } catch (e) {
-    kvotWarn('Could not read unit from group:', e);
-  }
-
   const titles = {
-    xaxis: { name: 'Time', units: timeUnit ? [timeUnit] : [] },
-    yaxis: ctx.yAxisSpec || { name: yAxisName, units: yAxisUnit ? [yAxisUnit] : [] }
+    xaxis: { name: 'Time', units: unitsOfLines(traces, '_timeUnit') },
+    yaxis: { name: yAxisName, units: unitsOfLines(traces, '_unit') }
   };
   // The axes keep their ranges when a control redraws the chart (Show Total, Show Ratio)
   const layout = timeChartLayout({
@@ -1885,28 +1862,45 @@ function overlayRadionuclideGroups(built, panels) {
 }
 
 /**
- * Show Ratio across the two groups of a chart drawn by
- * overlayRadionuclideGroups, as it is across two files: each thick line's
- * name gets the ratio of its maximum to the thin line's of the same member,
- * and the thin lines stay drawn but leave the legend.
+ * What Show Ratio sets against each other: each line of the first file, or of
+ * the first group of a chart drawn by overlayRadionuclideGroups, with the
+ * second's of the same member, and the number that puts the first's values in
+ * the second's unit -- mBq over Bq is a thousandth of its numbers' ratio.
+ * Lines of two quantities, as Bq and Bq/year, have no ratio; where one of them
+ * has no unit it is taken to be the other's.
  *
- * @param {Object[]} traces - Modified in place
+ * @param {Object[]} first - Traces
+ * @param {Object[]} second
+ * @returns {{of: Object, over: Object, factor: number}[]}
  */
-function applyGroupRatio(traces) {
+function ratioPairs(first, second) {
+  const others = new Map(second.map(t => [t._datasetKey, t]));
+  return first.flatMap(of => {
+    const over = others.get(of._datasetKey);
+    if (!over) return [];
+    const shift = of._unit && over._unit ? unitShift(of._unit, over._unit) : 0;
+    return shift === null ? [] : [{ of, over, factor: Math.pow(10, shift) }];
+  });
+}
+
+/**
+ * Show Ratio: each thick line's name gets the ratio of its maximum to the thin
+ * line's of the same member, and the thin lines stay drawn but leave the legend.
+ *
+ * @param {Object[]} first - The thick lines, modified in place
+ * @param {Object[]} second - The thin ones
+ */
+function applyRatio(first, second) {
   const maxOf = (t) => (t.y || []).reduce((m, v) => (v > m ? v : m), -Infinity);
-  const thin = new Map(traces.filter(t => t._groupIndex === 1).map(t => [t._datasetKey, t]));
-  for (const t of traces) {
-    if (t._groupIndex === 0) {
-      const other = thin.get(t._datasetKey);
-      if (!other) continue;
-      const a = maxOf(t);
-      const b = maxOf(other);
-      if (b !== 0 && isFinite(b)) t.name = `${t.name} (${formatRatio(a / b)})`;
-      else if (b === 0 && a > 0) t.name = `${t.name} (∞)`;
-    } else if (t._groupIndex === 1) {
-      t.showlegend = false;
-      t._hiddenFromLegend = true; // preserve across dynamic legend updates
-    }
+  for (const { of, over, factor } of ratioPairs(first, second)) {
+    const a = maxOf(of) * factor;
+    const b = maxOf(over);
+    if (b !== 0 && isFinite(b)) of.name = `${of.name} (${formatRatio(a / b)})`;
+    else if (b === 0 && a > 0) of.name = `${of.name} (∞)`;
+  }
+  for (const t of second) {
+    t.showlegend = false;
+    t._hiddenFromLegend = true; // preserve across dynamic legend updates
   }
 }
 
@@ -1932,13 +1926,16 @@ function applyGroupRatio(traces) {
  */
 function renderRadionuclidePanels(ctx) {
   const { built, panels, chartContainer, savedAxisState, hasProbabilistic, hasProbTime,
-          hasSDOM, probTimeIterMax, timeUnit, backgroundSourceOptions, backgroundSourceValue,
+          hasSDOM, probTimeIterMax, backgroundSourceOptions, backgroundSourceValue,
           indexBackgroundSegments } = ctx;
   // A group with nothing to draw from the files enabled has no panel.
   const drawn = panels.map((panel, i) => ({ panel, traces: built[i].traces })).filter(d => d.traces.length > 0);
   if (!drawn.length) return hideChartSaying();
 
-  const units = drawn.map(d => groupUnitOf(d.panel));
+  const units = drawn.map(d => unitsOfLines(d.traces, '_unit'));
+  const timeUnits = unitsOfLines(drawn.flatMap(d => d.traces), '_timeUnit');
+  const exp = axisExponents();
+  for (const d of drawn) nameUnits(d.traces, exp, timeUnits.length > 1);
   const labels = panelLabels(drawn.map(d => d.panel));
   const traces = [];
   const listed = new Set();
@@ -1969,17 +1966,15 @@ function renderRadionuclidePanels(ctx) {
   setBackgroundSelectorVisible(backgroundSourceOptions.length > 1);
 
   // In the units the axes show, with their prefixes.
-  const exp = axisExponents();
   inAxisUnits(traces, exp);
   const segments = segmentsInAxisUnits(indexBackgroundSegments, exp.x);
 
   // Each panel's y axis is titled with its unit, or its group's name when it
   // has none; the time axis's title is under the last panel (layoutPanels).
   const bottomX = 'xaxis' + (drawn.length > 1 ? drawn.length : '');
-  const titles = { [bottomX]: { name: 'Time', units: timeUnit ? [timeUnit] : [] } };
+  const titles = { [bottomX]: { name: 'Time', units: timeUnits } };
   drawn.forEach((d, i) => {
-    titles['yaxis' + (i ? i + 1 : '')] = units[i] ? { name: '', units: [units[i]] }
-      : { name: d.panel.path.split('/').pop(), units: [] };
+    titles['yaxis' + (i ? i + 1 : '')] = { name: units[i].length ? '' : d.panel.path.split('/').pop(), units: units[i] };
   });
 
   // The first panel's axes are the ones the controls read and set, and the
@@ -1989,7 +1984,7 @@ function renderRadionuclidePanels(ctx) {
   });
   layoutPanels(layout, drawn.map((d, i) => ({
     label: labels[i],
-    unit: units[i],
+    unit: units[i].join(', '),
     title: axisTitle(titles['yaxis' + (i ? i + 1 : '')], exp.y)
   })));
 

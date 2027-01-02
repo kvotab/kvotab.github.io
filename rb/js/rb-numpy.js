@@ -197,7 +197,8 @@ function numpyNode(bytes, ctx) {
     });
   }
 
-  // The fields of a record, one after another in it; those within a field after a dot
+  // The fields of a record, one after another in it; those within a field after a dot.
+  // `apart`: where a record has several of it, how many and how far apart, the outermost first
   const fields = [];
   const walk = (list, before, start, depth) => {
     let place = start;
@@ -208,11 +209,18 @@ function numpyNode(bytes, ctx) {
       const name = before + String(Array.isArray(named) ? named[1] : named);
       const own = also === undefined ? [] : [also].flat().map(Number);
       const each = own.reduce((product, d) => product * d, 1);
-      if (Array.isArray(type)) place += walk(type, `${name}.`, place, depth + 1) * each;
-      else if (/^\|?V\d+$/.test(type)) place += Number(type.replace(/\D/g, '')) * each;   // (what fills a record out)
+      if (Array.isArray(type)) {
+        const first = fields.length;
+        const wide = walk(type, `${name}.`, place, depth + 1);
+        for (const inner of fields.slice(first)) {
+          inner.own.unshift(...own);
+          if (each !== 1) inner.apart.unshift([each, wide]);
+        }
+        place += wide * each;
+      } else if (/^\|?V\d+$/.test(type)) place += Number(type.replace(/\D/g, '')) * each;   // (what fills a record out)
       else {
         const element = numpyElement(type);
-        fields.push({ ...element, name, own, each, place });
+        fields.push({ ...element, name, own, apart: each === 1 ? [] : [[each, element.bytes]], place });
         place += element.bytes * each;
       }
     }
@@ -221,12 +229,19 @@ function numpyNode(bytes, ctx) {
   const size = walk(descr, '', at, 0);
   enough(size);
   const group = easGroup({ note: `${docCount(n, 'record')}: each field a dataset, its values over all of them.` });
-  for (const { name, own, each, place, bytes: wide, dtype, attrs, read } of fields) {
+  for (const { name, own, apart, place, dtype, attrs, read } of fields) {
     if (docFull(ctx)) break;
     matPut(group, easLinkName(name || 'field'), docDataset(ctx, attrs, [...shape, ...own], dtype, () => {
-      if (each === 1) return read(view, place, n, size);
-      // An array in each record: read one record after another
-      const parts = Array.from({ length: n }, (_, k) => read(view, place + k * size, each, wide));
+      const inOrder = (of) => (byColumns ? matRowMajor(of, shape) : of);
+      if (!apart.length) {
+        const values = read(view, place, n, size);
+        return values instanceof Map ? new Map([...values].map(([part, of]) => [part, inOrder(of)])) : inOrder(values);
+      }
+      // Several in each record: read one record after another, in it one run after another
+      const [each, wide] = apart[apart.length - 1];
+      const runs = apart.slice(0, -1).reduce((starts, [many, step]) => starts.flatMap(at => Array.from({ length: many }, (_, i) => at + i * step)), [0]);
+      const records = inOrder(Float64Array.from({ length: n }, (_, k) => place + k * size));
+      const parts = Array.from({ length: n * runs.length }, (_, i) => read(view, records[Math.floor(i / runs.length)] + runs[i % runs.length], each, wide));
       const join = (list) => {
         if (!list.length || Array.isArray(list[0])) return list.flat();
         const out = new list[0].constructor(list.length * each);

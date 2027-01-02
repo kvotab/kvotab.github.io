@@ -380,7 +380,7 @@ async function compareRead({ fileKey }, nodes) {
   const read = [];
   for (const node of nodes) {
     try {
-      const plugins = rbPluginsFor(file, node.path, false);
+      const plugins = rbPluginsOf([node]);
       if (plugins) await plugins;
       read.push(datasetValues(node));
     } catch (e) {
@@ -390,10 +390,11 @@ async function compareRead({ fileKey }, nodes) {
   return read;
 }
 
-/** What was read, as a list: none, or one, or many. */
-function compareList(values) {
+/** What was read of a dataset, as a list: none, or one, or many. One number that is kept in 32 bits is as a list of such (compareNumbers). */
+function compareList(values, node = null) {
   if (values === null || values === undefined) return [];
-  return typeof values === 'object' && values.length !== undefined ? values : [values];
+  if (typeof values === 'object' && values.length !== undefined) return values;
+  return node && /^[<>|=]?f$/.test(String(node.dtype)) && Math.fround(values) === values ? Float32Array.of(values) : [values];
 }
 
 /** The times of what is below a side's topmost group (timePathFor), read once; null where it has none, and `unread` where they cannot be read. */
@@ -448,12 +449,10 @@ function compareNumbers(a, b) {
     const size = Math.max(Math.abs(p), Math.abs(q));
     if (size < Infinity) {
       if (size > largest) largest = size;
-      let by = Math.abs(p - q);
-      if (!by) {
-        // (whole numbers of 64 bits can be too near each other for a number to tell apart)
-        if (typeof a[i] !== 'bigint' || typeof b[i] !== 'bigint' || a[i] === b[i]) continue;
-        by = Math.abs(Number(a[i] - b[i]));
-      }
+      // (whole numbers of 64 bits can be too great for a number to tell them apart, or how far apart they are)
+      const long = size > Number.MAX_SAFE_INTEGER && typeof a[i] === 'bigint' && typeof b[i] === 'bigint';
+      const by = Math.abs(long ? Number(a[i] - b[i]) : p - q);
+      if (!by) continue;
       differ++;
       if (by > most) { most = by; at = i; }
       continue;
@@ -611,7 +610,7 @@ function compareDatasets(job, { rel, nodes, told, counts }, read, times) {
   const unread = read.flatMap((values, i) => (values instanceof Error ? [`${job.sides[i].fileKey}: its values cannot be read, ${whyUnread(values)}`] : []));
   if (unread.length) return { rel, why: 'unread', said: unread };
 
-  const lists = read.map(compareList);
+  const lists = read.map((values, i) => compareList(values, nodes[i]));
   const kinds = lists.map(list => (!list.length ? null : ['number', 'bigint'].includes(typeof list[0]) ? 'number'
     : list[0] && typeof list[0] === 'object' && 'ref_data' in list[0] ? 'reference' : 'other'));
   if (kinds.includes('reference')) { job.references++; return null; }

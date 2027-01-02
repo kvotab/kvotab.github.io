@@ -73,7 +73,7 @@ function docSniff(buffer) {
 
 /**
  * A file's text from its bytes: UTF-16 or UTF-8 by its byte-order mark,
- * else the encoding its XML declaration names, else UTF-8.
+ * else the encoding its XML declaration names, where it can be that, else UTF-8.
  *
  * @param {ArrayBuffer} buffer
  * @param {boolean} [part] - Only the head of a file: a character cut at its end is not an error
@@ -90,7 +90,8 @@ function docDecode(buffer, part = false) {
   else if (bytes[0] === 0x00 && bytes[1] === 0x3c) label = 'utf-16be';
   else {
     const declared = /^\s*<\?xml[^>]*\bencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']/.exec(matLatin1(bytes.subarray(0, Math.min(200, bytes.length))));
-    if (declared) label = declared[1].toLowerCase();
+    // (it was read a byte to a letter: in the two or four that it may say, it is not)
+    if (declared && !/^(?:utf-?(?:16|32)|ucs-?[24]|iso-10646)/i.test(declared[1])) label = declared[1].toLowerCase();
   }
   let decoder;
   try {
@@ -141,26 +142,69 @@ function docIsTable(rows, columns, values) {
   return rows * columns <= 4 * values;
 }
 
+/** Of whole numbers shown as text: why. */
+const DOC_LONG_NUMBERS = 'Whole numbers with more digits than a number has room for among the others here: each is shown as text.';
+
+/**
+ * A number of a text: a whole one that would lose digits as a double, as most
+ * past 2^53 do, as a BigInt (docWholeNumbers).
+ *
+ * @param {string} word - As JSON writes a number
+ * @returns {number|bigint}
+ */
+function docNumber(word) {
+  const value = Number(word);
+  if (word.length < 16 || !/^[+-]?\d+$/.test(word) || !Number.isFinite(value)) return value;
+  const digits = word.replace('+', '');
+  // (one that a program wrote of a double: every digit of it, or as many as tell it from the next)
+  return String(value) === digits || BigInt(value) === BigInt(digits) ? value : BigInt(digits);
+}
+
+/**
+ * Whole numbers as HDF5 has them in 64 bits, where doubles would round some
+ * (docNumber).
+ *
+ * @param {Array} values - Numbers and BigInts
+ * @returns {{dtype: string, values: BigInt64Array|BigUint64Array}|null} None
+ *   where anything else is among them, or 64 bits do not hold them all
+ */
+function docWholeNumbers(values) {
+  let least = 0n;
+  let most = 0n;
+  for (const v of values) {
+    if (typeof v !== 'bigint' && !Number.isInteger(v)) return null;
+    const whole = BigInt(v);
+    if (whole < least) least = whole;
+    if (whole > most) most = whole;
+  }
+  if (least >= -(2n ** 63n) && most < 2n ** 63n) return { dtype: '<q', values: BigInt64Array.from(values, BigInt) };
+  return least === 0n && most < 2n ** 64n ? { dtype: '<Q', values: BigUint64Array.from(values, BigInt) } : null;
+}
+
 /**
  * A column of a table, its values over the rows: numbers when each is a
  * number or missing -- a missing one NaN, and said to be -- else text, a
- * missing one empty.
+ * missing one empty. Whole numbers that doubles would round are of 64 bits,
+ * and text where one is missing.
  *
- * @param {Array} values - Numbers, strings, or undefined for missing
+ * @param {Array} values - Numbers (docNumber), strings, or undefined for missing
  * @param {string} kindAttr - The attribute that names what the column holds
  * @returns {{dtype: string, make: function, attrs: Object}}
  */
 function docColumn(values, kindAttr) {
   const missing = values.filter(v => v === undefined || v === null).length;
-  const numeric = values.every(v => v === undefined || v === null || typeof v === 'number');
+  const long = values.some(v => typeof v === 'bigint');
+  const whole = long ? docWholeNumbers(values) : null;
+  if (whole) return { dtype: whole.dtype, make: () => whole.values, attrs: { [kindAttr]: 'number' } };
+  const numeric = !long && values.every(v => v === undefined || v === null || typeof v === 'number');
   if (numeric && missing < values.length) {
     const out = Float64Array.from(values, v => (typeof v === 'number' ? v : NaN));
     return { dtype: '<d', make: () => out, attrs: { [kindAttr]: 'number', ...(missing ? { note: `${docCount(missing, 'missing value')} shown as NaN.` } : {}) } };
   }
   const text = values.map(v => (v === undefined || v === null ? '' : String(v)));
-  const kinds = new Set(values.filter(v => v !== undefined && v !== null).map(v => typeof v));
+  const kinds = new Set(values.filter(v => v !== undefined && v !== null).map(v => (typeof v === 'bigint' ? 'number' : typeof v)));
   return { dtype: 'S', make: () => text, attrs: { [kindAttr]: [...kinds].join(', ') || 'string',
-    ...(kinds.size > 1 && kinds.has('number') ? { note: 'Numbers and text in one column: each number is shown as text.' } : {}),
+    ...(kinds.size > 1 && kinds.has('number') ? { note: 'Numbers and text in one column: each number is shown as text.' } : long ? { note: DOC_LONG_NUMBERS } : {}),
     ...(missing ? { missing } : {}) } };
 }
 
@@ -197,7 +241,8 @@ function docCheckSize(fileName, buffer) {
  * JSON as people write it beside the standard: // and /* *\/ comments, a
  * comma before a closing bracket, and NaN, Infinity and -Infinity, which
  * Python's json module writes for numbers JSON has no word for. Used when
- * JSON.parse refuses a file; its errors say where, by line and column.
+ * JSON.parse refuses a file; its errors say where, by line and column. And of
+ * any JSON with whole numbers that JSON.parse would round (docNumber).
  *
  * @param {string} text
  * @returns {*}
@@ -303,7 +348,7 @@ function jsonParseLenient(text) {
     }
     NUMBER.lastIndex = i;
     const m = NUMBER.exec(text);
-    if (m && m[0] && m[0] !== '-') { i += m[0].length; return Number(m[0]); }
+    if (m && m[0] && m[0] !== '-') { i += m[0].length; return docNumber(m[0]); }
     return fail(i >= n ? 'the text ends where a value was expected' : `an unexpected ${JSON.stringify(text[i])}`);
   };
   const out = value(0);
@@ -312,10 +357,29 @@ function jsonParseLenient(text) {
   return out;
 }
 
+/** A whole number of so many digits that a double may not hold them all. */
+const JSON_LONG_NUMBER = /(?:^|[\s,:[])-?\d{16,}(?=[\s,\]}]|$)/;
+
+/** What a JSON text says, its whole numbers with every digit (docNumber). Throws as JSON.parse does. */
+function jsonParse(text) {
+  const value = JSON.parse(text);
+  if (!JSON_LONG_NUMBER.test(text)) return value;
+  try {
+    return jsonParseLenient(text);
+  } catch (_) {
+    return value;   // (nested deeper than that one follows)
+  }
+}
+
+/** A value of jsonParse as JSON again, on lines. */
+function jsonLines(value) {
+  return JSON.stringify(value, (key, v) => (typeof v === 'bigint' ? `\ue000${v}` : v), 2).replace(/"\ue000(-?\d+)"/g, '$1');
+}
+
 /* ── JSON in the tree ────────────────────────────────────────────────── */
 
-const jsonKind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
-const jsonScalar = (v) => v === null || ['number', 'string', 'boolean'].includes(typeof v);
+const jsonKind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v === 'bigint' ? 'number' : typeof v);
+const jsonScalar = (v) => v === null || ['number', 'bigint', 'string', 'boolean'].includes(typeof v);
 
 /** A plain object whose members are each a number, string, boolean or null: a row of a table. */
 function jsonIsRecord(v) {
@@ -326,8 +390,8 @@ function jsonIsRecord(v) {
 
 /**
  * Numbers in arrays nested evenly, as a matrix or more is written: their
- * shape, the numbers in row order and the nulls among them; null when an
- * array is anything else.
+ * shape, the numbers in row order, the type they are written as and the nulls
+ * among them; null when an array is anything else, or no type has them all.
  */
 function jsonNumbers(a) {
   const shape = [];
@@ -340,9 +404,11 @@ function jsonNumbers(a) {
   const out = new Float64Array(size);
   let at = 0;
   let nulls = 0;
+  let long = false;
   const walk = (x, d) => {
     if (d === shape.length) {
       if (typeof x === 'number') out[at++] = x;
+      else if (typeof x === 'bigint') { at++; long = true; }
       else if (x === null) { out[at++] = NaN; nulls++; }
       else return false;
       return true;
@@ -352,7 +418,9 @@ function jsonNumbers(a) {
     return true;
   };
   if (!walk(a, 0) || nulls === size) return null;
-  return { shape, values: out, nulls };
+  if (!long) return { shape, dtype: '<d', values: out, nulls };
+  const whole = docWholeNumbers(a.flat(shape.length));
+  return whole && { shape, ...whole, nulls };
 }
 
 /**
@@ -364,7 +432,12 @@ function jsonNode(v, ctx, depth) {
   const kind = jsonKind(v);
   if (depth > DOC_MAX_DEPTH) return easGroup({ JSON_type: kind, note: `Values nested more than ${DOC_MAX_DEPTH} deep are not shown.` });
   switch (kind) {
-    case 'number': return docDataset(ctx, { JSON_type: 'number' }, [], '<d', () => Float64Array.of(v));
+    case 'number': {
+      if (typeof v === 'number') return docDataset(ctx, { JSON_type: 'number' }, [], '<d', () => Float64Array.of(v));
+      const whole = docWholeNumbers([v]);
+      return whole ? docDataset(ctx, { JSON_type: 'number' }, [], whole.dtype, () => whole.values)
+        : docDataset(ctx, { JSON_type: 'number', note: 'More digits than a number has room for here: shown as text.' }, [], 'S', () => [String(v)]);
+    }
     case 'string': return docDataset(ctx, { JSON_type: 'string' }, [], 'S', () => [v]);
     case 'boolean':
     case 'null': return docDataset(ctx, { JSON_type: kind }, [], 'S', () => [String(v)]);
@@ -389,13 +462,14 @@ function jsonArrayNode(a, ctx, depth) {
   if (numbers) {
     return docDataset(ctx, { JSON_type: 'array', size: numbers.shape.join('×'),
       ...(numbers.nulls ? { note: `${docCount(numbers.nulls, 'null')} shown as NaN.` } : {}) },
-    numbers.shape, '<d', () => numbers.values);
+    numbers.shape, numbers.dtype, () => numbers.values);
   }
   if (a.every(jsonScalar)) {
     const kinds = [...new Set(a.map(jsonKind))];
     const text = a.map(x => String(x));
     return docDataset(ctx, { JSON_type: 'array', length: n, of: kinds.join(', '),
-      ...(kinds.includes('number') ? { note: 'Numbers and words in one array: each is shown as text.' } : {}) },
+      ...(a.some(x => typeof x === 'bigint') ? { note: DOC_LONG_NUMBERS }
+        : kinds.includes('number') ? { note: 'Numbers and words in one array: each is shown as text.' } : {}) },
     [n], 'S', () => text);
   }
   if (n >= 2 && a.every(jsonIsRecord)) {
@@ -487,7 +561,7 @@ async function ingestJsonFile(fileName, buffer, context = 'ingestJsonFile') {
   let value;
   let lenient = false;
   try {
-    value = JSON.parse(text);
+    value = jsonParse(text);
   } catch (_) {
     try {
       value = jsonParseLenient(text);

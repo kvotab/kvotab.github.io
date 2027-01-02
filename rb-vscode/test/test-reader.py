@@ -14,7 +14,11 @@ The files: the site's fixtures -- among them a dataset of each kind HDF5 has
 damage.json) -- and one made here with h5py of what is awkward to carry: NaN,
 infinities, -0, 64-bit integers past 2**53, text that is not ASCII, links of
 each kind, a compound, a 2-D and an LZF dataset, and one that is stored in
-pieces, packed, and has scales and a label along its dimensions.
+pieces, packed, and has scales and a label along its dimensions; and those that
+rb/tests/test-found.py writes: texts marked as ASCII, numbers that h5wasm has no
+way to read, and types under names of their own.
+
+The reader's functions are the worker's, and their text is compared too.
 
 When this passes, and only then, put rb-lazy-worker.js's new hash in
 build.mjs's READER_MIRRORS; the build refuses to run until the two have been
@@ -29,6 +33,7 @@ Exit status 0 when every file's answers agree.
 """
 import asyncio
 import base64
+import importlib.util
 import json
 import os
 import shutil
@@ -43,7 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EXT = os.path.dirname(HERE)
 REPO = os.path.dirname(EXT)
 sys.path.insert(0, os.path.join(REPO, 'rb', 'tests'))
-from driver import damaged, open_page  # noqa: E402
+from driver import copies_apart, damaged, open_page  # noqa: E402
 
 FIXTURES = os.path.join(REPO, 'rb', 'tests', 'fixtures')
 
@@ -84,6 +89,14 @@ def make_awkward(path):
         g['broken'] = h5py.SoftLink('/nowhere')
         g['ext'] = h5py.ExternalLink('other.h5', '/x')
         g.create_group('sub').create_dataset('scalar', data=3.25)
+
+
+def written_by_found():
+    """The files of rb/tests/test-found.py that a reader has to know something for: {name: bytes}."""
+    spec = importlib.util.spec_from_file_location('test_found', os.path.join(REPO, 'rb', 'tests', 'test-found.py'))
+    found = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(found)
+    return {'marked.h5': found.hdf5(found.marked), 'numbers.h5': found.hdf5(found.odd_numbers), 'kinds.h5': found.hdf5(found.kinds)}
 
 
 PAGE_WALK = """(async (b64) => {
@@ -158,10 +171,19 @@ async def main():
         awkward = os.path.join(work, 'awkward.h5')
         make_awkward(awkward)
         files.append(awkward)
+        for name, data in written_by_found().items():
+            files.append(os.path.join(work, name))
+            with open(files[-1], 'wb') as fh:
+                fh.write(data)
     except ImportError:
-        print('skip  awkward.h5: h5py is not installed')
+        print('skip  awkward.h5 and those of test-found.py: h5py is not installed')
 
     failed = []
+    # (what each does to answer is its own; and the worker's pathsOf has a line on a network)
+    apart = copies_apart('rb/js/rb-lazy-worker.js', 'rb-vscode/src/reader.mjs', but=('files', 'handlers', 'pathsOf', 'transferables'))
+    print(f"{'FAIL' if apart else 'ok  '}  the functions that both have are the same{': not ' + ', '.join(apart) if apart else ''}")
+    if apart:
+        failed.append('functions')
     ver = json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version'))
     async with websockets.connect(ver['webSocketDebuggerUrl'], max_size=200 * 1024 * 1024) as bws:
         tid, page = await open_page(bws, settle=6)
@@ -222,7 +244,7 @@ async def main():
     if not codec_ok:
         failed.append('codec')
 
-    print(f'\n{len(files) + 1 - len(failed)} of {len(files) + 1} checks passed')
+    print(f'\n{len(files) + 2 - len(failed)} of {len(files) + 2} checks passed')
     return 1 if failed else 0
 
 

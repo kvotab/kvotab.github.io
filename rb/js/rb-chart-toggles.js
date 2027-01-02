@@ -625,6 +625,7 @@ function toggleShowIteration() {
       line: { color, width: 1, dash: 'dot' },
       showlegend: true,
       _isIterTrace: true,
+      _namedUnits: trace._namedUnits,
       _digits: trace._digits,
       _digitsX: trace._digitsX,
       _py: pyDerivedRecipe(trace, 'iteration', r),

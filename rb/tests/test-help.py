@@ -69,9 +69,14 @@ async def of_search(browser):
     everything = await page.ev(f'{lines}.length')
     field = '.rb-help-search'
     await page.click(field)
-    await page.type('decimal comma')
-    got = await page.ev(f"[{lines}, __in('h4'), __text(document.querySelector('.rb-help-none')), __in('.rb-help-parts').length]")
+    found = f"[{lines}, __in('h4'), __text(document.querySelector('.rb-help-none')), __in('.rb-help-parts').length]"
+    await page.type('decimal comma will do')
+    got = await page.ev(found)
     check('a line that has the words, under its heading, and no list of the parts', [[t[:20] for t in got[0]], got[1:]], [['The axes’ window, ope'[:20]], [['A chart over time'], '1 line has these words.', 0]])
+    await page.key('Escape')
+    await page.type('decimal comma')
+    got = await page.ev(found)
+    check('two that have them, each under its own', [[t[:20] for t in got[0]], got[1:]], [['A table in text (.csv'[:20], 'The axes’ window, ope'[:20]], [['The kinds of file', 'A chart over time'], '2 lines have these words.', 0]])
     marks = "(() => { const h = CSS.highlights.get('rb-help-found'); return h ? [...h].map(r => r.startContainer.nodeValue.slice(r.startOffset, r.endOffset).toLowerCase()) : null; })()"
     check('  the words marked in it', sorted(set(await page.ev(marks) or [])), ['comma', 'decimal'])
     await page.key('Escape')

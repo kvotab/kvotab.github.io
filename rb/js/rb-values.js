@@ -977,8 +977,10 @@ function memberCounts(kinds) {
   const groups = kinds.filter(kind => kind === 'Group').length;
   const datasets = kinds.filter(kind => kind === 'Dataset').length;
   const damaged = kinds.filter(kind => kind === 'Damaged').length;
-  const others = kinds.length - groups - datasets - damaged;
+  const types = kinds.filter(kind => kind === 'Datatype').length;
+  const others = kinds.length - groups - datasets - damaged - types;
   return [groups && countedAs(groups, 'group', 'groups'), datasets && countedAs(datasets, 'dataset', 'datasets'),
+          types && countedAs(types, 'named datatype', 'named datatypes'),
           others && countedAs(others, 'link', 'links'), damaged && `${valuesCount(damaged)} damaged`].filter(Boolean);
 }
 
@@ -1006,8 +1008,8 @@ function buildContentsSection(group, path, fileKey) {
     const type = link && link.type === 'broken' ? 'BrokenSoftLink' : obj ? String(obj.type) : '';
     const kind = { BrokenSoftLink: 'Broken link', ExternalLink: 'External link', '': 'Unreadable' }[type] || type;
     const what = type === 'Dataset' ? `${formatDataType(obj.dtype, obj.metadata)} [${shapeText(obj.shape, ' × ')}]`
-      : type === 'Damaged' ? 'cannot be read' : '';
-    return { key, kind, what, to: type === 'Group' || type === 'Dataset' };
+      : type === 'Datatype' ? formatDataType(obj.dtype, obj.metadata) : type === 'Damaged' ? 'cannot be read' : '';
+    return { key, kind, what, to: type === 'Group' || type === 'Dataset' || type === 'Datatype' };
   };
   // How many of each kind, where asking each is little work; a group of
   // thousands says how many items it has, and each line its kind as it is drawn.

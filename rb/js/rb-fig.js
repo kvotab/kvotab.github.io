@@ -111,6 +111,16 @@ function figLines(a) {
   return v ? Array.from(v, figShortNumber) : [];
 }
 
+/**
+ * Texts that each belong to something, as a legend's do to its lines and
+ * labels to their ticks: one for each, a line break in it kept, so that the
+ * ones after it stay with their own.
+ */
+function figEntries(a) {
+  if (a && a.cls === 'cell') return (a.items || []).map(figText);
+  return a && a.cls === 'char' && figDims(a)[0] <= 1 ? [figText(a)] : figLines(a);
+}
+
 /** Text as one string; a word such as a property's 'on' trimmed of the spaces around it. */
 function figText(a) {
   return figLines(a).join('\n');
@@ -652,7 +662,7 @@ function figTexRuns(s, interpreter) {
 function figDrawText(parent, lines, x, y, opts) {
   const size = Number.isFinite(opts.size) && opts.size > 0 ? Math.min(opts.size, 400) : 10;
   const family = opts.family || FIG_FONTS.helvetica;
-  const list = (Array.isArray(lines) ? lines : [lines]).map(String);
+  const list = (Array.isArray(lines) ? lines : [lines]).flatMap(s => String(s).split('\n'));
   if (!list.length || list.every(s => s === '')) return { width: 0, height: 0 };
   const lineH = size * 1.2;
   const ascent = size * 0.9;
@@ -1136,7 +1146,7 @@ function figTicks(R, ax, which, lim, log, length) {
   let labels;
   let exponent = 0;
   if (savedLabels !== undefined && (savedTicks !== undefined || figWord(figP(ax, `${axis}TickLabelMode`)) !== 'auto')) {
-    const all = figLines(savedLabels);
+    const all = figEntries(savedLabels);
     const given = figNumbers(savedTicks);
     // the labels belong to the ticks saved, of which some may lie outside
     const at = given ? Array.from(given) : ticks;
@@ -1717,9 +1727,11 @@ function figCLim(R, T) {
     for (const c of o.children) {
       if (figWord(figP(c, 'CDataMapping')) === 'direct') continue;
       const cd = figP(c, c.low === 'patch' ? 'FaceVertexCData' : 'CData');
-      const [, cols] = figDims(cd);
+      const dims = figDims(cd);
       const v = figNumbers(cd);
-      if (v && cols !== 3 && (c.low === 'surface' || c.low === 'graph3d.surfaceplot' || c.low === 'patch' || (c.low === 'image' && figWord(figP(c, 'CDataMapping')) === 'scaled'))) {
+      // Colours and not values: three columns of a patch's, and of an image's or a surface's three layers
+      const coloured = c.low === 'patch' ? dims[1] === 3 : dims.length >= 3 && dims[2] === 3;
+      if (v && !coloured && (c.low === 'surface' || c.low === 'graph3d.surfaceplot' || c.low === 'patch' || (c.low === 'image' && figWord(figP(c, 'CDataMapping')) === 'scaled'))) {
         for (let k = 0; k < v.length; k++) if (Number.isFinite(v[k])) { if (v[k] < lo) lo = v[k]; if (v[k] > hi) hi = v[k]; }
       }
       if (c.children.length) walk(c);
@@ -2412,7 +2424,7 @@ function figLegendToken(R, g, target, x0, x1, y, rowH, T) {
 function figLegend(R, g, o, box) {
   const rect = figPlace(figNumbers(figP(o, 'Position')), figWord(figP(o, 'Units')) || 'normalized', box, R.model);
   if (!rect || rect.w < 2 || rect.h < 2) return;
-  const strings = figLines(figP(o, 'String'));
+  const strings = figEntries(figP(o, 'String'));
   const handles = Array.from(figNumbers(figP(o, 'PlotChildren')) || []);
   let targets = handles.map(h => R.model.byHandle.get(h) || null);
   if (!targets.length || targets.every(t => !t)) {
@@ -2435,7 +2447,11 @@ function figLegend(R, g, o, box) {
   const cols = across ? n : Math.max(1, Math.round(figNumber(figP(o, 'NumColumns'), 1)));
   const rows = Math.ceil(n / cols);
   const colW = rect.w / cols;
-  const rowH = rect.h / rows;
+  // A row is as high as its tallest text has lines
+  const inRow = (k) => (across ? 0 : k % rows);
+  const high = new Array(rows).fill(1);
+  strings.forEach((s, k) => { high[inRow(k)] = Math.max(high[inRow(k)], s.split('\n').length); });
+  const lineH = rect.h / high.reduce((sum, n) => sum + n, 0);
   const textColor = figCss(figColor(figP(o, 'TextColor')) || [0, 0, 0]);
   const interpreter = figWord(figP(o, 'Interpreter')) || 'tex';
   const family = figFamily(figText(figP(o, 'FontName')) || 'Helvetica');
@@ -2443,12 +2459,12 @@ function figLegend(R, g, o, box) {
   const length = Math.min(token, colW * 0.45) - pad;
   for (let k = 0; k < n; k++) {
     const col = across ? k : Math.floor(k / rows);
-    const row = across ? 0 : k % rows;
+    const row = inRow(k);
     const x = rect.x + col * colW + pad;
-    const y = rect.y + (row + 0.5) * rowH;
+    const y = rect.y + (high.slice(0, row).reduce((sum, n) => sum + n, 0) + high[row] / 2) * lineH;
     const target = targets[k] || null;
     const owner = target && target.parent;
-    figLegendToken(R, gl, target, x, x + length, y, rowH, owner ? { ax: owner, S: {} } : null);
+    figLegendToken(R, gl, target, x, x + length, y, lineH, owner ? { ax: owner, S: {} } : null);
     figDrawText(gl, strings[k], x + length + 2 * R.pt, y, { size, family, color: textColor, valign: 'middle', interpreter, pt: R.pt });
   }
 }
@@ -2483,8 +2499,8 @@ function figColorbar(R, g, o, box) {
   // each tick with the label saved for it, those inside the limits, no more than an axis holds
   const saved = figNumbers(figP(o, 'Ticks')) || figNumbers(figP(o, vertical ? 'YTick' : 'XTick'));
   const all = saved ? Array.from(saved) : figLinearTicks(lim[0], lim[1], vertical ? rect.h / 30 : rect.w / 60);
-  let labels = figLines(figP(o, 'TickLabels'));
-  if (!labels.length) labels = figLines(figP(o, vertical ? 'YTickLabel' : 'XTickLabel'));
+  let labels = figEntries(figP(o, 'TickLabels'));
+  if (!labels.length) labels = figEntries(figP(o, vertical ? 'YTickLabel' : 'XTickLabel'));
   let pairs = all.map((v, k) => [v, labels.length ? labels[k % labels.length] : null]).filter(([v]) => v >= lim[0] && v <= lim[1]);
   if (pairs.length > 200) pairs = pairs.filter((_, k) => k % Math.ceil(pairs.length / 200) === 0);
   const ticks = pairs.map(([v]) => v);
@@ -2671,7 +2687,7 @@ function figControl(R, g, c, box) {
   if (t === 'uitable') {
     figEl('rect', { x: figN(r.x), y: figN(r.y), width: figN(r.w), height: figN(r.h), fill: 'rgb(255,255,255)', stroke: 'rgb(150,150,150)' }, gc);
     const data = P('Data');
-    const names = figLines(P('ColumnName'));
+    const names = figEntries(P('ColumnName'));
     const v = figNumbers(data);
     const [rows, cols] = figDims(data);
     const cell = (i, j) => (data && data.cls === 'cell' ? figText(data.items[i + rows * j]) : v ? figShortNumber(v[i + rows * j]) : '');
@@ -2808,13 +2824,13 @@ function figPolarAxes(R, g, ax, box) {
   figEl('path', { d, fill: 'none', stroke: gridColor, 'stroke-opacity': S.gridAlpha, 'stroke-width': figN(S.lineWidth) }, gAx);
   figEl('circle', { cx: figN(cx), cy: figN(cy), r: figN(radius), fill: 'none', stroke: figCss(S.xColor), 'stroke-width': figN(S.lineWidth) }, gAx);
   const font = { size: S.fontPx, family: S.family, pt: R.pt, color: figCss(S.xColor), interpreter: 'tex' };
-  const tLabels = figLines(figP(ax, 'ThetaTickLabel'));
+  const tLabels = figEntries(figP(ax, 'ThetaTickLabel'));
   tTicks.forEach((th, k) => {
     if (k >= tTicks.length - 1 && tTicks.length > 1 && Math.abs(((th - tTicks[0]) % 360)) < 1e-9) return;
     const p = at(th, rLim[1] + (rLim[1] - rLim[0]) * 0.08);
     figDrawText(gAx, tLabels.length ? tLabels[k % tLabels.length] : `${figShortNumber(th)}°`, p[0], p[1], { ...font, halign: 'center', valign: 'middle' });
   });
-  const rLabels = figLines(figP(ax, 'RTickLabel'));
+  const rLabels = figEntries(figP(ax, 'RTickLabel'));
   const rAxis = figNumber(figP(ax, 'RAxisLocation'), 80);
   rTicks.forEach((r, k) => {
     const p = at(rAxis, r);

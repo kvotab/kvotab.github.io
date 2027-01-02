@@ -185,7 +185,8 @@ function visitNow() {
   const files = [];
   for (const source of _fileSources) {
     const opens = [...source.opens].filter(([key, file]) => loadedFiles[key] === file).map(([key]) => key);
-    if (!opens.length || (source.url && !addressIsPlain(source.url))) continue;
+    // (one from Google Drive has to be picked again: the access to it is this tab's alone)
+    if (!opens.length || source.drive || (source.url && !addressIsPlain(source.url))) continue;
     const { name, as, folder = '', handle = null, url = '', made = false, was = null } = source;
     files.push({ name, as, folder, handle, url, made, was, opens });
   }

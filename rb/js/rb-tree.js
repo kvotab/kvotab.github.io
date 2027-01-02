@@ -1481,12 +1481,13 @@ function groupTreeRow({ path, fileKey, labelText, expandable, isSelected, extraC
 }
 
 /**
- * A row for what is not a group -- a dataset, a link that leads nowhere or
- * out of the file, or what HDF5 cannot open: its icon, its name with its
- * badges, and a note at the right. Marked `selected` when it is selected.
+ * A row for what is not a group -- a dataset, a named datatype, a link that
+ * leads nowhere or out of the file, or what HDF5 cannot open: its icon, its
+ * name with its badges, and a note at the right. Marked `selected` when it is
+ * selected.
  *
- * @param {string} kind - 'dataset', 'broken-link', 'external-link' or
- *   'damaged': the row's class and its icon's
+ * @param {string} kind - 'dataset', 'datatype', 'broken-link', 'external-link'
+ *   or 'damaged': the row's class and its icon's
  * @param {Object} o
  * @param {string} o.key - Its name
  * @param {string} o.path
@@ -1739,6 +1740,8 @@ async function buildTree(group, options = {}) {
             leaf = leafTreeRow('external-link', { ...row, metaText: `→ ${linkInfo ? linkInfo.filename : '?'}` });
           } else if (objType === 'damaged') {
             leaf = leafTreeRow('damaged', { ...row, metaText: 'cannot be read' });
+          } else if (objType === 'datatype') {
+            leaf = leafTreeRow('datatype', { ...row, metaText: `${formatDataType(obj.dtype, obj.metadata)} type` });
           } else if (objType === 'dataset') {
             leaf = leafTreeRow('dataset', { ...row, metaText: `${formatDataType(obj.dtype, obj.metadata)} [${shapeText(obj.shape)}]` });
             const datasetInfoHtml = getNodeInformationHtml(obj);

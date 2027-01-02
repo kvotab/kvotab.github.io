@@ -711,16 +711,18 @@ function githubFetchPlan(parsed) {
       authenticated: false
     };
   }
-  // The API wants the ref and the path apart. The first segment is the ref,
-  // which is right for a branch, tag or SHA without a slash in it; a branch
-  // name containing one would need the ?ref= spelled out by hand.
-  const cut = rest.indexOf('/');
-  if (cut < 1) return null;
-  const ref = rest.slice(0, cut);
-  const path = rest.slice(cut + 1).split('/').map(encodeURIComponent).join('/');
+  // The API wants the ref and the path apart. The first segment is the ref (or
+  // the one after refs/heads/, as GitHub's own Raw button writes it), which is
+  // right for a branch, tag or SHA without a slash in it; a branch name
+  // containing one would need the ?ref= spelled out by hand. Spaces and letters
+  // past ASCII are escaped in an address already, and escaped again they are
+  // another name: only a % that escapes nothing is left to do.
+  const apart = /^(?:refs\/(?:heads|tags)\/)?([^/]+)\/(.+)$/.exec(rest.replace(/%(?![0-9a-f]{2})/gi, '%25'));
+  if (!apart) return null;
+  const [, ref, path] = apart;
   return {
     url: `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
-       + `/contents/${path}?ref=${encodeURIComponent(ref)}`,
+       + `/contents/${path}?ref=${ref.replace(/[+&]/g, encodeURIComponent)}`,
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.raw' },
     authenticated: true
   };

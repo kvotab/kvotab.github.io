@@ -136,6 +136,27 @@ function readPdfPoints(node, attrs) {
 }
 
 /**
+ * Why a dataset's `pdf` attribute gives no histogram (readPdfPoints), in
+ * words; '' where it is of something else than distributions.
+ *
+ * @param {*} pdf
+ * @returns {string}
+ */
+function pdfNotDrawn(pdf) {
+  if (typeof pdf === 'string') {
+    if (!/^\s*[[{]/.test(pdf)) return '';
+    try {
+      pdf = PDFSampler.parsePdf(pdf);
+    } catch (e) {
+      return `what the attribute pdf says cannot be read as JSON (${e.message})`;
+    }
+  }
+  const types = [pdf].flat().map(spec => (spec ? spec.type : null)).filter(type => typeof type === 'string');
+  const unknown = types.find(type => type.toLowerCase() !== 'raw' && !PDFSampler.supported().includes(type.toLowerCase()));
+  return unknown !== undefined ? `this page has none of the type ${unknown}` : types.length ? 'the values of it cannot be read' : '';
+}
+
+/**
  * The histogram data of a dataset selected with others: an entry per point
  * (readPdfPoints), each under the dataset's label -- with the point's, for a
  * lookup table.
@@ -309,8 +330,8 @@ function storedText(node, along) {
 
 /**
  * What is said of an object that is neither a group nor a dataset, in the
- * place of their facts: a link that leads nowhere or out of the file, or
- * what HDF5 cannot open.
+ * place of their facts: a link that leads nowhere or out of the file, a type
+ * that stands by itself, or what HDF5 cannot open.
  *
  * @param {Object} node
  * @param {Object|null} linkInfo - getLinkInfo's
@@ -328,6 +349,10 @@ function infoOfOtherKind(node, linkInfo) {
   if (node.type === 'ExternalLink') {
     return [infoSection('Type', 'External Link'), infoSection('External File', node.filename || '?', 'link-info external'),
             infoSection('External Path', node.obj_path || '?', 'link-info external')];
+  }
+  if (node.type === 'Datatype') {
+    return [infoSection('Type', 'Named datatype: a type of values, which datasets and attributes of this file can be of'),
+            infoSection('Data Type', formatDataType(node.dtype, node.metadata, true)), attributesSection(node, getAllAttrs(node))].filter(Boolean);
   }
   if (node.type === 'Damaged') {
     return [infoSection('Type', 'Not known: it cannot be read'),
@@ -427,19 +452,15 @@ async function showNodeAttributes(path, isGroup = false) {
   try {
     const enabledFiles = getEffectiveFiles();
     let hasTimeDependentData = false;
-    let isRadionuclidesGroup = false;
     const pdfHistogramByFile = [];
 
-    // Check if this is a radionuclides group
-    if (isGroup && enabledFiles.length > 0) {
-      const firstFile = loadedFiles[enabledFiles[0]];
-      isRadionuclidesGroup = checkGroupForRadionuclides(firstFile, path);
-      selectedIsRadionuclidesGroup = isRadionuclidesGroup;
-    } else {
-      selectedIsRadionuclidesGroup = false;
-    }
+    // Check if this is a radionuclides group, in any of the files
+    const isRadionuclidesGroup = isGroup && enabledFiles.some(fileKey => checkGroupForRadionuclides(loadedFiles[fileKey], path));
+    selectedIsRadionuclidesGroup = isRadionuclidesGroup;
 
     const contentFrag = document.createDocumentFragment();
+    const notDrawn = [];
+    let factsSaid = false;   // (once, of the first file that has it)
 
     for (const fileKey of enabledFiles) {
       const file = loadedFiles[fileKey];
@@ -447,7 +468,6 @@ async function showNodeAttributes(path, isGroup = false) {
       const node = FileService.get(file, path);
       if (!node) continue;
 
-      const isFirstFile = fileKey === enabledFiles[0];
       const nodeType = String(node.type);
       const linkInfo = getLinkInfo(file, path, node);
 
@@ -462,12 +482,14 @@ async function showNodeAttributes(path, isGroup = false) {
 
       const otherKind = infoOfOtherKind(node, linkInfo);
       if (otherKind) {
+        if (!factsSaid) showInfoHeading('Information');   // (it is no dataset, though it is selected as one)
         fileSection.append(buildPathSection(path, fileKey), ...otherKind);
         contentFrag.appendChild(fileSection);
         continue;
       }
 
-      if (isFirstFile) {
+      if (!factsSaid) {
+        factsSaid = true;
         fileSection.appendChild(buildPathSection(path, fileKey));
         if (linkInfo && linkInfo.type === 'soft') fileSection.appendChild(infoSection('Soft Link', `Target: ${linkInfo.target}`, 'link-info soft'));
         fileSection.appendChild(infoFacts(node, { isGroup, fileKey }));
@@ -514,6 +536,7 @@ async function showNodeAttributes(path, isGroup = false) {
       if (!isGroup && attrs.pdf) {
         const filePdfData = collectPdfSpecData(attrs, node, path);
         if (filePdfData) pdfHistogramByFile.push({ fileKey, data: stampPdfFile(filePdfData, fileKey) });
+        else if (pdfNotDrawn(attrs.pdf)) notDrawn.push({ what: 'pdf', path, fileKey, why: pdfNotDrawn(attrs.pdf) });
       }
 
       // if still no histogram data for this file, and dataset was marked probabilistic without time-dependent
@@ -583,11 +606,15 @@ async function showNodeAttributes(path, isGroup = false) {
     if (isRadionuclidesGroup) { currentPdfHistogram = false; await createRadionuclidesChart(path); }
     else if (hasTimeDependentData && !isGroup) { currentPdfHistogram = false; createPlotlyChart(path); }
     else if (pdfHistogramData) { createPdfHistogram(pdfHistogramData); }
-    else showNoChart();
+    else {
+      showNoChart();
+      sayLeftOut(notDrawn);
+    }
   } catch (e) {
     while (infoDiv.firstChild) infoDiv.removeChild(infoDiv.firstChild);
     const errDiv = document.createElement('div'); errDiv.className = 'error'; errDiv.textContent = `Error: ${e && e.message ? e.message : 'unknown'}`;
     infoDiv.appendChild(errDiv);
+    showNoChart();   // (the one there is of what was selected before)
     console.error(e);
   }
 }
@@ -932,7 +959,6 @@ const ATTRIBUTES_OF_SEVERAL = 5;
  * @returns {HTMLElement}
  */
 function buildAttributesTable(attrs, most = Infinity) {
-  const jsonReplacer = PDFSampler.jsonReplacer;
   const wrapper = document.createElement('div'); wrapper.className = 'info-section';
   const count = Object.keys(attrs).length;
   const label = document.createElement('div'); label.className = 'info-label'; label.textContent = `Attributes (${count > most ? `the first ${most} of ${valuesCount(count)}` : count})`;
@@ -961,10 +987,9 @@ function buildAttributesTable(attrs, most = Infinity) {
       const trimmed = displayValue.trim();
       if (typeof value === 'string' && ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']')))) {
         try {
-          const parsed = JSON.parse(trimmed);
           const pre = document.createElement('pre');
           pre.className = 'attrs-json';
-          pre.textContent = JSON.stringify(parsed, jsonReplacer, 2);
+          pre.textContent = jsonLines(jsonParse(trimmed));
           valTd.appendChild(pre);
           rendered = true;
         } catch (_) { ignoreFailure('buildAttributesTable', _); }

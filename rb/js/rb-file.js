@@ -348,8 +348,9 @@ function isConvertedOnOpening(fileName) {
  * @returns {Promise<boolean>}
  */
 async function opensWhole(fileName, file) {
-  if (isConvertedOnOpening(fileName)) return true;
   const head = await file.slice(0, KIND_HEAD).arrayBuffer();
+  // (HDF5 can be called .mat and be no MAT-file)
+  if (isMatFile(fileName, null) ? isMatFile(fileName, head) : isConvertedOnOpening(fileName)) return true;
   const kind = fileKind(head);
   if (kind && !OPENED_KINDS.includes(kind.kind)) throw new Error(`${fileName}: ${whyNotOpened(head, kind)}`);
   return !!kind;
@@ -400,7 +401,10 @@ function hdf5FileNameFromUrl(parsed) {
  *
  * Falls back to response.arrayBuffer() when the body cannot be streamed or the
  * length is unknown — the caller still gets the bytes, just without a
- * percentage to show.
+ * percentage to show. Of a file that a server packs for the way, the length it
+ * gives is of what it sends and not of what comes out here: none is known then.
+ * From another site only the length is heard, and not that it was packed: that
+ * shows when more has come than there should be.
  *
  * @param {Response} response
  * @param {function(number, number|null): void} [onProgress] - (bytesRead, bytesTotal|null)
@@ -408,7 +412,7 @@ function hdf5FileNameFromUrl(parsed) {
  */
 async function readResponseWithProgress(response, onProgress) {
   const declared = Number(response.headers.get('content-length'));
-  const total = Number.isFinite(declared) && declared > 0 ? declared : null;
+  let total = Number.isFinite(declared) && declared > 0 && !response.headers.get('content-encoding') ? declared : null;
 
   if (typeof onProgress !== 'function' || !response.body || !response.body.getReader) {
     return await response.arrayBuffer();
@@ -423,6 +427,7 @@ async function readResponseWithProgress(response, onProgress) {
     if (done) break;
     chunks.push(value);
     received += value.byteLength;
+    if (received > total) total = null;
     onProgress(received, total);
   }
 

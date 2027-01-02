@@ -270,7 +270,8 @@ async def recent(bws):
         await ready(page)
         await ev("(async () => { for (let i = 0; i < 200 && !_recentFiles.length; i++) await new Promise(r => setTimeout(r, 50)); })()")
         check('after a reload it is on the start screen', await ev(under), ['sample-a.h5', 'first.h5', 'second.h5'])
-        check('  with what tells one from another', await ev("[...document.querySelectorAll('.rb-recent-facts')].map(n => n.textContent.replace(/\\d+(\\.\\d)? kB/, 'N kB').replace(/\\d\\d:\\d\\d/, 'HH:MM'))"),
+        # (of the list alone: the last visit's card above it, there once the visit is written down, has such a line and a × too)
+        check('  with what tells one from another', await ev("[...document.querySelectorAll('#recentFiles li .rb-recent-facts')].map(n => n.textContent.replace(/\\d+(\\.\\d)? kB/, 'N kB').replace(/\\d\\d:\\d\\d/, 'HH:MM'))"),
               ['127.0.0.1', 'N kB, saved today HH:MM', 'N kB, saved today HH:MM'])
         # (the helpers empty the private disk, which these files are on)
         await ev("window.__put = null; window.__wait = (ms) => new Promise(r => setTimeout(r, ms)); window.__until = async (is) => { for (let i = 0; i < 600; i++) { if (is()) return true; await __wait(50); } return false; }; window.__told = []; { const was = notifyUser; notifyUser = (t) => { __told.push(t); return was(t); }; }")
@@ -282,7 +283,7 @@ async def recent(bws):
         print('\ntaken off it')
         await ev("(async () => { await closeFiles(fileOrder.slice()); await __until(() => !document.getElementById('recentFiles').hidden); await (await (await navigator.storage.getDirectory()).getDirectoryHandle('one')).removeEntry('second.h5'); [...document.querySelectorAll('.rb-recent-open')].find(b => b.textContent === 'second.h5').click(); await __until(() => __told.length); })()")
         check('one that is no longer there', await ev(f'[__told, {under}]'), [['second.h5 is not where it was, and is off the list. Open finds it where it is now.'], ['sample-a.h5', 'first.h5']])
-        await ev("(async () => { const x = document.querySelectorAll('.rb-recent-forget')[0]; x.focus(); x.click(); await __until(() => document.querySelectorAll('li .rb-recent-open').length === 1); })()")
+        await ev("(async () => { const x = document.querySelector('#recentFiles li .rb-recent-forget'); x.focus(); x.click(); await __until(() => document.querySelectorAll('li .rb-recent-open').length === 1); })()")
         check('× takes one off, and the keyboard goes on', await ev(f"[{under}, document.activeElement.className]"), [['first.h5'], 'rb-recent-forget'])
         await ev("(async () => { document.getElementById('rbOpen').click(); await __wait(100); [...document.querySelectorAll('#rbOpenMenu .rb-menu-recent')].find(b => b.textContent === 'Forget these files').click(); await __until(() => !_recentFiles.length); })()")
         check('all of them forgotten, in the browser\'s storage too', await ev(f'(async () => [{under}, {menu}, (await readRecent()).length])()'), [None, [], 0])

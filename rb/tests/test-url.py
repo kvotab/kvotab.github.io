@@ -78,6 +78,10 @@ async def main():
                   'https://api.github.com/repos/kvotab/kvotab.github.io'
                   '/contents/resources/data/x.h5?ref=main')
             check('and that one does carry it', plan['blob']['auth'], True)
+            check('a name there is escaped once, with a space, letters past ASCII and a % of its own', await page.ev(
+                "['blob/main/M\u00e4tdata \u00e5/a b.h5', 'blob/main/a%20b.h5', 'blob/1+2/100% of it.h5', 'raw/refs/heads/main/a.h5']"
+                ".map(at => githubFetchPlan(new URL('https://github.com/o/r/' + at)).url.replace('https://api.github.com/repos/o/r/contents/', ''))"),
+                ['M%C3%A4tdata%20%C3%A5/a%20b.h5?ref=main', 'a%20b.h5?ref=main', '100%25%20of%20it.h5?ref=1%2B2', 'a.h5?ref=main'])
 
             # The point of the whole arrangement.
             check('an address that is already raw is left alone', plan['raw'], None)

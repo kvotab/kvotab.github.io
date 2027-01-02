@@ -53,7 +53,7 @@
     })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
-  <link rel="stylesheet" href="./rb/css/rb.css?v=20261226b">
+  <link rel="stylesheet" href="./rb/css/rb.css?v=20270102">
 </head>
 <body>
   <div id="dropOverlay">
@@ -534,7 +534,7 @@
         <li><strong>MATLAB</strong>: a MAT-file (<code>.mat</code>) in any format MATLAB saves, <code>-v4</code> to <code>-v7.3</code>. Each variable is a dataset or a group, its class and size as MATLAB gives them. A cell array’s elements are <code>{1}</code>, <code>{2}</code>, …, but a cell of numbers and text, as from a spreadsheet, is one table, and so is a struct array’s field.</li>
         <li><strong>A MATLAB figure</strong> (<code>.fig</code>), as the tree of its objects: axes, lines, texts, controls. Select the file, the figure or an object in it to see the figure drawn as MATLAB shows it, that object set apart; click an object in the drawing to select it in the tree.</li>
         <li><strong>NumPy</strong>: an array (<code>.npy</code>), or an archive of them (<code>.npz</code>) with a dataset for each. An array of records is a dataset for each field.</li>
-        <li><strong>A table in text</strong> (<code>.csv</code>, <code>.tsv</code>, <code>.txt</code>, <code>.dat</code>), its columns parted by commas, semicolons, tabs, bars or spaces: a dataset for each column, under the names of the first row. A unit after a name, as in <code>flow (m3/s)</code>, is the column’s. Dates are dates, and a first column that rises all the way is what the others are drawn against.</li>
+        <li><strong>A table in text</strong> (<code>.csv</code>, <code>.tsv</code>, <code>.txt</code>, <code>.dat</code>), its columns parted by commas, semicolons, tabs, bars or spaces: a dataset for each column, under the names of the first row. A unit after a name, as in <code>flow (m3/s)</code>, is the column’s. Dates are dates, and a first column that rises all the way is what the others are drawn against. Numbers can have a decimal comma: where there is only one column, each comma in it is taken for one.</li>
         <li><strong>JSON and XML</strong>, as the tree of their values: an object or an element is a group, a value a dataset. A list of numbers is drawn as any vector is. An array of objects that hold only values, or elements of one tag that do, is a table: a dataset for each member.</li>
         <li><strong>An Ecolego assessment</strong> (<code>.eas</code>): each run it keeps opens as a file of its own.</li>
         <li><strong>Packed with gzip or zip</strong> (<code>.gz</code>, <code>.zip</code>), any of these: of an archive with several, the page asks which.</li>
@@ -556,8 +556,9 @@
       <h4>A chart over time</h4>
       <p>A dataset with a value for each of the file’s time points is drawn over time, and a group of them in one chart.</p>
       <ul>
-        <li><strong>Total</strong> is the sum of a group’s members. <strong>Max</strong> writes each line’s largest value after its name in the legend, and <strong>Ratio</strong>, with two files ticked, how it stands to the same line in the other.</li>
-        <li>Where the file has <strong>realisations</strong>, the line is their mean. <strong>CI</strong> adds the band from the 5th to the 95th percentile, <strong>SEM</strong> the standard error of the mean, and a number at <strong>Iteration</strong> that realisation as a dotted line.</li>
+        <li><strong>Total</strong> is the sum of a group’s members. <strong>Max</strong> writes each line’s largest value after its name in the legend, and <strong>Ratio</strong>, with two files ticked, how it stands to the same line in the other, 1 Bq being as much as 1000 mBq.</li>
+        <li>Where files have one thing in <strong>different units</strong>, Bq and mBq or years and days, each line is drawn in the units of its own file, which then stand after its name.</li>
+        <li>Where the file has <strong>realisations</strong>, the line is their mean, at each time of those that have a value. <strong>CI</strong> adds the band from the 5th to the 95th percentile, <strong>SEM</strong> the standard error of the mean, and a number at <strong>Iteration</strong> that realisation as a dotted line.</li>
         <li>Each axis is <strong>linear or logarithmic</strong>, with a prefix for its unit: <em>k</em> shows Bq as kBq, the values divided by 1000.</li>
         <li><strong>Drag over a part of the chart</strong> to zoom in on it, and double-click to see all of it again. <strong>Dynamic legend</strong> then lists only the lines in view. Click a name in the legend to hide its line, and double-click it to see it alone.</li>
         <li><strong>View</strong> puts the axes as a view saved before; + saves them as they are. The padlock keeps them in the charts that follow.</li>
@@ -831,52 +832,52 @@
     and takes every script listed here, so a new file needs nothing there.
   -->
   <script src="./rb/js/rb-messages.js?v=20261226b"></script>
-  <script src="./rb/js/pdf-sampler.js?v=20261226"></script>
+  <script src="./rb/js/pdf-sampler.js?v=20270102"></script>
   <script src="./rb/js/rb-state.js?v=20261226"></script>
-  <script src="./rb/js/rb-utils.js?v=20261226"></script>
+  <script src="./rb/js/rb-utils.js?v=20270102"></script>
   <script src="./rb/js/rb-actions.js?v=20261226"></script>
-  <script src="./rb/js/rb-scales.js?v=20261226"></script>
-  <script src="./rb/js/rb-hdf5.js?v=20261226"></script>
-  <script src="./rb/js/rb-series.js?v=20261208"></script>
-  <script src="./rb/js/rb-lazy.js?v=20261226"></script>
+  <script src="./rb/js/rb-scales.js?v=20270102"></script>
+  <script src="./rb/js/rb-hdf5.js?v=20270102"></script>
+  <script src="./rb/js/rb-series.js?v=20270102"></script>
+  <script src="./rb/js/rb-lazy.js?v=20270102"></script>
   <script src="./rb/js/rb-kinds.js?v=20261226"></script>
-  <script src="./rb/js/rb-file.js?v=20261226"></script>
-  <script src="./rb/js/rb-source.js?v=20261226b"></script>
+  <script src="./rb/js/rb-file.js?v=20270102"></script>
+  <script src="./rb/js/rb-source.js?v=20270102"></script>
   <script src="./rb/js/rb-recent.js?v=20261226"></script>
-  <script src="./rb/js/rb-session.js?v=20261226b"></script>
+  <script src="./rb/js/rb-session.js?v=20270102"></script>
   <script src="./rb/js/rb-example.js?v=20261226b"></script>
   <script src="./rb/js/rb-start.js?v=20261226"></script>
-  <script src="./rb/js/rb-eas.js?v=20261226"></script>
-  <script src="./resources/js/rb-mat.js?v=20261223"></script>
-  <script src="./rb/js/rb-fig.js?v=20261226b"></script>
-  <script src="./rb/js/rb-json.js?v=20261226"></script>
-  <script src="./rb/js/rb-xml.js?v=20261226"></script>
+  <script src="./rb/js/rb-eas.js?v=20270102"></script>
+  <script src="./resources/js/rb-mat.js?v=20270102"></script>
+  <script src="./rb/js/rb-fig.js?v=20270102"></script>
+  <script src="./rb/js/rb-json.js?v=20270102"></script>
+  <script src="./rb/js/rb-xml.js?v=20270102"></script>
   <script src="./rb/js/rb-netcdf.js?v=20261226"></script>
-  <script src="./rb/js/rb-numpy.js?v=20261226"></script>
-  <script src="./rb/js/rb-table.js?v=20261226"></script>
+  <script src="./rb/js/rb-numpy.js?v=20270102"></script>
+  <script src="./rb/js/rb-table.js?v=20270102"></script>
   <script src="./rb/js/rb-packed.js?v=20261226"></script>
   <script src="./rb/js/rb-tabs.js?v=20261226b"></script>
-  <script src="./rb/js/rb-tree.js?v=20261226b"></script>
+  <script src="./rb/js/rb-tree.js?v=20270102"></script>
   <script src="./rb/js/rb-selection.js?v=20261226b"></script>
   <script src="./rb/js/rb-place.js?v=20261226b"></script>
-  <script src="./rb/js/rb-chart-base.js?v=20261226b"></script>
-  <script src="./resources/js/rb-chart-axes.js?v=20261223"></script>
-  <script src="./rb/js/rb-chart-presets.js?v=20261226b"></script>
-  <script src="./rb/js/rb-chart-export.js?v=20261226"></script>
-  <script src="./rb/js/rb-chart-excel.js?v=20261226b"></script>
-  <script src="./rb/js/rb-chart-python.js?v=20261226"></script>
-  <script src="./rb/js/rb-chart-toggles.js?v=20261226"></script>
-  <script src="./rb/js/rb-chart.js?v=20261226b"></script>
-  <script src="./rb/js/rb-chart-against.js?v=20261226"></script>
+  <script src="./rb/js/rb-chart-base.js?v=20270102"></script>
+  <script src="./resources/js/rb-chart-axes.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart-presets.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart-export.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart-excel.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart-python.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart-toggles.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart.js?v=20270102"></script>
+  <script src="./rb/js/rb-chart-against.js?v=20270102"></script>
   <script src="./rb/js/rb-chart-preview.js?v=20261226"></script>
   <script src="./rb/js/rb-legend.js?v=20261223"></script>
   <script src="./rb/js/rb-reflines.js?v=20261223"></script>
-  <script src="./rb/js/rb-lines.js?v=20261226"></script>
-  <script src="./rb/js/rb-compare.js?v=20261226b"></script>
+  <script src="./rb/js/rb-lines.js?v=20270102"></script>
+  <script src="./rb/js/rb-compare.js?v=20270102"></script>
   <script src="./rb/js/rb-cells.js?v=20261226"></script>
   <script src="./rb/js/rb-statistics.js?v=20261226"></script>
-  <script src="./rb/js/rb-values.js?v=20261226"></script>
-  <script src="./rb/js/rb-info.js?v=20261226"></script>
+  <script src="./rb/js/rb-values.js?v=20270102"></script>
+  <script src="./rb/js/rb-info.js?v=20270102"></script>
   <script src="./rb/js/rb-search.js?v=20261226"></script>
   <script src="./rb/js/rb-search-attributes.js?v=20261226"></script>
   <script src="./rb/js/rb-keys.js?v=20261223"></script>
@@ -884,12 +885,12 @@
   <script src="./rb/js/rb-export.js?v=20261226b"></script>
   <script src="./rb/js/rb-paper.js?v=20261226"></script>
   <script src="./rb/js/rb-help.js?v=20261226"></script>
-  <script src="./rb/js/rb-init.js?v=20261226b"></script>
+  <script src="./rb/js/rb-init.js?v=20270102"></script>
   <script src="./rb/js/rb-resize.js?v=20261222"></script>
-  <script src="./rb/js/rb-smui.js?v=20261226"></script>
+  <script src="./rb/js/rb-smui.js?v=20270102"></script>
   <script src="./rb/js/rb-drive-config.js?v=20261110"></script>
-  <script src="./rb/js/rb-drive.js?v=20261226"></script>
+  <script src="./rb/js/rb-drive.js?v=20270102"></script>
   <script src="./rb/js/rb-offline.js?v=20261226"></script>
-  <script src="./resources/js/rb-handoff.js?v=20261226"></script>
+  <script src="./resources/js/rb-handoff.js?v=20270102"></script>
 </body>
 </html>

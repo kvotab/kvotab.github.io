@@ -17,8 +17,9 @@
  * as its matrix instead.
  *
  * The values are in the file's units, whatever prefix the axes show them
- * with (changeAxisPrefix): a CSV says nothing of units, so it holds the
- * numbers the file does, with the digits they were written with (plainDigits).
+ * with (changeAxisPrefix): a CSV says nothing of units, but for those in a
+ * name (nameUnits), so it holds the numbers the file does, with the digits
+ * they were written with (plainDigits).
  *
  * @returns {void}
  */
@@ -53,7 +54,7 @@ function downloadChartData() {
   } else {
     csv = 'Series,X,Y\n';
     for (const trace of currentChartData.traces) {
-      const name = quoted(trace._exportName || trace.name);
+      const name = quoted(nameInUnits(trace, trace._exportName || trace.name, { x: 0, y: 0 }));
       const x = ('_fileX' in trace ? trace._fileX : trace.x) || [];
       // A histogram's points are its values, with no y of their own.
       const y = ('_fileY' in trace ? trace._fileY : trace.y) || [];

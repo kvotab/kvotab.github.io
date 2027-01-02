@@ -287,10 +287,10 @@ const RB_MATRIX_MAX = 4000000;
 /** The most bytes of a dataset that is read whole. Of a larger one what is looked at is read. */
 const RB_WHOLE_MAX = 512 * 1024 * 1024;
 
-/** How many bytes a dataset's values take once they are read: numbers by their type, anything else as a guess. */
+/** How many bytes a dataset's values take: numbers by their type, anything else as a guess. */
 function bytesOf(dataset) {
   const count = (Array.isArray(dataset.shape) ? dataset.shape : []).reduce((n, d) => n * Number(d), 1);
-  const size = (dataset.metadata && Number(dataset.metadata.size))
+  const size = (dataset.metadata && Number(dataset.metadata.stored || dataset.metadata.size))
     || { b: 1, B: 1, h: 2, H: 2, e: 2, i: 4, I: 4, f: 4 }[String(dataset.dtype).slice(-1)] || 8;
   return count * size;
 }
@@ -358,7 +358,7 @@ function checkGroupForRadionuclides(file, path) {
       return false;
     }
     const attrs = group.attrs && typeof group.attrs === 'object' ? group.attrs : {};
-    const valueOf = (name) => { const attr = attrs[name]; return attr ? attr.value : undefined; };
+    const valueOf = (name) => { const attr = attrs[name]; return attr ? attrValue(attr) : undefined; };
 
     const lists = valueOf('IndexLists');
     const drawsTogether = Array.isArray(lists)

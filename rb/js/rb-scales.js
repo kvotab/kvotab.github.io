@@ -269,6 +269,15 @@ function decimalsOf(number) {
 /** Past so many, numbers unpacked from 16 bits or fewer are kept in half the room, which holds every digit they have. */
 const UNPACK_SMALL = 10000000;
 
+/** The list that numbers of a type are kept in, by the letter of its dtype; any other number is kept as a double. */
+const LIST_OF_TYPE = Object.freeze({ b: Int8Array, B: Uint8Array, h: Int16Array, H: Uint16Array, i: Int32Array, I: Uint32Array, f: Float32Array });
+
+/** A dataset's single number as a list of one, of the type it is stored in: how it is packed is told by that. */
+function listOfOne(dtype, number) {
+  const List = typeof number === 'bigint' ? (/Q$/.test(dtype) ? BigUint64Array : BigInt64Array) : LIST_OF_TYPE[dtype.slice(-1)] || Float64Array;
+  return List.of(number);
+}
+
 /**
  * A dataset's values as the numbers they stand for, those that stand for none
  * NaN.
@@ -283,21 +292,22 @@ function unpackedValues(node, stored) {
   const one = typeof stored === 'number' || typeof stored === 'bigint';
   if (!one && !ArrayBuffer.isView(stored)) return stored;
   const { scale, offset, none, unsigned } = packing;
-  let from = one ? [stored] : stored;
-  if (unsigned && !one) {
-    const as = { Int8Array: Uint8Array, Int16Array: Uint16Array, Int32Array: Uint32Array }[stored.constructor.name];
-    if (as) from = new as(stored.buffer, stored.byteOffset, stored.length);
+  const list = one ? listOfOne(node.dtype, stored) : stored;
+  let from = list;
+  if (unsigned) {
+    const as = { Int8Array: Uint8Array, Int16Array: Uint16Array, Int32Array: Uint32Array }[list.constructor.name];
+    if (as) from = new as(list.buffer, list.byteOffset, list.length);
   }
   // (one stored in 32 bits is said in 64, or the other way round: the same number in the fewer)
   const missing = new Set(none);
-  if (stored instanceof Float32Array) for (const v of none) missing.add(Math.fround(v));
-  if (unsigned) for (const v of none) if (v < 0) missing.add(v + 256 ** (stored.BYTES_PER_ELEMENT || 4));
+  if (list instanceof Float32Array) for (const v of none) missing.add(Math.fround(v));
+  if (unsigned) for (const v of none) if (v < 0) missing.add(v + 256 ** list.BYTES_PER_ELEMENT);
   const plain = scale === 1 && offset === 0;
-  if (plain && !Array.prototype.some.call(from, v => missing.has(Number(v)))) return one ? stored : from;
-  const small = stored.BYTES_PER_ELEMENT <= 2 && from.length > UNPACK_SMALL;
-  const out = new (small || (plain && stored instanceof Float32Array) ? Float32Array : Float64Array)(from.length);
+  if (plain && !Array.prototype.some.call(from, v => missing.has(Number(v)))) return one ? from[0] : from;
+  const small = list.BYTES_PER_ELEMENT <= 2 && from.length > UNPACK_SMALL;
+  const out = new (small || (plain && list instanceof Float32Array) ? Float32Array : Float64Array)(from.length);
   // (whole numbers times 0.1 have one decimal, and not the 1.0999999999999996 that the sum comes to)
-  const decimals = one || stored instanceof Float32Array || stored instanceof Float64Array ? Infinity : Math.max(decimalsOf(scale), decimalsOf(offset));
+  const decimals = list instanceof Float32Array || list instanceof Float64Array ? Infinity : Math.max(decimalsOf(scale), decimalsOf(offset));
   const parts = decimals <= 12 ? 10 ** decimals : 0;
   for (let i = 0; i < from.length; i++) {
     const v = Number(from[i]);
@@ -803,6 +813,11 @@ function showViewFields(host, { fileKey, axes, view, slide = false }) {
       };
       const field = input('number', `Place along ${axisName(axes[i])}`);
       field.addEventListener('input', () => take(field.value));
+      // (left with what is no place, it says the nearest that is one; or with nothing, the one that is shown)
+      field.addEventListener('change', () => {
+        if (field.value !== '') take(String(Math.min(Math.max(1, Math.round(Number(field.value))), n)));
+        field.value = String(view.at[i] + 1);
+      });
       const within = [field];
       if (slide) {
         // As it is drawn along: once for each frame, however many places it has passed

@@ -1,8 +1,8 @@
 /* ==========================================================================
    WHERE THE FILES CAME FROM
 
-   A file opened from this computer or from an address is known by where it
-   came from for as long as it is open. That is what lets it be
+   A file opened from this computer, from an address or from Google Drive is
+   known by where it came from for as long as it is open. That is what lets it be
 
      read again      a file that has changed on the disk since it was read has
                      a ↻ in its box, which reads it as it is now; what is open
@@ -37,6 +37,7 @@
  * @property {string} [folder] - The folder it is in, where it was dropped with it
  * @property {string} url - The address it came from; '' for none
  * @property {boolean} [made] - Whether it is one of the example's, made here (rb-example.js)
+ * @property {string} [drive] - Its ID in Google Drive, for one picked there (rb-drive.js)
  * @property {{modified: number, size: number}|null} was - The file on the disk as it was when it was read
  * @property {Map<string, Object>} opens - What it is open as, and the file that is: itself, or a run each of an assessment
  * @property {boolean} changed - Whether it has changed on the disk since
@@ -275,10 +276,10 @@ async function sourceOnDisk(file, handle, folder) {
     }
   }
   if (!fileNameTaken(file.name)) return undefined;
-  // (sent here by another page, or from Google Drive: that one gives way, as it always has)
+  // (sent here by another page: that one gives way, as it always has)
   const there = open.find(source => source.as === file.name);
   if (!there) return { name: file.name, as: file.name, handle };
-  if ((handle && there.handle) || there.url || there.made || (folder && there.folder && folder !== there.folder)) return undefined;
+  if ((handle && there.handle) || there.url || there.made || there.drive || (folder && there.folder && folder !== there.folder)) return undefined;
   if (there.was && there.was.modified === file.lastModified && there.was.size === file.size) return there;
   const answer = await rbAsk({
     title: `${file.name} is open already`,
