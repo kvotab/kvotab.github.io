@@ -114,11 +114,17 @@ const PN_DRAW = (() => {
     return { open: false, stem: true, flags: 2, dot: false };
   }
 
-  function drawRest(g, n, x) {
-    if (n.beats >= 3) g.append(sv('rect', { x: x - 7, y: 50, width: 14, height: 5, class: 'pn-ink' }));
+  /* A rest. Silence for a whole bar is the whole rest's sign without a dot,
+     however many beats (per) the bar has. */
+  function drawRest(g, n, x, per) {
+    const bar = n.beat === 0 && n.beats === per;
+    const sh = shape(n.beats);
+    if (bar || n.beats >= 4) g.append(sv('rect', { x: x - 7, y: 50, width: 14, height: 5, class: 'pn-ink' }));
     else if (n.beats >= 2) g.append(sv('rect', { x: x - 7, y: 55, width: 14, height: 5, class: 'pn-ink' }));
     else if (n.beats >= 1) g.append(sv('path', { d: `M${x - 3} 46l6 8-5 6 6 8c-5-2-8.5 1-5.5 6`, class: 'pn-line' }));
-    else g.append(sv('path', { d: `M${x + 3.5} 54l-4.5 15M${x + 3.5} 54c-1.5 2.5-4 3.5-6.5 2.5`, class: 'pn-line' }));
+    else if (n.beats >= 0.5) g.append(sv('path', { d: `M${x + 3.5} 54l-4.5 15M${x + 3.5} 54c-1.5 2.5-4 3.5-6.5 2.5`, class: 'pn-line' }));
+    else g.append(sv('path', { d: `M${x + 3.5} 54l-6 20M${x + 3.5} 54c-1.5 2.5-4 3.5-6.5 2.5M${x + 2} 59c-1.5 2.5-4 3.5-6.5 2.5`, class: 'pn-line' }));
+    if (sh.dot && !bar) g.append(sv('circle', { cx: x + (n.beats >= 2 ? 12 : 9), cy: 55, r: 1.9, class: 'pn-ink' }));
   }
 
   /* The sign before each note: 1 sharp, -1 flat, 'n' a natural - the white
@@ -288,7 +294,7 @@ const PN_DRAW = (() => {
       const g = sv('g', { class: 'pn-n' });
       const nx = xs[i];
       if (n.rest) {
-        drawRest(g, n, nx);
+        drawRest(g, n, nx, per);
         root.append(g);
         return g;
       }
@@ -368,7 +374,8 @@ const PN_DRAW = (() => {
   const STATES = ['is-right', 'is-missed', 'is-now', 'is-shake', 'is-strong', 'is-fair', 'is-weak'];
 
   /**
-   * Draw notes on one line inside `host`; opts as for system. Returns
+   * Draw notes on one line inside `host`; opts as for system, and whole: every
+   * note is to be in sight at once, however small. Returns
    * { now, mark, shake, clear, playhead, fit, states, count }.
    */
   function staff(host, notes, opts) {
@@ -386,15 +393,16 @@ const PN_DRAW = (() => {
       // as large in a tall drawing as in a low one.
       e.style.setProperty('--pn-h', String(H));
     }
+    root.classList.toggle('is-whole', !!o.whole);
     host.append(root, pin);
     let lastX = xs.length ? xs[0] : 0;
 
     /* Keep x in sight: the notes scroll under the window of the box. */
     function follow(fx, smooth) {
       lastX = fx;
-      const scale = root.getBoundingClientRect().height / H;
+      const { width: total, height } = root.getBoundingClientRect();
+      const scale = height / H;
       if (!(scale > 0)) return;
-      const total = W * scale;
       const room = host.clientWidth;
       const tx = total <= room ? (room - total) / 2 : Math.max(room - total, Math.min(0, room * 0.36 - fx * scale));
       root.style.transition = smooth ? 'transform .28s ease' : 'none';
@@ -548,8 +556,10 @@ const PN_DRAW = (() => {
    * large as the box takes, and again when the box changes its size: what was
    * in sight is so then too.
    *
-   * Returns { now, mark, dim, clear, fit, states, lines, count }: dim(set)
-   * leaves only those notes in full strength (null: all).
+   * Returns { now, mark, dim, clear, fit, top, stay, states, lines, count }:
+   * dim(set) leaves only those notes in full strength (null: all); top() is where the
+   * sheet has been scrolled to (null: it has not), and stay(place) goes there
+   * on another sheet of the same song.
    */
   function sheet(host, notes, opts) {
     const o = Object.assign({ tight: true }, opts);
@@ -560,6 +570,7 @@ const PN_DRAW = (() => {
     let size = '';
     let aim = null;          // the note last brought into sight, until somebody scrolls by hand
     let asked = 0;           // and when
+    let stood = null;        // the place stay() was asked for, and how far down the sheet went
     host.classList.add('is-sheet');
     host.onwheel = host.ontouchmove = host.onpointerdown = host.onkeydown = () => { aim = null; };
 
@@ -607,6 +618,30 @@ const PN_DRAW = (() => {
       return l ? l.from : null;
     }
 
+    /* Where it has been scrolled to: how far the line at the top of the box
+       has gone out of it, or the end. What stay() was asked for is still the
+       place while nothing has moved since: a sheet with lower lines may not
+       have gone as far, and the next one is to. */
+    function top() {
+      if (stood && stood.at === host.scrollTop) return stood.place;
+      const i = atTop();
+      if (i === null) return null;
+      if (host.scrollTop >= host.scrollHeight - host.clientHeight - 1) return { end: true };
+      const b = lineOf(i).view.root.getBoundingClientRect();
+      return { i, off: (b.top - host.getBoundingClientRect().top) / b.height };
+    }
+    function stay(place) {
+      aim = null;
+      let to = 0;
+      if (place && place.end) to = host.scrollHeight;
+      else if (place) {
+        const b = lineOf(place.i).view.root.getBoundingClientRect();
+        to = host.scrollTop + b.top - host.getBoundingClientRect().top - place.off * b.height;
+      }
+      host.scrollTo({ top: to, behavior: 'auto' });
+      stood = { place, at: host.scrollTop };
+    }
+
     /* The lines drawn, with this space between two staff lines. */
     function set(room, gap) {
       const scale = gap / 10;
@@ -642,6 +677,7 @@ const PN_DRAW = (() => {
       // played, the way there would be long on a slow device.
       const going = aim !== null && now - asked < 1000 && lineOf(aim) === lineOf(i);
       aim = i;
+      stood = null;
       if (going) return;
       asked = now;
       bring(i, 'smooth');
@@ -677,6 +713,8 @@ const PN_DRAW = (() => {
       playhead() {},
       fit: draw,
       see,
+      top,
+      stay,
       states: () => cls.slice(),
       lines: () => lines.map(l => [l.from, l.to]),
       count: notes.length,

@@ -31,7 +31,7 @@ page.py what the three share.
 With PN_SHOTS=<folder> it saves screenshots. Exit status is 0 when every
 check passes.
 """
-from page import CUT, KEPT, MIC_STUB, OPEN, SHOWN, check, finish, next_exercise, play_in_time, run, settle, solve, start, walk
+from page import CUT, KEPT, MIC_STUB, OPEN, SCREENS, SHOWN, check, finish, next_exercise, play_in_time, run, settle, solve, start, walk
 
 
 async def counts(page):
@@ -571,6 +571,215 @@ async def mic_suite(page):
           await settle(page, '(m => m.alive && m.note === null && m.on)(PN.inspect().mic)', True), True)
 
 
+# Every note of a melody in time: struck late, but within the time it has, and
+# told of by the listener, with the moment it was struck, when that time is over.
+HEARD_LATE = """(() => {
+  const i = PN.inspect().tempo, w = PN_GAME.WINDOW;
+  const open = 1000 * Math.max(w.min, Math.min(w.max, w.beats * 60 / i.bpm));
+  i.midis.forEach((m, k) => {
+    const due = i.t0 + i.times[k] * 1000;
+    setTimeout(() => PN.test.hear(m, 'mic', { t: due + open * 0.6 }), due + open + 60 - performance.now());
+  });
+  return i.midis.length;
+})()"""
+
+# What the page sounds goes into its microphone, as from a loudspeaker beside
+# it, `gain` times as loud and with the echo of a room, without which a beat is
+# over before anybody can take it for a key. The track does not say its rate, so the page listens
+# in the context that sounds: from one context to another the sound is broken
+# up, and little is heard of it. Before the page's scripts.
+LOOP = """(() => {
+  const connect = AudioNode.prototype.connect;
+  let out = null;
+  AudioNode.prototype.connect = function (to, ...more) {
+    if (!out && to instanceof AudioDestinationNode && this instanceof DynamicsCompressorNode) {
+      out = this.context.createMediaStreamDestination();
+      const c = this.context, g = c.createGain(), echo = c.createConvolver();
+      const room = c.createBuffer(1, Math.round(c.sampleRate * 0.15), c.sampleRate), d = room.getChannelData(0);
+      let x = 1;
+      for (let i = 0; i < d.length; i++) {
+        x = x * 16807 %% 2147483647;
+        d[i] = i ? (x / 1073741824 - 1) * 0.06 * Math.exp(-i / (0.04 * c.sampleRate)) : 1;
+      }
+      echo.normalize = false;
+      echo.buffer = room;
+      g.gain.value = %s;
+      connect.call(this, echo);
+      connect.call(echo, g);
+      connect.call(g, out);
+    }
+    return connect.call(this, to, ...more);
+  };
+  navigator.mediaDevices.getUserMedia = async () => {
+    PN_SOUND.context();
+    const track = out.stream.getAudioTracks()[0], own = track.getSettings.bind(track);
+    track.getSettings = () => Object.assign(own(), { sampleRate: 0 });
+    return out.stream;
+  };
+})()"""
+
+
+async def late_suite(page):
+    # The listener knows a note an eighth of a second after the key, on a slow
+    # device later: what counts is when the key was struck.
+    await page.load(store=dict(OPEN, settings={'openAll': True, 'tick': False}))
+    await page.ev(MIC_STUB)
+    await page.click('#pn-mic')
+    await settle(page, 'PN.inspect().mic.on', True)
+    g = await walk(page, 'u1-hand', lambda ex: ex['type'] == 'tempo')
+    await page.click('#pn-go')
+    await settle(page, 'PN.inspect().tempo.state', 'running')
+    await page.ev(HEARD_LATE)
+    await settle(page, 'PN.inspect().tempo.state', 'done', tries=900)
+    g = await page.state()
+    check('late: nine notes played late, but in time, and told of when that time is over all count, the last one too', [g['mic']['on'], g['tempo']['best']['hits'], g['tempo']['best']['total']], [True, 9, 9])
+
+
+async def beat_suite(page):
+    # The page hears its own loudspeaker, and nobody plays.
+    script = (await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': LOOP % 0.5}))['result']['identifier']
+    await page.load(store=OPEN)
+    await page.click('#pn-mic')
+    await settle(page, 'PN.inspect().mic.on', True)
+    await page.click('#pn-tab-songs')
+    await page.click('.pn-song-new')
+    await page.click('#pn-own-record')
+    await settle(page, 'PN.inspect().own.rec !== null', True)
+    bar = await settle(page, 'PN.inspect().mic.alive', True)
+    await settle(page, 'PN.inspect().own.rec', None, tries=900)
+    check("the beat: played in by nobody, the page's own beat in its microphone is no melody", [bar, await page.ev("document.getElementById('pn-own-text').value"), await page.ev("document.getElementById('pn-own-msg').textContent")],
+          [True, '', 'Hörde inga toner. Står skärmen nära pianot?'])
+    await page.click('#pn-own [data-on-click="pn:close"]')
+    await page.click('.pn-song[data-song="noak"]')
+    await page.click('#pn-song-paces label:has(input[value="100"])')
+    await page.click('#pn-song-parts label:has(input[value="0"])')
+    await page.click('#pn-song-play')
+    await settle(page, 'PN.inspect().tempo && PN.inspect().tempo.state', 'ready')
+    await page.click('#pn-go')
+    await settle(page, "PN.inspect().tempo.state === 'done'", True, tries=900)
+    g = await page.state()
+    check('the beat: nor is it anything played in time, or a real piano', [g['tempo']['heard'], g['tempo']['best']['hits'], g['run']['real']], [0, 0, False])
+    await page.call('Page.removeScriptToEvaluateOnNewDocument', {'identifier': script})
+
+
+# A keyboard with a cable, which the browser lets the page have.
+CABLE = """(() => { const input = { onmidimessage: null }; window.__midi = input;
+  navigator.requestMIDIAccess = async () => ({ inputs: new Map([['a', input]]), onstatechange: null }); })()"""
+
+
+async def cable_suite(page):
+    await page.load(store=OPEN)
+    await page.ev(MIC_STUB)
+    await page.ev(CABLE)
+    await page.click('#pn-mic')
+    await settle(page, 'PN.inspect().mic.alive', True)
+    await page.click('[data-on-click="pn:settings"]')
+    await page.click('#pn-settings [data-on-click="pn:midi"]')
+    await settle(page, "typeof window.__midi.onmidimessage", 'function')
+    await page.click('#pn-settings .pn-dialog-foot .pn-btn-go')
+    await page.click('#pn-tab-songs')
+    await page.click('.pn-song-new')
+    await page.click('#pn-own-piano')
+    await settle(page, 'PN.inspect().own.piano', True)
+    # A digital piano: by its cable, and then from its loudspeaker through the
+    # page's own listening, a reading every 20 ms.
+    wrote = await page.js("""(() => {
+      const heard = [];
+      const sig = PN_SYNTH.melody([[60, 1], [62, 1], [62, 1]], { bpm: 100, lead: 0.3, sr: 48000 });
+      const keys = sig.times.map(n => [n.midi, n.at]);
+      for (let end = 4096; end <= sig.x.length; end += 960) {
+        while (keys.length && keys[0][1] * 48000 <= end) window.__midi.onmidimessage({ data: [0x90, keys.shift()[0], 90] });
+        heard.push(...PN.test.feed(sig.x.subarray(end - 4096, end), 48000, end / 48));
+      }
+      return [heard, document.getElementById('pn-own-text').value];
+    })()""")
+    check('cable: a digital piano that the microphone hears too is written once, a note for each key', wrote, [[60, 62, 62], 'C D D '])
+    await page.ev("PN.test.stopMic()")
+    await page.click('#pn-own [data-on-click="pn:close"]')
+    await page.click('#pn-tab-path')
+    n = await page.ev('window.__gum.length')
+    await start(page, 'u1-cde')
+    await solve(page)
+    await page.ev('window.__midi.onmidimessage({ data: [0x90, 60, 90] })')
+    g = await page.state()
+    check('cable: with the keyboard connected a lesson opens no microphone, and hears the keyboard', [g['store']['settings']['mic'], g['mic']['on'], await page.ev('window.__gum.length') - n, g['last']], [True, False, 0, {'midi': 60, 'source': 'midi', 'answer': 'right'}])
+
+
+LOCK = """Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
+  const lock = new EventTarget(); lock.release = async () => { lock.dispatchEvent(new Event('release')); }; return lock; } } }); 1"""
+IDLE = 'Mikrofonen stängdes av efter en stund utan pianoljud. Tryck för att lyssna igen.'
+
+
+async def idle_suite(page):
+    # Somebody has walked away from a lesson.
+    await page.load(store=OPEN)
+    await page.ev(MIC_STUB)
+    await page.ev(LOCK)
+    await page.click('#pn-mic')
+    await settle(page, 'PN.inspect().mic.on', True)
+    await start(page, 'u1-cde')
+    await solve(page)
+    check('nobody there: in a lesson the page listens and the screen is lit', [await settle(page, 'PN.inspect().mic.on', True), await settle(page, 'PN.inspect().awake', True)], [True, True])
+    await page.ev('PN.test.idle(300)')
+    toast = "(t => (t.hidden ? '' : t.textContent))(document.getElementById('pn-toast'))"
+    shut = [await settle(page, 'PN.inspect().mic.on', False), await page.ev('window.__gum[0].track.readyState'), await settle(page, 'PN.inspect().awake', False), await page.ev(toast)]
+    check('nobody there: after a while the microphone is closed and the screen may go dark, and the page says so', shut, [False, 'ended', False, IDLE])
+    await page.ev('PN.test.idle(600000)')
+    await page.ev('new Promise(r => setTimeout(r, 6500))')
+    check('nobody there: what it says stays there', await page.ev(toast), IDLE)
+    n = await page.ev('window.__gum.length')
+    await page.click('.pn-key[data-midi="60"]')
+    back = [await settle(page, 'PN.inspect().mic.on', True), await page.ev('window.__gum.length') - n, await settle(page, 'PN.inspect().awake', True), await settle(page, toast, '')]
+    check('nobody there: a press opens it again, once, and lights the screen', back, [True, 1, True, ''])
+    await page.ev('PN.test.stopMic()')
+
+    # The page put away while the browser asks whether it may listen.
+    await page.ev("(ask => { navigator.mediaDevices.getUserMedia = async c => { await new Promise(r => { window.__say = r; }); return ask(c); }; })(navigator.mediaDevices.getUserMedia)")
+    n = await page.ev('window.__gum.length')
+    await page.click('#pn-mic2')
+    await settle(page, 'typeof window.__say', 'function')
+    await page.ev("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); window.__say()")
+    await settle(page, f"(window.__gum[{n}] || {{ track: {{}} }}).track.readyState", 'ended')
+    g = await page.state()
+    check('nobody there: allowed when the page has been put away, the microphone is let go at once', [await page.ev(f'window.__gum[{n}].track.readyState'), g['mic']['on'], g['mic']['starting']], ['ended', False, False])
+    await page.ev("window.__say = null; Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange'))")
+    await settle(page, 'typeof window.__say', 'function')
+    await page.ev('window.__say()')
+    check('nobody there: and opened when it is looked at again', await settle(page, 'PN.inspect().mic.on', True), True)
+
+
+# The cards with the longest texts, with notes and without, and the most names
+# to choose from: what is seen of each part, and what there is no room for.
+CARD = """(() => {
+  const seen = e => e && e.checkVisibility() ? e.getBoundingClientRect() : null;
+  const card = document.getElementById('pn-card'), staff = document.getElementById('pn-staff');
+  const what = [...card.children].map(seen).filter(Boolean);
+  const apart = (a, b) => !a || !b || Math.min(a.right, b.right) - Math.max(a.left, b.left) <= 1 || Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) <= 1;
+  const around = [document.querySelector('#pn-prompt'), document.querySelector('#pn-sub'), staff, document.getElementById('pn-keys'), document.getElementById('pn-go')].filter(e => e && e.textContent).map(seen);
+  const s = seen(staff), notes = [...staff.querySelectorAll('.pn-staff:not(.pn-clefpin) .pn-n')].map(seen);
+  return { apart: what.every(w => around.every(a => apart(w, a))), room: card.scrollHeight <= card.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1,
+    notes: !s || !staff.querySelector('.is-whole') || notes.every(n => n.left >= s.left && n.right <= s.right), cut: [...card.querySelectorAll('.pn-choice')].filter(e => e.scrollWidth > e.clientWidth + 1).length };
+})()"""
+
+
+async def cards_suite(page):
+    for name, (w, h) in SCREENS.items():
+        await page.load(width=w, height=h, mobile=True, store=OPEN)
+        bad = {}
+        for lesson in ('u16-diss', 'u11-laga', 'u15-lcde', 'u3-r1', 'u6-atta', 'u15-lhand', 'u2-bj1'):
+            await page.ev(f"document.querySelector('.pn-node[data-id=\"{lesson}\"]').click()")
+            await settle(page, 'PN.inspect().view', 'lesson')
+            got = await page.js(CARD)
+            if got != {'apart': True, 'room': True, 'notes': True, 'cut': 0}:
+                bad[lesson] = got
+            if lesson == 'u16-diss':
+                await page.shot(f'card-{name.replace(" ", "-")}.png')
+            await page.ev("document.querySelector('[data-on-click=\"pn:quit\"]').click()")
+        check(f'{name}: a card\'s text has room, clear of the notes and the keys, and the notes it is about are all in sight', bad, {})
+        g = await walk(page, 'u3-r2', lambda ex: ex['type'] == 'name' and len(ex['choices']) == 4)
+        check(f'{name}: four names to choose from, clear of the note and the keys', [len(g['ex']['choices']), await page.js(CARD)], [4, {'apart': True, 'room': True, 'notes': True, 'cut': 0}])
+
+
 # What of the site's chrome is on screen, and whether the lesson fits it.
 FIT = """(() => {
   const shown = s => { const e = document.querySelector(s); return !!e && e.checkVisibility(); };
@@ -648,6 +857,6 @@ async def phones_suite(page):
     await page.shot('dark-lucia.png')
 
 
-PARTS = {'main': main_suite, 'tempo': tempo_suite, 'days': days_suite, 'settings': settings_suite, 'mic': mic_suite, 'phones': phones_suite}
+PARTS = {'main': main_suite, 'tempo': tempo_suite, 'days': days_suite, 'settings': settings_suite, 'mic': mic_suite, 'late': late_suite, 'beat': beat_suite, 'cable': cable_suite, 'idle': idle_suite, 'cards': cards_suite, 'phones': phones_suite}
 if __name__ == '__main__':
     run(PARTS)

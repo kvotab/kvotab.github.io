@@ -208,8 +208,11 @@ async def take(page, **how):
 
 async def playing_suite(page):
     rests = {'id': 'own-r', 'title': 'Med pauser', 'text': 'C R D E | R F G A | G2 C2', 'time': 4, 'pickup': 0, 'bpm': 110}
-    await page.load(store=dict(OPEN, own=[rests]))
+    dotted = dict(rests, id='own-d', title='Med punkter', text='C- R. D2 | R2. E | F R- G- A G')
+    await page.load(store=dict(OPEN, own=[rests, dotted]))
     await page.ev('PN.test.hurry(4)')
+    await song(page, 'own-d')
+    check('a rest half as long again has its dot, as a note has', await page.js("[...document.querySelectorAll('#pn-song-sheet .pn-n')].filter(n => !n.querySelector('ellipse')).map(n => n.querySelectorAll('circle').length)"), [1, 1, 0])
     await song(page, 'jakob')
     await page.click('#pn-song-play')
     await settle(page, 'PN.inspect().view', 'lesson')
@@ -315,9 +318,39 @@ async def playing_suite(page):
     signs = await page.js("['#pn-staff .pn-verdict', '#pn-after .pn-legend b'].map(q => [...new Set([...document.querySelectorAll(q)].map(e => ['missed', 'early', 'late'].find(k => e.classList.contains(`is-${k}`))))].sort())")
     check('in time: the signs that are on the sheet are explained, and no others', signs[1], signs[0])
 
+    # The cross: what has been played to its end counts as it stands.
+    await page.click('[data-on-click="pn:quit"]')
+    g = await page.state()
+    check('the cross: a song that has been played to its end in time counts, with nothing asked', [g['view'], g['finish']['kind'], g['store']['songs']['own-r']['times']], ['finish', 'song', 1])
+    await page.click('#pn-next')
+    await settle(page, 'PN.inspect().view', 'song')
+    # In the middle of another time, there is the time before it.
+    await page.click('#pn-song-play')
+    await settle(page, 'PN.inspect().view', 'lesson')
+    await take(page)
+    await page.click('#pn-alt')
+    await settle(page, 'PN.inspect().tempo.state', 'running')
+    await settle(page, '(t => performance.now() > t.t0 - 50)(PN.inspect().tempo)', True)
+    await page.ev("PN.test.hear(60); document.querySelector('[data-on-click=\"pn:quit\"]').click()")
+    asked = await page.js("[document.getElementById('pn-ask').open, document.getElementById('pn-ask-text').textContent]")
+    await page.click('#pn-ask-yes')
+    g = await page.state()
+    check('the cross: in the middle of another time it asks, and the best one before counts', [asked, g['view'], g['finish']['accuracy'], g['store']['songs']['own-r']['times']],
+          [[True, 'Varvet du är mitt i räknas inte, men ditt bästa gör det.'], 'finish', 1, 2])
+    await page.click('#pn-next')
+    await settle(page, 'PN.inspect().view', 'song')
+    # At one's own pace: asked as soon as a note has been played.
+    await chip(page, 'paces', 'own')
+    await page.click('#pn-song-play')
+    await settle(page, 'PN.inspect().view', 'lesson')
+    await page.ev('PN.test.hear(60)')
+    await page.click('[data-on-click="pn:quit"]')
+    asked = await page.js("[document.getElementById('pn-ask').open, document.getElementById('pn-ask-text').textContent]")
+    await page.click('#pn-ask-yes')
+    check('the cross: so it does in the middle of a song at one\'s own pace', [asked, (await page.state())['view']], [[True, 'Låten räknas inte förrän den är klar.'], 'song'])
+
     # The phone turned in the middle of a song.
     if page.resizes:
-        await page.click('[data-on-click="pn:quit"]')
         await song(page, 'jakob')
         await chip(page, 'paces', 'own')
         await page.click('#pn-song-play')
@@ -357,8 +390,11 @@ async def ladder_suite(page):
     await page.click('[data-on-click="pn:again"]')
     await settle(page, 'PN.inspect().view', 'lesson')
     check('ladder: the next time it begins where it was left', (await page.state())['tempo']['step'], 70)
+    # Pressed as soon as it is there: the next step is but a moment away.
+    await page.ev("""new MutationObserver((_, me) => { const b = document.querySelector('#pn-after [data-on-click="pn:replay"]');
+      if (b) { me.disconnect(); setTimeout(() => b.click()); } }).observe(document.getElementById('pn-after'), { childList: true, subtree: true })""")
     await take(page)
-    await page.click('#pn-after [data-on-click="pn:replay"]')
+    await settle(page, 'PN.inspect().tempo.replaying', True)
     g = await page.state()
     check('ladder: to hear oneself keeps the next step waiting', [g['tempo']['state'], g['tempo']['replaying'], g['tempo']['step']], ['done', True, 80])
     await page.click('#pn-go')
@@ -457,14 +493,16 @@ async def own_suite(page):
         if not (await page.js(shown))[3]:
             await page.click('#pn-own-up')
     keys.append(await page.js(shown))
-    check('own: an octave down, and up again, as far as the page can hear', keys, [[60, 84, False, True], [48, 72, True, False], [60, 84, False, True]])
+    check('own: an octave down, and up again, to the highest key that the page can hear', keys, [[60, 84, False, False], [48, 72, True, False], [65, 89, False, True]])
     if page.resizes:
         await page.size(390, 664, True)
-        await settle(page, f'{shown}[0] === 60 && {shown}[1] === 72', True)
+        await settle(page, f'{shown}[1] - {shown}[0]', 12)
         await page.click('#pn-own-up')
         narrow = await page.js(shown)
         await page.size()
-        check('own: one octave where there is no room for two, and two again when there is', [narrow, await settle(page, f'JSON.stringify({shown})', '[60,84,false,true]')], [[72, 84, False, True], '[60,84,false,true]'])
+        check('own: one octave where there is no room for two, and two again when there is', [narrow, await settle(page, f'JSON.stringify({shown})', '[65,89,false,true]')], [[72, 84, False, False], '[65,89,false,true]'])
+    await page.click('#pn-own-down')
+    check('own: from there down it is from C to C again', await page.js(shown), [60, 84, False, False])
 
     # Typed in the middle of the text, and the keyboard's cursor is still in it.
     await page.ev("(t => { t.focus(); t.value = 'C D E'; t.setSelectionRange(1, 1); t.dispatchEvent(new Event('input', { bubbles: true })); })(document.getElementById('pn-own-text'))")
@@ -491,11 +529,10 @@ async def own_suite(page):
     await page.fill('#pn-own-text', '')
     await page.click('#pn-own-piano')
     check('own: the piano writes: the page listens', [await settle(page, 'PN.inspect().own.piano', True), (await page.state())['mic']['on']], [True, True])
-    for m in (64, 64, 65, 67):
-        await page.ev(f"PN.test.hear({m}, 'mic')")
-    check('own: a note at a time, and the same note twice', await page.ev(TEXT), 'E E F G | ')
-    await page.ev("PN.test.hear(67, 'mic', { again: true })")
-    check('own: a string that swells is not struck again', await page.ev(TEXT), 'E E F G | ')
+    # In one go: a string that swells does so at once, or it is another note.
+    struck, swelled = await page.js(f"[() => [64, 64, 65, 67].forEach(m => PN.test.hear(m, 'mic')), () => PN.test.hear(67, 'mic', {{ again: true }})].map(f => {{ f(); return {TEXT}; }})")
+    check('own: a note at a time, and the same note twice', struck, 'E E F G | ')
+    check('own: a string that swells is not struck again', swelled, 'E E F G | ')
     await page.click('#pn-own-record')
     await page.ev("PN.test.hear(60, 'mic')")
     asks = await page.ev("document.getElementById('pn-ask').open")
@@ -540,6 +577,15 @@ async def own_suite(page):
     await settle(page, 'PN.inspect().own.rec', None, tries=600)
     check('own: after two silent bars it is written down, with the lengths', [await page.ev(TEXT), (await page.ev(MSG)).startswith('9 toner. Lyssna')], ['C D E F | G2 G2 | A- A- G3', True])
     await page.ev('PN.test.stopMic(); PN.test.hurry(1)')
+
+    # Text marked with the mouse, and the button let go beside the dialog.
+    await page.ev("document.getElementById('pn-own').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
+    stays = await page.ev("document.getElementById('pn-own').open")
+    await page.ev("(t => t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))(document.getElementById('pn-own-text')); document.getElementById('pn-own').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
+    check('own: a press that began in a field and ends beside the dialog does not close it', [stays, await page.ev("document.getElementById('pn-own').open")], [True, True])
+    await page.ev("(d => { d.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); d.dispatchEvent(new MouseEvent('click', { bubbles: true })); })(document.getElementById('pn-own'))")
+    check('own: one that began there too does', await settle(page, "document.getElementById('pn-own').open", False), False)
+    await page.click('.pn-song-new')
 
     # Closed without saving, and opened again.
     await close_own(page, '#pn-own [data-on-click="pn:close"]')
@@ -640,8 +686,8 @@ async def share_suite(page):
     check('share: and the way back from it is to the songs', [(await page.state())[k] for k in ('view', 'tab')], ['home', 'songs'])
     full = [{'id': f'own-{k}', 'title': f'Låt {k}', 'text': 'C D E', 'time': 4, 'pickup': 0, 'bpm': 90} for k in range(await page.ev('PN_GAME.MOST_OWN'))]
     await page.load(store=dict(OPEN, own=full), address=hash_)
-    await settle(page, f"{TOAST} !== ''", True)
-    check('share: with no room for one more the page says so, and asks nothing', [(await page.ev(TOAST)).startswith(f'Det finns redan {len(full)} egna låtar.'), await page.ev("document.getElementById('pn-ask').open"), len((await page.state())['store']['own'])], [True, False, len(full)])
+    said = await settle(page, f"{TOAST}.startsWith('Det finns redan {len(full)} egna låtar.')", True)
+    check('share: with no room for one more the page says so, and asks nothing', [said, await page.ev("document.getElementById('pn-ask').open"), len((await page.state())['store']['own'])], [True, False, len(full)])
 
     # Opened in the middle of a lesson, in the same tab.
     await page.load(store=OPEN)
@@ -664,8 +710,8 @@ async def share_suite(page):
     bad = {}
     for name, address in (('cut short', hash_[:-9]), ('a letter changed', hash_[:20] + ('A' if hash_[20] != 'A' else 'B') + hash_[21:]), ('nothing', '#lat=')):
         await page.load(store=OPEN, address=address)
-        bad[name] = [await settle(page, f"{TOAST} !== ''", True), (await page.ev(TOAST)).startswith('Länken är inte hel.'), len((await page.state())['store']['own'])]
-    check('share: a damaged link is said to be that', bad, {k: [True, True, 0] for k in bad})
+        bad[name] = [await settle(page, f"{TOAST}.startsWith('Länken är inte hel.')", True), len((await page.state())['store']['own'])]
+    check('share: a damaged link is said to be that', bad, {k: [True, 0] for k in bad})
     for value in ([1, 2], {'a': 1}, ['Tom', '', 4, 0, 90], ['Fel', 'xyz qq', 4, 0, 90], ['Halvt fel', 'C D xyz', 4, 0, 90], [' ', 'C D E', 4, 0, 90], ['För hög', "C''' D'''", 4, 0, 90], None):
         packed = await page.ev(f"PN_WRITE.pack({json.dumps(value)})")
         await page.load(store=OPEN, address=f'#lat={packed}')
@@ -778,6 +824,22 @@ async def small_suite(page):
             await chip(page, 'paces', pace)
             kept.append(await page.ev(drawn(f'{ON_SHEET}({first})')))
         check(f'{name}: ... and so does a line in the middle, scrolled to by hand', kept, [True] * 3)
+        kept = []
+        for _ in range(2):
+            await page.ev("document.getElementById('pn-song-letters').click()")
+            kept.append(await page.ev(drawn(f'{ON_SHEET}({first})')))
+        check(f'{name}: ... without its letters too, and with them again', kept, [True] * 2)
+        # Lower lines may not let the sheet go as far: it is to come back all the same.
+        was = []
+        for where in (None, 'e.scrollHeight'):
+            went = "(e => e.scrollTop)(document.getElementById('pn-song-sheet'))"
+            if where:
+                await page.ev(f"(e => {{ e.dispatchEvent(new WheelEvent('wheel')); e.scrollTop = {where}; }})(document.getElementById('pn-song-sheet'))")
+            before = await page.ev(went)
+            for _ in range(2):
+                await page.ev("document.getElementById('pn-song-letters').click()")
+            was.append(abs(await page.ev(drawn(went)) - before) <= 1)
+        check(f'{name}: ... at the very place it was, in the middle and at the end', was, [True] * 2)
         names = await page.js(f"[...PN_SONGS.SONGS, {{ title: 'En egen låt med ett ganska långt namn', by: 'Egen låt' }}].flatMap(s => {{ for (const [id, text] of [['title', s.title], ['by', s.by]]) document.getElementById(`pn-song-${{id}}`).textContent = text; return {CUT}; }})")
         check(f'{name}: every song\'s name, and whose it is, to be read', names, [])
         # The line over the notes says what to do, and all of it is to be read.

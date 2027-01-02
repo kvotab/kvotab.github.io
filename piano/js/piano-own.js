@@ -150,13 +150,14 @@ const PN_OWN = kit => {
     }
   }
 
-  /* An octave of keys on a phone, two where there is room. */
+  /* An octave of keys on a phone, two where there is room: from a C, and at
+     the top as far as the page listens. */
   function drawKeys() {
     const wide = $('keys').clientWidth > 460 ? 24 : 12;
-    low = Math.max(LOWEST, Math.min(84 - wide, low));
+    low = Math.max(LOWEST, Math.min(HIGHEST - wide, low));
     keys = D.keys($('keys'), low, low + wide, { named: true });
     $('down').disabled = low <= LOWEST;
-    $('up').disabled = low + wide >= 84;
+    $('up').disabled = low + wide >= HIGHEST;
   }
 
   /* ── Heard ────────────────────────────────────────────────────────────── */
@@ -396,8 +397,8 @@ const PN_OWN = kit => {
     'pn:ownLength': (e, elem) => { beats = Number(elem.value); },
     'pn:ownRest': () => { halt(); write(null); },
     'pn:ownErase': () => { halt(); put(W.remove($('text').value, at)); },
-    'pn:ownDown': () => { low -= 12; drawKeys(); },
-    'pn:ownUp': () => { low += 12; drawKeys(); },
+    'pn:ownDown': () => { low = 12 * Math.ceil(low / 12) - 12; drawKeys(); },
+    'pn:ownUp': () => { low = 12 * Math.floor(low / 12) + 12; drawKeys(); },
     'pn:ownListen': listen,
     'pn:ownPiano': togglePiano,
     'pn:ownRecord': askRecord,

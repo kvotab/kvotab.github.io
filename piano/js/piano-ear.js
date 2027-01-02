@@ -29,6 +29,11 @@
    listener follows how far the notes it hears lie from the nearest key, a
    little at a time, and reads the next ones from there (tune(), in cents).
 
+   WHAT IS LISTENED TO ENDS AT SOME 3.6 kHz, for the pitch and for the
+   loudness alike. A piano has next to nothing above that; what is there is a
+   room's hiss and the beat that the page itself ticks (piano-sound.js), which
+   comes while the pupil plays and is not to be taken for a hammer.
+
    HOW LOUD THE PIANO COMES IN. Microphones differ: at the same piano an
    iPad heard the notes some 15 dB quieter than an iPhone, and a fixed level
    for a note (-50 dBFS) took all but the loudest playing there for silence.
@@ -44,8 +49,9 @@
    AN OCTAVE OUT. A small microphone hears little of a low note's
    fundamental, and the detector may then take the octave above. Each note
    therefore carries `alts`: the keys an octave or more below that the same
-   sound also fits. The page counts a note as right when the key it wants is
-   the note or among its alts.
+   sound also fits. They are there to look at when a piano is heard wrong; the
+   page goes by the note alone, and by its octave only as the settings say
+   (piano-game.js, anyOctave).
    ========================================================================== */
 
 const PN_EAR = (() => {
@@ -82,12 +88,22 @@ const PN_EAR = (() => {
     tuneMax: 45,       // cents
   });
 
-  /* The level of the newest `n` samples. */
-  function levelOf(x, n) {
-    const from = Math.max(0, x.length - n);
-    let ss = 0;
-    for (let i = from; i < x.length; i++) ss += x[i] * x[i];
-    return Math.sqrt(ss / Math.max(1, x.length - from));
+  /* The level of the newest `seconds` of an array of samples, of what there is
+     in it under 3.6 kHz: brought down to about 12 kHz as the detector does. */
+  function createLevel(sampleRate, seconds) {
+    const step = Math.max(1, Math.round(sampleRate / 12000));
+    const taps = step > 1 ? P.lowpassTaps(8 * step + 1, 0.3 / step) : [1];
+    const many = Math.round(seconds * sampleRate / step);
+    return x => {
+      let ss = 0;
+      let n = 0;
+      for (let from = x.length - taps.length; n < many && from >= 0; from -= step, n++) {
+        let v = 0;
+        for (let k = 0; k < taps.length; k++) v += taps[k] * x[from + k];
+        ss += v * v;
+      }
+      return Math.sqrt(ss / Math.max(1, n));
+    };
   }
 
   /**
@@ -107,7 +123,7 @@ const PN_EAR = (() => {
     const det = P.createDetector(sampleRate, { fmin: o.fmin, fmax: o.fmax, window: o.window });
     // The gate keeps the room's level and asks for clarity; the floor is this file's.
     const gate = P.createGate({ floor: o.floorMin, over: o.over, clarity: o.clarity });
-    const short = Math.round(0.02 * sampleRate);
+    const levelOf = createLevel(sampleRate, 0.02);
     const toFloor = v => Math.max(o.floorMin, Math.min(o.floor, v));
     const lv = o.level || {};
     let tune = Number.isFinite(o.tune) ? o.tune : 0;
@@ -172,7 +188,7 @@ const PN_EAR = (() => {
 
     function push(samples, now) {
       const out = [];
-      level = levelOf(samples, short);
+      level = levelOf(samples);
       if (now < deafTo) {
         reset();
         last = null;
@@ -292,7 +308,7 @@ const PN_EAR = (() => {
     };
   }
 
-  return { EAR, createListener, levelOf };
+  return { EAR, createListener };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = PN_EAR;

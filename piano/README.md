@@ -71,7 +71,9 @@ Serve it as above. The other pages come along, but each needs its own folder.
 
 The files from `piano-songs.js` to `piano-ear.js`, and `piano-family.js`, have no
 page in them and run in Node as they are; so does what `piano-draw.js` works out
-before it draws.
+before it draws, and the beat that `piano-sound.js` makes. The beat has to be
+heard by the player and not by the page: its tones lie where the listener does
+not listen, and `test-ear.js` sees that no key is heard in it.
 
 The ear uses the guitar tuner's pitch detector, `../gitarr/js/gitarr-pitch.js`.
 

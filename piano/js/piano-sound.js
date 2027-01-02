@@ -3,9 +3,9 @@
 
    The notes piano.html plays itself - a key pressed on the screen, a melody
    played for the pupil to hear - and its few effects: right, wrong, done, a
-   star, the beat. All made in the browser with the Web Audio API, from an
-   oscillator with a piano's overtones under an envelope that strikes and
-   dies away: no sound files, nothing downloaded.
+   star, the beat. All made in the browser with the Web Audio API, a note
+   from an oscillator with a piano's overtones under an envelope that strikes
+   and dies away: no sound files, nothing downloaded.
 
    The sounds have one AudioContext, made at the speaker's rate. A browser
    only lets a page make sound after a tap or a key, so it is made, and
@@ -19,6 +19,12 @@
    how long it lasts (busyUntil, on the page's clock), and piano.js keeps the
    listener deaf until then. hush() cuts short what sounds, and what was yet
    to sound, and busyUntil with it.
+
+   THE BEAT comes while the pupil plays, so the listener cannot be deaf for
+   it. It is a tick of a few high tones that have nothing to do with one
+   another, over 5 kHz, and the listener takes neither pitch nor loudness from
+   up there (piano-ear.js). A beat with a pitch of its own, or one further
+   down, is heard as a key that nobody has played.
 
    LATE LOUDSPEAKERS. A sound is heard some time after it is asked for: a
    hundredth of a second from the device's own loudspeaker, a quarter of one
@@ -36,7 +42,7 @@ const PN_SOUND = (() => {
   let on = true;
   let busy = 0;                 // performance.now() until which the page sounds
   const played = [];
-  const voices = new Set();     // what sounds, or is about to: { osc, gain }
+  const voices = new Set();     // what sounds, or is about to: { source, gain }
   const LATE_MOST = 0.4;        // seconds: a latency said to be longer is not believed
 
   /* The context, made on first use: from a tap or a key. */
@@ -75,10 +81,10 @@ const PN_SOUND = (() => {
     return t > 0 ? Math.min(LATE_MOST, t) : 0;
   }
 
-  function voice(osc, gain) {
-    const v = { osc, gain };
+  function voice(source, gain) {
+    const v = { source, gain };
     voices.add(v);
-    osc.onended = () => voices.delete(v);
+    source.onended = () => voices.delete(v);
   }
 
   /* Everything stops within a few hundredths of a second. */
@@ -92,7 +98,7 @@ const PN_SOUND = (() => {
         g.cancelScheduledValues(t);
         g.setValueAtTime(now, t);
         g.exponentialRampToValueAtTime(0.0001, t + 0.03);
-        v.osc.stop(t + 0.04);
+        v.source.stop(t + 0.04);
       } catch (e) { /* it has ended by itself */ }
     }
     voices.clear();
@@ -182,13 +188,46 @@ const PN_SOUND = (() => {
     return (delay || 0) + length;
   }
 
-  /* The beat: a short dry click, higher on the first beat of a bar. Short
-     enough that the listener is not made deaf for it. */
+  /* The beat, and the first of a bar: Hz, the seconds until it has died to a
+     thousandth, and how loud it is at most. */
+  const TICKS = {
+    weak: { tones: [6010, 6430, 6970, 7390], dies: 0.022, peak: 0.3 },
+    strong: { tones: [5230, 5710, 6130, 6890], dies: 0.045, peak: 0.36 },
+  };
+  const made = {};              // their samples, at each rate there has been
+
+  /* The samples of a tick at this rate, without what is too high for it. */
+  function tickSamples(strong, rate) {
+    const { tones, dies, peak } = strong ? TICKS.strong : TICKS.weak;
+    const out = new Float32Array(Math.round(1.2 * dies * rate));
+    const low = tones.filter(f => f < 0.45 * rate);
+    let most = 0;
+    for (let i = 0; i < out.length; i++) {
+      const t = i / rate;
+      let v = 0;
+      low.forEach((f, k) => { v += Math.sin(2 * Math.PI * f * t + 2.4 * k * k); });
+      out[i] = v * Math.min(1, t / 0.001) * Math.exp(-6.9 * t / dies);
+      most = Math.max(most, Math.abs(out[i]));
+    }
+    return out.map(v => v * peak / (most || 1));
+  }
+
   function tick(strong, delay) {
     if (!on) return;
     const c = context();
     if (!c) return;
-    ping(c, c.currentTime + 0.005 + (delay || 0), strong ? 1760 : 1175, 0.045, 'square', strong ? 0.11 : 0.08);
+    const name = `${strong ? 'strong' : 'weak'} ${c.sampleRate}`;
+    const samples = made[name] || (made[name] = tickSamples(strong, c.sampleRate));
+    const buffer = c.createBuffer(1, samples.length, c.sampleRate);
+    buffer.getChannelData(0).set(samples);
+    const source = c.createBufferSource();
+    source.buffer = buffer;
+    const g = c.createGain();
+    source.connect(g).connect(master);
+    const t0 = c.currentTime + 0.005 + (delay || 0);
+    source.start(t0);
+    source.stop(t0 + samples.length / c.sampleRate);
+    voice(source, g);
   }
 
   function setOn(value) {
@@ -196,7 +235,7 @@ const PN_SOUND = (() => {
   }
 
   return {
-    context, note, effect, tick, hush, latency, setOn, freqOf,
+    context, note, effect, tick, tickSamples, hush, latency, setOn, freqOf,
     isOn: () => on,
     /* performance.now() until which the page itself is heard, with room for the echo. */
     busyUntil: () => busy + 220,
@@ -210,3 +249,5 @@ const PN_SOUND = (() => {
     rate: () => (ctx ? ctx.sampleRate : 0),
   };
 })();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = PN_SOUND;

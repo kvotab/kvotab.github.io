@@ -82,24 +82,30 @@ const PN_PRACTICE = kit => {
     const midis = ex.notes.map(n => n.midi);
     const w = G.createWait(midis, { anyOctave: kit.store.settings.anyOctave });
     const all = HUNT_S / kit.hurry;
-    let begun = 0;               // when the first note came: the minute is the player's own
+    let begun = false;           // the first note has come: the minute is the player's own
+    let spent = 0;               // seconds of it that have gone
+    let counted = 0;             // and when they were last counted; 0: the clock stands still
     let missed = false;          // the note asked for has had a wrong key
     let clean = 0;
     let over = false;
     const found = () => w.index();
-    const left = () => (begun ? Math.max(0, all - (performance.now() - begun) / 1000) : all);
+    const left = () => Math.max(0, all - spent);
 
     kit.setPrompt('Notjakten', 'Klockan startar när du spelar den första noten.');
     kit.showStaff(ex.notes, { plain: true, letters: false, clef: ex.clef });
     kit.showKeys(midis, { named: false, left: ex.clef === 'bass' });
     kit.staff().now(0);
 
+    /* While nobody is there no tick comes (soon), and the clock stands still. */
     function tick() {
+      const now = performance.now();
+      if (counted) spent += Math.min(1000, now - counted) / 1000;
+      counted = now;
       const t = left();
       kit.progress(1 - t / all);
       if (t <= 0 || w.done()) { end(); return; }
       kit.setPrompt('Notjakten', `${kit.many(found(), 'not', 'noter')} · ${Math.ceil(t * kit.hurry)} sekunder kvar`);
-      kit.later(tick, 120);
+      kit.soon(tick, 120);
     }
 
     function end() {
@@ -112,7 +118,7 @@ const PN_PRACTICE = kit => {
       kit.feedback(`${kit.many(found(), 'not', 'noter')} på en minut!`, 'good');
       kit.effect('done');
       kit.setGo('Fortsätt', kit.finish);
-      kit.later(kit.finish, 2200);
+      kit.soon(kit.finish, 2200);
     }
 
     return {
@@ -132,10 +138,13 @@ const PN_PRACTICE = kit => {
         missed = false;
         kit.keys().hint(null);
         kit.staff().now(w.done() ? null : w.index());
-        if (!begun) { begun = performance.now(); tick(); }
+        if (!begun) { begun = true; tick(); }
         return 'right';
       },
-      info: () => ({ found: found(), left: left(), over, begun: !!begun, want: w.expected() }),
+      pause() { counted = 0; },
+      begun: () => begun && !over,
+      keep: () => (over ? kit.finish : null),
+      info: () => ({ found: found(), left: left(), over, begun, want: w.expected() }),
     };
   }
 
@@ -200,12 +209,12 @@ const PN_PRACTICE = kit => {
       kit.feedback(best ? `Du härmade ${kit.many(best, 'ton', 'toner')} i rad!` : 'Bra kämpat! Pröva en gång till.', 'good');
       kit.effect('done');
       kit.setGo('Fortsätt', kit.finish);
-      kit.later(kit.finish, 2600);
+      kit.soon(kit.finish, 2600);
     }
 
     kit.setPrompt('Härmapan', 'Lyssna …');
     draw();
-    kit.later(listen, 600);
+    kit.soon(listen, 600);
     return {
       hear(ev) {
         if (!w || over) return null;
@@ -216,10 +225,10 @@ const PN_PRACTICE = kit => {
           hearts--;
           draw();
           kit.setAlt(null);
-          if (!hearts) { kit.later(end, 500); return 'wrong'; }
+          if (!hearts) { kit.soon(end, 500); return 'wrong'; }
           kit.feedback(`Det var ${kit.nameOf(S.fromMidi(ev.midi))}. Lyssna en gång till!`, 'bad');
           kit.keys().hint(r.expected);
-          kit.later(() => { kit.keys().hint(null); listen(); }, 1600);
+          kit.soon(() => { kit.keys().hint(null); listen(); }, 1600);
           return 'wrong';
         }
         kit.score(0, 0, 1);
@@ -227,15 +236,17 @@ const PN_PRACTICE = kit => {
           w = null;
           best = round;
           kit.setAlt(null);
-          if (round >= ex.notes.length) { kit.later(end, 500); return 'right'; }
+          if (round >= ex.notes.length) { kit.soon(end, 500); return 'right'; }
           round++;
           kit.feedback(kit.praise(), 'good');
-          kit.later(listen, 1100);
+          kit.soon(listen, 1100);
         }
         return 'right';
       },
       pause() { if (stop) { stop(); turn(); } },
       stop() { if (stop) stop(); },
+      begun: () => best > 0 && !over,
+      keep: () => (over ? kit.finish : null),
       info: () => ({ round, hearts, best, over, turn: !!w, midis: ex.notes.slice(0, round).map(n => n.midi) }),
     };
   }

@@ -23,7 +23,8 @@ Three drive the page in headless Chrome:
     python3 piano/tests/test-ui-practice.py   # the units, the repetition, the games, Back, what is quiet when
 
 Each takes the names of its parts, to run only those (`test-ui-songs.py own
-share`). The parts need nothing of one another, so they can run at the same
+share`); so does `test-ear.js`, the slowest in Node (`melody`, `every`, `tuning`,
+`quiet`, `beat`, `others`). The parts need nothing of one another, so they can run at the same
 time, each in a Chrome of its own: its own port and `--user-data-dir`, since
 what the page keeps is shared by the tabs of one browser. What the three have
 in common - the driver, and the ways of a pupil at the page - is in `page.py`,
@@ -133,6 +134,28 @@ then says so when nothing comes in. What a real device gives - its rate,
 what the browser does to the sound, how loud a piano is there - only the
 device can show: *Testa mikrofonen* in the page's settings shows it, with a
 line of technical detail to read out.
+
+The page's own sounds reach the microphone too. `test-ear.js beat` mixes the
+beat into the sound of a piano, and has it alone: no key is heard in it, and
+none that is played is lost. `beat` in `test-ui.py` sends all that the page
+sounds back into its microphone, as from a loudspeaker beside it, with nobody
+at the piano.
+
+## When nobody is there
+
+Parts of `test-ui.py` and `test-ui-practice.py` are about what the page does
+by itself:
+
+- `late`: a note that the microphone tells of when its time is over counts, if
+  it was struck in time.
+- `cable`: a piano that is heard both by its cable and by the microphone counts
+  once.
+- `idle`: the microphone is closed after a while without a piano, in a lesson
+  too, and a press opens it again (`PN.test.idle(ms)` makes the while short).
+- `cards`: the cards of a lesson on the smallest phones, upright and on their
+  side: nothing touches, is cut off or cannot be reached.
+- `quiet`: a page that is put away, or that asks something, goes on with
+  nothing until somebody is back.
 
 ## The melodies
 

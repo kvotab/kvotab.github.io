@@ -32,6 +32,11 @@
    the microphone as a key played, so the listener is deaf while the page
    sounds (deafen), and a melody being played by the pupil is never answered
    with sounds note by note - only when it is over.
+
+   NOBODY THERE. What the page goes on with by itself - the next exercise, a
+   melody that it plays, the minute of a game - waits while the page is out of
+   sight or a question is open over it (soon). After some minutes without a
+   key or a press the microphone is closed and the screen may go dark.
    ========================================================================== */
 
 const PN = (() => {
@@ -46,8 +51,19 @@ const PN = (() => {
   /* From a key going down to the listener's clock: the sound's way through
      the microphone and the browser, on top of what the listener allows for. */
   const MIC_LAG = 40;
-  const FRAME_MS = 18;
+  /* The least time from one reading of the microphone to the next: a reading for
+     each frame of a screen that shows 60 a second. At half as many, several
+     times more short notes that repeat the one before are not heard. */
+  const FRAME_MS = 15;
+  /* A key is told by the microphone an eighth of a second after it was struck,
+     on a slow device later still: in time, a note is not given up sooner than
+     this many seconds after the last moment it may come. */
+  const MIC_LATE = 0.25;
   const IDLE_STOP_MS = 5 * 60 * 1000;
+  /* A digital piano is heard twice where the microphone is on as well: by its
+     cable, and from its loudspeaker. The cable is what counts, and for this
+     long after its last note the microphone is not listened to. */
+  const CABLE_MS = 10000;
   /* A sound is asked for this many seconds before it is to be heard, so that
      the audio clock and not a late timer decides when it comes. */
   const AHEAD = 0.1;
@@ -56,6 +72,8 @@ const PN = (() => {
   /* A press is over when its click has come, which on a touch screen may be a
      while after the finger has lifted. */
   const CLICK_MS = 500;
+  /* Somebody is back at the page: what has waited for them comes after this. */
+  const BACK_MS = 400;
 
   let store = G.blank();
   let dom = {};
@@ -67,13 +85,17 @@ const PN = (() => {
   let altFn = null;
   let askFn = null;
   let timers = [];
+  let waiting = [];        // what was to go on by itself while nobody was there
   let staff = null;
   let keys = null;
   const folded = new Map();    // unit -> whether it is folded, where a press has said so
   let wakeLock = null;
+  let dark = false;        // the screen has been let go dark, for want of anybody there
   let clock = null;        // the tests' day
   let tempoScale = 1;      // the tests' hurry
+  let idleMs = IDLE_STOP_MS;   // and their patience
   let midiAccess = null;
+  let cableAt = -Infinity; // when a MIDI keyboard was last heard from
   let seen = null;         // what was kept when this tab last read or saved it
   let unsaved = false;     // the browser did not take what was to be saved
   let another = false;     // the store is somebody else's now, and the screen does not know yet
@@ -100,6 +122,20 @@ const PN = (() => {
   function clearTimers() {
     for (const id of timers) clearTimeout(id);
     timers = [];
+    waiting = [];
+  }
+
+  /* As later, for what the page does by itself: it waits for somebody to be
+     there, and comes a moment after they are. */
+  const away = () => document.hidden || !!document.querySelector('dialog[open]');
+
+  function soon(fn, ms) {
+    return later(() => { if (away()) waiting.push(fn); else fn(); }, ms);
+  }
+
+  function backHere() {
+    if (away()) return;
+    for (const fn of waiting.splice(0)) soon(fn, BACK_MS);
   }
 
   /* ── What is kept ─────────────────────────────────────────────────────── */
@@ -199,13 +235,17 @@ const PN = (() => {
      left lying for a while holds nothing up. */
   function busy() {
     const still = Date.now() - touched;
-    return still < CLICK_MS || (still < IDLE_STOP_MS
+    return still < CLICK_MS || (still < idleMs
       && (held || view === 'lesson' || songPage.playing() || !!document.querySelector('#pn-own[open], #pn-ask[open]')));
   }
 
   function onTouch(e) {
     held = e.type === 'pointerdown';
     touched = Date.now();
+    stayLit();
+    // Somebody is back in a lesson. When the finger lifts: the button for the
+    // microphone is then out of use while it opens, and does not shut it again.
+    if (mic.resume && !held && !document.hidden) listenAgain();
   }
 
   /* To end a question about taking something away: that it goes for the
@@ -299,6 +339,7 @@ const PN = (() => {
   /* Any key from anywhere: to the exercise on screen, and lit on the picture. */
   function noteIn(ev) {
     touched = Date.now();
+    stayLit();
     if (ev.source === 'mic' || ev.source === 'midi') {
       mic.heardAt = performance.now();
       if (run) run.real = true;
@@ -383,7 +424,8 @@ const PN = (() => {
   const mic = {
     on: false, starting: false, error: null, note: null, stream: null, track: null, ctx: null, own: false,
     source: null, analyser: null, buf: null, ear: null, raf: 0, lastRead: 0, heardAt: 0, startedAt: 0,
-    alive: false, pausedAt: 0, tries: 0, player: null, resume: false,
+    alive: false, pausedAt: 0, tries: 0, player: null,
+    resume: false,         // closed for want of anybody there: to be opened when they are back
   };
 
   function micError(e) {
@@ -421,6 +463,7 @@ const PN = (() => {
       return;
     }
     mic.starting = true;
+    mic.resume = false;
     renderMic();
     let stream;
     try {
@@ -435,9 +478,15 @@ const PN = (() => {
     }
     const track = stream.getAudioTracks()[0] || null;
     const own = o.shared ? null : await ownContext(track);
-    if (!mic.starting) {
+    if (!mic.starting || document.hidden) {
       stream.getTracks().forEach(t => t.stop());
       if (own) own.close().catch(e => ignoreFailure('piano: closing the listening', e));
+      if (mic.starting) {
+        // The page was put away while the browser asked.
+        mic.starting = false;
+        mic.resume = true;
+        renderMic();
+      }
       return;
     }
     let ctx = own || shared;
@@ -481,6 +530,11 @@ const PN = (() => {
     if (ctx.state === 'running') return ctx;
     ctx.close().catch(e => ignoreFailure('piano: closing the listening', e));
     return null;
+  }
+
+  function listenAgain() {
+    mic.resume = false;
+    micStart();
   }
 
   /* Nothing has come in since the microphone opened: once more, the other way. */
@@ -585,7 +639,9 @@ const PN = (() => {
         }
       }
       hearFrame(mic.buf, now, mic.ear);
-      if (now - mic.heardAt > IDLE_STOP_MS && view !== 'lesson') {
+      if (now - mic.heardAt > idleMs) {
+        // In a lesson it is opened again by the first press.
+        mic.resume = view === 'lesson' && !mic.player;
         micStop('idle');
         return;
       }
@@ -600,6 +656,7 @@ const PN = (() => {
     // The bar is drawn against what a note needs here, which follows the
     // microphone: 10 dB under it is no bar, 26 dB over it all of it.
     setLevel((dB(ear.level()) - dB(ear.floor()) + 10) / 36);
+    if (performance.now() - cableAt < CABLE_MS) return events;
     for (const e of events) noteIn({ midi: e.midi, source: 'mic', t: e.t - MIC_LAG, again: e.again });
     return events;
   }
@@ -617,7 +674,8 @@ const PN = (() => {
     dom.micnote.hidden = !text;
     dom.micnote.textContent = text || '';
     dom.micnote.setAttribute('data-state', mic.error ? 'error' : 'note');
-    if (text && view !== 'home') toast(text);
+    if (text && view !== 'home') toast(text, '', mic.resume);
+    else if (mic.starting && !toast.id) dom.toast.hidden = true;
     renderMicTest();
   }
 
@@ -682,13 +740,14 @@ const PN = (() => {
     return parts.join(' · ');
   }
 
-  /* kind 'good': something went well, and not a warning. */
-  function toast(text, kind) {
+  /* kind 'good': something went well, and not a warning. stays: it is there
+     until the microphone opens again. */
+  function toast(text, kind, stays) {
     dom.toast.textContent = text;
     dom.toast.setAttribute('data-state', kind || '');
     dom.toast.hidden = false;
     clearTimeout(toast.id);
-    toast.id = setTimeout(() => { dom.toast.hidden = true; }, 6000);
+    toast.id = stays ? 0 : setTimeout(() => { dom.toast.hidden = true; }, 6000);
   }
 
   function onVisibility() {
@@ -705,14 +764,14 @@ const PN = (() => {
       reread();
       // The browser lets the screen sleep again when a page is hidden.
       if (view !== 'home') wake();
-      if (mic.resume) {
-        mic.resume = false;
-        micStart();
-      }
+      stayLit();
+      if (mic.resume) listenAgain();
+      backHere();
     }
   }
 
   async function wake() {
+    dark = false;
     try {
       if (!wakeLock && navigator.wakeLock && document.visibilityState === 'visible') {
         const lock = await navigator.wakeLock.request('screen');
@@ -731,6 +790,16 @@ const PN = (() => {
     }
   }
 
+  /* The screen stays lit as long as somebody is there: a key, a press, a note
+     that is heard. A song's notes may be played from with nothing of that, so
+     they stand longer. */
+  function stayLit() {
+    clearTimeout(stayLit.id);
+    if (view === 'home') return;
+    stayLit.id = setTimeout(() => { dark = true; sleepOK(); }, (view === 'song' ? 4 : 1) * idleMs);
+    if (dark) wake();
+  }
+
   /* ── A MIDI keyboard ──────────────────────────────────────────────────── */
 
   function midiState(text) {
@@ -744,12 +813,18 @@ const PN = (() => {
       n++;
       input.onmidimessage = m => {
         const [status, key, velocity] = m.data;
-        if ((status & 0xf0) === 0x90 && velocity > 0) noteIn({ midi: key, source: 'midi', t: performance.now(), again: false });
+        const what = status & 0xf0;
+        if (what !== 0x90 && what !== 0x80) return;    // a pedal, a clock: no key
+        cableAt = performance.now();
+        if (what === 0x90 && velocity > 0) noteIn({ midi: key, source: 'midi', t: cableAt, again: false });
       };
     }
     midiState(n ? `${n === 1 ? 'En klaviatur ansluten' : `${n} klaviaturer anslutna`}.` : 'Ingen klaviatur hittades. Koppla in den och tryck igen.');
     if (n && !store.settings.midi) change(s => { s.settings.midi = true; }, true);
   }
+
+  /* A MIDI keyboard is connected, and has been played. */
+  const byCable = () => cableAt > 0 && !!midiAccess && midiAccess.inputs.size > 0;
 
   /* Connected once, a keyboard is looked for on the next visit too - where
      the browser says that the page may, so that nobody is asked anything. */
@@ -1035,7 +1110,12 @@ const PN = (() => {
     if (view === 'song' && name !== 'song') songPage.leave();
     // However a lesson is left - a song sent to somebody may be opened in the
     // middle of one - nothing of it goes on.
-    if (name !== 'lesson') { stopCtl(); run = null; }
+    if (name !== 'lesson') {
+      stopCtl();
+      run = null;
+      mic.resume = false;
+      if (!toast.id) dom.toast.hidden = true;
+    }
     view = name;
     for (const v of ['home', 'lesson', 'finish', 'song']) dom[v].hidden = v !== name;
     document.documentElement.classList.toggle('pn-deep', name !== 'home');
@@ -1048,6 +1128,7 @@ const PN = (() => {
       wake();
       pastEnter();
     }
+    stayLit();
   }
 
   /* ── The browser's Back ───────────────────────────────────────────────── */
@@ -1119,7 +1200,7 @@ const PN = (() => {
     PN_SOUND.context();
     run = Object.assign({ i: 0, items: 0, right: 0, notes: 0, real: false, graded: null, back: null, songId: null }, r);
     show('lesson');
-    if (store.settings.mic && !mic.on) micStart();
+    if (store.settings.mic && !mic.on && !byCable()) micStart();
     showExercise();
   }
 
@@ -1133,6 +1214,7 @@ const PN = (() => {
 
   function showExercise() {
     stopCtl();
+    run.answered = false;
     const ex = run.ex[run.i];
     progress(run.i / run.ex.length);
     dom.card.hidden = true;
@@ -1194,8 +1276,9 @@ const PN = (() => {
 
   /* On to the next exercise by itself, with a button for the impatient. */
   function autoNext(ms) {
-    const id = later(advance, ms);
-    setGo('Fortsätt', () => { clearTimeout(id); advance(); });
+    run.answered = true;
+    soon(advance, ms);
+    setGo('Fortsätt', advance);
   }
 
   const PRAISE = ['Rätt!', 'Snyggt!', 'Bra jobbat!', 'Precis!', 'Just det!', 'Strålande!', 'Vad fint!'];
@@ -1294,7 +1377,7 @@ const PN = (() => {
     }
     point();
     return {
-      wait: w,
+      begun: () => w.index() > 0,
       /* The place in the melody, as it was before something else was shown. */
       restore() {
         for (let k = 0; k < w.index(); k++) staff.mark(idx[k], 'is-right');
@@ -1339,9 +1422,9 @@ const PN = (() => {
         showStaff(ex.listen, Object.assign(look(ex), { letters: true }));
         showKeys(ex.listen.map(n => n.midi), { named: store.settings.keyNames, spell: ex.listen, left: ex.left });
         player = listenButton(ex.listen, 92);
-        later(player.start, 500);
+        soon(player.start, 500);
       } else {
-        if (ex.staff.length) showStaff(T.plainNotes(ex.staff), { plain: true, letters: true, clef: ex.clef });
+        if (ex.staff.length) showStaff(T.plainNotes(ex.staff), { plain: true, whole: true, letters: true, clef: ex.clef });
         else hideStaff();
         const shown = ex.keys.length ? ex.keys : ex.staff;
         showKeys(shown.map(n => n.midi), { named: true, spell: shown, left: ex.left });
@@ -1463,9 +1546,10 @@ const PN = (() => {
         w = waitRun(ex, { hint: ex.hint, onDone: melodyDone });
       }
       setPrompt('Lyssna och härma', 'Först spelar jag …');
-      later(listen, 350);
+      soon(listen, 350);
       return {
         hear: ev => (w ? w.hear(ev) : null),
+        begun: () => !!w && w.begun(),
         pause() { if (stop) { stop(); turn(); } },
         stop() { if (stop) stop(); },
       };
@@ -1478,7 +1562,7 @@ const PN = (() => {
       const w = waitRun(ex, { hint: ex.hint, onDone: melodyDone });
       // Listening in the middle of it: what was already played stays played.
       const player = listenButton(ex.notes, ex.bpm || 92, w.restore);
-      return { hear: ev => (player.on() ? null : w.hear(ev)), pause: player.pause, stop: player.stop };
+      return { hear: ev => (player.on() ? null : w.hear(ev)), begun: w.begun, pause: player.pause, stop: player.stop };
     },
 
     /*
@@ -1588,8 +1672,9 @@ const PN = (() => {
         if (state !== 'running') return;
         const t = (now - t0) / 1000;
         staff.playhead(firstNote.start + t / take.beat);
-        for (const j of take.sweep(t)) staff.mark(idx[j], 'is-missed');
-        if (t > length * take.beat + take.window + 0.15) { over(); return; }
+        const told = t - (mic.on ? MIC_LATE : 0);
+        for (const j of take.sweep(told)) staff.mark(idx[j], 'is-missed');
+        if (told > length * take.beat + take.window + 0.15) { over(); return; }
         raf = requestAnimationFrame(frame);
       }
 
@@ -1717,6 +1802,8 @@ const PN = (() => {
         },
         stop: halt,
         replay,
+        begun: () => state === 'running' && heard.length > 0,
+        keep: () => (best ? commit : null),
         info: () => ({ state, bpm, lead, t0, step, times: take ? take.times.slice() : [], midis: wanted.map(n => n.midi), best, heard: heard.length, replaying: !!player && state !== 'ready' && player.on() }),
       };
     },
@@ -1829,12 +1916,26 @@ const PN = (() => {
     else if (was.again) was.again();
   }
 
+  const UNCOUNTED = {
+    lesson: 'Lektionen räknas inte förrän den är klar.', review: 'Repetitionen räknas inte förrän den är klar.',
+    game: 'Spelet räknas inte förrän det är slut.', song: 'Låten räknas inte förrän den är klar.',
+  };
+
+  /* The cross. What has been played to its end counts as it stands. Where
+     leaving would lose something, it is asked about first. An exercise says
+     itself whether it is in the middle of something (begun), and what there is
+     of it already that counts (keep: the function that counts it). */
   function quit() {
     if (view !== 'lesson') return;
-    if (!run || run.i === 0) { leaveTo(run); return; }
     const was = run;
-    const what = { lesson: 'Lektionen', review: 'Repetitionen' }[run.kind] || 'Låten';
-    ask('Avsluta?', `${what} räknas inte förrän den är klar.`, 'Avsluta', 'Fortsätt spela', () => leaveTo(was));
+    if (!was || !ctl) { leaveTo(was); return; }
+    const last = was.i === was.ex.length - 1;
+    const keep = !last ? null : was.answered ? advance : ctl.keep ? ctl.keep() : null;
+    const begun = !was.answered && !!ctl.begun && ctl.begun();
+    if (keep && !begun) { keep(); return; }
+    if (!keep && !begun && !was.i && !was.answered) { leaveTo(was); return; }
+    ask('Avsluta?', keep ? 'Varvet du är mitt i räknas inte, men ditt bästa gör det.' : UNCOUNTED[was.kind] || UNCOUNTED.song,
+      'Avsluta', 'Fortsätt spela', keep || (() => leaveTo(was)));
   }
 
   /* ── Dialogs ──────────────────────────────────────────────────────────── */
@@ -1842,6 +1943,9 @@ const PN = (() => {
   function openDialog(id) {
     const d = document.getElementById(id);
     if (!d || d.open) return;
+    // What is under it comes to rest, as when the page is put away.
+    if (view === 'lesson' && ctl && ctl.pause) ctl.pause();
+    if (view === 'song') songPage.halt();
     if (typeof d.showModal === 'function') d.showModal();
     else d.setAttribute('open', '');
   }
@@ -1850,7 +1954,7 @@ const PN = (() => {
     const d = elem && elem.closest ? elem.closest('dialog') : elem;
     if (!d) return;
     if (typeof d.close === 'function') d.close();
-    else d.removeAttribute('open');
+    else { d.removeAttribute('open'); backHere(); }
   }
 
   function ask(title, text, yes, no, fn) {
@@ -1932,7 +2036,7 @@ const PN = (() => {
     get listening() { return mic.on || !!(midiAccess && midiAccess.inputs.size); },
     get hurry() { return tempoScale; },
     today, style, nameOf, sayName, change, everywhere, xmasCount, isDone, hardOf, hardPlaces, many, mascot, praise,
-    sound, effect, hush, soundAt, later, playback, micStart,
+    sound, effect, hush, soundAt, later, soon, playback, micStart,
     showStaff, hideStaff, showKeys, staff: () => staff, keys: () => keys,
     show, begin, finish, goHome, redraw, progress, score, setPrompt, setGo, setAlt, feedback, readOne,
     openDialog, closeDialog, ask, toast,
@@ -2009,14 +2113,19 @@ const PN = (() => {
     dom.keys.addEventListener('contextmenu', e => e.preventDefault());
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('close', backHere, true);      // a dialog's; it does not bubble
     window.addEventListener('popstate', onPop);
     window.addEventListener('hashchange', share.fromAddress);
     for (const what of ['storage', 'pageshow']) window.addEventListener(what, reread);
     for (const what of ['pointerdown', 'pointerup', 'pointercancel', 'keydown']) document.addEventListener(what, onTouch, { capture: true, passive: true });
     window.addEventListener('resize', () => { if (staff) staff.fit(); });
     window.addEventListener('pagehide', () => { if (mic.on) micStop('hidden'); });
+    // A press beside a dialog closes it - one that began there too, and not in
+    // a field whose text was being marked.
     for (const d of document.querySelectorAll('.pn-dialog')) {
-      d.addEventListener('click', e => { if (e.target === d && typeof d.close === 'function') d.close(); });
+      let beside = false;
+      d.addEventListener('pointerdown', e => { beside = e.target === d; });
+      d.addEventListener('click', e => { if (beside && e.target === d) closeDialog(e, d); });
     }
     share.fromAddress();
     midiAgain();
@@ -2050,7 +2159,7 @@ const PN = (() => {
       finish: lastFinish,
       mic: {
         on: mic.on, starting: mic.starting, error: mic.error, note: mic.note, tune: mic.ear ? mic.ear.tune() : null,
-        own: mic.own, rate: mic.ctx ? mic.ctx.sampleRate : null, state: mic.ctx ? mic.ctx.state : null, alive: mic.alive, tries: mic.tries,
+        resume: mic.resume, own: mic.own, rate: mic.ctx ? mic.ctx.sampleRate : null, state: mic.ctx ? mic.ctx.state : null, alive: mic.alive, tries: mic.tries,
         deaf: mic.ear ? Math.max(0, Math.round(mic.ear.deafTo() - performance.now())) : null,
       },
       store: {
@@ -2097,6 +2206,8 @@ const PN = (() => {
     micContext: () => mic.ctx,
     today(day) { clock = day || null; if (view === 'home') renderHome(); },
     hurry(k) { tempoScale = k > 0 ? k : 1; },
+    /* So long without anybody, and the microphone closes. */
+    idle(ms) { idleMs = ms > 0 ? ms : IDLE_STOP_MS; stayLit(); },
     reload() { load(); folded.clear(); goHome(); },
   };
 

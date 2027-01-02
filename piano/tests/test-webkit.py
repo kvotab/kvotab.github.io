@@ -275,11 +275,11 @@ async def engine_suite(page):
           ['song', [[SONG[0], SONG[1]]], P.URL])
 
 
-def small(module):
-    """A `small` part, for the one size its window has."""
+def small(module, name='small'):
+    """A part for every small screen, for the one size its window has."""
     async def part(page):
         module.SCREENS = {page.screen: P.SCREENS[page.screen]}
-        await module.PARTS['small'](page)
+        await module.PARTS[name](page)
     return part
 
 
@@ -291,6 +291,7 @@ PARTS = {
     'tempo': [(UI.tempo_suite, SIDE)],
     'days': [(UI.days_suite, UP)],
     'settings': [(UI.settings_suite, UP)],
+    'cards': [(small(UI, 'cards'), screen) for screen in ('iPhone SE', SIDE)],
     'list': [(SONGS.list_suite, PAD)],
     'playing': [(SONGS.playing_suite, SIDE)],
     'ladder': [(SONGS.ladder_suite, SIDE)],

@@ -41,9 +41,9 @@ async def home(page, *units, **more):
     return ids
 
 
-async def hide(page, hidden):
-    """The page put away, or shown again."""
-    await page.ev(f"Object.defineProperty(document, 'hidden', {{ configurable: true, get: () => {'true' if hidden else 'false'} }});"
+async def hide(page, hidden, first=''):
+    """The page put away, or shown again; at once after what `first` does."""
+    await page.ev(f"{first}; Object.defineProperty(document, 'hidden', {{ configurable: true, get: () => {'true' if hidden else 'false'} }});"
                   f"Object.defineProperty(document, 'visibilityState', {{ configurable: true, get: () => '{'hidden' if hidden else 'visible'}' }}); document.dispatchEvent(new Event('visibilitychange'))")
 
 
@@ -226,6 +226,21 @@ async def hunt_suite(page):
     check('hunt: the notes have moved on, and the clef still stands at their left', [await page.ev("document.querySelector('.pn-clefpin').classList.contains('is-on')"),
           await page.ev("(r => r('.pn-clefpin').left - r('#pn-staff').left < 3 && Math.abs(r('.pn-clefpin .pn-staffline').top - r('#pn-staff .pn-staff:not(.pn-clefpin) .pn-staffline').top) < 0.6)(s => document.querySelector(s).getBoundingClientRect())")], [True, True])
     await page.click('[data-on-click="pn:quit"]')
+    check('hunt: the cross asks first once the minute is begun', await page.js("[PN.inspect().view, document.getElementById('pn-ask').open, document.getElementById('pn-ask-text').textContent]"), ['lesson', True, 'Spelet räknas inte förrän det är slut.'])
+    # While the question is there the clock stands still, and then it goes on.
+    left = await page.ev(f'{GAME}.left')
+    await page.ev('new Promise(r => setTimeout(r, 1500))')
+    stood = await page.ev(f'{GAME}.left')
+    await page.click('#pn-ask-no')
+    check('hunt: ... the clock stands still meanwhile, and goes on after it', [round(left - stood, 1) <= 0.3, await settle(page, f'{GAME}.left < {stood} - 0.5', True)], [True, True])
+    await hide(page, True)
+    left = await page.ev(f'{GAME}.left')
+    await page.ev('new Promise(r => setTimeout(r, 1500))')
+    stood = await page.ev(f'{GAME}.left')
+    await hide(page, False)
+    check('hunt: and so when the page is put away', [round(left - stood, 1) <= 0.3, await settle(page, f'{GAME}.left < {stood} - 0.5', True)], [True, True])
+    await page.click('[data-on-click="pn:quit"]')
+    await page.click('#pn-ask-yes')
     check('hunt: left before the time is out, it does not count', [(await page.state())['view'], (await page.state())['store']['best']], ['home', {}])
 
     await page.ev('PN.test.hurry(40)')
@@ -313,7 +328,7 @@ async def copy_suite(page):
     await hide(page, False)
     await page.click('#pn-alt')
     await settle(page, 'PN.inspect().sounding > 0', True)
-    check('by ear: left while it plays, it is quiet at once', await page.js("(document.querySelector('[data-on-click=\"pn:quit\"]').click(), [PN.inspect().view, PN.inspect().sounding])"), ['home', 0])
+    check('by ear: left while it plays, it is quiet at once', await page.js("(document.querySelector('[data-on-click=\"pn:quit\"]').click(), document.getElementById('pn-ask-yes').click(), [PN.inspect().view, PN.inspect().sounding])"), ['home', 0])
     await page.ev('PN.test.hurry(5)')
     await page.click('[data-game="copy"] button[data-lights="no"]')
     for _ in range(3):
@@ -555,6 +570,25 @@ async def quiet_suite(page):
     check('hidden: and whatever else there was to hear', [ringing > 0, await page.ev('PN.inspect().sounding')], [True, 0])
     await hide(page, False)
 
+    # What the page goes on with by itself waits for somebody to be there.
+    i = "PN.inspect().run.i"
+    for what, away, back in (('the page is put away', lambda first: hide(page, True, first), lambda: hide(page, False)),
+                             ('a question is open', lambda first: page.ev(f"{first}; document.querySelector('[data-on-click=\"pn:quit\"]').click()"), lambda: page.click('#pn-ask-no'))):
+        await page.ev('PN.test.reload()')
+        g = await walk(page, 'u1-cde', lambda ex: ex['type'] == 'find')
+        await away(f"PN.test.hear({g['ex']['note']})")
+        await page.ev('new Promise(r => setTimeout(r, 2000))')
+        stood = await page.ev(i)
+        await back()
+        check(f'waiting: the next exercise does not come while {what}, and does after', [stood - g['run']['i'], await settle(page, i, g['run']['i'] + 1)], [0, g['run']['i'] + 1])
+    await page.ev('PN.test.reload()')
+    await hide(page, True, "document.querySelector('.pn-node[data-id=\"u1-noak1\"]').click()")
+    await page.ev('new Promise(r => setTimeout(r, 1200))')
+    quiet = await page.ev('PN.inspect().sounding')
+    await hide(page, False)
+    check('waiting: nor does a card begin to play out of sight', [quiet, await settle(page, 'PN.inspect().sounding > 0', True)], [0, True])
+    await page.ev('PN.test.reload()')
+
     # In time: a page put away begins again from the start.
     await page.ev('PN.test.hurry(2)')
     await walk(page, 'u1-hand', lambda ex: ex['type'] == 'tempo')
@@ -563,6 +597,11 @@ async def quiet_suite(page):
     await hide(page, True)
     await hide(page, False)
     check('hidden: a melody in time waits to be begun again', [(await page.state())['tempo']['state'], (await page.state())['go']], ['ready', 'Starta'])
+    await page.click('#pn-go')
+    await settle(page, 'PN.inspect().tempo.state', 'running')
+    await page.ev("PN.test.hear(60); document.querySelector('[data-on-click=\"pn:quit\"]').click()")
+    check('waiting: and so under a question', [await page.ev("document.getElementById('pn-ask').open"), (await page.state())['tempo']['state']], [True, 'ready'])
+    await page.click('#pn-ask-no')
     await page.ev('PN.test.reload()')
 
     # A keyboard with a cable.

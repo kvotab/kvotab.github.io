@@ -82,7 +82,9 @@ const PN_TRAIN = (() => {
   /**
    * The exercises of a day's repetition, for buildLesson's reader: at most
    * ten. o: { keys, read } from S.taught, skill, songs [{ song, hard }] the
-   * songs learnt so far, day, seed. Nothing taught gives nothing.
+   * songs learnt so far, day, seed. Nothing taught gives nothing. The piece of
+   * a song has letters under its notes until all of them have been read from
+   * the staff.
    */
   function review(o) {
     if (!o.keys.length) return [];
@@ -99,8 +101,10 @@ const PN_TRAIN = (() => {
     if (pool.length >= 3) ex.push({ type: 'echo', notes: S.line(S.walk(pool, pool, 4, r)), letters: true, hint: false, time: 4 });
     const piece = pieceOf(o.songs || [], r);
     if (piece) {
+      const notes = S.partNotes(piece.song, [piece.part]);
+      const seen = new Set(o.read.filter(e => e.clef === 'treble').map(e => e.note.midi));
       ex.push({
-        type: 'play', notes: S.partNotes(piece.song, [piece.part]), time: piece.song.time || 4, letters: false, hint: false,
+        type: 'play', notes, time: piece.song.time || 4, letters: !S.sounding(notes).every(n => seen.has(n.midi)), hint: false,
         song: piece.song.title,
       });
     }

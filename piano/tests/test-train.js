@@ -53,6 +53,11 @@ check('nothing taught, nothing to repeat', T.review(Object.assign(lessons([]), {
   const piece = ex[9];
   check('the piece is the part of the song with the most notes missed', [piece.song, piece.notes[0].part, piece.notes.length], ['Blinka lilla stjärna', 1, 14]);
   const calm = T.review(Object.assign({ skill, day: DAY, songs: [{ song: S.songById('noak') }] }, known));
+  // The piece of a song, from the staff: letters for those who cannot read it yet.
+  const last = (...done) => T.review(Object.assign(lessons(done), { skill: {}, day: DAY, songs: [{ song: S.songById('noak') }] })).pop();
+  const keysOnly = S.ORDER.filter(e => ['u1', 'u2'].includes(e.unit.id)).map(e => e.id);
+  const reading = [...keysOnly, ...S.ORDER.filter(e => e.unit.id === 'u3').map(e => e.id)];
+  check('the piece of a song has letters under its notes until they have all been read from the staff', [last(...keysOnly), last(...reading)].map(x => [x.type, x.letters]), [['play', true], ['play', false]]);
   check('with no note missed it is a part of a song all the same', [calm[9].type, calm[9].song, new Set(calm[9].notes.map(n => n.part)).size], ['play', 'Gubben Noak', 1]);
   check('the same day gives the same repetition, another seed or day another', [
     JSON.stringify(T.review(Object.assign({ skill, day: DAY, songs }, known))) === JSON.stringify(ex),

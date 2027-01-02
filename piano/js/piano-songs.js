@@ -143,16 +143,18 @@ const PN_SONGS = (() => {
   }
 
   /**
-   * A token as somebody types it, made into the notation above: lower case,
-   * H, Fiss and Ess, the signs for sharp and flat, a decimal comma. In the
-   * Swedish style a bare B is the black key.
+   * A token as somebody types it, made into the notation above: in capitals or
+   * not (an iPhone's keyboard writes capitals only), H, Fiss or Fis, Ess or Es,
+   * the signs for sharp and flat, a decimal comma. In the Swedish style a bare
+   * B is the black key.
    */
   function userToken(tok, style) {
     if (tok === '|' || tok === '//') return tok;
-    const m = /^([A-Ha-hRr])(iss|ess|ss|s|#|♯|b|♭)?([',’]*)(\d+(?:[.,]\d+)?)?([.\-=]*)$/.exec(tok);
+    const m = /^([A-HR])(iss?|ess?|ss?|#|♯|b|♭)?([',’]*)(\d+(?:[.,]\d+)?)?([.\-=]*)$/i.exec(tok);
     if (!m) return null;
     let letter = m[1].toUpperCase();
-    let acc = !m[2] ? '' : /^(iss|#|♯)$/.test(m[2]) ? '#' : 'b';
+    if (/^ss?$/i.test(m[2] || '') && letter !== 'E' && letter !== 'A') return null;
+    let acc = !m[2] ? '' : /^(iss?|#|♯)$/i.test(m[2]) ? '#' : 'b';
     if (letter === 'R') return acc ? null : `R${(m[4] || '').replace(',', '.')}${m[5]}`;
     if (letter === 'H') letter = 'B';
     else if (letter === 'B' && !acc && style !== 'b') acc = 'b';
@@ -179,6 +181,8 @@ const PN_SONGS = (() => {
      fingers. level: 1 to 3, shown as dots in the song list.
   */
   const SONGS = [
+    // The outline is Bellman's (Fredmans sånger, no. 35); the ends of its lines are simpler here, for
+    // which no printed notes have been found.
     {
       id: 'noak',
       title: 'Gubben Noak',

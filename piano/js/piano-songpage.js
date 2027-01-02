@@ -129,22 +129,24 @@ const PN_SONGPAGE = kit => {
     draw();
   }
 
-  function draw() {
+  /* at: where the sheet stood before (sheet.top), to stand there again. */
+  function draw(at) {
     const missed = new Set(kit.hardOf(song));
     sheet = D.sheet(el.sheet, notesOf(song), {
       time: song.time || 4, letters: lettersOn(), parts: true, label: `Noterna till ${song.title}`,
       marks: notesOf(song).map(n => (missed.has(n.i) ? 'missed' : null)),
       onPick: pick,
     });
-    dress();
+    dress(at !== undefined);
+    if (at !== undefined) sheet.stay(at);
   }
 
-  /* What follows a choice: the notes it leaves in full strength, and in
-     words what will happen. */
-  function dress() {
+  /* What follows a choice: the notes it leaves in full strength, brought into
+     sight (but not with still), and in words what will happen. */
+  function dress(still) {
     const some = part === 'all' ? null : new Set(chosen().map(n => n.i));
     sheet.dim(some);
-    if (some) sheet.see(Math.min(...some));
+    if (some && !still) sheet.see(Math.min(...some));
     const p = PACES.find(x => x.id === pace);
     el.how.textContent = part === 'hard' ? 'Varje svårt ställe för sig: lyssna, härma och spela i takt.'
       : p.how ? p.how() : `I takt med sidan, ${Math.round(tempo() * p.share / 100)} slag i minuten.`;
@@ -267,7 +269,7 @@ const PN_SONGPAGE = kit => {
     'pn:songBack': () => kit.goHome(),
     'pn:songPart': (e, elem) => choose(elem.value),
     'pn:songPace': (e, elem) => { pace = elem.value; dress(); },
-    'pn:songLetters': (e, elem) => { kit.change(s => { s.settings.songLetters = elem.checked; }); halt(); draw(); },
+    'pn:songLetters': (e, elem) => { kit.change(s => { s.settings.songLetters = elem.checked; }); halt(); draw(sheet.top()); },
     'pn:songListen': listen,
     'pn:songPlay': play,
     'pn:songPrint': () => { toPaper(); window.print(); },

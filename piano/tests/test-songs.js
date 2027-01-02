@@ -35,6 +35,10 @@ check('names in a text follow the style', [S.fillNames('{H}, {Bb} och {F#}', 'h'
 }
 check('typed notes, Swedish style: H, a bare B is the black key, Fiss and Ess', S.fromUser("c d ess fiss b h H2 bb- c'4 a, r", 'h').text, "C D Eb F# Bb B B2 Bb- C'4 A, R");
 check('typed notes, the other style: B is the white key', S.fromUser('a b bb h', 'b').text, 'A B Bb B');
+// A phone's keyboard may give capitals all the time.
+check('typed notes in capitals only are the same notes', [S.fromUser('C D ESS FISS H B EB BB AB GISS- C\'4 R', 'h').text, S.fromUser('EB BB FISS', 'b').text], ["C D Eb F# B Bb Eb Bb Ab G#- C'4 R", 'Eb Bb F#']);
+check('typed notes with one s, as they are written in German, are the same too', S.fromUser('Fis Cis Gis Es As Des Ges', 'h').text, 'F# C# G# Eb Ab Db Gb');
+check('a lone s makes a flat of E and A, and of nothing else, and a rest has no sign', S.fromUser('Es As Cs Fs Gs s Rs R#', 'h').problems, ['Cs', 'Fs', 'Gs', 's', 'Rs', 'R#']);
 check('typed nonsense is reported', S.fromUser('C D zz E 7', 'h').problems, ['zz', '7']);
 check('a decimal comma is a decimal point', S.fromUser('C1,5 D0,5', 'h').text, 'C1.5 D0.5');
 
