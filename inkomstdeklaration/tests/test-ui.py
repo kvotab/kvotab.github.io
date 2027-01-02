@@ -215,6 +215,41 @@ async def falt(p, check):
     await p.type('900')
     check('a row that comes and goes above the one that is written in takes no key from it', [*seen, await p.until(rows, [*dates, '7300', '7380']), await p.field('7380'), await p.field('7300')], [[*dates, '7380'], [*dates, '7300', '7380'], '900', kr(-900)])
 
+    # INK3R has two amounts on each row, and beside an empty second one the button that copies the first. It goes at the first key.
+    await p.load()
+    await p.example('INK3')
+    second = box('8771')
+    got = []
+    for rows in ('all', 'the filled', 'those searched for'):
+        if rows == 'the filled':
+            await p.press('#sru-ifyllda')
+        elif rows != 'all':
+            await p.press('#sru-ifyllda')
+            await p.press('#sru-sok')
+            await p.type('8771')
+        await p.need(f'the button, with {rows} rows shown', "!!document.querySelector('#sru-blad .sru-lika[data-kod=\"8571\"], #sru-blad .sru-lika + [data-kod=\"8771\"]')")
+        await p.write(second, '120000', leave=False)
+        got.append([await p.field('8771'), await p.ev(f"document.activeElement === document.querySelector('{second}')"), await p.ev("(KVOT_SRU_UI.filerna().blanketter.match(/#UPPGIFT 8771 .*/) || [''])[0].trim()")])
+        await p.write(second, '')
+    check('a button that goes from beside the field takes no key from it', got, [['120000', True, '#UPPGIFT 8771 120000']] * 3)
+    check('and the field one writes in is never moved, in whatever order the rest comes', await p.ev(ORDERS), [[['bac', True], ['cab', True], ['b', True], ['.b.a', True], ['acb', True], ['b', True], ['a.cb.', True]], 0])
+
+
+#: Some things with names and some without, put in one order after another while one of them has the keyboard.
+ORDERS = """(() => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const draw = (order) => KVOT_SRU_DOM.byt(host, [...order].map(k => (k === '.' ? '<i>x</i>' : `<input data-nyckel="${k}">`)).join(''));
+  draw('.ab.c');
+  const b = host.querySelector('[data-nyckel=b]');
+  let left = 0;
+  b.focus();
+  b.addEventListener('blur', () => left++);
+  const got = ['bac', 'cab', 'b', '.b.a', 'acb', 'b', 'a.cb.'].map(order => { draw(order); return [[...host.children].map(e => e.dataset.nyckel || '.').join(''), document.activeElement === b]; });
+  const result = [got, left];
+  host.remove();
+  return result;
+})()"""
+
 
 #: Lists that are not as tall as the text field beside them, or too low to be hit.
 UNEVEN = """(h => [...[['#sru-deklaration', '#sru-orgnr'], ['#sru-period', '#sru-orgnr'], ['#sru-blad td.skriv > select', '#sru-blad td.skriv > input[type=text]']]
@@ -271,6 +306,12 @@ async def andra(p, check):
     await p.load()
     await p.example('NE')
     await p.press('#sru-k1')
+    await p.press('#sru-blad .sru-mer[data-kod="7704"]')
+    help_ = "(/överstiger (.*) kronor/.exec((document.querySelector('#mer-b1-7704') || {}).textContent) || [])[1]"
+    limits = [await p.until(help_, '15 000')]
+    await p.choose('#sru-period', '2025P4')
+    check('the help on a row is that of its year', [*limits, await p.until(help_, '11 000')], ['15 000', '11 000'])
+    await p.choose('#sru-period', '2026P4')
     check('without K1 the box for it is ticked on the form', [await p.until("document.querySelector('#f-b1-7023').checked"), await p.row('7023', 's') if await p.shown('#f-b1-7023') else None], [True, 'Underlaget'])
 
 
@@ -294,6 +335,16 @@ async def kontona(p, check):
     await p.need('the row folded out', "!!document.querySelector('#mer-b2-7512 .sru-flytta')")
     await p.choose('#mer-b2-7512 .sru-flytta', '')
     check('also from the row itself', [await p.until(f"document.querySelector('{box('7511')}').value", kr(640000)), await p.work('d.kontoval')], [kr(640000), {}])
+
+    # Another declaration, and back
+    await p.choose('#konto-4010-l', '7512')
+    await p.press('[id="fs-7653:6072"]')
+    await p.need('a suggestion accepted', "KVOT_SRU_UI.arbete.godtagna['7653:6072']")
+    await p.choose('#sru-deklaration', 'INK4')
+    check('another declaration: the rows chosen and the suggestions accepted are gone, and that can be undone', [await p.until('KVOT_SRU_UI.arbete.deklaration', 'INK4'), await p.work('[d.kontoval, d.godtagna]'), await p.text('#sru-besked-text'), await p.shown('#sru-angra')],
+          ['INK4', [{}, {}], 'Blanketterna är utbytta mot dem för den valda deklarationen.', True])
+    await p.press('#sru-angra')
+    check('and is as it was', [await p.until('KVOT_SRU_UI.arbete.deklaration', 'INK2'), await p.work('[d.kontoval, d.godtagna]'), await p.ev("document.getElementById('sru-deklaration').value")], ['INK2', [{'4010': '7512'}, {'7653:6072': True}], 'INK2'])
 
     # A file that says something else than BAS
     sie = book('INK2', change=".replace('#KONTO 6110', '#SRU 6110 7514\\r\\n#KONTO 6110').replace('#KONTO 5010', '#SRU 5010 7511\\r\\n#KONTO 5010')")
@@ -357,6 +408,11 @@ async def flikar(p, check):
     await p.write('#blad-orgnr', '640823-3234')
     await p.write('#blad-namn', 'Kim Ek')
     check('a whole number is right, and the remark is gone', [await p.until("!!document.querySelector('.sru-annan .sru-radfel')", False), 'K10 lämnas av en person' in await p.text(CARDS['kontroll']), await p.work('d.block[3].ident')], [False, False, {'orgnr': '640823-3234', 'namn': 'Kim Ek'}])
+    await p.write('#blad-namn', 'Kim #1')
+    said = "[...document.querySelectorAll('.sru-noter button')].findIndex(e => e.textContent.includes('K10 avser får inte innehålla tecknet #')) + 1"
+    await p.need('a remark on the name', f'{said} > 0')
+    await p.press(f'.sru-noter li:nth-child({await p.ev(said)}) button')
+    check('a name the files cannot have is remarked on, and the remark leads to it', await p.until('document.activeElement.id', 'blad-namn'), 'blad-namn')
     await p.press('#sru-blad [data-on-click="sru:annan-bort"]')
     check('and the declaration’s own again', [await p.until("!!document.querySelector('.sru-annan')", False), await p.work('d.block[3].ident')], [False, None])
 
@@ -430,6 +486,17 @@ async def panel(p, check):
     check('an empty form: to it', [await p.until(here + '[0]', 'N8'), await p.until(f"{seen_}(document.getElementById('sru-blad'))")], ['N8', True])
     await follow('Balansräkningen går inte ihop')
     check('what does not go together: to the reconciliation, with its form in front', [await p.until(here + '[0]', 'INK2R'), await p.until(f"{seen_}(document.getElementById('sru-kort-avstamning'))")], ['INK2R', True])
+    await p.write(box('7410'), '12x', leave=False)
+    at = "[...document.querySelectorAll('.sru-noter button')].map(e => e.textContent)"
+    question = next((i + 1 for i, t in enumerate(await p.ev(at)) if 'en fråga är obesvarad' in t), 0)
+    await p.need('a remark on a question, after where the fault will be', 'true', question > 1)
+    await p.press(f'.sru-noter li:nth-child({question}) button')
+    check('pressed straight from a field with a fault in it, a remark leads to where it said', await p.until('document.activeElement.id', 'f-b3-8040'), 'f-b3-8040')
+    check('and the fault left behind is remarked on', await p.until(f"{at}.some(t => t.includes('inget belopp'))"), True)
+    n = await p.ev(f"{at}.findIndex(t => t.includes('inget belopp')) + 1")
+    await p.ev(f"document.querySelector('.sru-noter li:nth-child({n}) button').focus()")
+    await p.key('Enter')
+    check('with the keyboard it is the list as it stands', await p.until('document.activeElement.id', 'f-b2-7410'), 'f-b2-7410')
     await p.choose('#sru-period', '2027P2')
     await follow('Skatteverket tar emot filer för 2027P2')
     check('the period: to it', await p.until('document.activeElement.id', 'sru-period'), 'sru-period')
@@ -467,7 +534,44 @@ async def filer(p, check):
     check('a file let go over the page', [p.over, await p.until('(KVOT_SRU_UI.arbete.bok || {}).fil', 'hb.se'), await p.work('d.deklaration'), await p.ev("document.documentElement.classList.contains('sru-slapp')"), await p.ev('location.pathname')],
           [True, 'hb.se', 'INK4', False, '/inkomstdeklaration.html'])
 
+    # With the cursor in a field that the file fills in
+    fields = "['sru-orgnr', 'sru-namn'].map(i => document.getElementById(i).value)"
+    await p.load()
+    await p.press('#sru-orgnr')
+    await p.drop(p.file('ab.se', book('INK2')))
+    await p.need('the file read', '!!KVOT_SRU_UI.arbete.bok')
+    check('the field one stands in is filled in like the others', await p.until(fields, ['559999-9991', 'Exempelbolaget AB']), ['559999-9991', 'Exempelbolaget AB'])
+    await p.load()
+    await p.tab_named('INK2R')
+    await p.press(box('7410'))
+    await p.drop(p.file('ab.se', book('INK2')))
+    await p.need('the file read', '!!KVOT_SRU_UI.arbete.bok')
+    check('on a form as well', await p.until(f"document.querySelector('{box('7410')}').value", kr(1850000)), kr(1850000))
+    await p.key('Escape')
+    await p.write(box('7410'), '12', leave=False)
+    await p.key('Escape')
+    check('and Escape gives back what the file said', [await p.field('7410'), await p.work('d.block[1].egna')], [kr(1850000), {}])
+    await p.load()
+    await p.write('#sru-namn', 'Mitt namn', leave=False)
+    await p.drop(p.file('ab.se', book('INK2')))
+    await p.need('the file read', '!!KVOT_SRU_UI.arbete.bok')
+    check('what is being written in it stays', [await p.ev(fields), await p.work('d.ident.namn')], [['559999-9991', 'Mitt namn'], 'Mitt namn'])
+    draft = p.file('utkast.json', await p.ev("JSON.stringify(KVOT_SRU_UTKAST.packa({ ...KVOT_SRU_UI.arbete, id: 'annat', ident: { orgnr: '556677-8899', namn: 'Ett annat AB' } }, true))"))
+    await p.write('#sru-namn', 'Halvt', leave=False)
+    await p.drop(draft)
+    check('but not when another work takes its place', [await p.until('KVOT_SRU_UI.arbete.ident.namn', 'Ett annat AB'), await p.until(fields, ['556677-8899', 'Ett annat AB'])], ['Ett annat AB', ['556677-8899', 'Ett annat AB']])
+
+    # Amounts with a comma, and one that cannot be read
+    await p.load()
+    await p.open(p.file('komma.se', book('INK2', change=".replace(/^(#(?:UB|RES|IB) .*)\\.(\\d\\d)/gm, '$1,$2').replace(/$/, '#UB 0 1940 x\\r\\n')")))
+    await p.need('the file read', '!!KVOT_SRU_UI.arbete.bok')
+    check('a file with decimal commas is read as any other', [await p.field('7410'), await p.ev("[...document.querySelectorAll('.sru-avstamning > li')].slice(0, 2).map(e => e.className)")], [kr(1850000), ['ok', 'ok']])
+    check('and what it has that cannot be read is said', 'Raden är #UB 0 1940 x' in await p.text('#sru-kallor'), True)
+
     # Another company
+    await p.load()
+    await p.drop(p.file('hb.se', book('INK4')))
+    await p.need('the file read', "(KVOT_SRU_UI.arbete.bok || {}).fil", 'hb.se')
     await p.write(box('7281'), '1')
     await p.saved()
     await p.open(p.file('ab.se', book('INK2')))
@@ -623,6 +727,52 @@ async def spara(p, check):
     await p.write('#sru-namn', 'Alex E')
     await p.reload()
     check('what was written just before the page was left is there', [await p.work('d.ident.namn'), p.dialogs], ['Alex E', []])
+
+    # Ten are kept
+    names = "KVOT_SRU_UTKAST.sparade().map(p => p.ident.namn)"
+    listed = "[...document.querySelectorAll('#sru-aterta li b')].map(e => e.textContent)"
+    tens = [f'Arbete {i}' for i in range(9, -1, -1)]
+    gave_way = 'Sidan sparar tio arbeten, så det äldsta fick ge plats: {}, 2026P4.'
+
+    async def ten():
+        await p.load()
+        await p.ev("""for (let i = 0; i < 10; i++) {
+          const d = KVOT_SRU_UTKAST.packa({ ...KVOT_SRU_UI.arbete, id: `g${i}`, ident: { orgnr: '', namn: `Arbete ${i}` } }, false);
+          localStorage.setItem(KVOT_SRU_UTKAST.PLATS + d.id, JSON.stringify({ ...d, sparat: `2026-12-${10 + i}T10:00:00.000Z` }));
+        }""")
+        await p.reload()
+        await p.need('ten listed', listed, tens)
+    await ten()
+    await p.example('INK2')
+    await p.saved()
+    check('an eleventh: which one gave way is said, and it is not listed any longer', [await p.until("document.getElementById('sru-besked-text').textContent", gave_way.format('Arbete 0')), await p.shown('#sru-angra'), await p.ev(listed), len(await p.ev(names))], [gave_way.format('Arbete 0'), True, tens[:-1], 10])
+    await p.call('Emulation.setDeviceMetricsOverride', {'width': 375, 'height': 760, 'deviceScaleFactor': 1, 'mobile': False})
+    check('on a phone’s width it has the width of the screen', await p.until("(r => [innerWidth, r.left, document.documentElement.clientWidth - r.right].map(Math.round))(document.getElementById('sru-besked').getBoundingClientRect())", [375, 12, 12]), [375, 12, 12])
+    await p.call('Emulation.setDeviceMetricsOverride', {'width': 1400, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False})
+    await p.write('#sru-namn', 'Det elfte')
+    await p.saved()
+    check('that stands while one goes on writing', [await p.shown('#sru-besked'), await p.text('#sru-besked-text')], [True, gave_way.format('Arbete 0')])
+    await p.press('#sru-angra')
+    check('undone, it is there again, and so is what one is at', [await p.until(listed, tens), await p.ev(names), await p.shown('#sru-besked'), await p.work('d.ident.namn')], [tens, ['Det elfte', *tens], False, 'Det elfte'])
+    await p.write('#sru-namn', 'Det elfte igen')
+    await p.saved()
+    check('and stays', [await p.ev(names), await p.shown('#sru-besked')], [['Det elfte igen', *tens], False])
+    await ten()
+    await p.example('INK2')
+    await p.need('what gave way is said', "document.getElementById('sru-besked-text').textContent", gave_way.format('Arbete 0'))
+    await p.press('#sru-besked [data-on-click="sru:stang-besked"]')
+    await p.write('#sru-namn', 'Det elfte')
+    await p.saved()
+    check('the message taken away does not come back', [await p.shown('#sru-besked'), len(await p.ev(names))], [False, 10])
+    await ten()
+    await p.ev("(real => { window.setTimeout = (f, ms, ...a) => (ms === 800 ? 1e9 : real(f, ms, ...a)); })(window.setTimeout)")
+    await p.example('INK2')
+    await p.press('#sru-aterta li:last-child [data-on-click="sru:ateruppta"]')
+    check('the oldest taken up before the eleventh was kept: the next one gives way', [await p.until('KVOT_SRU_UI.arbete.ident.namn', 'Arbete 0'), await p.text('#sru-besked-text'), await p.ev(names)], ['Arbete 0', gave_way.format('Arbete 1'), ['Exempelbolaget AB', *tens[:-2], 'Arbete 0']])
+    await p.press('#sru-aterta li:first-child [data-on-click="sru:slang"]')
+    check('what is undone is all that is said', await p.until("document.getElementById('sru-besked-text').textContent", 'Utkastet är slängt. ' + gave_way.format('Arbete 1')), 'Utkastet är slängt. ' + gave_way.format('Arbete 1'))
+    await p.press('#sru-angra')
+    check('both are back', await p.until(names, ['Exempelbolaget AB', *tens]), ['Exempelbolaget AB', *tens])
 
     # Where nothing can be kept
     await p.load(before="Storage.prototype.setItem = function () { throw new DOMException('full', 'QuotaExceededError'); };")
@@ -814,6 +964,73 @@ async def tva_flikar(p, check):
     check('what is not kept yet gets a place of its own', await p.until(f"KVOT_SRU_UI.arbete.id !== {json.dumps(await r.work('d.id'))}"), True)
     await p.ev('window.__held.at(-1)()')
     check('and both are kept', await p.until(names, ['Skrivet här', 'Sparat där']), ['Skrivet här', 'Sparat där'])
+
+    # One tab has only looked, or undoes something, when the work has been changed in the other
+    async def both(tab):
+        """The example begun here, and taken up in the other tab, which is at it already or is a new one."""
+        await p.load()
+        await p.example('INK2')
+        await p.saved()
+        if tab:
+            await tab.reload()
+        else:
+            tab = await p.second()
+        return tab
+
+    async def taken_up(tab, name='Exempelbolaget AB'):
+        await tab.press(f"#sru-aterta li:nth-child({await tab.ev(f'[...document.querySelectorAll(`#sru-aterta li b`)].findIndex(e => e.textContent === {json.dumps(name)}) + 1')}) [data-on-click=\"sru:ateruppta\"]")
+        await tab.need(f'{name} taken up', 'KVOT_SRU_UI.arbete.ident.namn', name)
+    s = await both(None)
+    await taken_up(s)
+    await p.write('#sru-namn', 'Nyare')
+    await p.saved()
+    await s.need('kept in the first', names, ['Nyare'])
+    await s.press('#sru-borja-om')
+    check('begun anew where nothing was changed: the newer work is still there', [await s.until('KVOT_SRU_UI.arbete.bok', None), await s.ev(names), await s.ev("[...document.querySelectorAll('#sru-aterta li b')].map(e => e.textContent)")], [None, ['Nyare'], ['Nyare']])
+    await s.press('#sru-angra')
+    await s.need('back', 'KVOT_SRU_UI.arbete.ident.namn', 'Exempelbolaget AB')
+    await s.write('#sru-namn', 'Skrivet i den andra')
+    await s.saved()
+    check('undone and gone on with, it is another one', await s.ev(names), ['Nyare', 'Skrivet i den andra'])
+
+    await both(s)
+    await taken_up(s)
+    await p.write('#sru-namn', 'Nyare')
+    await p.saved()
+    await s.need('kept in the first', names, ['Nyare'])
+    await s.open(s.file('BLANKETTER.SRU', blanketter('INK4').encode('latin-1')))
+    await s.need('the question', "document.getElementById('sru-fraga').open")
+    check('asked about another file, it writes nothing either', [await s.text('#sru-fraga-text'), await s.ev(names)], ['Det du har påbörjat ligger kvar som ett utkast om du öppnar filen.', ['Nyare']])
+    await s.answer('')
+    await p.press('#sru-borja-om')
+    await p.need('an empty page', 'KVOT_SRU_UI.arbete.bok', None)
+    await s.press('#sru-borja-om')
+    await s.need('an empty page', 'KVOT_SRU_UI.arbete.bok', None)
+    await taken_up(s, 'Nyare')
+    await s.write('#sru-namn', 'Nyast')
+    await s.saved()
+    await p.need('kept in the second', names, ['Nyast'])
+    check('taken up once more, it is the same work and goes on in its place', await s.ev(names), ['Nyast'])
+    await p.press('#sru-angra')
+    await p.need('back', 'KVOT_SRU_UI.arbete.ident.namn', 'Nyare')
+    await p.press('#sru-ifyllda')
+    check('undone in the first: nothing is written over', await p.ev(names), ['Nyast'])
+    await p.write('#sru-namn', 'Ångrat')
+    await p.saved()
+    check('and gone on with, it has a place of its own', await p.ev(names), ['Nyast', 'Ångrat'])
+
+    await both(s)
+    await p.open(p.file('hb.se', book('INK4')))
+    await p.answer('nytt')
+    await p.need('the other company', 'KVOT_SRU_UI.arbete.ident.namn', 'Exempelbolaget HB')
+    await p.saved()
+    await s.need('listed in the second', "[...document.querySelectorAll('#sru-aterta li b')].map(e => e.textContent)", ['Exempelbolaget HB', 'Exempelbolaget AB'])
+    await taken_up(s, 'Exempelbolaget HB')
+    await s.write('#sru-namn', 'Vidare där')
+    await s.saved()
+    await p.need('kept in the second', names, ['Exempelbolaget AB', 'Vidare där'])
+    await p.press('#sru-angra')
+    check('a file opened and that undone: what has been done with it elsewhere is kept', [await p.until('KVOT_SRU_UI.arbete.ident.namn', 'Exempelbolaget AB'), await p.ev(names)], ['Exempelbolaget AB', ['Exempelbolaget AB', 'Vidare där']])
 
     # A tab that only looks
     before = await p.ev(f'JSON.stringify({KEPT}.map(k => localStorage.getItem(k)))')

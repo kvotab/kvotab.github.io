@@ -141,6 +141,7 @@ const KVOT_SRU_FORSLAG = (() => {
         if (b) urKontona(b, RADER[namn]);
       }
       loneskatten();
+      gavorna();
     }
     franForra();
     egenavgifterna();
@@ -257,6 +258,20 @@ const KVOT_SRU_FORSLAG = (() => {
         'Pensionskostnaderna är underlaget. Skatten, 24,26 %, räknar Skatteverket ut.', poster);
     }
 
+    // ── Gåvor som ger skattereduktion ───────────────────────────────────────
+
+    function gavorna() {
+      const b = forst('INK2');
+      if (!b) return;
+      const poster = koppling.konton.filter(k => k.saldo > 0 && k.koder.length
+        && (/^6993/.test(k.konto) || (/^69/.test(k.konto) && /\bgåv(a|or)\b/i.test(k.namn))))
+        .map(k => ({ id: `1581:${k.konto}`, konto: k.konto, text: `${k.konto} ${k.namn}`.trim(), belopp: () => kr(k.saldo) }));
+      grupp(b, '1581', 'Gåvor som ger skattereduktion',
+        'Gåvor i pengar, minst 2 000 kronor vid varje tillfälle, till mottagare som Skatteverket har godkänt. '
+        + 'Skatten minskar med 20,6 % av beloppet, men gåvan får inte dras av.'
+        + (manader(u.ar) === 12 && u.ar.till.endsWith('-12-31') ? '' : ' Det är gåvorna under kalenderåret som räknas, inte under räkenskapsåret.'), poster);
+    }
+
     // ── Det som förs vidare från förra årets blanketter ─────────────────────
 
     function franForra() {
@@ -277,7 +292,10 @@ const KVOT_SRU_FORSLAG = (() => {
 
     function egenavgifterna() {
       for (const b of c.block) {
-        if (b.namn !== 'NE' || !b.def || c.syskon(b, 'NE')[0] !== b) continue;
+        if (b.namn !== 'NE' || !b.def) continue;
+        /* En verksamhet utanför EES har en egen NE. Avdraget hör till den andra. */
+        const egna = c.syskon(b, 'NE');
+        if ((egna.find(x => !(c.hamta(x, '7024') || {}).varde) || egna[0]) !== b) continue;
         /* R42, summan av R12–R41. Under 1 000 kronor tas inga avgifter ut. */
         const underlag = () => {
           const { netto } = c.summaFore(b, '7714');

@@ -196,6 +196,16 @@ check('nought is written without a sign', [P.visaTal(0), P.visaTal(-1), P.visaTa
   check('a text that is too long says how long it is', [P.tolka(letter, 'a'.repeat(4000)).fel, P.tolka(letter, 'a'.repeat(4001)).fel, P.tolka(short, 'a'.repeat(36)).fel, P.tolka(short, 'a'.repeat(37)).fel],
     ['', 'får vara högst 4 000 tecken och är 4\u00a0001', '', 'får vara högst 36 tecken och är 37']);
 }
+{
+  const letter = S.blankett('FRI', '2026P4').falt[0];
+  const short = { typ: 'Str_36' };
+  const none = 'får inte innehålla tecknet #';
+  check('the sign # is for the file’s own, in a letter too', [P.tolka(letter, 'Faktura #12\nmer').fel, P.tolka(short, 'nr #1').fel, P.tolka(letter, 'Faktura 12\nmer').fel, P.tolka(letter, 'ł #').fel], [none, none, '', 'har ett tecken som inte går att skriva i filen: ł']);
+  /* These two end a line where text is read, but not a record. */
+  const odd = S.lasBlanketterSru(['#BLANKETT N9-2026P4', '#IDENTITET 165599999991 20270201 120000', '#NAMN Ett\u2028två AB', '#UPPGIFT 7011 20260101\u2029', '\u2028', '#BLANKETTSLUT', '#FIL_SLUT'].join('\r\n'));
+  check('a line separator inside a record is a space', [odd.block.map(b => [b.namn, b.vem, Object.fromEntries(b.varden)]), odd.fel], [[['N9', 'Ett två AB', { 7011: '20260101' }]], []]);
+  check('and so it is in the sender’s file, and in what is written', [S.lasInfoSru('#MEDIELEV_START\n#NAMN Ett\u2029två\n#MEDIELEV_SLUT').namn, S.filtext('Ett\u2029två\u2028tre')], ['Ett två', { text: 'Ett två tre', frammande: [] }]);
+}
 check('two rows that exclude each other', [P.bryter(vinst, k => ({ 7550: '5' }[k] || '')), P.bryter(vinst, () => '')],
   [[{ slag: 'uteslut', koder: ['7550'] }], []]);
 

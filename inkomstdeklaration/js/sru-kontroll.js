@@ -25,7 +25,8 @@ const KVOT_SRU_KONTROLL = (() => {
 
   const kr = P.visaTal;
 
-  /* Blanketter det bara får finnas en av för varje deklaration. */
+  /* Blanketter det bara får finnas en av för varje deklaration. En verksamhet
+     utanför EES ska ha en egen NE, så där får det finnas två. */
   const ENSAMMA = new Set(['INK1', 'INK2', 'INK2R', 'INK2S', 'INK3R', 'INK3S', 'INK3K', 'INK3SUF',
     'INK3SUS', 'INK4R', 'INK4S', 'NE']);
 
@@ -74,6 +75,17 @@ const KVOT_SRU_KONTROLL = (() => {
     };
     const tal = (b, kod) => ((b && r.hamta(b, kod)) || {}).tal || 0;
     const varde = (b, kod) => ((b && r.hamta(b, kod)) || {}).varde || '';
+    /* Det filen inte kan ha i ett namn eller en annan text. `texter` är
+       [[text, plats]], och anmärkningen leder till den första som har det. */
+    const tecknen = (vad, texter) => {
+      const frammande = texter.map(([text, plats]) => [S.filtext(text).frammande, plats]).filter(([t]) => t.length);
+      if (frammande.length) {
+        not('varning', `${vad} har tecken som inte går att skriva i filen: ${
+          [...new Set(frammande.flatMap(([t]) => t))].join(' ')}.`, frammande[0][1]);
+      }
+      const nummer = texter.find(([text]) => String(text ?? '').includes('#'));
+      if (nummer) not('fel', `${vad} får inte innehålla tecknet #.`, nummer[1]);
+    };
     const forst = (namn, vem) => r.block.find(b => b.namn === namn && b.def && (vem === undefined || b.vem === vem));
 
     vem();
@@ -92,6 +104,7 @@ const KVOT_SRU_KONTROLL = (() => {
     // ── Den deklarationen avser ─────────────────────────────────────────────
 
     function vem() {
+      tecknen('Namnet', [[(u.ident || {}).namn, { mal: 'sru-namn' }]]);
       const plats = { mal: 'orgnr' };
       const text = String((u.ident || {}).orgnr || '').trim();
       if (!text) { not('fel', 'Skriv numret för den som deklarationen avser.', plats); return; }
@@ -111,8 +124,6 @@ const KVOT_SRU_KONTROLL = (() => {
             + `Vald deklaration är ${r.deklaration.namn}.`, plats);
         }
       }
-      const { frammande } = S.filtext((u.ident || {}).namn);
-      if (frammande.length) not('varning', `Namnet har tecken som inte går att skriva i filen: ${frammande.join(' ')}.`, plats);
     }
 
     // ── Perioden och räkenskapsåret ─────────────────────────────────────────
@@ -184,12 +195,8 @@ const KVOT_SRU_KONTROLL = (() => {
       if (l.email && !/^\S+@\S+\.\S+$/.test(String(l.email).trim())) {
         not('varning', 'E-postadressen ser inte ut som en e-postadress.', { mal: 'lev-email' });
       }
-      const frammande = [...(l.samma ? [] : ['namn']), 'adress', 'postort', 'kontakt', 'email']
-        .map(k => [k, S.filtext(l[k]).frammande]).filter(([, tecken]) => tecken.length);
-      if (frammande.length) {
-        not('varning', `Uppgifterna om den som skickar har tecken som inte går att skriva i filen: ${
-          [...new Set(frammande.flatMap(([, tecken]) => tecken))].join(' ')}.`, { mal: `lev-${frammande[0][0]}` });
-      }
+      tecknen('Uppgifterna om den som skickar', [...(l.samma ? [] : ['namn']), 'adress', 'postort', 'kontakt', 'telefon', 'email']
+        .map(k => [l[k], { mal: `lev-${k}` }]));
     }
 
     // ── Vilka blanketter som är med ─────────────────────────────────────────
@@ -206,6 +213,7 @@ const KVOT_SRU_KONTROLL = (() => {
           not(n.id ? 'varning' : 'fel', `Numret för den som ${namnet(b)} avser: ${n.fel}.`,
             { block: b.id, mal: 'blad-orgnr' });
         }
+        if (b.egetNummer) tecknen(`Namnet på den som ${namnet(b)} avser`, [[b.ident.namn, { block: b.id, mal: 'blad-namn' }]]);
         /* En delägares K10 i bolagets fil, till exempel. Deklarationens egna
            blanketter är redan prövade mot numret. */
         const egen = !b.egetNummer && r.deklaration.blanketter.includes(b.namn);
@@ -218,9 +226,10 @@ const KVOT_SRU_KONTROLL = (() => {
       if (!ifyllda.length) not('fel', 'Ingen blankett är ifylld än.', { mal: 'underlag' });
       const sedda = new Set();
       for (const b of ifyllda) {
-        const nyckel = `${b.namn} ${b.vem}`;
+        const nyckel = `${b.namn} ${b.vem} ${b.namn === 'NE' ? varde(b, '7024') : ''}`;
         if (ENSAMMA.has(b.namn) && sedda.has(nyckel)) {
-          not('fel', `${b.namn} är med två gånger för samma nummer. Ta bort den ena.`, { block: b.id });
+          not('fel', `${b.namn} är med två gånger för samma nummer. Ta bort den ena${b.namn === 'NE'
+            ? ', eller kryssa för på den ena att verksamheten bedrivs utanför EES' : ''}.`, { block: b.id });
         }
         sedda.add(nyckel);
       }
@@ -310,10 +319,22 @@ const KVOT_SRU_KONTROLL = (() => {
 
     function bolaget(b) {
       gransen(forst('INK2R', b.vem), '7525', R.AVRUNDNING);
+      gavorna(forst('INK2', b.vem));
       const aktier = -tal(b, '7756') + tal(b, '7657') + tal(b, '7658') - tal(b, '7757');
       if (aktier < 0) {
         not('varning', 'Summan av 4.7c–4.7f får inte vara negativ. En kapitalförlust på delägarrätter dras av '
           + 'bara mot vinster på delägarrätter, och resten sparas.', { block: b.id, kod: '7757' });
+      }
+    }
+
+    function gavorna(b) {
+      const gava = tal(b, '1581');
+      const plats = { block: b && b.id, kod: '1581' };
+      if (gava > R.GAVOTAK) {
+        not('varning', `${faltet(b, b.def.avKod.get('1581'))}: ${kr(gava)} är för mycket. `
+          + `Underlaget är högst ${kr(R.GAVOTAK)} för ett kalenderår.`, plats);
+      } else if (gava > 0 && gava < 2000) {
+        not('varning', `${faltet(b, b.def.avKod.get('1581'))}: en gåva under 2 000 kronor ger ingen skattereduktion.`, plats);
       }
     }
 

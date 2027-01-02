@@ -34,9 +34,16 @@ const KVOT_SRU_UI = (() => {
      fältet man står i, som inte får anmärkningar medan man skriver. */
   const vy = { flik: '', sok: '', ifyllda: false, oppna: new Set(), allaKonton: false, allaNoter: false, i: '' };
   let fokus = null;
-  let angra = null;
+  let ritar = false;
+  /* Anmärkningen som musen trycktes ned på. */
+  let tryckt = null;
+  /* Beskedet som är framme, och arbetena som har fått ge plats för ett nytt. */
+  let sagt = { text: '', fore: null };
+  let undan = [];
+  /* Har något ändrats sedan arbetet senast sparades? I så fall är `sparas`
+     klockan som räknar ned till att det sker, om det går. */
+  let osparat = false;
   let sparas = 0;
-  let sparat = '';
   /* De andra sparade arbetena, uppackade. */
   let andra = [];
   /* Arbeten som en annan flik också har öppna, med platsen de sparas på härifrån. */
@@ -58,22 +65,38 @@ const KVOT_SRU_UI = (() => {
    */
   function uppdatera(nytt = arbete, { spara = true, behall = false } = {}) {
     const andrat = nytt !== arbete;
+    const annat = !!arbete && medPlats(nytt).id !== arbete.id;
     if (andrat && !behall) stangBesked();
-    if (arbete && nytt.id !== arbete.id) lamnaArbetet();
-    arbete = andrat && egenPlats.has(nytt.id) ? { ...nytt, id: egenPlats.get(nytt.id) } : nytt;
+    if (annat) lamnaArbetet();
+    arbete = medPlats(nytt);
+    if (annat) osparat = false;
     if (!arbete.block.some(b => b.id === vy.flik)) vy.flik = arbete.block.length ? arbete.block[0].id : '';
     underlag = A.underlag(arbete, idag());
     resultat = KVOT_SRU_RAKNA.rakna(underlag);
     noter = KVOT_SRU_KONTROLL.kontrollera(underlag, resultat).filter(n => !vy.i
       || (n.mal !== vy.i && `${n.block}/${n.kod}` !== vy.i));
-    rita();
+    ritar = true;
+    try { rita(); } finally { ritar = false; }
     U.minns(arbete.id, arbete.block.findIndex(b => b.id === vy.flik));
     if (spara && andrat) sparaSnart();
+    if (!fokus) return;
+    /* Försvann fältet man stod i när sidan ritades har man lämnat det. */
+    if (fokus.el !== document.activeElement) lamnat();
+    else if (!fokus.skrivet) fokus = faltet(fokus.el);
   }
 
-  /* Ett annat arbete tar över sidan. */
+  /** Arbetet med den plats det har härifrån, när en annan flik har tagit dess egen. */
+  function medPlats(d) {
+    let { id } = d;
+    while (egenPlats.has(id)) id = egenPlats.get(id);
+    return id === d.id ? d : { ...d, id };
+  }
+
+  /* Ett annat arbete tar över sidan, och fälten på den. */
   function lamnaArbetet() {
     if (sparas) sparaNu();
+    vy.i = '';
+    if (fokus) fokus.skrivet = false;
     vy.oppna.clear();
     for (const falt of ['fran', 'till']) $(`sru-ar-${falt}`).removeAttribute('aria-invalid');
   }
@@ -90,7 +113,7 @@ const KVOT_SRU_UI = (() => {
     byt($('sru-flikar'), V.flikarna(c));
     byt($('sru-lagg-till'), V.attLaggaTill(underlag));
     $('sru-blad').setAttribute('aria-labelledby', vy.flik ? `flik-${vy.flik}` : '');
-    byt($('sru-blad'), V.blad(c));
+    byt($('sru-blad'), V.blad(c), skrivsI);
     byt($('sru-genvagar'), V.genvagar(c));
     kort('sru-kort-utfall', V.utfallet(c));
     kort('sru-kort-avstamning', V.avstamningen(c));
@@ -100,9 +123,12 @@ const KVOT_SRU_UI = (() => {
     ritaFilerna(c);
   }
 
-  /* Ett fält man står i får inte sin text utbytt. */
+  /* Ett fält man skriver i får inte sin text utbytt, inte heller medan man är
+     i ett annat fönster. Står man bara i det följer det med. */
+  const skrivsI = (el) => el === document.activeElement && !(fokus && fokus.el === el && !fokus.skrivet);
+
   function visaFalt(el, varde) {
-    if (el !== document.activeElement && el.value !== varde) el.value = varde;
+    if (el.value !== varde && !skrivsI(el)) el.value = varde;
   }
 
   function ritaUnderlaget(c) {
@@ -194,27 +220,54 @@ const KVOT_SRU_UI = (() => {
   // ── Spara i webbläsaren ───────────────────────────────────────────────────
 
   function sparaSnart() {
+    osparat = true;
     clearTimeout(sparas);
     sparas = setTimeout(sparaNu, 800);
   }
 
-  function sparaNu() {
+  /** Spara arbetet. `behall` är id:t för ett annat som inte får ge plats för det. */
+  function sparaNu(behall = '') {
     clearTimeout(sparas);
     sparas = 0;
-    const svar = U.spara(arbete);
-    sparat = svar;
+    const borta = [];
+    const val = { behall, undan: (u) => borta.push(u) };
+    let svar = U.spara(arbete, val);
+    if (svar === 'annan') {
+      /* En annan flik har ändrat samma arbete. Det som står här får en egen
+         plats, så att ingen av dem skriver över den andra. */
+      const { id } = A.nytt(arbete.deklaration, arbete.period);
+      egenPlats.set(arbete.id, id);
+      arbete = medPlats(arbete);
+      U.minns(id, arbete.block.findIndex(b => b.id === vy.flik));
+      svar = U.spara(arbete, val);
+      ritaUtkasten();
+    }
+    osparat = svar === 'nej';
     const klocka = new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
     byt($('sru-sparat'), V.esc(svar === 'sparat' ? (SJU_DAGAR ? `Sparat ${klocka}. Webbläsaren behåller det i sju dagar.` : `Sparat i webbläsaren ${klocka}`)
       : svar === 'nej' ? 'Webbläsaren tillåter inte att arbetet sparas här. Spara ett utkast som fil.' : ''));
+    if (borta.length) {
+      undan.push(...borta);
+      ritaBesked();
+      ritaUtkasten();
+    }
     return svar;
   }
 
-  /* Samma arbete i två flikar: den som ändrar något efter att den andra har
-     sparat får en egen plats, så att ingen skriver över den andra. */
+  /**
+   * Se till att arbetet ligger i webbläsaren, innan något annat tar över sidan.
+   * Är inget ändrat här skrivs det inte om: en annan flik kan ha kommit längre.
+   *
+   * @returns {boolean} false när det inte går
+   */
+  const sakra = (behall) => (!osparat && U.finns(arbete.id)) || sparaNu(behall) === 'sparat';
+
+  /* En annan flik har sparat eller slängt något. Är det arbetet som är framme
+     här, med något som inte är sparat, får det en egen plats på en gång. */
   function annanFlik(e) {
-    if (e.key !== U.PLATS + arbete.id || !e.newValue) return;
-    egenPlats.set(arbete.id, A.nytt(arbete.deklaration, arbete.period).id);
-    if (sparas) uppdatera({ ...arbete });
+    if (e.key !== null && !e.key.startsWith(U.PLATS)) return;
+    if (e.key === U.PLATS + arbete.id && e.newValue && sparas) sparaNu();
+    ritaUtkasten();
   }
 
   function ritaUtkasten() {
@@ -234,20 +287,27 @@ const KVOT_SRU_UI = (() => {
    * som är framme nu inte fanns innan, och { ater } är en funktion.
    */
   function besked(text, fore = null) {
-    angra = fore;
-    $('sru-angra').hidden = !fore;
-    $('sru-besked-text').textContent = text;
-    $('sru-besked').hidden = false;
+    sagt = { text, fore };
+    ritaBesked();
   }
 
-  function stangBesked() {
-    angra = null;
-    $('sru-besked').hidden = true;
+  const stangBesked = () => besked('');
+
+  /* Att ett arbete har fått ge plats står kvar tills man har stängt eller
+     ångrat det: det kan hända mitt i ett ord. */
+  function ritaBesked() {
+    const delar = [sagt.text, ...undan.map(({ p }) => `Sidan sparar tio arbeten, så det äldsta fick ge plats: ${V.utkastnamn(p)}, ${p.period}.`)]
+      .filter(Boolean);
+    $('sru-besked').hidden = !delar.length;
+    if (!delar.length) return;
+    $('sru-angra').hidden = !sagt.fore && !undan.length;
+    $('sru-besked-text').textContent = delar.join(' ');
   }
 
   /** Byt till ett nytt arbete, med ett besked om det och Ångra. */
   function byta(nytt, text, flik = vy.flik) {
-    const fore = { arbete, flik: vy.flik, ny: !U.sparade().some(p => p.id === nytt.id) };
+    if (sparas && medPlats(nytt).id !== arbete.id) sparaNu();
+    const fore = { arbete, flik: vy.flik, osparat, ny: !U.finns(nytt.id) };
     vy.flik = flik;
     uppdatera(nytt);
     besked(text, fore);
@@ -315,6 +375,7 @@ const KVOT_SRU_UI = (() => {
       let nytt;
       try {
         nytt = U.fristaende(U.packaUpp(JSON.parse(fil.text)));
+        egenPlats.delete(nytt.id);
       } catch (fel) {
         showFailureBanner(fel instanceof SyntaxError ? `${fil.namn} går inte att läsa som ett utkast.` : fel.message);
         return;
@@ -379,7 +440,7 @@ const KVOT_SRU_UI = (() => {
         svar = await fraga(`${fil.namn} är en deklaration för ${perioder.join(', ')}`,
           aldre ? `Använd den som förra årets, så visas beloppen bredvid årets och det som ska föras vidare till ${arbete.period} föreslås. `
             + 'Eller öppna den för att fortsätta på den.'
-            : sparaNu() === 'sparat' ? 'Det du har påbörjat ligger kvar som ett utkast om du öppnar filen.'
+            : sakra() ? 'Det du har påbörjat ligger kvar som ett utkast om du öppnar filen.'
               : 'Det du har påbörjat går förlorat om du öppnar filen. Spara det först som ett utkast, under Spara mer.',
           aldre ? [['forra', 'Använd som förra årets'], ['oppna', 'Öppna den']] : [['oppna', 'Öppna den']]);
       }
@@ -433,16 +494,29 @@ const KVOT_SRU_UI = (() => {
   const cellen = (id, kod) => resultat.hamta(resultat.block.find(b => b.id === id), kod);
   const auto = (kod) => (cellen(vy.flik, kod) || {}).auto || '';
 
-  function kommerIn(e) {
-    const el = e.target;
-    if (!/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.type === 'checkbox' || el.type === 'radio') return;
+  /** Fältet man står i, och det som stod i det innan man skrev. */
+  function faltet(el) {
     const kod = el.closest('#sru-blad') && el.dataset.kod;
     const b = arbete.block.find(x => x.id === vy.flik);
-    fokus = { el, kod, flik: vy.flik, fore: kod && b ? b.egna[kod] : undefined };
+    return { el, kod, flik: vy.flik, fore: kod && b ? b.egna[kod] : undefined, skrivet: false };
   }
 
+  function kommerIn(e) {
+    const el = e.target;
+    if (/^(INPUT|TEXTAREA)$/.test(el.tagName) && el.type !== 'checkbox' && el.type !== 'radio') fokus = faltet(el);
+  }
+
+  function skriver(e) {
+    if (fokus && e.target === fokus.el) fokus.skrivet = true;
+  }
+
+  /* En webbläsare säger till mitt i ritningen när fältet tas bort. Då är det
+     uppdatera() som ser till att det är lämnat, när allt är ritat. */
   function lamnar(e) {
-    if (!fokus || e.target !== fokus.el) return;
+    if (fokus && e.target === fokus.el && !ritar) lamnat();
+  }
+
+  function lamnat() {
     const { el, kod, flik } = fokus;
     fokus = null;
     if (!vy.i) return;
@@ -613,7 +687,8 @@ const KVOT_SRU_UI = (() => {
     'sru:ta-bort-forra': () => byta({ ...arbete, forraFil: null }, 'Förra årets deklaration är borttagen.'),
     'sru:deklaration': (e, el) => {
       const nytt = A.medDeklaration(arbete, el.value);
-      if (A.harEget(arbete)) byta(nytt, 'Blanketterna är utbytta mot dem för den valda deklarationen.');
+      const valt = [arbete.kontoval, arbete.godtagna].some(x => Object.keys(x).length);
+      if (valt || A.harEget(arbete)) byta(nytt, 'Blanketterna är utbytta mot dem för den valda deklarationen.');
       else uppdatera(nytt);
     },
     'sru:period': (e, el) => uppdatera(A.medPeriod(arbete, el.value)),
@@ -693,6 +768,7 @@ const KVOT_SRU_UI = (() => {
         const { kod, flik, fore } = fokus;
         e.preventDefault();
         vy.i = '';
+        fokus.skrivet = false;
         uppdatera(fore === undefined ? A.aterstall(arbete, flik, kod) : A.skriv(arbete, flik, kod, fore, auto(kod)));
         const cell = cellen(flik, kod);
         el.value = V.visat(S.faltkod(arbete.block.find(b => b.id === flik).namn, kod, arbete.period), cell);
@@ -740,7 +816,12 @@ const KVOT_SRU_UI = (() => {
       for (const p of resultat.forslag.find(g => g.id === el.dataset.grupp).poster) delete godtagna[p.id];
       uppdatera({ ...arbete, godtagna });
     },
-    'sru:not': (e, el) => gaTillNot(noter[Number(el.dataset.nr)]),
+    /* Lämnas ett fält när man trycker ned ritas listan om innan man släpper. */
+    'sru:not': (e, el) => {
+      const n = (e.detail && tryckt) || noter[Number(el.dataset.nr)];
+      tryckt = null;
+      gaTillNot(n);
+    },
     'sru:alla-noter': () => { vy.allaNoter = !vy.allaNoter; uppdatera(arbete); },
     'sru:till-kort': (e, el) => $(el.dataset.mal).scrollIntoView({ block: 'start' }),
 
@@ -767,7 +848,7 @@ const KVOT_SRU_UI = (() => {
       const p = U.sparade().find(x => x.id === el.dataset.id);
       if (!p) { ritaUtkasten(); return; }
       /* Det som är framme finns kvar bland utkasten, om det gick att spara. */
-      const fore = A.harInnehall(arbete) && sparaNu() !== 'sparat' ? { arbete, flik: vy.flik } : null;
+      const fore = A.harInnehall(arbete) && !sakra(p.id) ? { arbete, flik: vy.flik, osparat: true } : null;
       ateruppta(p);
       if (fore) besked('Det du höll på med gick inte att spara.', fore);
     },
@@ -778,33 +859,43 @@ const KVOT_SRU_UI = (() => {
       if (kvar) besked('Utkastet är slängt.', { ater: () => U.laggTillbaka(id, kvar) });
     },
     'sru:borja-om': () => {
-      const kvar = sparaNu() === 'sparat';
+      const kvar = sakra();
       byta(A.nytt(arbete.deklaration, arbete.period),
         `Sidan är tom igen.${kvar ? ' Det du höll på med ligger kvar som ett utkast.' : ''}`);
       ritaUtkasten();
       window.scrollTo(0, 0);
     },
     'sru:angra': () => {
-      if (!angra) return;
-      const { arbete: fore, flik, ny, ater } = angra;
-      if (ater) {
-        ater();
+      const { fore } = sagt;
+      for (const { id, kvar } of undan) U.laggTillbaka(id, kvar);
+      undan = [];
+      if (!fore || fore.ater) {
+        if (fore) fore.ater();
         stangBesked();
       } else {
         const { id } = arbete;
-        vy.flik = flik;
-        uppdatera(fore);
+        const forra = medPlats(fore.arbete);
+        const annat = forra.id !== id;
         /* Det ångrade arbetet ska inte ligga kvar bland utkasten. */
-        if (ny && id !== arbete.id) U.slang(id);
+        if (annat && fore.ny) {
+          clearTimeout(sparas);
+          sparas = 0;
+          U.slangEget(id);
+        }
+        vy.flik = fore.flik;
+        /* Det andra är redan sparat, om det gick. */
+        uppdatera(forra, { spara: !annat || fore.osparat || !U.finns(forra.id) });
       }
       ritaUtkasten();
     },
-    'sru:stang-besked': stangBesked,
+    'sru:stang-besked': () => { undan = []; stangBesked(); },
   });
 
   /** Fortsätt på ett sparat arbete, med räkenskapsschemat eller den blankett som var framme. */
   function ateruppta(p, flik = -1) {
     const nytt = U.packaUpp(p);
+    U.laser(p);
+    egenPlats.delete(nytt.id);
     const forst = nytt.block[flik] || nytt.block.find(b => b.namn === S.deklaration(nytt.deklaration).rakenskapsschema);
     vy.flik = forst ? forst.id : '';
     uppdatera(nytt, { spara: false });
@@ -830,15 +921,20 @@ const KVOT_SRU_UI = (() => {
     else ritaUtkasten();
     lyssnaPaSlapp();
     document.addEventListener('focusin', kommerIn);
+    document.addEventListener('input', skriver, true);
     document.addEventListener('focusout', lamnar);
     $('sru-visa-filer').addEventListener('toggle', ritaForhandsvisning);
+    document.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest('[data-on-click="sru:not"]');
+      tryckt = el && noter[Number(el.dataset.nr)];
+    }, true);
     window.addEventListener('beforeprint', tillPapper);
     window.addEventListener('storage', annanFlik);
     window.addEventListener('pagehide', () => { if (sparas) sparaNu(); });
     window.addEventListener('beforeunload', (e) => {
       if (sparas) sparaNu();
       /* Bara när arbetet verkligen går förlorat. */
-      if (sparat === 'nej' && A.harInnehall(arbete)) e.preventDefault();
+      if (osparat && A.harInnehall(arbete)) e.preventDefault();
     });
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#sru-spara-meny')) stangMenyn();

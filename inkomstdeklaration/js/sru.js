@@ -308,7 +308,7 @@ const KVOT_SRU = (() => {
   function filtext(text) {
     const frammande = [];
     let ut = '';
-    for (const c of String(text ?? '').normalize('NFC').replace(/\r\n|[\r\n\u2028]/g, ' ')) {
+    for (const c of String(text ?? '').normalize('NFC').replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')) {
       const byt = BYT.get(c);
       if (byt !== undefined) { ut += byt; continue; }
       const kod = c.codePointAt(0);
@@ -429,7 +429,8 @@ const KVOT_SRU = (() => {
   /** Posterna i en SRU-fil som [namn, resten]. */
   function* poster(text) {
     for (const ra of text.split(/\r\n|\n|\r/)) {
-      const rad = ra.trim();
+      /* Också de här två delar rader, men inte poster. */
+      const rad = ra.replace(/[\u2028\u2029]/g, ' ').trim();
       if (!rad) continue;
       const m = /^(\S+)\s*(.*)$/.exec(rad);
       yield [m[1].toUpperCase(), m[2]];

@@ -9,7 +9,8 @@ Four suites run in Node and need nothing else. They take a few seconds:
 
 `test-files.js` writes files and reads them back, tries each kind of field with
 what it takes and what it does not, and holds the numbers against the examples
-Skatteverket publishes. `test-books.js` puts every account that BAS has a row
+Skatteverket publishes. `test-books.js` reads amounts as other programs write
+them, with commas and parted thousands, and puts every account that BAS has a row
 for on every declaration, in both editions: its amount must end up on one row,
 once, with the right sign. `test-forms.js` has amounts worked out by hand, for
 the four made-up companies of `js/sru-exempel.js` and for the example in
@@ -18,7 +19,8 @@ Skatteverket's guide to NE, and sets off each remark on purpose.
 `test-work.js` freezes a work and does everything to it that can be done, takes
 it from one year to the next, puts a personal number in every place there is
 for a text, in each way it can be written, and looks for it in what the browser
-would keep. It reads the HTML strictly on every form with every row folded out:
+would keep. It keeps eleven works where there is room for ten, and has two tabs
+write over one storage. It reads the HTML strictly on every form with every row folded out:
 closed in order, one of each id, every field named, every button known to
 `sru-ui.js`. It puts tags in every name a file can bring, and opens 300 damaged
 drafts. It also loads the scripts as the page does, and holds the stylesheet's
@@ -40,15 +42,15 @@ files. It needs Python 3 with `websockets`:
 | `start` | the empty page: what it says, and what cannot be done yet |
 | `exempel` | the four examples: every field shows what the rules give |
 | `forslag` | the suggestions, ticked and unticked |
-| `falt` | typing amounts: what follows at once, faults, Escape, from row to row, folding out, and that nothing moves under the one who types |
-| `andra` | the other fields: a letter, numbers, countries, the year, the limits; and that a list is as tall as the fields beside it |
-| `kontona` | the accounts, and moving one to another row |
+| `falt` | typing amounts: what follows at once, faults, Escape, from row to row, folding out, and that nothing moves under the one who types, in the two columns of INK3R either |
+| `andra` | the other fields: a letter, numbers, countries, the year and the help that goes by it, the limits; and that a list is as tall as the fields beside it |
+| `kontona` | the accounts, moving one to another row, and another declaration chosen and that undone |
 | `flikar` | the row of forms: by keyboard, added, taken away, for somebody else |
-| `panel` | searching, the links beside the sheet, the two columns of INK3R |
-| `filer` | what can be opened and dropped, the questions it asks, and what is no file of the kind |
-| `spara` | what is kept and taken up again, with the same form in front, thrown away and had back, and a browser that keeps nothing |
+| `panel` | searching, the links beside the sheet, a remark pressed straight from a field with a fault in it, and copying between the two columns of INK3R |
+| `filer` | what can be opened and dropped, also with the cursor in a field that the file fills in, the questions it asks, and what is no file of the kind |
+| `spara` | what is kept and taken up again, with the same form in front, thrown away and had back, the eleventh work, and a browser that keeps nothing |
 | `nasta_ar` | last year's work brought along to this year's: offered when it is the same company's, asked for, undone |
-| `tva_flikar` | the same work in two tabs |
+| `tva_flikar` | the same work in two tabs: changed in both, or in one while the other looks, begins anew or undoes something |
 | `hamta` | the two files, byte for byte, a draft, a folder, and files that would be too large |
 | `excel` | the workbook; JSZip comes from cdnjs, so this needs the network |
 | `papper` | the printout, from the dark theme too |

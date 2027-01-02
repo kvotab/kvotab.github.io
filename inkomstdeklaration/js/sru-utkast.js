@@ -26,7 +26,7 @@ const KVOT_SRU_UTKAST = (() => {
   const PLATS = 'kvot-sru-utkast:';
   const SLAG = 'kvot-inkomstdeklaration';
   const VERSION = 1;
-  /* Så många arbeten ligger kvar. Det äldsta får ge plats. */
+  /* Så många arbeten ligger kvar. När ett till kommer får det äldsta ge plats. */
   const MANGA = 10;
 
   const { LEVERANTOR } = A;
@@ -158,21 +158,53 @@ const KVOT_SRU_UTKAST = (() => {
 
   /* localStorage kastar i en del privata lägen, och när det är fullt. */
 
+  /* När det som ligger på en plats sparades, enligt den här fliken: när den
+     senast skrev eller läste det. Stämmer det inte har en annan flik varit där. */
+  const sedda = new Map();
+  const nar = (text) => { try { return JSON.parse(text).sparat; } catch { return undefined; } };
+
+  /** Är platsen tom, eller som den här fliken lämnade den? */
+  function orord(id) {
+    const ligger = localStorage.getItem(PLATS + id);
+    return ligger === null || nar(ligger) === sedda.get(id);
+  }
+
+  /** Den här fliken har det som ligger på platsen framme. */
+  const laser = (p) => sedda.set(p.id, p.sparat);
+
   /**
    * Spara arbetet på sin plats.
    *
-   * @returns {string} 'sparat', 'tomt' när det inte finns något att spara, och
-   *   'nej' när webbläsaren inte tillåter det
+   * @param {Object} d - arbetet
+   * @param {Object} [val] - { behall: id } för ett arbete som inte får ge plats,
+   *   { undan } som kallas med det som fick göra det: { id, kvar } för
+   *   laggTillbaka(), och det packade arbetet som p
+   * @returns {string} 'sparat', 'tomt' när det inte finns något att spara,
+   *   'nej' när webbläsaren inte tillåter det, och 'annan' när en annan flik har
+   *   sparat något på platsen som den här inte har läst: då är inget gjort
    */
-  function spara(d) {
+  function spara(d, { behall = '', undan = () => {} } = {}) {
     try {
+      if (!orord(d.id)) return 'annan';
       if (!A.harInnehall(d)) { localStorage.removeItem(PLATS + d.id); return 'tomt'; }
-      localStorage.setItem(PLATS + d.id, JSON.stringify(packa(d, false)));
-      for (const p of sparade().slice(MANGA)) localStorage.removeItem(PLATS + p.id);
+      const nytt = localStorage.getItem(PLATS + d.id) === null;
+      const p = packa(d, false);
+      localStorage.setItem(PLATS + d.id, JSON.stringify(p));
+      laser(p);
+      const alla = nytt ? sparade() : [];
+      if (alla.length > MANGA) {
+        const aldst = alla.filter(x => x.id !== d.id && x.id !== behall).pop();
+        undan({ id: aldst.id, kvar: slang(aldst.id), p: aldst });
+      }
       return 'sparat';
     } catch {
       return 'nej';
     }
+  }
+
+  /** Ligger arbetet i webbläsaren, i den här flikens lydelse eller en annans? */
+  function finns(id) {
+    try { return localStorage.getItem(PLATS + id) !== null; } catch { return false; }
   }
 
   /** De sparade arbetena, packade, det senaste först. */
@@ -202,7 +234,9 @@ const KVOT_SRU_UTKAST = (() => {
    */
   function fristaende(d) {
     const kvar = sparade().find(p => p.id === d.id);
-    return !kvar || innehallet(packaUpp(kvar)) === innehallet(d) ? d : { ...d, id: A.nytt(d.deklaration, d.period).id };
+    if (kvar && innehallet(packaUpp(kvar)) !== innehallet(d)) return { ...d, id: A.nytt(d.deklaration, d.period).id };
+    if (kvar) laser(kvar);
+    return d;
   }
 
   /** Släng ett arbete. Det som låg där ges tillbaka, för den som ångrar sig. */
@@ -214,6 +248,11 @@ const KVOT_SRU_UTKAST = (() => {
     } catch {
       return null;   /* ingen lagring: då finns inget att slänga */
     }
+  }
+
+  /** Släng arbetet om ingen annan flik har sparat något i det. */
+  function slangEget(id) {
+    try { if (orord(id)) slang(id); } catch { /* ingen lagring */ }
   }
 
   function laggTillbaka(id, kvar) {
@@ -239,7 +278,7 @@ const KVOT_SRU_UTKAST = (() => {
     }
   }
 
-  return { packa, packaUpp, spara, sparade, fristaende, slang, laggTillbaka, minns, framme, PLATS };
+  return { packa, packaUpp, spara, sparade, finns, laser, fristaende, slang, slangEget, laggTillbaka, minns, framme, PLATS };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = KVOT_SRU_UTKAST;

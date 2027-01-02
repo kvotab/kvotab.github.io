@@ -71,7 +71,9 @@ need a browser.
 
 What is begun is kept in the browser's own storage on that computer, so that it
 is there the next time: up to ten works, each under `kvot-sru-utkast:` and its
-id. Personal identity numbers are taken out first, wherever they stand. A draft
+id. When one more comes the oldest gives way. The page says which, and that can
+be undone. Two tabs with the same work never write over each other: the one that
+saves something after the other has gets a place of its own. Personal identity numbers are taken out first, wherever they stand. A draft
 saved as a file has them. Opening a draft does not write over what the browser
 has of the same work: where the two differ, both are kept. Nothing is sent
 anywhere.
@@ -96,9 +98,11 @@ tests: they go through every account and every form of each edition.
 
 Some rules go by the year and are written by hand: the government borrowing rate
 and the years of birth for a sole trader's contributions, in
-`js/sru-forslag.js`, and the rates of tax, in `js/sru-rakna.js` and in the texts
-that name them. The tests say when the first two do not reach as far as the
-editions. A new rate of tax they cannot know of.
+`js/sru-forslag.js`, the rates of tax and the most in gifts that gives a tax
+reduction, in `js/sru-rakna.js`, and the texts that name such amounts, in
+`js/sru-hjalp.js`. A text there that differs between years is a function of the
+period. The tests say when the first two do not reach as far as the editions. A
+new rate of tax, or a new limit, they cannot know of.
 
 ## Licence
 

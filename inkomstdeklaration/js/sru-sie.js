@@ -108,6 +108,40 @@ const KVOT_SRU_SIE = (() => {
   };
 
   /**
+   * Ett belopp. Decimaltecknet ska vara en punkt, men det finns program som
+   * skriver ett komma, och som delar upp tusentalen.
+   *
+   * @returns {number} NaN när det inte går att läsa
+   */
+  function belopp(text) {
+    const t = text.replace(/\s/g, '');
+    if (!t) return NaN;
+    if (/^[+-]?\d{1,3}(\.\d{3})+,\d{1,2}$/.test(t)) return Number(t.replace(/\./g, '').replace(',', '.'));
+    if (/^[+-]?\d{1,3}(,\d{3})+\.\d{1,2}$/.test(t)) return Number(t.replace(/,/g, ''));
+    return Number(/^[+-]?\d+,\d{1,2}$/.test(t) ? t.replace(',', '.') : t);
+  }
+
+  /**
+   * Saldot i en post. "1 000.00" utan citattecken är två fält. Efter saldot får
+   * det stå en kvantitet, så fälten hör ihop bara när det inte kan vara en:
+   * kontot har ingen enhet, och fortsättningen har decimaler eller börjar på 0.
+   *
+   * @param {string[]} f - postens fält
+   * @param {boolean} harEnhet - har kontot en enhet för kvantiteter (#ENHET)?
+   * @returns {{text: string, delat: boolean}}
+   */
+  function saldot(f, harEnhet) {
+    const [forst = '', ...resten] = f.slice(3);
+    if (!harEnhet && /^[+-]?\d{1,3}$/.test(forst)) {
+      let n = 0;
+      while (/^\d{3}$/.test(resten[n])) n++;
+      const grupper = resten.slice(0, /^\d{3}[.,]\d{1,2}$/.test(resten[n]) ? n + 1 : n);
+      if (grupper.length > n || grupper.some(g => g[0] === '0')) return { text: [forst, ...grupper].join(' '), delat: true };
+    }
+    return { text: forst, delat: false };
+  }
+
+  /**
    * Läs filen.
    *
    * @param {string} text
@@ -124,6 +158,10 @@ const KVOT_SRU_SIE = (() => {
       varningar: [], fel: '',
     };
     const ib = new Map();
+    const enheter = new Set();
+    /* Posterna vars belopp inte går att läsa, och ett belopp som är delat av mellanslag. */
+    const olasta = [];
+    let delat = '';
     let poster = 0;
     let verifikationer = 0;
 
@@ -156,14 +194,19 @@ const KVOT_SRU_SIE = (() => {
             bok.sru.set(f[1], [...(bok.sru.get(f[1]) || []), f[2]]);
           }
           break;
+        case '#ENHET': enheter.add(f[1]); break;
         case '#UB': case '#IB': case '#RES': {
-          const saldo = Number(f[3]);
-          if (!f[2] || !f[3] || !Number.isFinite(saldo)) break;
           poster++;
           const mal = f[1] === '0'
             ? { '#UB': bok.ub, '#RES': bok.res, '#IB': ib }[post]
             : f[1] === '-1' ? { '#UB': bok.ubForra, '#RES': bok.resForra }[post] : null;
-          if (mal) mal.set(f[2], saldo);
+          /* Med en objektlista är det saldot för en del av kontot. */
+          if (!mal || (f[3] || '')[0] === '{') break;
+          const s = saldot(f, enheter.has(f[2]));
+          const saldo = belopp(s.text);
+          if (!f[2] || !Number.isFinite(saldo)) { olasta.push(rad.slice(0, 60)); break; }
+          if (s.delat) delat = delat || s.text;
+          mal.set(f[2], saldo);
           break;
         }
         default: break;
@@ -183,6 +226,7 @@ const KVOT_SRU_SIE = (() => {
       bok.fel = verifikationer
         ? 'Filen har verifikationer men inga saldon. Det är en fil för import mellan program '
           + '(SIE 4I). Exportera i stället årets bokföring med saldon, SIE typ 1 eller 4.'
+        : olasta.length ? `Beloppen i filen går inte att läsa, som i raden ${olasta[0]}`
         : 'Filen har inga saldon: posterna #UB och #RES saknas.';
     }
     if (!bok.ar) {
@@ -192,6 +236,14 @@ const KVOT_SRU_SIE = (() => {
     if (bok.valuta && bok.valuta !== 'SEK') {
       bok.varningar.push(`Bokföringen är förd i ${bok.valuta}. Deklarationen lämnas i kronor: `
         + 'räkna om beloppen, eller exportera filen i kronor.');
+    }
+    if (!bok.fel && olasta.length) {
+      bok.varningar.push(`${olasta.length > 1 ? `${olasta.length} saldon` : 'Ett saldo'} i filen går inte att läsa och räknas inte med. `
+        + `${olasta.length > 3 ? 'De första raderna är' : olasta.length > 1 ? 'Raderna är' : 'Raden är'} ${olasta.slice(0, 3).join(', ')}`);
+    }
+    if (delat) {
+      bok.varningar.push(`Filen har belopp med mellanslag i, som ${delat}. De är lästa som ett tal. `
+        + 'Jämför beloppen med bokföringen.');
     }
     if (bok.omfattar && bok.ar && bok.omfattar < bok.ar.till) {
       bok.varningar.push(`Filen är exporterad ${bok.omfattar}, innan räkenskapsåret slutar `

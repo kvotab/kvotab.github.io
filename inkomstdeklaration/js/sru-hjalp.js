@@ -31,10 +31,18 @@ const KVOT_SRU_HJALP = (() => {
     + 'bokförda avskrivningen läggs till på plusraden och avdraget dras av på minusraden.';
   const EJ_AVDRAG = 'Till exempel representation över avdragsramen, föreningsavgifter, gåvor, böter, '
     + 'skattetillägg och räntan på skattekontot.';
+  const avGava = (period) => EJ_AVDRAG + (period >= '2026P4'
+    ? ' Gåvor i pengar till mottagare som Skatteverket har godkänt kan ge skattereduktion, i 1.16.'
+    : period >= '2026P2' ? ' Gåvor i pengar som lämnats 2026 till mottagare som Skatteverket har godkänt kan ge '
+      + 'skattereduktion. Den begärs som en övrig upplysning, på blankett FRI.' : '');
   const SKATTEFRIA = 'Till exempel intäktsränta på skattekontot och vinster på svenska lotterier.';
 
+  /* En text som skiljer sig mellan åren är en funktion av perioden. */
   const TEXTER = {
     INK2: {
+      1581: 'Gåvor i pengar, minst 2 000 kronor vid varje tillfälle, till mottagare som Skatteverket har godkänt. '
+        + 'Skriv det som betalades under kalenderåret före det då deklarationen ska lämnas, högst 800 000 '
+        + 'kronor. Skatten minskar med 20,6 % av beloppet. Det som inte går att utnyttja i år går inte att spara.',
       7104: 'Överskottet från 4.15 på INK2S. Skatten är 20,6 % av beloppet, sedan det avrundats nedåt '
         + 'till närmaste tiotal.',
       7114: 'Underskottet från 4.16 på INK2S, med det som spärrats i 4.14c. Nästa år skrivs beloppet i 4.14a.',
@@ -83,7 +91,7 @@ const KVOT_SRU_HJALP = (() => {
       7750: 'Förlusten från 3.27 på INK2R.',
       7651: 'Den bokförda skatten från 3.25 på INK2R. Den är en kostnad i bokföringen men inte avdragsgill.',
       7652: 'Nedskrivning av aktier, andelar och liknande i 3.17 som inte är avdragsgill.',
-      7653: EJ_AVDRAG,
+      7653: avGava,
       7751: 'Bara koncernbidrag som bokförts direkt mot eget kapital. Står bidraget i 3.19 är det redan '
         + 'avdraget.',
       7764: EJ_BOKFORD_KOSTNAD,
@@ -258,7 +266,8 @@ const KVOT_SRU_HJALP = (() => {
         + 'överskott som den andre har redovisat.',
       7614: 'Fylls i av den som är medhjälpande make: den del av överskottet som du beskattas för.',
       7703: 'Den del av överskottet som din medhjälpande make beskattas för.',
-      7704: 'Till exempel resor mellan bostaden och arbetet, för den del som överstiger 15 000 kronor.',
+      7704: (period) => 'Till exempel resor mellan bostaden och arbetet, för den del som överstiger '
+        + `${period >= '2026P4' ? '15 000' : '11 000'} kronor.`,
       7604: 'En bokförd kostnad som inte får dras av, eller en intäkt som inte bokförts, när ingen annan rad '
         + 'passar.',
       7705: 'Underskottet i R48 på förra årets blankett.',
@@ -315,8 +324,11 @@ const KVOT_SRU_HJALP = (() => {
     7780: 'Förs till R18 på blankett NE.',
   });
 
-  /** Hjälptexten till en rad, eller ''. */
-  function hjalp(namn, kod) { return (TEXTER[namn] || {})[kod] || ''; }
+  /** Hjälptexten till en rad på blanketten för en period, eller ''. */
+  function hjalp(namn, kod, period) {
+    const text = (TEXTER[namn] || {})[kod] || '';
+    return typeof text === 'function' ? text(period) : text;
+  }
 
   return { hjalp };
 })();

@@ -236,7 +236,7 @@ const KVOT_SRU_VISA = (() => {
     if (lang) {
       const langd = cell.varde.length;
       return `<tr class="${klass}"><td colspan="${k.kolumner}" class="sru-brev"><label for="f-${b.id}-${f.kod}">${esc(f.text)}</label>
-        ${kontroll(b, f, cell, felet)}<p>${antal(langd, 'tecken', 'tecken')} av högst 4 000. ${esc(H.hjalp(b.namn, f.kod))}</p>${felet
+        ${kontroll(b, f, cell, felet)}<p>${antal(langd, 'tecken', 'tecken')} av högst 4 000. ${esc(H.hjalp(b.namn, f.kod, c.u.period))}</p>${felet
         ? `<span class="sru-radfel" id="fel-${b.id}-${f.kod}">${esc(mening(felet))}</span>` : ''}</td></tr>`;
     }
     return `${forsta}${koden}${forra}${falten}</tr>${oppen
@@ -260,7 +260,7 @@ const KVOT_SRU_VISA = (() => {
 
   function detaljen(c, b, f, cell, k) {
     const ut = [];
-    const hjalp = H.hjalp(b.namn, f.kod);
+    const hjalp = H.hjalp(b.namn, f.kod, c.u.period);
     /* Har raden förslag står beloppen där. */
     const hogst = c.r.hogst(b, f.kod);
     const grans = hogst && !c.r.forslag.some(g => g.block === b.id && g.kod === f.kod)
@@ -587,19 +587,20 @@ const KVOT_SRU_VISA = (() => {
     return d.toLocaleString('sv-SE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   }
 
+  const utkastnamn = (p) => (p.ident && p.ident.namn) || (p.bok && p.bok.namn) || 'Utan namn';
+
   function utkasten(lista) {
     if (!lista.length) return '';
     return `<h2>${lista.length === 1 ? 'Du har ett påbörjat arbete' : 'Du har påbörjade arbeten'}</h2><ul>${lista.map(p => {
-      const namn = (p.ident && p.ident.namn) || (p.bok && p.bok.namn) || 'Utan namn';
       const dek = S.deklaration(p.deklaration);
-      return `<li data-nyckel="u-${esc(p.id)}"><span><b>${esc(namn)}</b> ${esc(`${dek ? dek.namn : p.deklaration}, ${p.period}. Sparat ${narSparat(p.sparat)}.`)}</span>
+      return `<li data-nyckel="u-${esc(p.id)}"><span><b>${esc(utkastnamn(p))}</b> ${esc(`${dek ? dek.namn : p.deklaration}, ${p.period}. Sparat ${narSparat(p.sparat)}.`)}</span>
         <button type="button" class="sru-knapp liten" data-on-click="sru:ateruppta" data-id="${esc(p.id)}">Återuppta</button>
         <button type="button" class="sru-knapp liten" data-on-click="sru:slang" data-id="${esc(p.id)}">Släng</button></li>`;
     }).join('')}</ul>`;
   }
 
   return { esc, visat, kallan, namnet, kontona, attSe, kallkort, periodtext, flikarna, blad, attLaggaTill, utfallet,
-    avstamningen, forslagen, kontrollen, attForaIn, genvagar, perioderna, underskriften, utkasten, GRUND };
+    avstamningen, forslagen, kontrollen, attForaIn, genvagar, perioderna, underskriften, utkasten, utkastnamn, GRUND };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = KVOT_SRU_VISA;

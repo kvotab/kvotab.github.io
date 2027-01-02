@@ -17,6 +17,7 @@ const F = require('../js/sru-forslag.js');
 const C = require('../js/sru-kontroll.js');
 const A = require('../js/sru-arbete.js');
 const X = require('../js/sru-exempel.js');
+const H = require('../js/sru-hjalp.js');
 
 const TODAY = '2027-02-01';
 const SENDER = { samma: true, postnr: '75334', postort: 'Uppsala' };
@@ -189,6 +190,51 @@ check('INK1: an active business is on another row than a passive one', [x.v('INK
 const others = (orgnr) => calc(byHand('NE', [['NE', { 7400: '100000' }], ['NE', { 7400: '7' }, { orgnr, namn: 'B' }], ['INK1', {}]]));
 check("another person's form is kept apart, also before the number is written", [others('701063-2391').v('INK1', 1200), others('').v('INK1', 1200), others('640823-3234').v('INK1', 1200)], ['100000', '100000', '100007']);
 
+/* A business outside the EEA has a form NE of its own, and what it has on forms NEA goes there. */
+{
+  const ne = (...forms) => calc(byHand('NE', forms));
+  const twice = (y) => remarks(y, 'fel').filter(t => /två gånger/.test(t)).length;
+  const both = ne(['NE', { 7400: '100000' }], ['NE', { 7400: '7000', 7021: 'X', 7024: 'X' }], ['INK1', {}]);
+  check('two forms NE are right when one of them is for a business outside the EEA', [twice(both), both.v('INK1', 1200), both.v('INK1', 1250)], [0, '100000', '7000']);
+  check('but not two of the same kind, nor a third', [twice(ne(['NE', { 7400: '1' }], ['NE', { 7400: '1' }])), twice(ne(['NE', { 7400: '1', 7024: 'X' }], ['NE', { 7400: '1', 7024: 'X' }])),
+    twice(ne(['NE', { 7400: '1' }], ['NE', { 7400: '1', 7024: 'X' }], ['NE', { 7400: '1' }]))], [1, 1, 1]);
+  const spread = ne(['NE', { 7400: '1' }], ['NE', { 7400: '1', 7024: 'X' }], ['NEA', { 7400: '30' }], ['NEA', { 7400: '500', 7024: 'X' }], ['NEA', { 7500: '4' }]);
+  check('each NEA is on the NE of its own kind, and on that one only', [0, 1].map(n => [spread.v('NE', 7603, n), spread.v('NE', 7702, n)]), [['30', '4'], ['500', '']]);
+  const alone = ne(['NE', { 7400: '1' }], ['NEA', { 7400: '30' }], ['NEA', { 7400: '500', 7024: 'X' }]);
+  check('with one NE they are all on it', alone.v('NE', 7603), '530');
+  check('the deduction for contributions is offered on the one inside the EEA, whichever comes first', [both, ne(['NE', { 7400: '7000', 7024: 'X' }], ['NE', { 7400: '100000' }])].map(y => y.r.forslag.filter(g => g.kod === '7714').map(g => g.block)), [['b1'], ['b2']]);
+}
+
+/* ── Gifts ──────────────────────────────────────────────────────────────── */
+
+{
+  /* Skatteverket's own example: a surplus of 300 000 and a gift of 10 000. The tax is 61 800, and 2 060 less. */
+  const gifts = (over, gava, tax = {}) => calc(byHand('INK2', { INK2: { 1581: gava }, INK2R: { 7410: over, ...tax }, INK2S: {} }));
+  const outcome = (y) => y.r.utfall.filter(l => /^Skatt/.test(l.text)).map(l => [l.text, l.belopp]);
+  check('a gift takes 20,6 % of itself off the tax', outcome(gifts('300000', '10000')), [['Skattemässiga justeringar', 0], ['Skatt, 20,6 %', 61800], ['Skattereduktion för gåva', -2060]]);
+  check('and leads to its row', (l => [l.punkt, l.block, l.kod])(gifts('300000', '10000').r.utfall.find(l => /gåva/.test(l.text)) || {}), ['1.16', 'b1', '1581']);
+  const less = (...a) => (l => (l ? l.belopp : null))(gifts(...a).r.utfall.find(l => /gåva/.test(l.text)));
+  check('not more than the tax there is, nor for more than 800 000, and none without a surplus', [less('1000', '10000'), less('90000000', '900000'), less('-70000', '10000'), less('300000', '')], [-206, -164800, null, null]);
+  const tax = gifts('300000', '10000', { 7528: '59740' }).r.avstamning.find(a => a.id === 'skatt');
+  /* 300 000 − 59 740 are booked as the result, and the tax is put back in 4.3a */
+  check('the tax in the books goes together with it', [tax.rader, tax.skillnad, tax.lage], [[['20,6 % av överskottet', 61800], ['Skattereduktion för gåva, 1.16', -2060], ['Bokförd skatt, 3.25', 59740]], 0, 'ok']);
+
+  const book = (year, period, res = { 6993: 12000 }) => withBook(X.sie('INK2', period).replace(/#RAR 0 .*/, `#RAR 0 ${year[0]} ${year[1]}`)
+    .concat('\n#KONTO 6993 "Lämnade bidrag och gåvor"\n#KONTO 6970 "Gåva till Exempelhjälpen"\n#KONTO 7630 "Gåvor till personalen"\n', ...Object.entries(res).map(([k, v]) => `#RES 0 ${k} ${v}\n`)), period);
+  const offered = (...a) => calc(book(...a)).r.forslag.find(g => g.kod === '1581');
+  check('the account for gifts is offered as what the reduction is made of', (g => [g.namn, g.punkt, g.poster.map(p => [p.konto, p.belopp])])(offered(['20260101', '20261231'], '2026P4', { 6993: 12000, 6970: 3000, 7630: 500 }) || { poster: [] }), ['INK2', '1.16', [['6970', 3000], ['6993', 12000]]]);
+  check('accepted, it is on the row', calc(accept(book(['20260101', '20261231'], '2026P4'), '1581:6993')).v('INK2', 1581), '12000');
+  check('in a broken year it says which gifts count', [['20260101', '20261231'], ['20260501', '20270430']].map(y => / Det är gåvorna under kalenderåret som räknas/.test((offered(y, '2026P4') || {}).text)), [false, true]);
+  check('not on the forms before, where 1.16 is another thing', offered(['20250101', '20251231'], '2025P4') === undefined);
+}
+
+/* ── The help that goes by the year ─────────────────────────────────────── */
+
+check('gifts are told of on the row that is there for them, and beside what is not deducted', [/godkänt\./.test(H.hjalp('INK2', '1581', '2026P4')), ...['2025P4', '2026P1', '2026P2', '2026P3', '2026P4', '2027P1'].map(p => (/i 1\.16\.$/.test(H.hjalp('INK2S', '7653', p)) ? '1.16' : /på blankett FRI\.$/.test(H.hjalp('INK2S', '7653', p)) ? 'FRI' : ''))],
+  [true, '', '', 'FRI', 'FRI', '1.16', '1.16']);
+check('travel to work is deducted over 11 000 until 2025, and over 15 000 from 2026', ['2024P4', '2025P4', '2026P4', '2027P4'].map(p => /överstiger (.*) kronor/.exec(H.hjalp('NE', '7704', p))[1]), ['11 000', '11 000', '15 000', '15 000']);
+every('every text of help is a text, in each edition', ['2025P4', '2026P4'].flatMap(p => S.blanketter(p).flatMap(n => S.blankett(n, p).falt.map(f => [n, f.kod, p]))), ([n, k, p]) => (typeof H.hjalp(n, k, p) === 'string' && !/undefined|=>/.test(H.hjalp(n, k, p)) ? '' : `${n} ${k} ${p}`));
+
 /* ── The suggestions ────────────────────────────────────────────────────── */
 
 const sie = (year, ub, res, opening = {}) => ['#FLAGGA 0', '#ORGNR 559999-9991', '#FNAMN "Exempelbolaget AB"', '#FTYP AB', `#RAR 0 ${year[0]} ${year[1]}`,
@@ -314,7 +360,7 @@ const FAULTS = [
   ["a person's number for a company", { ident: { orgnr: '640823-3234', namn: 'A' } }, 'varning', /^Numret är ett personnummer/, 'orgnr'],
   ["a partnership's number", { ident: { orgnr: '969999-9992', namn: 'A' } }, 'varning', /börjar på 9, som för ett handelsbolag/, 'orgnr'],
   ['no name', { ident: { orgnr: '559999-9991', namn: '' } }, 'fel', /^Skriv namnet på den som deklarationen avser/, 'sru-namn'],
-  ['a name the file cannot hold', { ident: { orgnr: '559999-9991', namn: 'Łódź AB' } }, 'varning', /^Namnet har tecken som inte går att skriva i filen: Ł ź/, 'orgnr'],
+  ['a name the file cannot hold', { ident: { orgnr: '559999-9991', namn: 'Łódź AB' } }, 'varning', /^Namnet har tecken som inte går att skriva i filen: Ł ź/, 'sru-namn'],
   ['no postcode', { leverantor: { ...whole.leverantor, postnr: '' } }, 'fel', /skickar filerna saknas: postnummer/, 'lev-postnr'],
   ['a postcode that is none', { leverantor: { ...whole.leverantor, postnr: '1234' } }, 'fel', /^Postnumret ska ha fem siffror/, 'lev-postnr'],
   ['a telephone number that is too long', { leverantor: { ...whole.leverantor, telefon: '0123456789012345' } }, 'varning', /^Telefonnumret/, 'lev-telefon'],
@@ -347,6 +393,15 @@ const FAULTS = [
   ['the books of another year', { ar: { fran: '2026-02-01', till: '2026-11-30' } }, 'varning', /^Bokföringen är för året som slutar 2026-12-31/, 'ar'],
   ['a sign in the address that the file cannot hold', { leverantor: { ...whole.leverantor, adress: 'ul. Długa 1', kontakt: 'Şen' } }, 'varning', /^Uppgifterna om den som skickar har tecken som inte går att skriva i filen: ł Ş\.$/, 'lev-adress'],
   ['a sign in the name of another sender', { leverantor: { ...whole.leverantor, samma: false, orgnr: '556677-8899', namn: 'Łódź AB' } }, 'varning', /^Uppgifterna om den som skickar har tecken/, 'lev-namn'],
+  ['the sign # in the name', { ident: { orgnr: '559999-9991', namn: 'Nr #1 AB' } }, 'fel', /^Namnet får inte innehålla tecknet #\.$/, 'sru-namn'],
+  ['the sign # in the sender’s telephone number', { leverantor: { ...whole.leverantor, telefon: '018-1 #2' } }, 'fel', /^Uppgifterna om den som skickar får inte innehålla tecknet #\.$/, 'lev-telefon'],
+  ['the sign # in the sender’s name', { leverantor: { ...whole.leverantor, samma: false, orgnr: '556677-8899', namn: '#1' } }, 'fel', /^Uppgifterna om den som skickar får inte innehålla tecknet #/, 'lev-namn'],
+  ['the sign # in a letter', { block: [...whole.block, { id: 'b9', namn: 'FRI', ident: null, egna: { 99: 'Faktura #12' } }] }, 'fel', /^FRI .*får inte innehålla tecknet #\.$/],
+  ['a name on a form of someone else’s that the file cannot hold', { block: [...whole.block, { id: 'b9', namn: 'K10', ident: { orgnr: '640823-3234', namn: 'Zoë Łuk' }, egna: { 4511: '1' } }] }, 'varning', /^Namnet på den som K10 avser har tecken som inte går att skriva i filen: Ł\.$/, 'blad-namn'],
+  ['the sign # in it', { block: [...whole.block, { id: 'b9', namn: 'K10', ident: { orgnr: '640823-3234', namn: '#' }, egna: { 4511: '1' } }] }, 'fel', /^Namnet på den som K10 avser får inte innehålla tecknet #\.$/, 'blad-namn'],
+  ['more gifts than count', own('INK2', { 1581: '800 001' }), 'varning', /^INK2 1\.16 .*: 800\u00a0001 är för mycket\. Underlaget är högst 800\u00a0000 för ett kalenderår\.$/],
+  ['a gift too small to count', own('INK2', { 1581: '1999' }), 'varning', /^INK2 1\.16 .*: en gåva under 2 000 kronor ger ingen skattereduktion\.$/],
+  ['NE twice', { ...byHand('NE', [['NE', { 7400: '1' }], ['NE', { 7400: '1' }]]) }, 'fel', /^NE är med två gånger för samma nummer\. Ta bort den ena, eller kryssa för på den ena att verksamheten bedrivs utanför EES\.$/],
 ];
 for (const [label, change, level, said, place] of FAULTS) {
   const n = calc({ ...whole, ...change }).notes.find(y => said.test(y.text));

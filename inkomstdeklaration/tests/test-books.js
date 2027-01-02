@@ -50,6 +50,23 @@ const wrong = (...l) => SIE.las(lines(...l));
 check('not a SIE file', wrong('hej', '1;2;3').fel.slice(0, 36), 'Filen ser inte ut som en SIE-fil. Ex');
 check('entries only, for another program to import', wrong('#FLAGGA 0', '#SIETYP 4', '#VER A 1 20260101').fel.includes('(SIE 4I)'));
 check('rows that are cut short are passed over', SIE.las(lines('#FLAGGA 0', '#RAR 0 20260101 20261231', '#UB 0', '#UB 0 1930', '#UB 0 1940 x', '#UB 0 1910 5')).ub, { 1910: 5 });
+{
+  /* An amount as other programs write it, and what cannot be read. */
+  const read = (...rows) => { const b = SIE.las(lines('#FLAGGA 0', '#RAR 0 20260101 20261231', '#UB 0 1910 1', '#RES 0 3001 -1', ...rows)); return [Object.fromEntries(b.ub), b.varningar, b.fel]; };
+  const amount = (...text) => text.map(t => read(`#UB 0 1930 ${t}`)[0][1930]);
+  check('a decimal comma is a decimal point', amount('250,50', '-250,5', '+1,00', '"1 000,25"', '"-12 345 678,90"', '"1\u00a0000,25"'), [250.5, -250.5, 1, 1000.25, -12345678.9, 1000.25]);
+  check('and so it is where points or commas part the thousands', amount('1.000,25', '-12.345.678,90', '1,000.25', '12,345,678.90'), [1000.25, -12345678.9, 1000.25, 12345678.9]);
+  check('a file with a comma in every amount has them all', (b => [Object.fromEntries(b.ub), Object.fromEntries(b.res), Object.fromEntries(b.ubForra), b.fel, b.varningar])(SIE.las(lines('#FLAGGA 0', '#RAR 0 20260101 20261231', '#IB 0 1930 10,50', '#UB 0 1930 20,25', '#RES 0 3001 -20,25'))),
+    [{ 1930: 20.25 }, { 3001: -20.25 }, { 1930: 10.5 }, '', []]);
+  check('an amount in two fields is one', amount('1 000.00', '-12 345,50', '1 234 567.00', '1 000', '1 050 200'), [1000, -12345.5, 1234567, 1000, 1050200]);
+  check('and it is said, so that it can be compared with the books', read('#UB 0 1930 1 000.00')[1], ['Filen har belopp med mellanslag i, som 1 000.00. De är lästa som ett tal. Jämför beloppen med bokföringen.']);
+  check('but what comes after an amount can be a quantity', [...amount('500.00 100.00', '500 12', '500 0', '5000 100.00', '500 125'), read('#ENHET 1930 st', '#UB 0 1930 500 100.00')[0][1930], read('#UB 0 1930 500 125')[1]], [500, 500, 500, 5000, 500, 500, []]);
+  check('what cannot be read is named, and not counted', [read('#UB 0 1930 12x')[0], read('#UB 0 1930 12x')[1], read('#UB 0 1930 12x', '#RES 0 4010', '#UB -1 1930 1,000', '#RES 0 4020 -', '#IB 0 1940 5,-')[1]],
+    [{ 1910: 1 }, ['Ett saldo i filen går inte att läsa och räknas inte med. Raden är #UB 0 1930 12x'],
+      ['5 saldon i filen går inte att läsa och räknas inte med. De första raderna är #UB 0 1930 12x, #RES 0 4010, #UB -1 1930 1,000']]);
+  check('nothing is said of what is not used: another year, or a part of an account', read('#UB -2 1930 x', '#UB 0 1930 {1 "A"} 7', '#IB -1 1930 x')[1], []);
+  check('no amount that can be read: that is what it says', SIE.las(lines('#FLAGGA 0', '#RAR 0 20260101 20261231', '#UB 0 1930 x', '#RES 0 3001 y')).fel, 'Beloppen i filen går inte att läsa, som i raden #UB 0 1930 x');
+}
 check('where no Swedish letter decides it, a file is in the set the format prescribes', SIE.avkoda(new Uint8Array([0x41, 0xa7])).kodning, 'PC8');
 check('no balances at all', wrong('#FLAGGA 0', '#KONTO 1930 Bank').fel, 'Filen har inga saldon: posterna #UB och #RES saknas.');
 const YEAR = '#RAR 0 20260101 20261231';

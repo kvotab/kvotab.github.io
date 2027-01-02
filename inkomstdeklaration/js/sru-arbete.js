@@ -254,6 +254,30 @@ const KVOT_SRU_ARBETE = (() => {
   const huvudet = (block, deklaration) => block.find(b => S.deklaration(deklaration).blanketter.includes(b.namn)) || block[0];
 
   /**
+   * Har filen en förlust på 3.27 där raderna ger en vinst på 3.26 ska inte båda
+   * stå där. En uträknad rad som inte är i filen, och som inte får finnas
+   * tillsammans med en som är det, töms: filen gäller tills man ändrar det.
+   */
+  function utanMotsatta(d, med) {
+    let ny = d;
+    /* Det som töms på en blankett kan ge en annan summa på nästa. */
+    for (let varv = 0; varv < 4; varv++) {
+      const fore = ny;
+      const r = R.rakna(ny);
+      r.block.forEach((b, i) => {
+        const iFilen = (kod) => med[i].varden.get(kod);
+        for (const [kod, cell] of b.falt) {
+          const f = b.def && b.def.avKod.get(kod);
+          if (!f || cell.eget || !cell.varde || iFilen(kod)) continue;
+          if (P.bryter(f, iFilen).some(x => x.slag === 'uteslut')) ny = skriv(ny, b.id, kod, '', cell.auto);
+        }
+      });
+      if (ny === fore) break;
+    }
+    return ny;
+  }
+
+  /**
    * Öppna en BLANKETTER.SRU för att fortsätta på den.
    *
    * @param {Object[]} block - från KVOT_SRU.lasBlanketterSru()
@@ -289,6 +313,7 @@ const KVOT_SRU_ARBETE = (() => {
         if (cell.eget && cell.auto && cell.varde === cell.auto) d = aterstall(d, b.id, kod);
       }
     }
+    d = utanMotsatta(d, med);
     const andra = block.filter(b => b.period !== huvud.period);
     return { arbete: d, utanfor: andra.map(b => `${b.namn} för ${b.period}`) };
   }

@@ -145,15 +145,13 @@ const KVOT_SRU_PROVA = (() => {
     }
     if (typ === 'BetalningsAr') return /^\d{4}$/.test(t) ? ut(t) : ut('', 'ska vara ett årtal med fyra siffror');
     const max = /^Str_(\d+)$/.exec(typ);
+    const { text: rent, frammande } = S.filtext(t);
+    const brev = typ === 'Str_4000' ? S.brevtext(t) : rent;
+    if (frammande.length) return ut(brev, frammandeText(frammande));
+    if (brev.includes('#')) return ut(brev, 'får inte innehålla tecknet #');
     if (typ === 'Str_4000') {
-      const brev = S.brevtext(t);
-      const frammande = S.filtext(t).frammande;
-      if (frammande.length) return ut(brev, frammandeText(frammande));
       return brev.length > 4000 ? ut(brev, `får vara högst 4 000 tecken och är ${visaTal(brev.length)}`) : ut(brev);
     }
-    const { text: rent, frammande } = S.filtext(t);
-    if (frammande.length) return ut(rent, frammandeText(frammande));
-    if (rent.includes('#')) return ut(rent, 'får inte innehålla tecknet #');
     if (max && rent.length > Number(max[1])) {
       return ut(rent, `får vara högst ${max[1]} tecken och är ${rent.length}`);
     }

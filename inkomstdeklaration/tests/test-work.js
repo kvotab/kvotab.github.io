@@ -179,6 +179,20 @@ for (const d of DECLARATIONS) {
   check('a total that is not the sum of its rows stays as the file has it', (c => [c.varde, c.eget, c.auto])(cellOf(other, 'b3', '7670')), ['99', true, cellOf(withBook('INK2'), 'b3', '7670').varde]);
 }
 {
+  /* A file that says there was a loss, where its rows make a profit: what it has not got is not put beside it. */
+  const file = (forms) => S.blanketterSru(Object.entries(forms).map(([namn, codes]) => ({ namn, period: '2026P4', varden: new Map(Object.entries({ 7011: '20260101', 7012: '20261231', ...codes })), ident: null })), { orgnr: '559999-9991', namn: 'x', ...stamp });
+  const open = (text) => A.oppnaBlanketter(S.lasBlanketterSru(text).block).arbete;
+  const uppgifter = (text) => text.match(/#(BLANKETT|UPPGIFT) .*/g).map(l => l.trim());
+  const pairs = (w) => calc(w).notes.filter(n => /båda vara ifyllda/.test(n.text)).length;
+  const loss = file({ INK2: { 7114: '5' }, INK2R: { 7410: '100', 7550: '5' }, INK2S: { 7750: '5', 7770: '5' } });
+  check('the other one of two rows is not worked out beside the one in the file', [uppgifter(fileOf(open(loss))), pairs(open(loss))], [uppgifter(loss), 0]);
+  const profit = file({ INK2: { 7104: '5' }, INK2R: { 7511: '100', 7450: '5' }, INK2S: { 7650: '5', 7670: '5' } });
+  check('a profit as little as a loss', [uppgifter(fileOf(open(profit))), pairs(open(profit))], [uppgifter(profit), 0]);
+  const schema = open(file({ INK2R: { 7410: '100', 7550: '5' } }));
+  check('and it can be had back', [firstOf(schema, 'INK2R').egna[7450], cellOf(A.aterstall(schema, 'b1', '7450'), 'b1', '7450').varde], ['', '100']);
+  check('what the file says nothing of is worked out', (c => [c.varde, c.eget])(cellOf(open(file({ INK2R: { 7410: '100' } })), 'b1', '7450')), ['100', false]);
+}
+{
   const opened = A.oppnaBlanketter(S.lasBlanketterSru(fileOf(withBook('INK2'))).block).arbete;
   check('a form added to an opened file has a place of its own', A.laggTill(opened, 'N9').arbete.block.map(b => b.id), ['b1', 'b2', 'b3', 'b4']);
   const both = `${fileOf(withBook('INK2'))}`.replace('#FIL_SLUT', '') + fileOf(withBook('INK2', '2025P4'));
@@ -358,6 +372,61 @@ check('emptied, it is not kept any longer', [U.spara(A.nytt('INK2', '2026P4', 'x
   check('what the tab had open', (({ utkast, flik }) => [utkast.id, flik])(U.framme()), ['a10', 1]);
   U.slang('a10');
   check('is nothing when it is gone', U.framme(), null);
+}
+{
+  /* The eleventh: one gives way, and it is said which, so that it can be had back. */
+  local = storage();
+  setStorage('localStorage', local);
+  const realDate = Date;
+  let clock = realDate.UTC(2027, 1, 1);
+  globalThis.Date = class extends realDate { constructor(...a) { super(...(a.length ? a : [clock += 60000])); } };
+  const gone = [];
+  const keep = (id, more = {}) => U.spara({ ...start, id }, { undan: (u) => gone.push(u), ...more });
+  const ids = () => U.sparade().map(p => p.id).join();
+  for (let i = 0; i < 10; i++) keep(`b${i}`);
+  check('up to ten nothing is said', gone, []);
+  const oldest = local.getItem(`${U.PLATS}b0`);
+  keep('b10');
+  check('the eleventh: which one gave way, and all there was of it', [gone.map(u => [u.id, u.p.ident.namn]), gone[0].kvar === oldest, U.finns('b0'), U.finns('b10')], [[['b0', start.ident.namn]], true, false, true]);
+  U.laggTillbaka(gone[0].id, gone[0].kvar);
+  keep('b10');
+  keep('b5');
+  check('put back, it stays when another that is there is saved', [gone.length, U.sparade().length, U.finns('b0')], [1, 11, true]);
+  keep('b11', { behall: 'b0' });
+  check('one that is to be kept is not the one to go', [gone[1].id, U.finns('b0')], ['b1', true]);
+  keep('b12');
+  check('and one goes for each that comes', [gone.map(u => u.id).join(), U.sparade().length], ['b0,b1,b0', 11]);
+  check('the latest is never the one', ids().startsWith('b12,b11'), true);
+  globalThis.Date = realDate;
+}
+{
+  /* Two tabs have a storage in common, and each its own memory of what it has read there. */
+  local = storage();
+  setStorage('localStorage', local);
+  const at = require.resolve('../js/sru-utkast.js');
+  const first = require.cache[at];
+  delete require.cache[at];
+  const other = require(at);
+  require.cache[at] = first;
+  const kept = () => U.sparade().map(p => p.ident.namn).sort();
+  const named = (namn, id = 'x') => ({ ...start, id, ident: { ...start.ident, namn } });
+  const slow = () => { const t = Date.now(); while (Date.now() - t < 2); };
+  check('a work saved here, and again', [U.spara(named('Ett')), U.spara(named('Två')), kept()], ['sparat', 'sparat', ['Två']]);
+  check('another tab that has not read it does not write over it', [other.spara(named('Tre')), kept()], ['annan', ['Två']]);
+  check('nor empty it', [other.spara(A.nytt('INK2', '2026P4', 'x')), kept()], ['annan', ['Två']]);
+  other.slangEget('x');
+  check('nor throw it away when it undoes something of its own', kept(), ['Två']);
+  slow();
+  other.laser(other.sparade()[0]);
+  check('having read it, it can go on with it', [other.spara(named('Fyra')), kept()], ['sparat', ['Fyra']]);
+  check('and then it is this one that has to keep off', [U.spara(named('Fem')), kept()], ['annan', ['Fyra']]);
+  U.slang('x');
+  check('thrown away on purpose, it can be saved here again', [U.spara(named('Fem')), kept()], ['sparat', ['Fem']]);
+  U.slangEget('x');
+  check('and what is one’s own can be taken back', kept(), []);
+  U.spara(named('Sex'));
+  const same = other.fristaende(other.packaUpp(other.sparade()[0]));
+  check('a draft from a file that is what the browser has goes on in its place', [same.id, other.spara(same)], ['x', 'sparat']);
 }
 {
   /* A draft opened from a file, when the browser has that work already. */

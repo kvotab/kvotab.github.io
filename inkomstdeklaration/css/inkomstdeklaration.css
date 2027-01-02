@@ -362,8 +362,9 @@ table.sru-perioder { border-collapse: collapse; font-size: .84rem; }
 /* ── Över sidan: besked, frågor och filer som dras in ────────────────────── */
 
 .sru-besked { position: fixed; bottom: calc(var(--footer-height) + 14px); left: 50%; z-index: 30; display: flex; align-items: center; gap: 14px; box-sizing: border-box;
-  max-width: calc(100vw - 24px); padding: 9px 10px 9px 16px; transform: translateX(-50%); border-radius: 8px; background: var(--header-bg); color: var(--header-text);
+  width: max-content; max-width: calc(100% - 24px); padding: 9px 10px 9px 16px; transform: translateX(-50%); border-radius: 8px; background: var(--header-bg); color: var(--header-text);
   box-shadow: 0 6px 22px rgba(0, 0, 0, .3); font-size: .88rem; line-height: 1.4; }
+#sru-besked-text { min-width: 0; overflow-wrap: anywhere; }
 .sru-besked button { flex: none; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-kvot-bright); font: 600 .88rem/1.2 var(--font-sans); cursor: pointer; }
 .sru-besked button:last-child { color: inherit; font-size: 1.1rem; }
 .sru-besked button:hover { background: rgba(255, 255, 255, .12); }

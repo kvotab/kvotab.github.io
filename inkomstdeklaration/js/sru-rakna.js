@@ -157,6 +157,10 @@ const KVOT_SRU_RAKNA = (() => {
   });
   const BOLAGETS_FOND = 0.25;
 
+  /* Gåvorna som ger skattereduktion, högst så mycket för ett kalenderår
+     (inkomstskattelagen 67 kap.). Reduktionen är lika stor del som skatten. */
+  const GAVOTAK = 800000;
+
   const tal = (cell) => (cell && cell.tal) || 0;
   const tecknad = (falt, belopp) => (falt.tecken === '-' ? -belopp : belopp);
   const ren = (datum) => String(datum || '').replace(/\D/g, '');
@@ -463,7 +467,10 @@ const KVOT_SRU_RAKNA = (() => {
     };
 
     function overforing(b, [namn, koder, alla]) {
-      const kallor = syskon(b, namn);
+      /* En verksamhet utanför EES har en egen NE, och dess NEA förs dit. */
+      const utanfor = (x) => !!(hamta(x, '7024') || {}).varde;
+      const delat = b.namn === 'NE' && namn === 'NEA' && syskon(b, 'NE').some(x => utanfor(x) !== utanfor(b));
+      const kallor = syskon(b, namn).filter(x => !delat || utanfor(x) === utanfor(b));
       return (alla ? kallor : kallor.slice(0, 1)).flatMap(k => koder.map(kod => del(k, kod))).filter(Boolean);
     }
 
@@ -569,12 +576,23 @@ const KVOT_SRU_RAKNA = (() => {
       if (u.deklaration === 'INK2') {
         lista.push({ text: 'Skatt, 20,6 %', belopp: berakna(slut), slag: 'uträknat' });
         const ink2 = syskon(b, 'INK2')[0];
+        const gava = gavan(b, berakna(slut));
+        if (gava) {
+          lista.push({ text: 'Skattereduktion för gåva', punkt: '1.16', belopp: -gava, slag: 'uträknat', block: ink2.id, kod: '1581' });
+        }
         const underlag = ink2 ? tal(hamta(ink2, '7132')) : 0;
         if (underlag) {
           lista.push({ text: 'Särskild löneskatt, 24,26 %', belopp: skattPa(underlag, LONESKATT), slag: 'uträknat' });
         }
       }
       return lista;
+    }
+
+    /** Skattereduktionen för gåvorna i 1.16 på INK2. Den blir aldrig större än skatten. */
+    function gavan(b, skatt) {
+      const ink2 = syskon(b, 'INK2')[0];
+      const underlag = ink2 ? Math.max(tal(hamta(ink2, '1581')), 0) : 0;
+      return Math.min(skattPa(Math.min(underlag, GAVOTAK), BOLAGSSKATT), skatt);
     }
 
     /** Resultatet enligt raderna, och om det är bokfört, för den som stämmer av. */
@@ -650,9 +668,11 @@ const KVOT_SRU_RAKNA = (() => {
         if (!hamta(b, '7670').varde && !hamta(b, '7770').varde) continue;
         if (!over && !bokford) continue;
         const skatt = berakna(over);
-        const skillnad = bokford - skatt;
+        const gava = gavan(b, skatt);
+        const skillnad = bokford - (skatt - gava);
         ut2.push({ id: 'skatt', block: b.id, titel: 'Skatten',
-          rader: [['20,6 % av överskottet', skatt], ['Bokförd skatt, 3.25', bokford]], skillnad,
+          rader: [['20,6 % av överskottet', skatt], ...(gava ? [['Skattereduktion för gåva, 1.16', -gava]] : []),
+            ['Bokförd skatt, 3.25', bokford]], skillnad,
           lage: Math.abs(skillnad) <= AVRUNDNING ? 'ok' : 'obs',
           text: Math.abs(skillnad) <= AVRUNDNING ? '' : bokford
             ? 'Den bokförda skatten bygger på ett annat resultat än 4.15, eller innehåller skatt '
@@ -714,7 +734,7 @@ const KVOT_SRU_RAKNA = (() => {
     });
   }
 
-  return { rakna, filblock, harInnehall, skatt: berakna, AVRUNDNING };
+  return { rakna, filblock, harInnehall, skatt: berakna, AVRUNDNING, GAVOTAK };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = KVOT_SRU_RAKNA;
