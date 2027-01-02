@@ -52,12 +52,17 @@ function chartDialogSize() {
     };
 }
 
-/* Below the narrow screens' width the window is not a window: it fills the
-   screen, and the size and position jQuery UI writes onto it are overridden
-   in rdc.css. Dragging and resizing a window that covers the screen can only
-   move it off the screen, so on a phone neither is offered. */
+/* On a phone's screen, held upright or sideways, the window is not a window: it
+   fills the screen, and the size and position jQuery UI writes onto it are
+   overridden in rdc.css, whose breakpoint this is. */
+function chartFillsScreen() {
+    return window.matchMedia('(max-width: 600px), (max-width: 960px) and (max-height: 480px)').matches;
+}
+
+/* Dragging and resizing a window that covers the screen can only move it off
+   the screen, so there neither is offered. */
 function fitChartDialogToScreen() {
-    const full = isNarrowScreen();
+    const full = chartFillsScreen();
     CHARTDIALOG.dialog('option', 'draggable', !full);
     CHARTDIALOG.dialog('option', 'resizable', !full);
     if (full) return;
@@ -160,7 +165,7 @@ function chartIsOpen() {
 /* Only while it is actually covering the screen: on a desktop the chart is a
    window beside the page, and the page keeps its own controls. */
 function renderChartFullscreen() {
-    document.body.classList.toggle('chart-fullscreen', chartIsOpen() && isNarrowScreen());
+    document.body.classList.toggle('chart-fullscreen', chartIsOpen() && chartFillsScreen());
 }
 window.addEventListener('resize', renderChartFullscreen);
 
@@ -175,12 +180,36 @@ function renderChartToggle() {
     button.title = label;
 }
 
+/* What has the keyboard, if it is outside the window; where a text is being
+   typed there, only if that is asked for. */
+function keyboardElsewhere(typing) {
+    var at = document.activeElement;
+    if (!at || at === document.body || CHARTDIALOG.dialog('widget')[0].contains(at)) return null;
+    return !typing || isTyping({ target: at }) ? at : null;
+}
+
 /* Closing because there is nothing to show is not the user saying anything,
-   so it must not be recorded as their choice. */
+   so it must not be recorded as their choice. Nor does it move the keyboard:
+   jQuery UI gives it back to what had it when the window opened, which takes
+   the rest of a name being typed in the search to somewhere else. */
 function closeChartItself() {
     if (!chartIsOpen()) return;
+    var at = keyboardElsewhere(false);
+    if (at) CHARTDIALOG.dialog('instance').opener = $(at);
     chartClosingItself = true;
     CHARTDIALOG.dialog('close');
+}
+
+/* Opening because there is something to show leaves the keyboard in a field
+   where a text is being typed: a field left commits what it holds. */
+var chartOpensAside = false;
+function openChartItself() {
+    chartOpensAside = !!keyboardElsewhere(true);
+    var itself = CHARTDIALOG.dialog('instance');
+    if (chartOpensAside) itself._focusTabbable = function () {};
+    CHARTDIALOG.dialog('open');
+    delete itself._focusTabbable;
+    chartOpensAside = false;
 }
 
 function toggleChart() {
@@ -208,6 +237,7 @@ CHARTDIALOG.on('dialogopen', function () {
       takes it instead; it carries tabIndex -1 for exactly this, and Escape and
       Tab both still work from there.
     */
+    if (chartOpensAside) return;
     var frame = CHARTDIALOG.closest('.ui-dialog');
     if (frame.length) frame[0].focus({ preventScroll: true });
 });
@@ -363,9 +393,10 @@ function chartAxis(title, type, dark) {
     };
 }
 
-/* The theme changed: the chart on show in its colours. */
+/* The theme changed: the chart on show in its colours. Behind the table it is
+   drawn when its tab is pressed. */
 onThemeChange(function () {
-    if (!CHARTDIALOG[0].data || !chartIsOpen()) return;
+    if (!CHARTDIALOG[0].data || !chartIsOpen() || chartTab !== 'chart') return;
     if (chartRun && inventoryGiven()) drawChart(); else drawEmptyChart();
 });
 
@@ -576,7 +607,7 @@ function runAndUpdateChart() {
     refreshCard();
     CHARTDIALOG[0].classList.toggle('is-empty', !given);
     if (!given && chartChoice !== true) { closeChartItself(); return; }
-    if (chartChoice !== false && !chartIsOpen()) CHARTDIALOG.dialog('open');
+    if (chartChoice !== false && !chartIsOpen()) openChartItself();
     /* Nothing to draw into: a window that is down has no size, and Plotly
        cannot lay a chart out against one. It is redrawn when it comes back. */
     if (!chartIsOpen()) return;

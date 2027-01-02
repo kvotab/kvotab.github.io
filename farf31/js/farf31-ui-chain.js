@@ -15,7 +15,7 @@
 
   let index = null;
   async function data() {
-    if (!index) { await F.script('./resources/js/rndecaydata.js?v=20260911'); index = D.indexOf(decaydata); }
+    if (!index) { await F.script('./resources/js/rndecaydata.js?v=20270102'); index = D.indexOf(decaydata); }
     return index;
   }
 

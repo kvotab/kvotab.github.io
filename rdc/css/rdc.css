@@ -1695,6 +1695,10 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
 	margin: 1.5em 0 .4em;
 	scroll-margin-top: 12px;
 }
+/* It has the keyboard when it is gone to, and is no control. */
+.help-dialog h3[id^="help-"]:focus {
+	outline: none;
+}
 .help-dialog p {
 	margin: 0 0 .8em;
 }
@@ -2346,10 +2350,23 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
     box-shadow: 0 -6px 26px rgba(0, 0, 0, .28);
   }
 
+  /* You are either in the list or on the graph, never both. While the list is
+     up it covers the whole area, so a control for the graph's chart would be
+     underneath it — reachable by Tab, invisible to everyone else. */
+  body:not(.tree-collapsed) .chart-toggle,
+  body:not(.tree-collapsed) .graph-zoom,
+  body:not(.tree-collapsed) .time-strip {
+    display: none;
+  }
+}
+/* A phone's screen, held upright or sideways (rdc-chart.js's chartFillsScreen()):
+   a window on the second would have a few millimetres for its chart. */
+@media (max-width: 600px), (max-width: 960px) and (max-height: 480px) {
   /*
     The chart becomes a screen rather than a window. It covers the header and
     the footer too: the × in its own bar is the way out, and the alternative
-    is a 390px-wide plot with a strip of site furniture round it.
+    is a 390px-wide plot, or one 35px high on a phone held sideways, with a
+    strip of site furniture round it.
 
     jQuery UI writes the size and position it computed straight onto the
     element, so every one of these has to be !important to get past it — an
@@ -2396,14 +2413,6 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
     min-height: 0 !important;
   }
 
-  /* You are either in the list or on the graph, never both. While the list is
-     up it covers the whole area, so a control for the graph's chart would be
-     underneath it — reachable by Tab, invisible to everyone else. */
-  body:not(.tree-collapsed) .chart-toggle,
-  body:not(.tree-collapsed) .graph-zoom,
-  body:not(.tree-collapsed) .time-strip {
-    display: none;
-  }
   /* Over the chart as a screen (10001). */
   body .info-panel {
     z-index: 10002;
@@ -2421,6 +2430,22 @@ html[data-theme="dark"] #chartdialog .modebar-btn path {
   body.chart-fullscreen .nav-toggle,
   body.chart-fullscreen #menu {
     display: none;
+  }
+}
+/* Sideways the height is the plot's: a setting's name stands beside it. */
+@media (min-width: 601px) and (max-width: 960px) and (max-height: 480px) {
+  #chartdialog .chart-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #chartdialog .chart-label-line {
+    flex: none;
+    margin-bottom: 0;
+  }
+  #chartdialog .chart-field > :not(.chart-label-line) {
+    flex: 1;
+    min-width: 0;
   }
 }
 /* The narrowest phones: the database's name in full beside its buttons. */

@@ -95,10 +95,32 @@ check('decay modes as the ICRP 107 file writes them, the rest as ENSDF does',
   const taken = new Set([...db.dcc.values()].map((d) => d.name));
   check('nearly every ICRP 107 radionuclide gives its coefficients to an ENSDF state', [taken.size, radio.length], (v) => v[0] >= 1240 && v[1] === 1252);
   const dcc = (n) => { const s = db.states.get(n); const d = db.dcc.get(`${s.z},${s.a},${s.k}`); return d ? [d.name, d.ing, d.ext] : null; };
-  check('238U takes its own: 4.5e-8 Sv/Bq on ingestion, 9.2e-22 external', dcc('U-238'), ['U-238', 4.5e-8, 9.2e-22]);
+  check('238U takes its own: 4.5e-8 Sv/Bq on ingestion, 8.22e-22 external', dcc('U-238'), ['U-238', 4.5e-8, 8.22e-22]);
   check('an isomer takes the ICRP 107 isomer with its half-life: 178m2Hf is Hf-178m, 192m2Ir is Ir-192n', [dcc('Hf-178m2')[0], dcc('Ir-192m2')[0]], ['Hf-178m', 'Ir-192n']);
   check('ICRP 107 calls 178Ta\'s 2.36 h state the isomer; ENSDF its ground state, which takes those coefficients', dcc('Ta-178')[0], 'Ta-178m');
   check('a state that ICRP 107 does not have takes none (209Bi, 212m1Bi)', [dcc('Bi-209'), dcc('Bi-212m1')], [null, null]);
+}
+
+/* ── Fission ────────────────────────────────────────────────────────── */
+/* ENSDF names a fission branch and nothing more: what it gives off is worked
+   out, by the formulas ICRP 107's own radiations of fission were made with. So
+   a nuclide that hardly does anything else has ICRP 107's energies. */
+{
+  const same = (a, b, off) => Math.abs(a / b - 1) < off;
+  const of = (n) => { const made = R.chain(db, n, { life: 'all' }).root, icrp = decaydata.find((d) => d.name === n); return [made, icrp, R.fissionPerDecay(icrp)]; };
+  check('Cf-254, Cm-250 and Fm-256 give off what ICRP 107 says: gamma rays, beta particles, and the fragments and neutrons',
+    ['Cf-254', 'Cm-250', 'Fm-256'].filter((n) => { const [e, i, heavy] = of(n); return !(same(e.Photon_energy, i.Photon_energy, 1e-3) && same(e.Electron_energy, i.Electron_energy, 1e-3) && same(e.Fission_energy, heavy, 1e-3) && e.energyKnown && e.energyEstimated); }), []);
+  check('... and one that is not in ICRP 107, by the same formulas: 217 MeV of Rf-256\'s fragments and neutrons', R.chain(db, 'Rf-256', {}).root, (r) => Math.abs(r.Fission_energy - 217.4) < 0.5 && r.energyEstimated);
+  check('a trace of fission leaves the energies as known as they were: U-238', R.chain(db, 'U-238', {}).root, (r) => r.Fission_energy > 9e-5 && r.Fission_energy < 1e-4 && r.energyKnown && !r.energyEstimated && r.fissionKnown);
+  check('a state that only splits has no other energies to miss: Cf-256', R.chain(db, 'Cf-256', {}).root, (r) => r.energyKnown && r.Fission_energy > 190);
+  check('a share of fissions nobody has measured is not known: Cf-251', R.chain(db, 'Cf-251', {}).root, (r) => r.Fission_energy === 0 && !r.fissionKnown && r.energyKnown);
+  const icrp = R.icrpDatabase(decaydata);
+  check('the same of ICRP 107\'s chains cut short: Cf-252 its own fissions, and no gamma rays or beta particles twice', [R.chain(icrp, 'Cf-252', { life: 'all' }).root, decaydata.find((d) => d.name === 'Cf-252')],
+    ([r, d]) => same(r.Fission_energy, R.fissionPerDecay(d), 1e-9) && r.Photon_energy === d.Photon_energy && r.Electron_energy === d.Electron_energy);
+  /* Es-254 with members under a year left out: Fm-254, which it carries, splits too. */
+  const cut = R.chain(icrp, 'Es-254m', { life: '1y' }).root, own = (n) => R.fissionPerDecay(decaydata.find((d) => d.name === n));
+  const want = own('Es-254m') + cut.carried.reduce((sum, c) => sum + c.share * own(c.name), 0);
+  check('... and of the members left out below it, by their shares: Es-254m with Fm-254', [cut.Fission_energy, want, own('Es-254m')], ([a, b, c]) => same(a, b, 1e-9) && a > 1.5 * c);
 }
 
 /* ── Members left out ───────────────────────────────────────────────── */
@@ -172,7 +194,19 @@ for (const opt of [{}, { life: '1y', minBranch: '1e-6' }]) {
     for (const nd of made.chain.nodes) {
       if (nd.kind !== 'state' || !nd.st || nd.st.st) continue;
       const r = recs.get(R.nameOf(nd.z, nd.a, nd.k, nd.nuc));
-      const em = C.chainEmission(db.idx, nd).v;
+      const em = C.chainEmission(db.idx, nd).v.slice();
+      /* With what the fissions of it, and of the members it carries, give off. */
+      for (const c of [{ z: nd.z, a: nd.a, k: nd.k, f: 1 }, ...(nd.carried || [])]) {
+        const of = db.idx.get(c.z, c.a).s[c.k];
+        for (const [mode, pct, , , op] of of.br || []) {
+          if (!/SF$/.test(mode)) continue;
+          const counted = C.countedAs(of).find((b) => b.mode === mode);
+          const share = c.f * (pct === null || C.isLimit(op) ? counted.counts : Math.min(100, pct)) / 100;
+          const e = R.fissionEnergies(c.z - ({ SF: 0, 'B-SF': -1 }[mode] ?? 1), c.a);
+          em[1] += share * e.electron;
+          em[2] += share * e.photon;
+        }
+      }
       if (Math.abs(r.Alpha_energy - em[0]) + Math.abs(r.Electron_energy - em[1]) + Math.abs(r.Photon_energy - em[2]) > 1e-12) energies++;
       if (nd.st.ts > 0 && Math.abs(r.Halflife_y * R.YEAR - nd.st.ts) > 1e-9 * nd.st.ts) years++;
     }
@@ -184,7 +218,7 @@ for (const opt of [{}, { life: '1y', minBranch: '1e-6' }]) {
   check(`${what}: every chain starts from its own record`, rooted, chains);
   check(`${what}: every arrow ends at a member of the chain, or in fission`, missingEnds, 0);
   check(`${what}: the arrows move the shares ensdf-core.js's decay system moves`, [shares, examples], [0, []]);
-  check(`${what}: the energies per decay are chainEmission()'s, the half-lives the file's`, [energies, years], [0, 0]);
+  check(`${what}: the energies per decay are chainEmission()'s and their fissions', the half-lives the file's`, [energies, years], [0, 0]);
   check(`${what}: no two circles of a chain touch`, touching, 0);
 }
 

@@ -19,9 +19,10 @@ function cardIsOpen() {
 /* The mark on the graph goes with it; the arrow keys go on from its member.
    A chain moved for the card alone, to show the member beside it, moves back. */
 var cardMoved = null;   // {from, to}: where the chain was before the card, and since
-function hideCard() {
+function hideCard(toGraph) {
     if (CARD.hidden) return;
-    var hadFocus = CARD.contains(document.activeElement);
+    /* A browser that gives a pressed button no keyboard (Safari) has it nowhere. */
+    var hadFocus = toGraph === true || CARD.contains(document.activeElement);
     CARD.hidden = true;
     cardName = null;
     CY.nodes('.current').removeClass('current');
@@ -80,14 +81,25 @@ function cardParents(rec) {
 }
 
 /* The energies of a decay, in MeV: what is not given says so rather than 0,
-   and what the data sets give only a part of is at least so much. */
+   and what the data sets give only a part of is at least so much. What a
+   fission's fragments and neutrons carry has a line where there are fissions. */
 function cardEnergies(rec) {
-    var whole = rec.energyKnown !== false;
-    if (!whole && !(quantityFactor(rec, 'Total_energy') > 0)) return [make('p', 'card-none', 'The decay data sets give no energies.')];
+    var whole = rec.energyKnown !== false, fission = fissionEnergy(rec), all = energyPerDecay(rec);
+    if (!whole && !(all > 0)) return [make('p', 'card-none', 'The decay data sets give no energies.')];
     var sign = !whole ? '\u2265 ' : rec.energyEstimated ? '\u2248 ' : '';
-    var line = function (value) { return value > 0 ? sign + numberText(value, 4) + ' MeV' : '\u2013'; };
-    return [cardFacts([['Alpha', line(rec.Alpha_energy)], ['Electrons, beta too', line(rec.Electron_energy)], ['Photons', line(rec.Photon_energy)],
-        ['Together', line(quantityFactor(rec, 'Total_energy'))]])];
+    var line = function (value, mark) { return value > 0 ? mark + numberText(value, 4) + ' MeV' : '\u2013'; };
+    var unsure = rec.fissionKnown === false && !(fission > 0);
+    return [cardFacts([['Alpha', line(rec.Alpha_energy, sign)], ['Electrons, beta too', line(rec.Electron_energy, sign)], ['Photons', line(rec.Photon_energy, sign)],
+        ['Fission fragments, neutrons', unsure ? 'not known' : fission > 0 ? line(fission, DB.ensdf ? '\u2248 ' : '') : null],
+        ['Together', line(all, unsure ? '\u2265 ' : sign)]])];
+}
+
+/* The share of the start's decays that come through a member, in words: one
+   on a way with no percentage has at least what the other ways bring. */
+function reachedText(system, start, name) {
+    var i = system.at.get(name), share = Math.min(1, sharesReaching(system, start)[i]), open = sharesOpen(system, start)[i] && share < 0.99995;
+    if (open && !(share > 0)) return 'a share of ' + start + '\u2019s decays that is not known';
+    return (open ? '\u2265 ' : '') + (share > 0 ? formatBR(share) : '0%') + ' of ' + start + '\u2019s decays';
 }
 
 /* The member's part in this chain: how much of the start's decays comes
@@ -96,8 +108,7 @@ function cardPart(rec) {
     var start = CY.nodes().first().id();
     var out = [];
     if (rec.name !== start) {
-        var system = systemShown();
-        out.push(['Reached by', formatBR(Math.min(1, sharesReaching(system, start)[system.at.get(rec.name)])) + ' of ' + start + '\u2019s decays']);
+        out.push(['Reached by', reachedText(systemShown(), start, rec.name)]);
     }
     if (rec.carried && rec.carried.length) {
         var carried = rec.carried.slice().sort(function (a, b) { return b.share - a.share; });
@@ -200,4 +211,4 @@ function refreshCard() {
     CARD.querySelector('.card-amounts').replaceChildren.apply(CARD.querySelector('.card-amounts'), facts.length ? [cardFacts(facts)] : []);
 }
 
-document.getElementById('cardClose').addEventListener('click', hideCard);
+document.getElementById('cardClose').addEventListener('click', function () { hideCard(true); });

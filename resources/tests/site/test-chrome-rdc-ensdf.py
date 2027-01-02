@@ -287,7 +287,7 @@ async def main():
             by = {r[0]: r for r in records}
             check(by['U-238'][1] == '4.468 By' and by['Po-214'][1] == '163.46 µs' and by['Bi-209'][1] == '2.01×10<sup>19</sup> y',
                   'half-lives in the words of the ICRP 107 file, got %r' % ([r[1] for r in records],))
-            check(by['U-238'][2] == 4.5e-8 and by['U-238'][3] == 9.2e-22 and by['Pa-234m'][5] == 'Pa-234m',
+            check(by['U-238'][2] == 4.5e-8 and by['U-238'][3] == 8.22e-22 and by['Pa-234m'][5] == 'Pa-234m',
                   'the dose coefficients come from the ICRP 107 record of the same state: %r' % (records,))
             check(by['Bi-209'][2] == 0 and by['Bi-209'][5] is None, 'a state ICRP 107 does not have has none: %r' % (by['Bi-209'],))
             check(abs(by['U-238'][4] - 4.2586) < 0.002 and abs(by['Rn-222'][4] - 5.59) < 0.01,

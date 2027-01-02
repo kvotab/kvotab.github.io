@@ -12,7 +12,7 @@ var decaydata = [
 	Electron_energy:1.470900e-01,
 	Photon_energy:1.520900e-01,
 	DCC_ing:1.500000e-08,
-	DCC_ext:3.400000e-18,
+	DCC_ext:3.200000e-18,
 	Progenies:[
 		{name:"Cf-253",br:9.979000e-01,mode:"&alpha;"},
 		{name:"SF",br:2.100000e-03,mode:"SF"},
@@ -31,7 +31,7 @@ var decaydata = [
 	Electron_energy:5.822000e-01,
 	Photon_energy:3.150000e-03,
 	DCC_ing:0,
-	DCC_ext:1.160000e-18,
+	DCC_ext:7.630000e-20,
 	Progenies:[
 		{name:"Fm-256",br:1,mode:"&beta;-"},
 	]
@@ -49,7 +49,7 @@ var decaydata = [
 	Electron_energy:6.311600e+00,
 	Photon_energy:1.243710e+01,
 	DCC_ing:0,
-	DCC_ext:4.290000e-16,
+	DCC_ext:3.980000e-16,
 	Progenies:[
 		{name:"SF",br:9.190000e-01,mode:"SF"},
 		{name:"Cf-252",br:8.100000e-02,mode:"&alpha;"},
@@ -68,7 +68,7 @@ var decaydata = [
 	Electron_energy:2.177600e-01,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:3.110000e-19,
+	DCC_ext:5.220000e-21,
 	Progenies:[
 		{name:"Es-255",br:1,mode:"&beta;-"},
 	]
@@ -86,7 +86,7 @@ var decaydata = [
 	Electron_energy:7.366000e-02,
 	Photon_energy:6.800000e-04,
 	DCC_ing:0,
-	DCC_ext:8.910000e-20,
+	DCC_ext:2.210000e-20,
 	Progenies:[
 		{name:"Fm-255",br:9.200000e-01,mode:"&beta;-"},
 		{name:"Bk-251",br:8.000000e-02,mode:"&alpha;"},
@@ -106,7 +106,7 @@ var decaydata = [
 	Electron_energy:9.541000e-02,
 	Photon_energy:1.696000e-02,
 	DCC_ing:2.500000e-09,
-	DCC_ext:2.920000e-20,
+	DCC_ext:2.560000e-20,
 	Progenies:[
 		{name:"Cf-251",br:1,mode:"&alpha;"},
 		{name:"SF",br:2.300000e-07,mode:"SF"},
@@ -125,7 +125,7 @@ var decaydata = [
 	Electron_energy:2.407700e-01,
 	Photon_energy:4.756700e-01,
 	DCC_ing:4.200000e-09,
-	DCC_ext:1.440000e-17,
+	DCC_ext:1.370000e-17,
 	Progenies:[
 		{name:"Fm-254",br:9.800000e-01,mode:"&beta;-"},
 		{name:"Bk-250",br:3.200000e-03,mode:"&alpha;"},
@@ -146,7 +146,7 @@ var decaydata = [
 	Electron_energy:7.266000e-02,
 	Photon_energy:2.080000e-02,
 	DCC_ing:2.800000e-08,
-	DCC_ext:5.780000e-20,
+	DCC_ext:5.280000e-20,
 	Progenies:[
 		{name:"Bk-250",br:1,mode:"&alpha;"},
 		{name:"Fm-254",br:1.740000e-06,mode:"&beta;-"},
@@ -166,7 +166,7 @@ var decaydata = [
 	Electron_energy:9.480000e-03,
 	Photon_energy:8.600000e-03,
 	DCC_ing:4.400000e-10,
-	DCC_ext:2.410000e-19,
+	DCC_ext:2.250000e-19,
 	Progenies:[
 		{name:"Cf-250",br:9.994100e-01,mode:"&alpha;"},
 		{name:"SF",br:5.920000e-04,mode:"SF"},
@@ -185,7 +185,7 @@ var decaydata = [
 	Electron_energy:1.004410e+01,
 	Photon_energy:1.683990e+01,
 	DCC_ing:4.000000e-07,
-	DCC_ext:5.870000e-16,
+	DCC_ext:5.400000e-16,
 	Progenies:[
 		{name:"SF",br:9.969000e-01,mode:"SF"},
 		{name:"Cm-250",br:3.100000e-03,mode:"&alpha;"},
@@ -204,7 +204,7 @@ var decaydata = [
 	Electron_energy:1.084200e-01,
 	Photon_energy:7.129000e-02,
 	DCC_ing:9.100000e-10,
-	DCC_ext:1.160000e-18,
+	DCC_ext:1.090000e-18,
 	Progenies:[
 		{name:"Es-253",br:8.800000e-01,mode:"EC"},
 		{name:"Cf-249",br:1.200000e-01,mode:"&alpha;"},
@@ -223,7 +223,7 @@ var decaydata = [
 	Electron_energy:9.076000e-02,
 	Photon_energy:4.830000e-03,
 	DCC_ing:1.400000e-09,
-	DCC_ext:6.460000e-20,
+	DCC_ext:2.760000e-21,
 	Progenies:[
 		{name:"Es-253",br:9.969000e-01,mode:"&beta;-"},
 		{name:"Cm-249",br:3.100000e-03,mode:"&alpha;"},
@@ -242,7 +242,7 @@ var decaydata = [
 	Electron_energy:2.200000e-03,
 	Photon_energy:8.400000e-04,
 	DCC_ing:6.100000e-09,
-	DCC_ext:8.390000e-21,
+	DCC_ext:8.070000e-21,
 	Progenies:[
 		{name:"Bk-249",br:1,mode:"&alpha;"},
 		{name:"SF",br:8.900000e-08,mode:"SF"},
@@ -261,7 +261,7 @@ var decaydata = [
 	Electron_energy:6.370000e-03,
 	Photon_energy:1.820000e-03,
 	DCC_ing:2.700000e-09,
-	DCC_ext:9.160000e-21,
+	DCC_ext:8.630000e-21,
 	Progenies:[
 		{name:"Cf-248",br:9.999800e-01,mode:"&alpha;"},
 		{name:"SF",br:2.300000e-05,mode:"SF"},
@@ -280,7 +280,7 @@ var decaydata = [
 	Electron_energy:2.515800e-01,
 	Photon_energy:4.572400e-01,
 	DCC_ing:9.000000e-08,
-	DCC_ext:1.580000e-17,
+	DCC_ext:1.460000e-17,
 	Progenies:[
 		{name:"Cm-248",br:9.690800e-01,mode:"&alpha;"},
 		{name:"SF",br:3.092000e-02,mode:"SF"},
@@ -299,7 +299,7 @@ var decaydata = [
 	Electron_energy:3.370000e-02,
 	Photon_energy:1.587500e-01,
 	DCC_ing:0,
-	DCC_ext:3.600000e-18,
+	DCC_ext:3.430000e-18,
 	Progenies:[
 		{name:"Es-251",br:9.820000e-01,mode:"&beta;+ & EC"},
 		{name:"Cf-247",br:1.800000e-02,mode:"&alpha;"},
@@ -318,7 +318,7 @@ var decaydata = [
 	Electron_energy:5.221000e-02,
 	Photon_energy:1.016100e-01,
 	DCC_ing:1.700000e-10,
-	DCC_ext:1.750000e-18,
+	DCC_ext:1.640000e-18,
 	Progenies:[
 		{name:"Cf-251",br:9.950000e-01,mode:"EC"},
 		{name:"Bk-247",br:5.000000e-03,mode:"&alpha;"},
@@ -337,7 +337,7 @@ var decaydata = [
 	Electron_energy:4.544500e-01,
 	Photon_energy:1.112400e-01,
 	DCC_ing:0,
-	DCC_ext:3.930000e-18,
+	DCC_ext:3.080000e-18,
 	Progenies:[
 		{name:"Bk-251",br:1,mode:"&beta;-"},
 	]
@@ -355,7 +355,7 @@ var decaydata = [
 	Electron_energy:3.693300e-01,
 	Photon_energy:9.150000e-02,
 	DCC_ing:0,
-	DCC_ext:2.140000e-18,
+	DCC_ext:1.590000e-18,
 	Progenies:[
 		{name:"Cf-251",br:1,mode:"&beta;-"},
 	]
@@ -373,7 +373,7 @@ var decaydata = [
 	Electron_energy:1.705400e-01,
 	Photon_energy:1.245300e-01,
 	DCC_ing:3.600000e-07,
-	DCC_ext:2.500000e-18,
+	DCC_ext:2.370000e-18,
 	Progenies:[
 		{name:"Cm-247",br:1,mode:"&alpha;"},
 	]
@@ -391,7 +391,7 @@ var decaydata = [
 	Electron_energy:3.425000e-02,
 	Photon_energy:5.549000e-01,
 	DCC_ing:2.100000e-11,
-	DCC_ext:1.640000e-17,
+	DCC_ext:1.580000e-17,
 	Progenies:[
 		{name:"Cf-250",br:1,mode:"&beta;+ & EC"},
 	]
@@ -409,7 +409,7 @@ var decaydata = [
 	Electron_energy:3.281000e-01,
 	Photon_energy:1.223500e+00,
 	DCC_ing:0,
-	DCC_ext:3.340000e-17,
+	DCC_ext:3.220000e-17,
 	Progenies:[
 		{name:"Cf-250",br:9.850000e-01,mode:"EC"},
 	]
@@ -427,7 +427,7 @@ var decaydata = [
 	Electron_energy:8.427010e+00,
 	Photon_energy:1.331660e+01,
 	DCC_ing:4.400000e-06,
-	DCC_ext:4.660000e-16,
+	DCC_ext:4.280000e-16,
 	Progenies:[
 		{name:"SF",br:7.400000e-01,mode:"SF"},
 		{name:"Pu-246",br:1.800000e-01,mode:"&alpha;"},
@@ -447,7 +447,7 @@ var decaydata = [
 	Electron_energy:2.949100e-01,
 	Photon_energy:8.982500e-01,
 	DCC_ing:1.400000e-10,
-	DCC_ext:2.880000e-17,
+	DCC_ext:2.750000e-17,
 	Progenies:[
 		{name:"Cf-250",br:1,mode:"&beta;-"},
 	]
@@ -465,7 +465,7 @@ var decaydata = [
 	Electron_energy:1.027000e-02,
 	Photon_energy:1.112000e-02,
 	DCC_ing:1.600000e-07,
-	DCC_ext:3.380000e-19,
+	DCC_ext:3.150000e-19,
 	Progenies:[
 		{name:"Cm-246",br:9.992300e-01,mode:"&alpha;"},
 		{name:"SF",br:7.700000e-04,mode:"SF"},
@@ -484,7 +484,7 @@ var decaydata = [
 	Electron_energy:4.369000e-02,
 	Photon_energy:4.128700e-01,
 	DCC_ing:0,
-	DCC_ext:1.090000e-17,
+	DCC_ext:1.040000e-17,
 	Progenies:[
 		{name:"Cf-249",br:9.943000e-01,mode:"&beta;+ & EC"},
 		{name:"Bk-245",br:5.700000e-03,mode:"&alpha;"},
@@ -503,7 +503,7 @@ var decaydata = [
 	Electron_energy:2.835200e-01,
 	Photon_energy:2.000000e-02,
 	DCC_ing:3.100000e-11,
-	DCC_ext:9.830000e-19,
+	DCC_ext:5.520000e-19,
 	Progenies:[
 		{name:"Bk-249",br:1,mode:"&beta;-"},
 	]
@@ -521,7 +521,7 @@ var decaydata = [
 	Electron_energy:3.239000e-02,
 	Photon_energy:0,
 	DCC_ing:9.700000e-10,
-	DCC_ext:1.540000e-20,
+	DCC_ext:3.030000e-23,
 	Progenies:[
 		{name:"Cf-249",br:1,mode:"&beta;-"},
 		{name:"Am-245",br:1.450000e-05,mode:"&alpha;"},
@@ -540,7 +540,7 @@ var decaydata = [
 	Electron_energy:3.994000e-02,
 	Photon_energy:3.282400e-01,
 	DCC_ing:3.500000e-07,
-	DCC_ext:8.910000e-18,
+	DCC_ext:8.600000e-18,
 	Progenies:[
 		{name:"Cm-245",br:1,mode:"&alpha;"},
 		{name:"SF",br:5.020000e-09,mode:"SF"},
@@ -559,7 +559,7 @@ var decaydata = [
 	Electron_energy:1.910200e-01,
 	Photon_energy:5.592000e-02,
 	DCC_ing:0,
-	DCC_ext:1.530000e-18,
+	DCC_ext:1.210000e-18,
 	Progenies:[
 		{name:"Cf-248",br:7.000000e-01,mode:"&beta;-"},
 		{name:"Cm-248",br:3.000000e-01,mode:"EC"},
@@ -578,7 +578,7 @@ var decaydata = [
 	Electron_energy:7.450000e-03,
 	Photon_energy:2.020000e-03,
 	DCC_ing:2.800000e-08,
-	DCC_ext:1.170000e-20,
+	DCC_ext:1.090000e-20,
 	Progenies:[
 		{name:"Cm-244",br:9.999700e-01,mode:"&alpha;"},
 		{name:"SF",br:2.900000e-05,mode:"SF"},
@@ -597,7 +597,7 @@ var decaydata = [
 	Electron_energy:7.715800e-01,
 	Photon_energy:1.312660e+00,
 	DCC_ing:7.700000e-07,
-	DCC_ext:4.560000e-17,
+	DCC_ext:4.200000e-17,
 	Progenies:[
 		{name:"Pu-244",br:9.161000e-01,mode:"&alpha;"},
 		{name:"SF",br:8.390000e-02,mode:"SF"},
@@ -616,7 +616,7 @@ var decaydata = [
 	Electron_energy:4.634000e-02,
 	Photon_energy:1.049800e-01,
 	DCC_ing:0,
-	DCC_ext:1.760000e-18,
+	DCC_ext:1.660000e-18,
 	Progenies:[
 		{name:"Bk-247",br:9.996500e-01,mode:"EC"},
 		{name:"Cm-243",br:3.500000e-04,mode:"&alpha;"},
@@ -635,7 +635,7 @@ var decaydata = [
 	Electron_energy:6.911000e-02,
 	Photon_energy:1.467500e-01,
 	DCC_ing:3.500000e-07,
-	DCC_ext:3.190000e-18,
+	DCC_ext:3.000000e-18,
 	Progenies:[
 		{name:"Am-243",br:1,mode:"&alpha;"},
 	]
@@ -653,7 +653,7 @@ var decaydata = [
 	Electron_energy:5.683400e-01,
 	Photon_energy:1.348000e-01,
 	DCC_ing:0,
-	DCC_ext:3.930000e-18,
+	DCC_ext:2.950000e-18,
 	Progenies:[
 		{name:"Cm-247",br:1,mode:"&beta;-"},
 	]
@@ -671,7 +671,7 @@ var decaydata = [
 	Electron_energy:1.135000e-02,
 	Photon_energy:3.137800e-01,
 	DCC_ing:1.900000e-07,
-	DCC_ext:8.730000e-18,
+	DCC_ext:8.440000e-18,
 	Progenies:[
 		{name:"Pu-243",br:1,mode:"&alpha;"},
 	]
@@ -689,7 +689,7 @@ var decaydata = [
 	Electron_energy:5.970000e-03,
 	Photon_energy:1.440000e-03,
 	DCC_ing:3.300000e-09,
-	DCC_ext:1.470000e-21,
+	DCC_ext:1.400000e-21,
 	Progenies:[
 		{name:"Cm-242",br:1,mode:"&alpha;"},
 		{name:"SF",br:2.500000e-06,mode:"SF"},
@@ -708,7 +708,7 @@ var decaydata = [
 	Electron_energy:5.543000e-02,
 	Photon_energy:8.546200e-01,
 	DCC_ing:4.800000e-10,
-	DCC_ext:2.530000e-17,
+	DCC_ext:2.450000e-17,
 	Progenies:[
 		{name:"Cm-246",br:1,mode:"EC"},
 	]
@@ -726,7 +726,7 @@ var decaydata = [
 	Electron_energy:1.159100e-01,
 	Photon_energy:1.430800e-01,
 	DCC_ing:3.300000e-09,
-	DCC_ext:2.850000e-18,
+	DCC_ext:2.670000e-18,
 	Progenies:[
 		{name:"Am-246m",br:1,mode:"&beta;-"},
 	]
@@ -744,7 +744,7 @@ var decaydata = [
 	Electron_energy:7.240600e-01,
 	Photon_energy:7.497800e-01,
 	DCC_ing:5.800000e-11,
-	DCC_ext:2.170000e-17,
+	DCC_ext:2.030000e-17,
 	Progenies:[
 		{name:"Cm-246",br:1,mode:"&beta;-"},
 	]
@@ -762,7 +762,7 @@ var decaydata = [
 	Electron_energy:5.032600e-01,
 	Photon_energy:9.799200e-01,
 	DCC_ing:3.400000e-11,
-	DCC_ext:3.180000e-17,
+	DCC_ext:2.990000e-17,
 	Progenies:[
 		{name:"Cm-246",br:1,mode:"&beta;-"},
 	]
@@ -780,7 +780,7 @@ var decaydata = [
 	Electron_energy:8.470000e-03,
 	Photon_energy:4.960000e-03,
 	DCC_ing:2.100000e-07,
-	DCC_ext:1.250000e-19,
+	DCC_ext:1.160000e-19,
 	Progenies:[
 		{name:"Pu-242",br:9.997400e-01,mode:"&alpha;"},
 		{name:"SF",br:2.630000e-04,mode:"SF"},
@@ -799,7 +799,7 @@ var decaydata = [
 	Electron_energy:1.325500e-01,
 	Photon_energy:2.351800e-01,
 	DCC_ing:5.700000e-10,
-	DCC_ext:4.890000e-18,
+	DCC_ext:4.630000e-18,
 	Progenies:[
 		{name:"Cm-245",br:9.988000e-01,mode:"EC"},
 		{name:"Am-241",br:1.200000e-03,mode:"&alpha;"},
@@ -818,7 +818,7 @@ var decaydata = [
 	Electron_energy:3.190400e-01,
 	Photon_energy:4.026800e-01,
 	DCC_ing:7.200000e-10,
-	DCC_ext:1.180000e-17,
+	DCC_ext:1.110000e-17,
 	Progenies:[
 		{name:"Am-245",br:1,mode:"&beta;-"},
 	]
@@ -836,7 +836,7 @@ var decaydata = [
 	Electron_energy:2.874200e-01,
 	Photon_energy:3.242000e-02,
 	DCC_ing:6.200000e-11,
-	DCC_ext:1.100000e-18,
+	DCC_ext:6.780000e-19,
 	Progenies:[
 		{name:"Cm-245",br:1,mode:"&beta;-"},
 	]
@@ -854,7 +854,7 @@ var decaydata = [
 	Electron_energy:8.239000e-02,
 	Photon_energy:1.084000e-01,
 	DCC_ing:2.100000e-07,
-	DCC_ext:1.940000e-18,
+	DCC_ext:1.810000e-18,
 	Progenies:[
 		{name:"Pu-241",br:1,mode:"&alpha;"},
 		{name:"SF",br:6.100000e-09,mode:"SF"},
@@ -873,7 +873,7 @@ var decaydata = [
 	Electron_energy:7.500000e-03,
 	Photon_energy:2.040000e-03,
 	DCC_ing:7.000000e-11,
-	DCC_ext:4.680000e-22,
+	DCC_ext:4.700000e-22,
 	Progenies:[
 		{name:"Cm-240",br:1,mode:"&alpha;"},
 	]
@@ -891,7 +891,7 @@ var decaydata = [
 	Electron_energy:5.187000e-01,
 	Photon_energy:1.719000e-02,
 	DCC_ing:2.900000e-11,
-	DCC_ext:1.420000e-18,
+	DCC_ext:4.910000e-19,
 	Progenies:[
 		{name:"Cm-244",br:9.996000e-01,mode:"&beta;-"},
 	]
@@ -909,7 +909,7 @@ var decaydata = [
 	Electron_energy:3.329500e-01,
 	Photon_energy:8.052200e-01,
 	DCC_ing:4.600000e-10,
-	DCC_ext:2.390000e-17,
+	DCC_ext:2.310000e-17,
 	Progenies:[
 		{name:"Cm-244",br:1,mode:"&beta;-"},
 	]
@@ -927,7 +927,7 @@ var decaydata = [
 	Electron_energy:7.930000e-03,
 	Photon_energy:1.710000e-03,
 	DCC_ing:1.200000e-07,
-	DCC_ext:1.000000e-21,
+	DCC_ext:9.460000e-22,
 	Progenies:[
 		{name:"Pu-240",br:1,mode:"&alpha;"},
 		{name:"SF",br:1.371000e-06,mode:"SF"},
@@ -946,7 +946,7 @@ var decaydata = [
 	Electron_energy:1.974000e-02,
 	Photon_energy:2.112000e-02,
 	DCC_ing:2.400000e-07,
-	DCC_ext:6.910000e-19,
+	DCC_ext:6.350000e-19,
 	Progenies:[
 		{name:"U-240",br:9.987900e-01,mode:"&alpha;"},
 		{name:"SF",br:1.210000e-03,mode:"SF"},
@@ -965,7 +965,7 @@ var decaydata = [
 	Electron_energy:1.342400e-01,
 	Photon_energy:1.352800e-01,
 	DCC_ing:1.500000e-07,
-	DCC_ext:2.880000e-18,
+	DCC_ext:2.730000e-18,
 	Progenies:[
 		{name:"Pu-239",br:9.976000e-01,mode:"&alpha;"},
 		{name:"Am-243",br:2.400000e-03,mode:"EC"},
@@ -984,7 +984,7 @@ var decaydata = [
 	Electron_energy:1.729400e-01,
 	Photon_energy:2.587000e-02,
 	DCC_ing:8.500000e-11,
-	DCC_ext:6.000000e-19,
+	DCC_ext:3.510000e-19,
 	Progenies:[
 		{name:"Am-243",br:1,mode:"&beta;-"},
 	]
@@ -1002,7 +1002,7 @@ var decaydata = [
 	Electron_energy:2.337000e-02,
 	Photon_energy:5.852000e-02,
 	DCC_ing:2.000000e-07,
-	DCC_ext:7.470000e-19,
+	DCC_ext:6.040000e-19,
 	Progenies:[
 		{name:"Np-239",br:1,mode:"&alpha;"},
 	]
@@ -1020,7 +1020,7 @@ var decaydata = [
 	Electron_energy:4.389000e-02,
 	Photon_energy:5.620000e-03,
 	DCC_ing:1.900000e-07,
-	DCC_ext:5.520000e-21,
+	DCC_ext:5.110000e-21,
 	Progenies:[
 		{name:"Am-242",br:9.955000e-01,mode:"IT"},
 		{name:"Np-238",br:4.500000e-03,mode:"&alpha;"},
@@ -1039,7 +1039,7 @@ var decaydata = [
 	Electron_energy:1.806100e-01,
 	Photon_energy:1.881000e-02,
 	DCC_ing:3.000000e-10,
-	DCC_ext:4.610000e-19,
+	DCC_ext:2.300000e-19,
 	Progenies:[
 		{name:"Cm-242",br:8.270000e-01,mode:"&beta;-"},
 		{name:"Pu-242",br:1.730000e-01,mode:"EC"},
@@ -1058,7 +1058,7 @@ var decaydata = [
 	Electron_energy:9.550000e-03,
 	Photon_energy:1.980000e-03,
 	DCC_ing:1.200000e-08,
-	DCC_ext:5.930000e-22,
+	DCC_ext:5.640000e-22,
 	Progenies:[
 		{name:"Pu-238",br:1,mode:"&alpha;"},
 		{name:"SF",br:6.370000e-08,mode:"SF"},
@@ -1077,7 +1077,7 @@ var decaydata = [
 	Electron_energy:7.550500e-01,
 	Photon_energy:9.193500e-01,
 	DCC_ing:0,
-	DCC_ext:2.850000e-17,
+	DCC_ext:2.660000e-17,
 	Progenies:[
 		{name:"Pu-242",br:1,mode:"&beta;-"},
 	]
@@ -1095,7 +1095,7 @@ var decaydata = [
 	Electron_energy:3.859200e-01,
 	Photon_energy:4.129000e-02,
 	DCC_ing:0,
-	DCC_ext:1.680000e-18,
+	DCC_ext:9.850000e-19,
 	Progenies:[
 		{name:"Np-242",br:1,mode:"&beta;-"},
 	]
@@ -1113,7 +1113,7 @@ var decaydata = [
 	Electron_energy:9.026900e-01,
 	Photon_energy:2.654400e-01,
 	DCC_ing:0,
-	DCC_ext:1.090000e-17,
+	DCC_ext:8.590000e-18,
 	Progenies:[
 		{name:"Pu-242",br:1,mode:"&beta;-"},
 	]
@@ -1131,7 +1131,7 @@ var decaydata = [
 	Electron_energy:8.950000e-03,
 	Photon_energy:1.730000e-03,
 	DCC_ing:2.400000e-07,
-	DCC_ext:3.080000e-21,
+	DCC_ext:2.840000e-21,
 	Progenies:[
 		{name:"U-238",br:1,mode:"&alpha;"},
 		{name:"SF",br:5.540000e-06,mode:"SF"},
@@ -1150,7 +1150,7 @@ var decaydata = [
 	Electron_energy:1.342000e-01,
 	Photon_energy:5.033800e-01,
 	DCC_ing:9.100000e-10,
-	DCC_ext:1.300000e-17,
+	DCC_ext:1.250000e-17,
 	Progenies:[
 		{name:"Am-241",br:9.900000e-01,mode:"EC"},
 		{name:"Pu-237",br:1.000000e-02,mode:"&alpha;"},
@@ -1169,7 +1169,7 @@ var decaydata = [
 	Electron_energy:4.341000e-01,
 	Photon_energy:3.954000e-02,
 	DCC_ing:0,
-	DCC_ext:1.510000e-18,
+	DCC_ext:7.630000e-19,
 	Progenies:[
 		{name:"Pu-241",br:1,mode:"&beta;-"},
 	]
@@ -1187,7 +1187,7 @@ var decaydata = [
 	Electron_energy:5.230000e-03,
 	Photon_energy:0,
 	DCC_ing:4.800000e-09,
-	DCC_ext:7.510000e-23,
+	DCC_ext:2.670000e-23,
 	Progenies:[
 		{name:"Am-241",br:9.999800e-01,mode:"&beta;-"},
 		{name:"U-237",br:2.450000e-05,mode:"&alpha;"},
@@ -1206,7 +1206,7 @@ var decaydata = [
 	Electron_energy:3.730000e-02,
 	Photon_energy:2.933000e-02,
 	DCC_ing:2.000000e-07,
-	DCC_ext:2.200000e-19,
+	DCC_ext:1.730000e-19,
 	Progenies:[
 		{name:"Np-237",br:1,mode:"&alpha;"},
 	]
@@ -1224,7 +1224,7 @@ var decaydata = [
 	Electron_energy:1.081000e-02,
 	Photon_energy:2.210000e-03,
 	DCC_ing:7.600000e-09,
-	DCC_ext:7.400000e-22,
+	DCC_ext:6.990000e-22,
 	Progenies:[
 		{name:"Pu-236",br:9.970000e-01,mode:"&alpha;"},
 		{name:"SF",br:3.900000e-08,mode:"SF"},
@@ -1243,7 +1243,7 @@ var decaydata = [
 	Electron_energy:7.575000e-02,
 	Photon_energy:1.035450e+00,
 	DCC_ing:5.800000e-10,
-	DCC_ext:3.140000e-17,
+	DCC_ext:3.030000e-17,
 	Progenies:[
 		{name:"Pu-240",br:1,mode:"EC"},
 		{name:"Np-236",br:1.900000e-06,mode:"&alpha;"},
@@ -1262,7 +1262,7 @@ var decaydata = [
 	Electron_energy:1.275800e-01,
 	Photon_energy:9.860000e-03,
 	DCC_ing:1.100000e-09,
-	DCC_ext:1.800000e-19,
+	DCC_ext:7.580000e-20,
 	Progenies:[
 		{name:"Np-240m",br:1,mode:"&beta;-"},
 	]
@@ -1280,7 +1280,7 @@ var decaydata = [
 	Electron_energy:6.779300e-01,
 	Photon_energy:3.224900e-01,
 	DCC_ing:0,
-	DCC_ext:1.100000e-17,
+	DCC_ext:9.430000e-18,
 	Progenies:[
 		{name:"Pu-240",br:9.989000e-01,mode:"&beta;-"},
 		{name:"Np-240",br:1.100000e-03,mode:"IT"},
@@ -1299,7 +1299,7 @@ var decaydata = [
 	Electron_energy:5.094500e-01,
 	Photon_energy:1.053790e+00,
 	DCC_ing:8.200000e-11,
-	DCC_ext:3.170000e-17,
+	DCC_ext:3.010000e-17,
 	Progenies:[
 		{name:"Pu-240",br:1,mode:"&beta;-"},
 	]
@@ -1317,7 +1317,7 @@ var decaydata = [
 	Electron_energy:1.051000e-02,
 	Photon_energy:1.930000e-03,
 	DCC_ing:2.500000e-07,
-	DCC_ext:5.460000e-22,
+	DCC_ext:4.990000e-22,
 	Progenies:[
 		{name:"U-236",br:1,mode:"&alpha;"},
 		{name:"SF",br:5.750000e-08,mode:"SF"},
@@ -1336,7 +1336,7 @@ var decaydata = [
 	Electron_energy:2.907000e-02,
 	Photon_energy:2.592700e-01,
 	DCC_ing:0,
-	DCC_ext:5.540000e-18,
+	DCC_ext:5.250000e-18,
 	Progenies:[
 		{name:"Am-239",br:1,mode:"&beta;+ & EC"},
 	]
@@ -1354,7 +1354,7 @@ var decaydata = [
 	Electron_energy:1.708700e-01,
 	Photon_energy:2.435500e-01,
 	DCC_ing:2.400000e-10,
-	DCC_ext:4.840000e-18,
+	DCC_ext:4.560000e-18,
 	Progenies:[
 		{name:"Pu-239",br:9.999000e-01,mode:"EC"},
 		{name:"Np-235",br:1.000000e-04,mode:"&alpha;"},
@@ -1373,7 +1373,7 @@ var decaydata = [
 	Electron_energy:4.107900e-01,
 	Photon_energy:5.185000e-02,
 	DCC_ing:2.700000e-11,
-	DCC_ext:1.550000e-18,
+	DCC_ext:7.610000e-19,
 	Progenies:[
 		{name:"Np-239",br:1,mode:"&beta;-"},
 	]
@@ -1391,7 +1391,7 @@ var decaydata = [
 	Electron_energy:2.623000e-01,
 	Photon_energy:1.846000e-01,
 	DCC_ing:8.000000e-10,
-	DCC_ext:4.020000e-18,
+	DCC_ext:3.700000e-18,
 	Progenies:[
 		{name:"Pu-239",br:1,mode:"&beta;-"},
 	]
@@ -1409,7 +1409,7 @@ var decaydata = [
 	Electron_energy:7.450000e-03,
 	Photon_energy:1.070000e-03,
 	DCC_ing:2.500000e-07,
-	DCC_ext:1.470000e-21,
+	DCC_ext:1.370000e-21,
 	Progenies:[
 		{name:"U-235m",br:9.994000e-01,mode:"&alpha;"},
 		{name:"U-235",br:6.000000e-04,mode:"&alpha;"},
@@ -1428,7 +1428,7 @@ var decaydata = [
 	Electron_energy:1.165000e-02,
 	Photon_energy:8.287000e-02,
 	DCC_ing:8.000000e-11,
-	DCC_ext:1.440000e-18,
+	DCC_ext:1.340000e-18,
 	Progenies:[
 		{name:"Am-238",br:9.616000e-01,mode:"EC"},
 		{name:"Pu-234",br:3.840000e-02,mode:"&alpha;"},
@@ -1447,7 +1447,7 @@ var decaydata = [
 	Electron_energy:4.851000e-02,
 	Photon_energy:9.023200e-01,
 	DCC_ing:3.200000e-11,
-	DCC_ext:2.720000e-17,
+	DCC_ext:2.620000e-17,
 	Progenies:[
 		{name:"Pu-238",br:1,mode:"&beta;+ & EC"},
 		{name:"Np-234",br:1.000000e-06,mode:"&alpha;"},
@@ -1466,7 +1466,7 @@ var decaydata = [
 	Electron_energy:2.519100e-01,
 	Photon_energy:5.878900e-01,
 	DCC_ing:9.100000e-10,
-	DCC_ext:1.880000e-17,
+	DCC_ext:1.790000e-17,
 	Progenies:[
 		{name:"Pu-238",br:1,mode:"&beta;-"},
 	]
@@ -1484,7 +1484,7 @@ var decaydata = [
 	Electron_energy:1.068000e-02,
 	Photon_energy:2.050000e-03,
 	DCC_ing:2.300000e-07,
-	DCC_ext:5.290000e-22,
+	DCC_ext:4.860000e-22,
 	Progenies:[
 		{name:"U-234",br:1,mode:"&alpha;"},
 		{name:"SF",br:1.850000e-09,mode:"SF"},
@@ -1503,7 +1503,7 @@ var decaydata = [
 	Electron_energy:9.170000e-03,
 	Photon_energy:1.430000e-03,
 	DCC_ing:4.500000e-08,
-	DCC_ext:9.200000e-22,
+	DCC_ext:8.220000e-22,
 	Progenies:[
 		{name:"Th-234",br:1,mode:"&alpha;"},
 		{name:"SF",br:5.450000e-07,mode:"SF"},
@@ -1522,7 +1522,7 @@ var decaydata = [
 	Electron_energy:8.015000e-02,
 	Photon_energy:3.713600e-01,
 	DCC_ing:1.800000e-11,
-	DCC_ext:9.130000e-18,
+	DCC_ext:8.750000e-18,
 	Progenies:[
 		{name:"Pu-237",br:9.997500e-01,mode:"EC"},
 		{name:"Np-233",br:2.500000e-04,mode:"&alpha;"},
@@ -1541,7 +1541,7 @@ var decaydata = [
 	Electron_energy:1.714000e-02,
 	Photon_energy:5.365000e-02,
 	DCC_ing:1.000000e-10,
-	DCC_ext:8.170000e-19,
+	DCC_ext:7.510000e-19,
 	Progenies:[
 		{name:"Np-237",br:1,mode:"EC"},
 		{name:"U-233",br:4.200000e-05,mode:"&alpha;"},
@@ -1560,7 +1560,7 @@ var decaydata = [
 	Electron_energy:5.780400e-01,
 	Photon_energy:6.094700e-01,
 	DCC_ing:0,
-	DCC_ext:1.980000e-17,
+	DCC_ext:1.810000e-17,
 	Progenies:[
 		{name:"U-237",br:1,mode:"&beta;-"},
 	]
@@ -1578,7 +1578,7 @@ var decaydata = [
 	Electron_energy:1.990700e-01,
 	Photon_energy:1.442400e-01,
 	DCC_ing:7.600000e-10,
-	DCC_ext:2.660000e-18,
+	DCC_ext:2.430000e-18,
 	Progenies:[
 		{name:"Np-237",br:1,mode:"&beta;-"},
 	]
@@ -1596,7 +1596,7 @@ var decaydata = [
 	Electron_energy:6.810000e-02,
 	Photon_energy:3.495000e-02,
 	DCC_ing:1.100000e-07,
-	DCC_ext:3.730000e-19,
+	DCC_ext:3.340000e-19,
 	Progenies:[
 		{name:"Pa-233",br:1,mode:"&alpha;"},
 	]
@@ -1614,7 +1614,7 @@ var decaydata = [
 	Electron_energy:8.802000e-02,
 	Photon_energy:5.066000e-02,
 	DCC_ing:1.900000e-10,
-	DCC_ext:1.020000e-18,
+	DCC_ext:8.610000e-19,
 	Progenies:[
 		{name:"U-236",br:5.200000e-01,mode:"EC"},
 		{name:"Pu-236",br:4.800000e-01,mode:"&beta;-"},
@@ -1633,7 +1633,7 @@ var decaydata = [
 	Electron_energy:2.371800e-01,
 	Photon_energy:1.593600e-01,
 	DCC_ing:1.700000e-08,
-	DCC_ext:2.740000e-18,
+	DCC_ext:2.560000e-18,
 	Progenies:[
 		{name:"U-236",br:8.730000e-01,mode:"EC"},
 		{name:"Pu-236",br:1.250000e-01,mode:"&beta;-"},
@@ -1653,7 +1653,7 @@ var decaydata = [
 	Electron_energy:1.282000e-02,
 	Photon_energy:2.240000e-03,
 	DCC_ing:8.700000e-08,
-	DCC_ext:8.620000e-22,
+	DCC_ext:7.870000e-22,
 	Progenies:[
 		{name:"U-232",br:1,mode:"&alpha;"},
 		{name:"SF",br:1.370000e-09,mode:"SF"},
@@ -1672,7 +1672,7 @@ var decaydata = [
 	Electron_energy:3.670500e-01,
 	Photon_energy:3.463000e-02,
 	DCC_ing:0,
-	DCC_ext:1.470000e-18,
+	DCC_ext:8.600000e-19,
 	Progenies:[
 		{name:"Pa-236",br:1,mode:"&beta;-"},
 	]
@@ -1690,7 +1690,7 @@ var decaydata = [
 	Electron_energy:8.049200e-01,
 	Photon_energy:9.147800e-01,
 	DCC_ing:0,
-	DCC_ext:3.110000e-17,
+	DCC_ext:2.850000e-17,
 	Progenies:[
 		{name:"U-236",br:1,mode:"&beta;-"},
 	]
@@ -1708,7 +1708,7 @@ var decaydata = [
 	Electron_energy:1.137000e-02,
 	Photon_energy:1.780000e-03,
 	DCC_ing:4.700000e-08,
-	DCC_ext:9.320000e-22,
+	DCC_ext:8.310000e-22,
 	Progenies:[
 		{name:"Th-232",br:1,mode:"&alpha;"},
 	]
@@ -1726,7 +1726,7 @@ var decaydata = [
 	Electron_energy:2.279000e-02,
 	Photon_energy:9.572000e-02,
 	DCC_ing:2.100000e-12,
-	DCC_ext:1.680000e-18,
+	DCC_ext:1.560000e-18,
 	Progenies:[
 		{name:"Np-235",br:9.999700e-01,mode:"EC"},
 		{name:"U-231",br:2.700000e-05,mode:"&alpha;"},
@@ -1745,7 +1745,7 @@ var decaydata = [
 	Electron_energy:1.054000e-02,
 	Photon_energy:7.100000e-03,
 	DCC_ing:5.300000e-11,
-	DCC_ext:1.020000e-20,
+	DCC_ext:9.400000e-21,
 	Progenies:[
 		{name:"U-235",br:9.959800e-01,mode:"EC"},
 		{name:"U-235m",br:3.993300e-03,mode:"EC"},
@@ -1765,7 +1765,7 @@ var decaydata = [
 	Electron_energy:6.713400e-01,
 	Photon_energy:5.370000e-02,
 	DCC_ing:0,
-	DCC_ext:3.010000e-18,
+	DCC_ext:1.640000e-18,
 	Progenies:[
 		{name:"Pa-235",br:1,mode:"&beta;-"},
 	]
@@ -1783,7 +1783,7 @@ var decaydata = [
 	Electron_energy:4.886100e-01,
 	Photon_energy:7.900000e-04,
 	DCC_ing:0,
-	DCC_ext:9.070000e-19,
+	DCC_ext:4.820000e-20,
 	Progenies:[
 		{name:"U-235m",br:9.999000e-01,mode:"&beta;-"},
 		{name:"U-235",br:1.010900e-04,mode:"&beta;-"},
@@ -1820,7 +1820,7 @@ var decaydata = [
 	Electron_energy:5.300000e-02,
 	Photon_energy:1.668600e-01,
 	DCC_ing:4.700000e-08,
-	DCC_ext:3.780000e-18,
+	DCC_ext:3.600000e-18,
 	Progenies:[
 		{name:"Th-231",br:1,mode:"&alpha;"},
 	]
@@ -1838,7 +1838,7 @@ var decaydata = [
 	Electron_energy:1.137000e-02,
 	Photon_energy:6.933000e-02,
 	DCC_ing:1.600000e-10,
-	DCC_ext:1.150000e-18,
+	DCC_ext:1.070000e-18,
 	Progenies:[
 		{name:"Np-234",br:9.400000e-01,mode:"EC"},
 		{name:"U-230",br:6.000000e-02,mode:"&alpha;"},
@@ -1857,7 +1857,7 @@ var decaydata = [
 	Electron_energy:5.742000e-02,
 	Photon_energy:1.108610e+00,
 	DCC_ing:8.100000e-10,
-	DCC_ext:3.580000e-17,
+	DCC_ext:3.440000e-17,
 	Progenies:[
 		{name:"U-234",br:1,mode:"&beta;+ & EC"},
 	]
@@ -1875,7 +1875,7 @@ var decaydata = [
 	Electron_energy:6.223000e-02,
 	Photon_energy:1.051000e-02,
 	DCC_ing:3.400000e-09,
-	DCC_ext:1.600000e-19,
+	DCC_ext:1.140000e-19,
 	Progenies:[
 		{name:"Pa-234m",br:1,mode:"&beta;-"},
 	]
@@ -1893,7 +1893,7 @@ var decaydata = [
 	Electron_energy:8.171200e-01,
 	Photon_energy:1.623000e-02,
 	DCC_ing:0,
-	DCC_ext:2.390000e-18,
+	DCC_ext:6.500000e-19,
 	Progenies:[
 		{name:"U-234",br:9.984000e-01,mode:"&beta;-"},
 		{name:"Pa-234",br:1.600000e-03,mode:"IT"},
@@ -1912,7 +1912,7 @@ var decaydata = [
 	Electron_energy:4.037100e-01,
 	Photon_energy:1.471820e+00,
 	DCC_ing:5.100000e-10,
-	DCC_ext:4.440000e-17,
+	DCC_ext:4.270000e-17,
 	Progenies:[
 		{name:"U-234",br:1,mode:"&beta;-"},
 	]
@@ -1930,7 +1930,7 @@ var decaydata = [
 	Electron_energy:1.365000e-02,
 	Photon_energy:2.010000e-03,
 	DCC_ing:4.900000e-08,
-	DCC_ext:1.880000e-21,
+	DCC_ext:1.680000e-21,
 	Progenies:[
 		{name:"Th-230",br:1,mode:"&alpha;"},
 	]
@@ -1948,7 +1948,7 @@ var decaydata = [
 	Electron_energy:1.436000e-02,
 	Photon_energy:9.105000e-02,
 	DCC_ing:2.200000e-12,
-	DCC_ext:1.610000e-18,
+	DCC_ext:1.490000e-18,
 	Progenies:[
 		{name:"U-233",br:1,mode:"EC"},
 		{name:"Pa-229",br:1.000000e-05,mode:"&alpha;"},
@@ -1967,7 +1967,7 @@ var decaydata = [
 	Electron_energy:8.355000e-01,
 	Photon_energy:4.992600e-01,
 	DCC_ing:0,
-	DCC_ext:1.650000e-17,
+	DCC_ext:1.430000e-17,
 	Progenies:[
 		{name:"Th-233",br:1,mode:"&beta;-"},
 	]
@@ -1985,7 +1985,7 @@ var decaydata = [
 	Electron_energy:4.139800e-01,
 	Photon_energy:3.748000e-02,
 	DCC_ing:0,
-	DCC_ext:1.650000e-18,
+	DCC_ext:9.360000e-19,
 	Progenies:[
 		{name:"Pa-233",br:1,mode:"&beta;-"},
 	]
@@ -2003,7 +2003,7 @@ var decaydata = [
 	Electron_energy:2.150500e-01,
 	Photon_energy:2.229100e-01,
 	DCC_ing:8.700000e-10,
-	DCC_ext:5.460000e-18,
+	DCC_ext:5.180000e-18,
 	Progenies:[
 		{name:"U-233",br:1,mode:"&beta;-"},
 	]
@@ -2021,7 +2021,7 @@ var decaydata = [
 	Electron_energy:5.900000e-03,
 	Photon_energy:1.290000e-03,
 	DCC_ing:5.100000e-08,
-	DCC_ext:4.930000e-21,
+	DCC_ext:4.620000e-21,
 	Progenies:[
 		{name:"Th-229",br:1,mode:"&alpha;"},
 	]
@@ -2039,7 +2039,7 @@ var decaydata = [
 	Electron_energy:8.680000e-03,
 	Photon_energy:6.334000e-02,
 	DCC_ing:0,
-	DCC_ext:1.070000e-18,
+	DCC_ext:9.860000e-19,
 	Progenies:[
 		{name:"Np-232",br:7.700000e-01,mode:"EC"},
 		{name:"U-228",br:2.300000e-01,mode:"&alpha;"},
@@ -2058,7 +2058,7 @@ var decaydata = [
 	Electron_energy:1.073200e-01,
 	Photon_energy:1.196890e+00,
 	DCC_ing:9.700000e-12,
-	DCC_ext:3.480000e-17,
+	DCC_ext:3.360000e-17,
 	Progenies:[
 		{name:"U-232",br:1,mode:"&beta;+ & EC"},
 	]
@@ -2076,7 +2076,7 @@ var decaydata = [
 	Electron_energy:1.738000e-01,
 	Photon_energy:9.392900e-01,
 	DCC_ing:7.200000e-10,
-	DCC_ext:2.860000e-17,
+	DCC_ext:2.760000e-17,
 	Progenies:[
 		{name:"U-232",br:1,mode:"&beta;-"},
 		{name:"Th-232",br:3.000000e-05,mode:"EC"},
@@ -2095,7 +2095,7 @@ var decaydata = [
 	Electron_energy:1.638000e-02,
 	Photon_energy:2.310000e-03,
 	DCC_ing:3.300000e-07,
-	DCC_ext:3.960000e-21,
+	DCC_ext:3.560000e-21,
 	Progenies:[
 		{name:"Th-228",br:1,mode:"&alpha;"},
 	]
@@ -2113,7 +2113,7 @@ var decaydata = [
 	Electron_energy:9.706900e-01,
 	Photon_energy:1.152790e+00,
 	DCC_ing:0,
-	DCC_ext:4.110000e-17,
+	DCC_ext:3.760000e-17,
 	Progenies:[
 		{name:"Th-232",br:1,mode:"&beta;-"},
 	]
@@ -2131,7 +2131,7 @@ var decaydata = [
 	Electron_energy:1.261000e-02,
 	Photon_energy:1.480000e-03,
 	DCC_ing:2.300000e-07,
-	DCC_ext:2.740000e-21,
+	DCC_ext:2.260000e-21,
 	Progenies:[
 		{name:"Ra-228",br:1,mode:"&alpha;"},
 	]
@@ -2149,7 +2149,7 @@ var decaydata = [
 	Electron_energy:8.467000e-02,
 	Photon_energy:8.964000e-02,
 	DCC_ing:2.800000e-10,
-	DCC_ext:1.190000e-18,
+	DCC_ext:1.080000e-18,
 	Progenies:[
 		{name:"Pa-231",br:1,mode:"EC"},
 		{name:"Th-227",br:4.000000e-05,mode:"&alpha;"},
@@ -2168,7 +2168,7 @@ var decaydata = [
 	Electron_energy:6.360500e-01,
 	Photon_energy:4.189800e-01,
 	DCC_ing:0,
-	DCC_ext:1.170000e-17,
+	DCC_ext:1.020000e-17,
 	Progenies:[
 		{name:"Th-231",br:1,mode:"&beta;-"},
 	]
@@ -2186,7 +2186,7 @@ var decaydata = [
 	Electron_energy:1.622000e-01,
 	Photon_energy:2.686000e-02,
 	DCC_ing:3.400000e-10,
-	DCC_ext:2.510000e-19,
+	DCC_ext:1.600000e-19,
 	Progenies:[
 		{name:"Pa-231",br:1,mode:"&beta;-"},
 	]
@@ -2204,7 +2204,7 @@ var decaydata = [
 	Electron_energy:5.380000e-02,
 	Photon_energy:4.495000e-02,
 	DCC_ing:7.100000e-07,
-	DCC_ext:8.500000e-19,
+	DCC_ext:8.170000e-19,
 	Progenies:[
 		{name:"Ac-227",br:1,mode:"&alpha;"},
 	]
@@ -2222,7 +2222,7 @@ var decaydata = [
 	Electron_energy:6.679000e-02,
 	Photon_energy:6.707700e-01,
 	DCC_ing:9.200000e-10,
-	DCC_ext:1.960000e-17,
+	DCC_ext:1.890000e-17,
 	Progenies:[
 		{name:"Th-230",br:9.160000e-01,mode:"EC"},
 		{name:"U-230",br:8.400000e-02,mode:"&beta;-"},
@@ -2242,7 +2242,7 @@ var decaydata = [
 	Electron_energy:2.156000e-02,
 	Photon_energy:3.230000e-03,
 	DCC_ing:5.600000e-08,
-	DCC_ext:2.170000e-20,
+	DCC_ext:1.970000e-20,
 	Progenies:[
 		{name:"Th-226",br:1,mode:"&alpha;"},
 	]
@@ -2260,7 +2260,7 @@ var decaydata = [
 	Electron_energy:2.200600e-01,
 	Photon_energy:7.944000e-02,
 	DCC_ing:0,
-	DCC_ext:2.090000e-18,
+	DCC_ext:1.750000e-18,
 	Progenies:[
 		{name:"Ac-230",br:1,mode:"&beta;-"},
 	]
@@ -2278,7 +2278,7 @@ var decaydata = [
 	Electron_energy:9.228500e-01,
 	Photon_energy:5.439600e-01,
 	DCC_ing:0,
-	DCC_ext:2.000000e-17,
+	DCC_ext:1.740000e-17,
 	Progenies:[
 		{name:"Th-230",br:1,mode:"&beta;-"},
 	]
@@ -2296,7 +2296,7 @@ var decaydata = [
 	Electron_energy:1.459000e-02,
 	Photon_energy:1.770000e-03,
 	DCC_ing:2.100000e-07,
-	DCC_ext:6.210000e-21,
+	DCC_ext:5.360000e-21,
 	Progenies:[
 		{name:"Ra-226",br:1,mode:"&alpha;"},
 	]
@@ -2314,7 +2314,7 @@ var decaydata = [
 	Electron_energy:1.313000e-02,
 	Photon_energy:6.656000e-02,
 	DCC_ing:0,
-	DCC_ext:1.040000e-18,
+	DCC_ext:9.420000e-19,
 	Progenies:[
 		{name:"Th-229",br:9.952000e-01,mode:"EC"},
 		{name:"Ac-225",br:4.800000e-03,mode:"&alpha;"},
@@ -2333,7 +2333,7 @@ var decaydata = [
 	Electron_energy:1.217400e-01,
 	Photon_energy:9.705000e-02,
 	DCC_ing:4.900000e-07,
-	DCC_ext:1.590000e-18,
+	DCC_ext:1.450000e-18,
 	Progenies:[
 		{name:"Ra-225",br:1,mode:"&alpha;"},
 	]
@@ -2351,7 +2351,7 @@ var decaydata = [
 	Electron_energy:2.313000e-02,
 	Photon_energy:5.580000e-03,
 	DCC_ing:0,
-	DCC_ext:7.970000e-20,
+	DCC_ext:7.430000e-20,
 	Progenies:[
 		{name:"Th-224",br:9.750000e-01,mode:"&alpha;"},
 	]
@@ -2369,7 +2369,7 @@ var decaydata = [
 	Electron_energy:1.319600e-01,
 	Photon_energy:1.369420e+00,
 	DCC_ing:7.800000e-10,
-	DCC_ext:4.120000e-17,
+	DCC_ext:3.970000e-17,
 	Progenies:[
 		{name:"Th-228",br:9.800000e-01,mode:"&beta;+ & EC"},
 		{name:"Ac-224",br:2.000000e-02,mode:"&alpha;"},
@@ -2388,7 +2388,7 @@ var decaydata = [
 	Electron_energy:1.319000e-02,
 	Photon_energy:3.060000e-03,
 	DCC_ing:6.900000e-07,
-	DCC_ext:7.360000e-22,
+	DCC_ext:2.490000e-22,
 	Progenies:[
 		{name:"Ac-228",br:1,mode:"&beta;-"},
 	]
@@ -2406,7 +2406,7 @@ var decaydata = [
 	Electron_energy:4.494500e-01,
 	Photon_energy:8.671400e-01,
 	DCC_ing:4.300000e-10,
-	DCC_ext:2.760000e-17,
+	DCC_ext:2.600000e-17,
 	Progenies:[
 		{name:"Th-228",br:1,mode:"&beta;-"},
 	]
@@ -2424,7 +2424,7 @@ var decaydata = [
 	Electron_energy:2.101000e-02,
 	Photon_energy:3.600000e-03,
 	DCC_ing:7.200000e-08,
-	DCC_ext:3.980000e-20,
+	DCC_ext:3.630000e-20,
 	Progenies:[
 		{name:"Ra-224",br:1,mode:"&alpha;"},
 	]
@@ -2442,7 +2442,7 @@ var decaydata = [
 	Electron_energy:9.604000e-02,
 	Photon_energy:1.198600e-01,
 	DCC_ing:0,
-	DCC_ext:2.650000e-18,
+	DCC_ext:2.510000e-18,
 	Progenies:[
 		{name:"Th-223",br:1,mode:"&alpha;"},
 	]
@@ -2460,7 +2460,7 @@ var decaydata = [
 	Electron_energy:2.261000e-02,
 	Photon_energy:2.335000e-02,
 	DCC_ing:4.500000e-10,
-	DCC_ext:3.070000e-19,
+	DCC_ext:2.710000e-19,
 	Progenies:[
 		{name:"Ac-223",br:8.500000e-01,mode:"&alpha;"},
 		{name:"Th-227",br:1.500000e-01,mode:"EC"},
@@ -2479,7 +2479,7 @@ var decaydata = [
 	Electron_energy:7.966600e-01,
 	Photon_energy:4.499300e-01,
 	DCC_ing:0,
-	DCC_ext:1.360000e-17,
+	DCC_ext:1.160000e-17,
 	Progenies:[
 		{name:"Ra-227",br:1,mode:"&beta;-"},
 	]
@@ -2497,7 +2497,7 @@ var decaydata = [
 	Electron_energy:4.510600e-01,
 	Photon_energy:1.508300e-01,
 	DCC_ing:8.100000e-11,
-	DCC_ext:4.410000e-18,
+	DCC_ext:3.620000e-18,
 	Progenies:[
 		{name:"Ac-227",br:1,mode:"&beta;-"},
 	]
@@ -2515,7 +2515,7 @@ var decaydata = [
 	Electron_energy:1.502000e-02,
 	Photon_energy:1.050000e-03,
 	DCC_ing:1.100000e-06,
-	DCC_ext:2.320000e-21,
+	DCC_ext:1.300000e-21,
 	Progenies:[
 		{name:"Th-227",br:9.862000e-01,mode:"&beta;-"},
 		{name:"Fr-223",br:1.380000e-02,mode:"&alpha;"},
@@ -2534,7 +2534,7 @@ var decaydata = [
 	Electron_energy:7.547000e-02,
 	Photon_energy:1.317400e-01,
 	DCC_ing:8.800000e-09,
-	DCC_ext:3.000000e-18,
+	DCC_ext:2.870000e-18,
 	Progenies:[
 		{name:"Ra-223",br:1,mode:"&alpha;"},
 	]
@@ -2552,7 +2552,7 @@ var decaydata = [
 	Electron_energy:2.914300e-01,
 	Photon_energy:1.327100e-01,
 	DCC_ing:1.000000e-08,
-	DCC_ext:3.510000e-18,
+	DCC_ext:2.960000e-18,
 	Progenies:[
 		{name:"Th-226",br:8.300000e-01,mode:"&beta;-"},
 		{name:"Ra-226",br:1.700000e-01,mode:"EC"},
@@ -2572,7 +2572,7 @@ var decaydata = [
 	Electron_energy:2.111000e-02,
 	Photon_energy:8.900000e-03,
 	DCC_ing:3.500000e-10,
-	DCC_ext:1.640000e-19,
+	DCC_ext:1.540000e-19,
 	Progenies:[
 		{name:"Ra-222",br:1,mode:"&alpha;"},
 	]
@@ -2590,7 +2590,7 @@ var decaydata = [
 	Electron_energy:3.910000e-03,
 	Photon_energy:7.390000e-03,
 	DCC_ing:2.800000e-07,
-	DCC_ext:1.720000e-19,
+	DCC_ext:1.630000e-19,
 	Progenies:[
 		{name:"Rn-222",br:1,mode:"&alpha;"},
 	]
@@ -2608,7 +2608,7 @@ var decaydata = [
 	Electron_energy:1.049600e-01,
 	Photon_energy:1.446000e-02,
 	DCC_ing:9.900000e-08,
-	DCC_ext:1.360000e-19,
+	DCC_ext:3.910000e-20,
 	Progenies:[
 		{name:"Ac-225",br:1,mode:"&beta;-"},
 	]
@@ -2626,7 +2626,7 @@ var decaydata = [
 	Electron_energy:2.476000e-02,
 	Photon_energy:1.708000e-02,
 	DCC_ing:2.400000e-08,
-	DCC_ext:2.880000e-19,
+	DCC_ext:2.680000e-19,
 	Progenies:[
 		{name:"Fr-221",br:1,mode:"&alpha;"},
 	]
@@ -2644,7 +2644,7 @@ var decaydata = [
 	Electron_energy:1.290000e-02,
 	Photon_energy:2.318000e-02,
 	DCC_ing:0,
-	DCC_ext:5.480000e-19,
+	DCC_ext:5.230000e-19,
 	Progenies:[
 		{name:"Ra-220",br:1,mode:"&alpha;"},
 	]
@@ -2662,7 +2662,7 @@ var decaydata = [
 	Electron_energy:4.901000e-02,
 	Photon_energy:2.324800e-01,
 	DCC_ing:7.000000e-10,
-	DCC_ext:4.890000e-18,
+	DCC_ext:4.590000e-18,
 	Progenies:[
 		{name:"Ra-224",br:9.090000e-01,mode:"EC"},
 		{name:"Fr-220",br:9.100000e-02,mode:"&alpha;"},
@@ -2681,7 +2681,7 @@ var decaydata = [
 	Electron_energy:8.750600e-01,
 	Photon_energy:5.523000e-01,
 	DCC_ing:0,
-	DCC_ext:1.890000e-17,
+	DCC_ext:1.650000e-17,
 	Progenies:[
 		{name:"Ra-224",br:1,mode:"&beta;-"},
 	]
@@ -2699,7 +2699,7 @@ var decaydata = [
 	Electron_energy:2.320000e-03,
 	Photon_energy:1.039000e-02,
 	DCC_ing:6.500000e-08,
-	DCC_ext:2.630000e-19,
+	DCC_ext:2.520000e-19,
 	Progenies:[
 		{name:"Rn-220",br:1,mode:"&alpha;"},
 	]
@@ -2717,7 +2717,7 @@ var decaydata = [
 	Electron_energy:5.753000e-02,
 	Photon_energy:7.541000e-02,
 	DCC_ing:0,
-	DCC_ext:1.310000e-18,
+	DCC_ext:1.190000e-18,
 	Progenies:[
 		{name:"Ra-219",br:1,mode:"&alpha;"},
 	]
@@ -2735,7 +2735,7 @@ var decaydata = [
 	Electron_energy:2.536000e-02,
 	Photon_energy:1.903000e-02,
 	DCC_ing:0,
-	DCC_ext:4.160000e-19,
+	DCC_ext:3.950000e-19,
 	Progenies:[
 		{name:"Fr-219",br:9.900000e-01,mode:"&alpha;"},
 	]
@@ -2753,7 +2753,7 @@ var decaydata = [
 	Electron_energy:6.282400e-01,
 	Photon_energy:3.443500e-01,
 	DCC_ing:0,
-	DCC_ext:1.090000e-17,
+	DCC_ext:9.560000e-18,
 	Progenies:[
 		{name:"Fr-223",br:1,mode:"&beta;-"},
 	]
@@ -2771,7 +2771,7 @@ var decaydata = [
 	Electron_energy:3.828700e-01,
 	Photon_energy:5.825000e-02,
 	DCC_ing:2.400000e-09,
-	DCC_ext:1.530000e-18,
+	DCC_ext:8.820000e-19,
 	Progenies:[
 		{name:"Ra-223",br:1,mode:"&beta;-"},
 		{name:"At-219",br:6.000000e-05,mode:"&alpha;"},
@@ -2790,7 +2790,7 @@ var decaydata = [
 	Electron_energy:7.809000e-02,
 	Photon_energy:1.412600e-01,
 	DCC_ing:1.000000e-07,
-	DCC_ext:3.120000e-18,
+	DCC_ext:2.930000e-18,
 	Progenies:[
 		{name:"Rn-219",br:1,mode:"&alpha;"},
 	]
@@ -2808,7 +2808,7 @@ var decaydata = [
 	Electron_energy:7.145200e-01,
 	Photon_energy:1.806100e-01,
 	DCC_ing:7.200000e-10,
-	DCC_ext:5.860000e-18,
+	DCC_ext:4.440000e-18,
 	Progenies:[
 		{name:"Ra-222",br:1,mode:"&beta;-"},
 	]
@@ -2826,7 +2826,7 @@ var decaydata = [
 	Electron_energy:8.500000e-04,
 	Photon_energy:9.190000e-03,
 	DCC_ing:0,
-	DCC_ext:2.480000e-19,
+	DCC_ext:2.390000e-19,
 	Progenies:[
 		{name:"Rn-218",br:1,mode:"&alpha;"},
 	]
@@ -2844,7 +2844,7 @@ var decaydata = [
 	Electron_energy:1.000000e-05,
 	Photon_energy:3.800000e-04,
 	DCC_ing:0,
-	DCC_ext:1.130000e-20,
+	DCC_ext:1.090000e-20,
 	Progenies:[
 		{name:"Po-218",br:1,mode:"&alpha;"},
 	]
@@ -2862,7 +2862,7 @@ var decaydata = [
 	Electron_energy:6.897000e-02,
 	Photon_energy:3.901000e-02,
 	DCC_ing:0,
-	DCC_ext:7.420000e-19,
+	DCC_ext:6.920000e-19,
 	Progenies:[
 		{name:"Rn-217",br:1,mode:"&alpha;"},
 	]
@@ -2880,7 +2880,7 @@ var decaydata = [
 	Electron_energy:8.900000e-03,
 	Photon_energy:2.941000e-02,
 	DCC_ing:0,
-	DCC_ext:7.100000e-19,
+	DCC_ext:6.780000e-19,
 	Progenies:[
 		{name:"At-217",br:1,mode:"&alpha;"},
 	]
@@ -2898,7 +2898,7 @@ var decaydata = [
 	Electron_energy:1.627000e-02,
 	Photon_energy:1.047000e-02,
 	DCC_ing:0,
-	DCC_ext:1.650000e-19,
+	DCC_ext:1.460000e-19,
 	Progenies:[
 		{name:"At-216",br:9.965000e-01,mode:"&alpha;"},
 		{name:"Ra-220",br:3.500000e-03,mode:"&beta;-"},
@@ -2917,7 +2917,7 @@ var decaydata = [
 	Electron_energy:1.700000e-04,
 	Photon_energy:4.670000e-03,
 	DCC_ing:0,
-	DCC_ext:1.340000e-19,
+	DCC_ext:1.290000e-19,
 	Progenies:[
 		{name:"Rn-216",br:1,mode:"&alpha;"},
 	]
@@ -2935,7 +2935,7 @@ var decaydata = [
 	Electron_energy:1.213000e+00,
 	Photon_energy:4.496500e-01,
 	DCC_ing:0,
-	DCC_ext:1.530000e-17,
+	DCC_ext:1.210000e-17,
 	Progenies:[
 		{name:"Rn-220",br:9.200000e-01,mode:"&beta;-"},
 		{name:"Bi-216",br:8.000000e-02,mode:"&alpha;"},
@@ -2954,7 +2954,7 @@ var decaydata = [
 	Electron_energy:1.000000e-05,
 	Photon_energy:6.200000e-04,
 	DCC_ing:0,
-	DCC_ext:1.840000e-20,
+	DCC_ext:1.780000e-20,
 	Progenies:[
 		{name:"Po-216",br:1,mode:"&alpha;"},
 	]
@@ -2972,7 +2972,7 @@ var decaydata = [
 	Electron_energy:5.997000e-02,
 	Photon_energy:1.701500e-01,
 	DCC_ing:0,
-	DCC_ext:4.420000e-18,
+	DCC_ext:4.240000e-18,
 	Progenies:[
 		{name:"Rn-215",br:1,mode:"&alpha;"},
 	]
@@ -2990,7 +2990,7 @@ var decaydata = [
 	Electron_energy:4.300000e-04,
 	Photon_energy:3.570000e-03,
 	DCC_ing:0,
-	DCC_ext:9.730000e-20,
+	DCC_ext:9.370000e-20,
 	Progenies:[
 		{name:"At-215",br:1,mode:"&alpha;"},
 	]
@@ -3008,7 +3008,7 @@ var decaydata = [
 	Electron_energy:6.830000e-03,
 	Photon_energy:5.859000e-02,
 	DCC_ing:0,
-	DCC_ext:1.570000e-18,
+	DCC_ext:1.510000e-18,
 	Progenies:[
 		{name:"Po-215",br:1,mode:"&alpha;"},
 	]
@@ -3044,7 +3044,7 @@ var decaydata = [
 	Electron_energy:1.000000e-05,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:1.210000e-23,
+	DCC_ext:4.390000e-26,
 	Progenies:[
 		{name:"Pb-214",br:9.998000e-01,mode:"&alpha;"},
 		{name:"At-218",br:2.000000e-04,mode:"&beta;-"},
@@ -3063,7 +3063,7 @@ var decaydata = [
 	Electron_energy:1.090000e-03,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:2.820000e-21,
+	DCC_ext:2.900000e-22,
 	Progenies:[
 		{name:"Bi-214",br:9.990000e-01,mode:"&alpha;"},
 		{name:"Rn-218",br:1.000000e-03,mode:"&beta;-"},
@@ -3082,7 +3082,7 @@ var decaydata = [
 	Electron_energy:1.000000e-05,
 	Photon_energy:7.500000e-04,
 	DCC_ing:0,
-	DCC_ext:2.250000e-20,
+	DCC_ext:2.180000e-20,
 	Progenies:[
 		{name:"Po-214",br:1,mode:"&alpha;"},
 	]
@@ -3118,7 +3118,7 @@ var decaydata = [
 	Electron_energy:8.000000e-05,
 	Photon_energy:2.400000e-04,
 	DCC_ing:0,
-	DCC_ext:6.300000e-21,
+	DCC_ext:6.030000e-21,
 	Progenies:[
 		{name:"Bi-213",br:9.998800e-01,mode:"&alpha;"},
 	]
@@ -3154,7 +3154,7 @@ var decaydata = [
 	Electron_energy:1.340000e-03,
 	Photon_energy:2.510000e-03,
 	DCC_ing:0,
-	DCC_ext:4.590000e-20,
+	DCC_ext:4.130000e-20,
 	Progenies:[
 		{name:"Bi-212",br:1,mode:"&alpha;"},
 	]
@@ -3172,7 +3172,7 @@ var decaydata = [
 	Electron_energy:1.329500e+00,
 	Photon_energy:7.384700e-01,
 	DCC_ing:0,
-	DCC_ext:2.500000e-17,
+	DCC_ext:2.110000e-17,
 	Progenies:[
 		{name:"Po-216",br:1,mode:"&beta;-"},
 	]
@@ -3190,7 +3190,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:1.000000e-05,
 	DCC_ing:0,
-	DCC_ext:4.720000e-22,
+	DCC_ext:4.580000e-22,
 	Progenies:[
 		{name:"Pb-212",br:1,mode:"&alpha;"},
 	]
@@ -3226,7 +3226,7 @@ var decaydata = [
 	Electron_energy:3.000000e-05,
 	Photon_energy:1.700000e-04,
 	DCC_ing:0,
-	DCC_ext:4.730000e-21,
+	DCC_ext:4.560000e-21,
 	Progenies:[
 		{name:"Bi-211",br:1,mode:"&alpha;"},
 	]
@@ -3244,7 +3244,7 @@ var decaydata = [
 	Electron_energy:6.693500e-01,
 	Photon_energy:2.534300e-01,
 	DCC_ing:0,
-	DCC_ext:8.490000e-18,
+	DCC_ext:7.010000e-18,
 	Progenies:[
 		{name:"Po-215",br:1,mode:"&beta;-"},
 	]
@@ -3262,7 +3262,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:1.700000e-04,
 	DCC_ing:0,
-	DCC_ext:5.000000e-21,
+	DCC_ext:4.830000e-21,
 	Progenies:[
 		{name:"Pb-211",br:1,mode:"&alpha;"},
 	]
@@ -3280,7 +3280,7 @@ var decaydata = [
 	Electron_energy:2.948200e-01,
 	Photon_energy:2.532800e-01,
 	DCC_ing:1.400000e-10,
-	DCC_ext:6.970000e-18,
+	DCC_ext:6.400000e-18,
 	Progenies:[
 		{name:"Bi-214",br:1,mode:"&beta;-"},
 	]
@@ -3298,7 +3298,7 @@ var decaydata = [
 	Electron_energy:6.631300e-01,
 	Photon_energy:1.479330e+00,
 	DCC_ing:1.100000e-10,
-	DCC_ext:5.020000e-17,
+	DCC_ext:4.710000e-17,
 	Progenies:[
 		{name:"Po-214",br:9.997900e-01,mode:"&beta;-"},
 		{name:"Tl-210",br:2.100000e-04,mode:"&alpha;"},
@@ -3317,7 +3317,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:8.000000e-05,
 	DCC_ing:0,
-	DCC_ext:2.560000e-21,
+	DCC_ext:2.480000e-21,
 	Progenies:[
 		{name:"Pb-210",br:1,mode:"&alpha;"},
 	]
@@ -3335,7 +3335,7 @@ var decaydata = [
 	Electron_energy:4.440400e-01,
 	Photon_energy:1.277300e-01,
 	DCC_ing:2.000000e-10,
-	DCC_ext:4.390000e-18,
+	DCC_ext:3.520000e-18,
 	Progenies:[
 		{name:"Po-213",br:9.791000e-01,mode:"&beta;-"},
 		{name:"Tl-209",br:2.090000e-02,mode:"&alpha;"},
@@ -3354,7 +3354,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:3.000000e-05,
 	DCC_ing:0,
-	DCC_ext:1.150000e-21,
+	DCC_ext:1.110000e-21,
 	Progenies:[
 		{name:"Pb-209",br:1,mode:"&alpha;"},
 	]
@@ -3372,7 +3372,7 @@ var decaydata = [
 	Electron_energy:1.294100e-01,
 	Photon_energy:1.141510e+00,
 	DCC_ing:0,
-	DCC_ext:3.520000e-17,
+	DCC_ext:3.380000e-17,
 	Progenies:[
 		{name:"Rn-212",br:5.700000e-01,mode:"&beta;+ & EC"},
 		{name:"At-208",br:4.300000e-01,mode:"&alpha;"},
@@ -3391,7 +3391,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:3.300000e-04,
 	DCC_ing:0,
-	DCC_ext:1.020000e-20,
+	DCC_ext:9.910000e-21,
 	Progenies:[
 		{name:"Po-208",br:1,mode:"&alpha;"},
 	]
@@ -3409,7 +3409,7 @@ var decaydata = [
 	Electron_energy:5.351400e-01,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:1.060000e-18,
+	DCC_ext:6.330000e-20,
 	Progenies:[
 		{name:"Po-212m",br:1,mode:"&beta;-"},
 	]
@@ -3427,7 +3427,7 @@ var decaydata = [
 	Electron_energy:1.766300e-01,
 	Photon_energy:1.450300e-01,
 	DCC_ing:6.000000e-09,
-	DCC_ext:3.480000e-18,
+	DCC_ext:3.190000e-18,
 	Progenies:[
 		{name:"Bi-212",br:1,mode:"&beta;-"},
 	]
@@ -3445,7 +3445,7 @@ var decaydata = [
 	Electron_energy:3.600000e-04,
 	Photon_energy:7.923000e-02,
 	DCC_ing:0,
-	DCC_ext:2.790000e-18,
+	DCC_ext:2.680000e-18,
 	Progenies:[
 		{name:"Pb-208",br:9.993000e-01,mode:"&alpha;"},
 	]
@@ -3463,7 +3463,7 @@ var decaydata = [
 	Electron_energy:5.045600e-01,
 	Photon_energy:1.037600e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:4.370000e-18,
+	DCC_ext:3.230000e-18,
 	Progenies:[
 		{name:"Po-212",br:6.406000e-01,mode:"&beta;-"},
 		{name:"Tl-208",br:3.594000e-01,mode:"&alpha;"},
@@ -3500,7 +3500,7 @@ var decaydata = [
 	Electron_energy:6.627000e-02,
 	Photon_energy:1.872690e+00,
 	DCC_ing:0,
-	DCC_ext:5.800000e-17,
+	DCC_ext:5.600000e-17,
 	Progenies:[
 		{name:"At-211",br:7.260000e-01,mode:"&beta;+ & EC"},
 		{name:"Po-207",br:2.740000e-01,mode:"&alpha;"},
@@ -3519,7 +3519,7 @@ var decaydata = [
 	Electron_energy:5.940000e-03,
 	Photon_energy:3.667000e-02,
 	DCC_ing:1.100000e-08,
-	DCC_ext:5.460000e-19,
+	DCC_ext:4.660000e-19,
 	Progenies:[
 		{name:"Po-211",br:5.820000e-01,mode:"EC"},
 		{name:"Bi-207",br:4.180000e-01,mode:"&alpha;"},
@@ -3538,7 +3538,7 @@ var decaydata = [
 	Electron_energy:4.542500e-01,
 	Photon_energy:6.441000e-02,
 	DCC_ing:1.800000e-10,
-	DCC_ext:2.760000e-18,
+	DCC_ext:1.890000e-18,
 	Progenies:[
 		{name:"Bi-211",br:1,mode:"&beta;-"},
 	]
@@ -3556,7 +3556,7 @@ var decaydata = [
 	Electron_energy:1.003000e-02,
 	Photon_energy:4.726000e-02,
 	DCC_ing:0,
-	DCC_ext:1.270000e-18,
+	DCC_ext:1.220000e-18,
 	Progenies:[
 		{name:"Tl-207",br:9.972400e-01,mode:"&alpha;"},
 		{name:"Po-211",br:2.760000e-03,mode:"&beta;-"},
@@ -3575,7 +3575,7 @@ var decaydata = [
 	Electron_energy:1.800000e-04,
 	Photon_energy:8.170000e-03,
 	DCC_ing:0,
-	DCC_ext:2.500000e-19,
+	DCC_ext:2.420000e-19,
 	Progenies:[
 		{name:"Pb-207",br:1,mode:"&alpha;"},
 	]
@@ -3593,7 +3593,7 @@ var decaydata = [
 	Electron_energy:9.060000e-03,
 	Photon_energy:6.095000e-02,
 	DCC_ing:0,
-	DCC_ext:1.750000e-18,
+	DCC_ext:1.690000e-18,
 	Progenies:[
 		{name:"Po-206",br:9.600000e-01,mode:"&alpha;"},
 		{name:"At-210",br:4.000000e-02,mode:"EC"},
@@ -3612,7 +3612,7 @@ var decaydata = [
 	Electron_energy:7.962000e-02,
 	Photon_energy:2.962150e+00,
 	DCC_ing:0,
-	DCC_ext:9.540000e-17,
+	DCC_ext:9.190000e-17,
 	Progenies:[
 		{name:"Po-210",br:9.982500e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-206",br:1.750000e-03,mode:"&alpha;"},
@@ -3631,7 +3631,7 @@ var decaydata = [
 	Electron_energy:1.269890e+00,
 	Photon_energy:2.763170e+00,
 	DCC_ing:0,
-	DCC_ext:9.270000e-17,
+	DCC_ext:8.650000e-17,
 	Progenies:[
 		{name:"Pb-210",br:1,mode:"&beta;-"},
 	]
@@ -3649,7 +3649,7 @@ var decaydata = [
 	Electron_energy:4.750000e-02,
 	Photon_energy:2.607000e-01,
 	DCC_ing:1.500000e-08,
-	DCC_ext:6.860000e-18,
+	DCC_ext:6.600000e-18,
 	Progenies:[
 		{name:"Tl-206",br:1,mode:"&alpha;"},
 	]
@@ -3667,7 +3667,7 @@ var decaydata = [
 	Electron_energy:4.039000e-02,
 	Photon_energy:5.340000e-03,
 	DCC_ing:6.900000e-07,
-	DCC_ext:1.260000e-20,
+	DCC_ext:9.680000e-21,
 	Progenies:[
 		{name:"Bi-210",br:1,mode:"&beta;-"},
 		{name:"Hg-206",br:1.900000e-08,mode:"&alpha;"},
@@ -3686,7 +3686,7 @@ var decaydata = [
 	Electron_energy:3.889000e-01,
 	Photon_energy:0,
 	DCC_ing:1.300000e-09,
-	DCC_ext:6.880000e-19,
+	DCC_ext:2.830000e-20,
 	Progenies:[
 		{name:"Po-210",br:1,mode:"&beta;-"},
 		{name:"Tl-206",br:1.320000e-06,mode:"&alpha;"},
@@ -3705,7 +3705,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:0,
 	DCC_ing:1.200000e-06,
-	DCC_ext:3.000000e-22,
+	DCC_ext:2.910000e-22,
 	Progenies:[
 		{name:"Pb-206",br:1,mode:"&alpha;"},
 	]
@@ -3723,7 +3723,7 @@ var decaydata = [
 	Electron_energy:1.167100e-01,
 	Photon_energy:1.195270e+00,
 	DCC_ing:0,
-	DCC_ext:3.620000e-17,
+	DCC_ext:3.480000e-17,
 	Progenies:[
 		{name:"At-209",br:8.300000e-01,mode:"&beta;+ & EC"},
 		{name:"Po-205",br:1.700000e-01,mode:"&alpha;"},
@@ -3742,7 +3742,7 @@ var decaydata = [
 	Electron_energy:1.171700e-01,
 	Photon_energy:2.284620e+00,
 	DCC_ing:0,
-	DCC_ext:6.810000e-17,
+	DCC_ext:6.570000e-17,
 	Progenies:[
 		{name:"Po-209",br:9.590000e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-205",br:4.100000e-02,mode:"&alpha;"},
@@ -3761,7 +3761,7 @@ var decaydata = [
 	Electron_energy:3.030000e-03,
 	Photon_energy:6.290000e-03,
 	DCC_ing:0,
-	DCC_ext:1.770000e-19,
+	DCC_ext:1.700000e-19,
 	Progenies:[
 		{name:"Pb-205",br:9.952000e-01,mode:"&alpha;"},
 		{name:"Bi-209",br:4.800000e-03,mode:"EC"},
@@ -3780,7 +3780,7 @@ var decaydata = [
 	Electron_energy:6.875400e-01,
 	Photon_energy:2.142630e+00,
 	DCC_ing:0,
-	DCC_ext:7.030000e-17,
+	DCC_ext:6.630000e-17,
 	Progenies:[
 		{name:"Pb-209",br:1,mode:"&beta;-"},
 	]
@@ -3798,7 +3798,7 @@ var decaydata = [
 	Electron_energy:1.974400e-01,
 	Photon_energy:0,
 	DCC_ing:5.700000e-11,
-	DCC_ext:2.710000e-19,
+	DCC_ext:3.770000e-21,
 	Progenies:[
 		{name:"Bi-209",br:1,mode:"&beta;-"},
 	]
@@ -3825,7 +3825,7 @@ var decaydata = [
 	Electron_energy:1.597500e-01,
 	Photon_energy:3.040780e+00,
 	DCC_ing:0,
-	DCC_ext:9.350000e-17,
+	DCC_ext:9.020000e-17,
 	Progenies:[
 		{name:"Po-208",br:9.945000e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-204",br:5.500000e-03,mode:"&alpha;"},
@@ -3844,7 +3844,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:2.000000e-05,
 	DCC_ing:0,
-	DCC_ext:5.960000e-22,
+	DCC_ext:5.740000e-22,
 	Progenies:[
 		{name:"Pb-204",br:9.999800e-01,mode:"&alpha;"},
 		{name:"Bi-208",br:2.230000e-05,mode:"EC"},
@@ -3863,7 +3863,7 @@ var decaydata = [
 	Electron_energy:1.437000e-02,
 	Photon_energy:2.646000e+00,
 	DCC_ing:0,
-	DCC_ext:9.500000e-17,
+	DCC_ext:9.110000e-17,
 	Progenies:[
 		{name:"Pb-208",br:1,mode:"EC"},
 	]
@@ -3881,7 +3881,7 @@ var decaydata = [
 	Electron_energy:6.113400e-01,
 	Photon_energy:3.360250e+00,
 	DCC_ing:0,
-	DCC_ext:1.180000e-16,
+	DCC_ext:1.120000e-16,
 	Progenies:[
 		{name:"Pb-208",br:1,mode:"&beta;-"},
 	]
@@ -3908,7 +3908,7 @@ var decaydata = [
 	Electron_energy:2.197300e-01,
 	Photon_energy:9.853600e-01,
 	DCC_ing:0,
-	DCC_ext:2.890000e-17,
+	DCC_ext:2.750000e-17,
 	Progenies:[
 		{name:"At-207",br:7.900000e-01,mode:"&beta;+ & EC"},
 		{name:"Po-203",br:2.100000e-01,mode:"&alpha;"},
@@ -3927,7 +3927,7 @@ var decaydata = [
 	Electron_energy:1.298000e-01,
 	Photon_energy:2.013590e+00,
 	DCC_ing:2.400000e-10,
-	DCC_ext:6.290000e-17,
+	DCC_ext:6.060000e-17,
 	Progenies:[
 		{name:"Po-207",br:9.140000e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-203",br:8.600000e-02,mode:"&alpha;"},
@@ -3946,7 +3946,7 @@ var decaydata = [
 	Electron_energy:4.896000e-02,
 	Photon_energy:1.284660e+00,
 	DCC_ing:1.100000e-10,
-	DCC_ext:3.910000e-17,
+	DCC_ext:3.770000e-17,
 	Progenies:[
 		{name:"Bi-207",br:9.997900e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-203",br:2.100000e-04,mode:"&alpha;"},
@@ -3965,7 +3965,7 @@ var decaydata = [
 	Electron_energy:1.192900e-01,
 	Photon_energy:1.537030e+00,
 	DCC_ing:1.300000e-09,
-	DCC_ext:4.710000e-17,
+	DCC_ext:4.540000e-17,
 	Progenies:[
 		{name:"Pb-207",br:1,mode:"&beta;+ & EC"},
 	]
@@ -3983,7 +3983,7 @@ var decaydata = [
 	Electron_energy:8.262300e-01,
 	Photon_energy:2.661360e+00,
 	DCC_ing:0,
-	DCC_ext:8.910000e-17,
+	DCC_ext:8.460000e-17,
 	Progenies:[
 		{name:"Tl-207",br:1,mode:"&beta;-"},
 	]
@@ -4001,7 +4001,7 @@ var decaydata = [
 	Electron_energy:4.951700e-01,
 	Photon_energy:2.350000e-03,
 	DCC_ing:0,
-	DCC_ext:1.030000e-18,
+	DCC_ext:1.240000e-19,
 	Progenies:[
 		{name:"Pb-207",br:1,mode:"&beta;-"},
 	]
@@ -4028,7 +4028,7 @@ var decaydata = [
 	Electron_energy:3.323600e-01,
 	Photon_energy:2.480650e+00,
 	DCC_ing:0,
-	DCC_ext:7.480000e-17,
+	DCC_ext:7.160000e-17,
 	Progenies:[
 		{name:"Po-206",br:9.911000e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-202",br:8.900000e-03,mode:"&alpha;"},
@@ -4047,7 +4047,7 @@ var decaydata = [
 	Electron_energy:1.655000e-01,
 	Photon_energy:1.192770e+00,
 	DCC_ing:0,
-	DCC_ext:3.480000e-17,
+	DCC_ext:3.350000e-17,
 	Progenies:[
 		{name:"Bi-206",br:9.455000e-01,mode:"EC"},
 		{name:"Pb-202",br:5.450000e-02,mode:"&alpha;"},
@@ -4066,7 +4066,7 @@ var decaydata = [
 	Electron_energy:1.379000e-01,
 	Photon_energy:3.279580e+00,
 	DCC_ing:1.900000e-09,
-	DCC_ext:1.010000e-16,
+	DCC_ext:9.780000e-17,
 	Progenies:[
 		{name:"Pb-206",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4084,7 +4084,7 @@ var decaydata = [
 	Electron_energy:4.210900e-01,
 	Photon_energy:1.215400e-01,
 	DCC_ing:0,
-	DCC_ext:3.910000e-18,
+	DCC_ext:3.120000e-18,
 	Progenies:[
 		{name:"Tl-206",br:1,mode:"&beta;-"},
 	]
@@ -4102,7 +4102,7 @@ var decaydata = [
 	Electron_energy:2.003400e-01,
 	Photon_energy:2.419200e+00,
 	DCC_ing:0,
-	DCC_ext:7.120000e-17,
+	DCC_ext:6.880000e-17,
 	Progenies:[
 		{name:"Tl-206",br:1,mode:"IT"},
 	]
@@ -4120,7 +4120,7 @@ var decaydata = [
 	Electron_energy:5.398200e-01,
 	Photon_energy:1.000000e-04,
 	DCC_ing:0,
-	DCC_ext:1.070000e-18,
+	DCC_ext:6.630000e-20,
 	Progenies:[
 		{name:"Pb-206",br:1,mode:"&beta;-"},
 	]
@@ -4147,7 +4147,7 @@ var decaydata = [
 	Electron_energy:2.574700e-01,
 	Photon_energy:1.144380e+00,
 	DCC_ing:0,
-	DCC_ext:3.490000e-17,
+	DCC_ext:3.320000e-17,
 	Progenies:[
 		{name:"Po-205",br:9.000000e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-201",br:1.000000e-01,mode:"&alpha;"},
@@ -4166,7 +4166,7 @@ var decaydata = [
 	Electron_energy:6.602000e-02,
 	Photon_energy:1.584560e+00,
 	DCC_ing:5.800000e-11,
-	DCC_ext:4.920000e-17,
+	DCC_ext:4.740000e-17,
 	Progenies:[
 		{name:"Bi-205",br:9.990000e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-201",br:4.000000e-04,mode:"&alpha;"},
@@ -4185,7 +4185,7 @@ var decaydata = [
 	Electron_energy:3.459000e-02,
 	Photon_energy:1.691300e+00,
 	DCC_ing:9.000000e-10,
-	DCC_ext:5.460000e-17,
+	DCC_ext:5.260000e-17,
 	Progenies:[
 		{name:"Pb-205",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4203,7 +4203,7 @@ var decaydata = [
 	Electron_energy:6.210000e-03,
 	Photon_energy:2.520000e-03,
 	DCC_ing:2.800000e-10,
-	DCC_ext:3.720000e-23,
+	DCC_ext:3.020000e-23,
 	Progenies:[
 		{name:"Tl-205",br:1,mode:"EC"},
 	]
@@ -4221,7 +4221,7 @@ var decaydata = [
 	Electron_energy:5.390000e-01,
 	Photon_energy:5.340000e-03,
 	DCC_ing:0,
-	DCC_ext:1.200000e-18,
+	DCC_ext:1.860000e-19,
 	Progenies:[
 		{name:"Tl-205",br:1,mode:"&beta;-"},
 	]
@@ -4248,7 +4248,7 @@ var decaydata = [
 	Electron_energy:4.484900e-01,
 	Photon_energy:2.323360e+00,
 	DCC_ing:0,
-	DCC_ext:6.900000e-17,
+	DCC_ext:6.580000e-17,
 	Progenies:[
 		{name:"Po-204",br:9.620000e-01,mode:"&beta;+ & EC"},
 		{name:"Bi-200",br:3.800000e-02,mode:"&alpha;"},
@@ -4267,7 +4267,7 @@ var decaydata = [
 	Electron_energy:1.838600e-01,
 	Photon_energy:1.164980e+00,
 	DCC_ing:0,
-	DCC_ext:3.310000e-17,
+	DCC_ext:3.180000e-17,
 	Progenies:[
 		{name:"Bi-204",br:9.934000e-01,mode:"EC"},
 		{name:"Pb-200",br:6.600000e-03,mode:"&alpha;"},
@@ -4286,7 +4286,7 @@ var decaydata = [
 	Electron_energy:8.066000e-02,
 	Photon_energy:2.916150e+00,
 	DCC_ing:0,
-	DCC_ext:9.050000e-17,
+	DCC_ext:8.730000e-17,
 	Progenies:[
 		{name:"Pb-204",br:9.014800e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-204m",br:9.852500e-02,mode:"&beta;+ & EC"},
@@ -4305,7 +4305,7 @@ var decaydata = [
 	Electron_energy:1.030400e-01,
 	Photon_energy:2.063390e+00,
 	DCC_ing:0,
-	DCC_ext:6.330000e-17,
+	DCC_ext:6.130000e-17,
 	Progenies:[
 		{name:"Pb-204",br:1,mode:"IT"},
 	]
@@ -4323,7 +4323,7 @@ var decaydata = [
 	Electron_energy:2.372100e-01,
 	Photon_energy:1.270000e-03,
 	DCC_ing:1.200000e-09,
-	DCC_ext:3.710000e-19,
+	DCC_ext:2.020000e-20,
 	Progenies:[
 		{name:"Pb-204",br:9.710000e-01,mode:"&beta;-"},
 		{name:"Hg-204",br:2.900000e-02,mode:"EC"},
@@ -4360,7 +4360,7 @@ var decaydata = [
 	Electron_energy:1.671600e-01,
 	Photon_energy:1.634770e+00,
 	DCC_ing:4.600000e-11,
-	DCC_ext:5.080000e-17,
+	DCC_ext:4.880000e-17,
 	Progenies:[
 		{name:"Bi-203",br:9.989000e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-199",br:1.100000e-03,mode:"&alpha;"},
@@ -4379,7 +4379,7 @@ var decaydata = [
 	Electron_energy:8.089000e-02,
 	Photon_energy:2.384990e+00,
 	DCC_ing:4.800000e-10,
-	DCC_ext:7.730000e-17,
+	DCC_ext:7.430000e-17,
 	Progenies:[
 		{name:"Pb-203",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4397,7 +4397,7 @@ var decaydata = [
 	Electron_energy:5.296000e-02,
 	Photon_energy:3.142700e-01,
 	DCC_ing:2.400000e-10,
-	DCC_ext:7.420000e-18,
+	DCC_ext:7.020000e-18,
 	Progenies:[
 		{name:"Tl-203",br:1,mode:"EC"},
 	]
@@ -4415,7 +4415,7 @@ var decaydata = [
 	Electron_energy:9.895000e-02,
 	Photon_energy:2.380400e-01,
 	DCC_ing:5.400000e-10,
-	DCC_ext:6.200000e-18,
+	DCC_ext:5.920000e-18,
 	Progenies:[
 		{name:"Tl-203",br:1,mode:"&beta;-"},
 	]
@@ -4442,7 +4442,7 @@ var decaydata = [
 	Electron_energy:1.514600e-01,
 	Photon_energy:2.756120e+00,
 	DCC_ing:8.900000e-11,
-	DCC_ext:8.440000e-17,
+	DCC_ext:8.130000e-17,
 	Progenies:[
 		{name:"Pb-202",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4460,7 +4460,7 @@ var decaydata = [
 	Electron_energy:1.320900e-01,
 	Photon_energy:1.992540e+00,
 	DCC_ing:1.300000e-10,
-	DCC_ext:6.040000e-17,
+	DCC_ext:5.850000e-17,
 	Progenies:[
 		{name:"Pb-202",br:9.050000e-01,mode:"IT"},
 		{name:"Tl-202",br:9.500000e-02,mode:"EC"},
@@ -4479,7 +4479,7 @@ var decaydata = [
 	Electron_energy:6.140000e-03,
 	Photon_energy:2.490000e-03,
 	DCC_ing:8.800000e-09,
-	DCC_ext:3.680000e-23,
+	DCC_ext:2.980000e-23,
 	Progenies:[
 		{name:"Tl-202",br:9.900000e-01,mode:"EC"},
 		{name:"Hg-198",br:1.000000e-02,mode:"&alpha;"},
@@ -4498,7 +4498,7 @@ var decaydata = [
 	Electron_energy:2.328000e-02,
 	Photon_energy:4.657700e-01,
 	DCC_ing:4.500000e-10,
-	DCC_ext:1.230000e-17,
+	DCC_ext:1.180000e-17,
 	Progenies:[
 		{name:"Hg-202",br:1,mode:"EC"},
 	]
@@ -4516,7 +4516,7 @@ var decaydata = [
 	Electron_energy:6.536500e-01,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:1.390000e-18,
+	DCC_ext:9.950000e-20,
 	Progenies:[
 		{name:"Au-202",br:1,mode:"&beta;-"},
 	]
@@ -4534,7 +4534,7 @@ var decaydata = [
 	Electron_energy:1.074880e+00,
 	Photon_energy:1.720300e-01,
 	DCC_ing:0,
-	DCC_ext:8.110000e-18,
+	DCC_ext:5.460000e-18,
 	Progenies:[
 		{name:"Hg-202",br:1,mode:"&beta;-"},
 	]
@@ -4561,7 +4561,7 @@ var decaydata = [
 	Electron_energy:6.117000e-02,
 	Photon_energy:1.730410e+00,
 	DCC_ing:1.200000e-10,
-	DCC_ext:5.520000e-17,
+	DCC_ext:5.310000e-17,
 	Progenies:[
 		{name:"Pb-201",br:5.483300e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-201m",br:4.516700e-01,mode:"&beta;+ & EC"},
@@ -4580,7 +4580,7 @@ var decaydata = [
 	Electron_energy:2.632900e-01,
 	Photon_energy:3.658200e-01,
 	DCC_ing:0,
-	DCC_ext:1.050000e-17,
+	DCC_ext:1.020000e-17,
 	Progenies:[
 		{name:"Pb-201",br:1,mode:"IT"},
 	]
@@ -4598,7 +4598,7 @@ var decaydata = [
 	Electron_energy:5.938000e-02,
 	Photon_energy:7.562400e-01,
 	DCC_ing:1.600000e-10,
-	DCC_ext:2.120000e-17,
+	DCC_ext:2.040000e-17,
 	Progenies:[
 		{name:"Tl-201",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4616,7 +4616,7 @@ var decaydata = [
 	Electron_energy:4.469000e-02,
 	Photon_energy:9.381000e-02,
 	DCC_ing:9.500000e-11,
-	DCC_ext:1.390000e-18,
+	DCC_ext:1.190000e-18,
 	Progenies:[
 		{name:"Hg-201",br:1,mode:"EC"},
 	]
@@ -4634,7 +4634,7 @@ var decaydata = [
 	Electron_energy:4.258800e-01,
 	Photon_energy:3.464000e-02,
 	DCC_ing:2.400000e-11,
-	DCC_ext:1.730000e-18,
+	DCC_ext:9.700000e-19,
 	Progenies:[
 		{name:"Hg-201",br:1,mode:"&beta;-"},
 	]
@@ -4661,7 +4661,7 @@ var decaydata = [
 	Electron_energy:2.469300e-01,
 	Photon_energy:2.435520e+00,
 	DCC_ing:5.100000e-11,
-	DCC_ext:7.220000e-17,
+	DCC_ext:6.940000e-17,
 	Progenies:[
 		{name:"Pb-200",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4679,7 +4679,7 @@ var decaydata = [
 	Electron_energy:9.965000e-02,
 	Photon_energy:2.086400e-01,
 	DCC_ing:4.000000e-10,
-	DCC_ext:4.170000e-18,
+	DCC_ext:3.830000e-18,
 	Progenies:[
 		{name:"Tl-200",br:1,mode:"EC"},
 	]
@@ -4697,7 +4697,7 @@ var decaydata = [
 	Electron_energy:4.076000e-02,
 	Photon_energy:1.310590e+00,
 	DCC_ing:2.000000e-10,
-	DCC_ext:3.960000e-17,
+	DCC_ext:3.810000e-17,
 	Progenies:[
 		{name:"Hg-200",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4715,7 +4715,7 @@ var decaydata = [
 	Electron_energy:2.433000e-01,
 	Photon_energy:1.984270e+00,
 	DCC_ing:1.100000e-09,
-	DCC_ext:5.700000e-17,
+	DCC_ext:5.490000e-17,
 	Progenies:[
 		{name:"Hg-200",br:8.200000e-01,mode:"&beta;-"},
 		{name:"Au-200",br:1.800000e-01,mode:"IT"},
@@ -4734,7 +4734,7 @@ var decaydata = [
 	Electron_energy:2.320800e-01,
 	Photon_energy:6.052000e-02,
 	DCC_ing:1.200000e-09,
-	DCC_ext:1.320000e-18,
+	DCC_ext:1.010000e-18,
 	Progenies:[
 		{name:"Au-200",br:1,mode:"&beta;-"},
 	]
@@ -4752,7 +4752,7 @@ var decaydata = [
 	Electron_energy:7.303400e-01,
 	Photon_energy:2.737300e-01,
 	DCC_ing:6.800000e-11,
-	DCC_ext:1.030000e-17,
+	DCC_ext:8.460000e-18,
 	Progenies:[
 		{name:"Hg-200",br:1,mode:"&beta;-"},
 	]
@@ -4779,7 +4779,7 @@ var decaydata = [
 	Electron_energy:5.840000e-02,
 	Photon_energy:1.039380e+00,
 	DCC_ing:5.400000e-11,
-	DCC_ext:3.190000e-17,
+	DCC_ext:3.060000e-17,
 	Progenies:[
 		{name:"Tl-199",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4797,7 +4797,7 @@ var decaydata = [
 	Electron_energy:5.998000e-02,
 	Photon_energy:2.520300e-01,
 	DCC_ing:2.600000e-11,
-	DCC_ext:5.900000e-18,
+	DCC_ext:5.540000e-18,
 	Progenies:[
 		{name:"Hg-199",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4815,7 +4815,7 @@ var decaydata = [
 	Electron_energy:3.487000e-01,
 	Photon_energy:1.836200e-01,
 	DCC_ing:3.100000e-11,
-	DCC_ext:3.940000e-18,
+	DCC_ext:3.680000e-18,
 	Progenies:[
 		{name:"Hg-199",br:1,mode:"IT"},
 	]
@@ -4833,7 +4833,7 @@ var decaydata = [
 	Electron_energy:5.455200e-01,
 	Photon_energy:1.995100e-01,
 	DCC_ing:3.900000e-11,
-	DCC_ext:6.730000e-18,
+	DCC_ext:5.550000e-18,
 	Progenies:[
 		{name:"Au-199",br:1,mode:"&beta;-"},
 	]
@@ -4851,7 +4851,7 @@ var decaydata = [
 	Electron_energy:1.450600e-01,
 	Photon_energy:9.614000e-02,
 	DCC_ing:4.400000e-10,
-	DCC_ext:2.160000e-18,
+	DCC_ext:1.960000e-18,
 	Progenies:[
 		{name:"Hg-199",br:1,mode:"&beta;-"},
 	]
@@ -4878,7 +4878,7 @@ var decaydata = [
 	Electron_energy:7.813000e-02,
 	Photon_energy:4.384800e-01,
 	DCC_ing:1.000000e-10,
-	DCC_ext:1.100000e-17,
+	DCC_ext:1.050000e-17,
 	Progenies:[
 		{name:"Tl-198",br:1,mode:"EC"},
 	]
@@ -4896,7 +4896,7 @@ var decaydata = [
 	Electron_energy:2.006400e-01,
 	Photon_energy:1.216820e+00,
 	DCC_ing:5.400000e-11,
-	DCC_ext:3.430000e-17,
+	DCC_ext:3.310000e-17,
 	Progenies:[
 		{name:"Hg-198",br:5.400000e-01,mode:"&beta;+ & EC"},
 		{name:"Tl-198",br:4.600000e-01,mode:"IT"},
@@ -4915,7 +4915,7 @@ var decaydata = [
 	Electron_energy:4.142000e-02,
 	Photon_energy:2.010750e+00,
 	DCC_ing:7.300000e-11,
-	DCC_ext:6.470000e-17,
+	DCC_ext:6.210000e-17,
 	Progenies:[
 		{name:"Hg-198",br:1,mode:"&beta;+ & EC"},
 	]
@@ -4933,7 +4933,7 @@ var decaydata = [
 	Electron_energy:2.747800e-01,
 	Photon_energy:5.332300e-01,
 	DCC_ing:1.300000e-09,
-	DCC_ext:1.200000e-17,
+	DCC_ext:1.130000e-17,
 	Progenies:[
 		{name:"Au-198",br:1,mode:"IT"},
 	]
@@ -4951,7 +4951,7 @@ var decaydata = [
 	Electron_energy:3.277000e-01,
 	Photon_energy:4.029300e-01,
 	DCC_ing:1.000000e-09,
-	DCC_ext:1.180000e-17,
+	DCC_ext:1.100000e-17,
 	Progenies:[
 		{name:"Hg-198",br:1,mode:"&beta;-"},
 	]
@@ -4987,7 +4987,7 @@ var decaydata = [
 	Electron_energy:2.886800e-01,
 	Photon_energy:1.699200e+00,
 	DCC_ing:0,
-	DCC_ext:5.330000e-17,
+	DCC_ext:5.090000e-17,
 	Progenies:[
 		{name:"Pb-197",br:5.610300e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-197m",br:4.389700e-01,mode:"&beta;+ & EC"},
@@ -5006,7 +5006,7 @@ var decaydata = [
 	Electron_energy:2.477000e-01,
 	Photon_energy:1.173190e+00,
 	DCC_ing:0,
-	DCC_ext:3.360000e-17,
+	DCC_ext:3.230000e-17,
 	Progenies:[
 		{name:"Tl-197",br:8.100000e-01,mode:"&beta;+ & EC"},
 		{name:"Pb-197",br:1.900000e-01,mode:"IT"},
@@ -5025,7 +5025,7 @@ var decaydata = [
 	Electron_energy:8.176000e-02,
 	Photon_energy:1.531920e+00,
 	DCC_ing:0,
-	DCC_ext:4.810000e-17,
+	DCC_ext:4.620000e-17,
 	Progenies:[
 		{name:"Tl-197",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5043,7 +5043,7 @@ var decaydata = [
 	Electron_energy:5.436000e-02,
 	Photon_energy:4.586600e-01,
 	DCC_ing:2.300000e-11,
-	DCC_ext:1.280000e-17,
+	DCC_ext:1.220000e-17,
 	Progenies:[
 		{name:"Hg-197",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5061,7 +5061,7 @@ var decaydata = [
 	Electron_energy:2.170400e-01,
 	Photon_energy:9.774000e-02,
 	DCC_ing:4.700000e-10,
-	DCC_ext:1.830000e-18,
+	DCC_ext:1.680000e-18,
 	Progenies:[
 		{name:"Hg-197",br:9.140000e-01,mode:"IT"},
 		{name:"Au-197",br:8.600000e-02,mode:"EC"},
@@ -5080,7 +5080,7 @@ var decaydata = [
 	Electron_energy:7.024000e-02,
 	Photon_energy:7.398000e-02,
 	DCC_ing:2.300000e-10,
-	DCC_ext:9.270000e-19,
+	DCC_ext:7.460000e-19,
 	Progenies:[
 		{name:"Au-197",br:1,mode:"EC"},
 	]
@@ -5098,7 +5098,7 @@ var decaydata = [
 	Electron_energy:3.249900e-01,
 	Photon_energy:8.389000e-02,
 	DCC_ing:8.400000e-11,
-	DCC_ext:1.660000e-18,
+	DCC_ext:1.520000e-18,
 	Progenies:[
 		{name:"Pt-197",br:9.670000e-01,mode:"IT"},
 		{name:"Au-197",br:3.300000e-02,mode:"&beta;-"},
@@ -5117,7 +5117,7 @@ var decaydata = [
 	Electron_energy:2.552200e-01,
 	Photon_energy:2.563000e-02,
 	DCC_ing:4.000000e-10,
-	DCC_ext:6.770000e-19,
+	DCC_ext:3.640000e-19,
 	Progenies:[
 		{name:"Au-197",br:1,mode:"&beta;-"},
 	]
@@ -5144,7 +5144,7 @@ var decaydata = [
 	Electron_energy:9.688000e-02,
 	Photon_energy:4.940000e-01,
 	DCC_ing:0,
-	DCC_ext:1.260000e-17,
+	DCC_ext:1.200000e-17,
 	Progenies:[
 		{name:"Tl-196",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5162,7 +5162,7 @@ var decaydata = [
 	Electron_energy:1.782100e-01,
 	Photon_energy:1.873360e+00,
 	DCC_ing:0,
-	DCC_ext:5.990000e-17,
+	DCC_ext:5.720000e-17,
 	Progenies:[
 		{name:"Hg-196",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5180,7 +5180,7 @@ var decaydata = [
 	Electron_energy:3.760100e-01,
 	Photon_energy:2.473200e-01,
 	DCC_ing:0,
-	DCC_ext:4.970000e-18,
+	DCC_ext:4.610000e-18,
 	Progenies:[
 		{name:"Au-196",br:1,mode:"IT"},
 	]
@@ -5198,7 +5198,7 @@ var decaydata = [
 	Electron_energy:3.718000e-02,
 	Photon_energy:4.733600e-01,
 	DCC_ing:0,
-	DCC_ext:1.220000e-17,
+	DCC_ext:1.170000e-17,
 	Progenies:[
 		{name:"Pt-196",br:9.280000e-01,mode:"EC"},
 		{name:"Hg-196",br:7.200000e-02,mode:"&beta;-"},
@@ -5226,7 +5226,7 @@ var decaydata = [
 	Electron_energy:3.844400e-01,
 	Photon_energy:2.467700e+00,
 	DCC_ing:0,
-	DCC_ext:7.150000e-17,
+	DCC_ext:6.880000e-17,
 	Progenies:[
 		{name:"Pt-196",br:1,mode:"&beta;-"},
 	]
@@ -5244,7 +5244,7 @@ var decaydata = [
 	Electron_energy:3.807000e-01,
 	Photon_energy:8.049000e-02,
 	DCC_ing:0,
-	DCC_ext:2.650000e-18,
+	DCC_ext:1.950000e-18,
 	Progenies:[
 		{name:"Ir-196",br:1,mode:"&beta;-"},
 	]
@@ -5262,7 +5262,7 @@ var decaydata = [
 	Electron_energy:1.173770e+00,
 	Photon_energy:2.321900e-01,
 	DCC_ing:0,
-	DCC_ext:9.980000e-18,
+	DCC_ext:7.010000e-18,
 	Progenies:[
 		{name:"Pt-196",br:1,mode:"&beta;-"},
 	]
@@ -5289,7 +5289,7 @@ var decaydata = [
 	Electron_energy:3.167400e-01,
 	Photon_energy:1.654700e+00,
 	DCC_ing:2.900000e-11,
-	DCC_ext:4.830000e-17,
+	DCC_ext:4.640000e-17,
 	Progenies:[
 		{name:"Tl-195",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5307,7 +5307,7 @@ var decaydata = [
 	Electron_energy:7.401000e-02,
 	Photon_energy:1.225040e+00,
 	DCC_ing:2.700000e-11,
-	DCC_ext:3.890000e-17,
+	DCC_ext:3.730000e-17,
 	Progenies:[
 		{name:"Hg-195",br:9.965600e-01,mode:"&beta;+ & EC"},
 		{name:"Hg-195m",br:3.435800e-03,mode:"&beta;+ & EC"},
@@ -5326,7 +5326,7 @@ var decaydata = [
 	Electron_energy:1.479700e-01,
 	Photon_energy:2.047300e-01,
 	DCC_ing:5.600000e-10,
-	DCC_ext:4.920000e-18,
+	DCC_ext:4.670000e-18,
 	Progenies:[
 		{name:"Hg-195",br:5.420000e-01,mode:"IT"},
 		{name:"Au-195",br:4.580000e-01,mode:"&beta;+ & EC"},
@@ -5345,7 +5345,7 @@ var decaydata = [
 	Electron_energy:6.503000e-02,
 	Photon_energy:2.008000e-01,
 	DCC_ing:9.700000e-11,
-	DCC_ext:4.900000e-18,
+	DCC_ext:4.600000e-18,
 	Progenies:[
 		{name:"Au-195",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5363,7 +5363,7 @@ var decaydata = [
 	Electron_energy:1.171900e-01,
 	Photon_energy:2.013600e-01,
 	DCC_ing:0,
-	DCC_ext:4.940000e-18,
+	DCC_ext:4.720000e-18,
 	Progenies:[
 		{name:"Au-195",br:1,mode:"IT"},
 	]
@@ -5381,7 +5381,7 @@ var decaydata = [
 	Electron_energy:5.202000e-02,
 	Photon_energy:8.385000e-02,
 	DCC_ing:2.500000e-10,
-	DCC_ext:1.040000e-18,
+	DCC_ext:8.500000e-19,
 	Progenies:[
 		{name:"Pt-195",br:1,mode:"EC"},
 	]
@@ -5399,7 +5399,7 @@ var decaydata = [
 	Electron_energy:2.605800e-01,
 	Photon_energy:3.766100e-01,
 	DCC_ing:2.100000e-10,
-	DCC_ext:1.020000e-17,
+	DCC_ext:9.570000e-18,
 	Progenies:[
 		{name:"Pt-195",br:5.130800e-01,mode:"&beta;-"},
 		{name:"Pt-195m",br:4.369200e-01,mode:"&beta;-"},
@@ -5419,7 +5419,7 @@ var decaydata = [
 	Electron_energy:3.803400e-01,
 	Photon_energy:5.932000e-02,
 	DCC_ing:1.000000e-10,
-	DCC_ext:1.370000e-18,
+	DCC_ext:7.150000e-19,
 	Progenies:[
 		{name:"Pt-195",br:1,mode:"&beta;-"},
 	]
@@ -5437,7 +5437,7 @@ var decaydata = [
 	Electron_energy:1.844900e-01,
 	Photon_energy:7.716000e-02,
 	DCC_ing:6.300000e-10,
-	DCC_ext:9.600000e-19,
+	DCC_ext:7.970000e-19,
 	Progenies:[
 		{name:"Pt-195",br:1,mode:"IT"},
 	]
@@ -5464,7 +5464,7 @@ var decaydata = [
 	Electron_energy:8.444000e-02,
 	Photon_energy:1.083240e+00,
 	DCC_ing:0,
-	DCC_ext:3.260000e-17,
+	DCC_ext:3.130000e-17,
 	Progenies:[
 		{name:"Tl-194",br:1,mode:"&beta;+ & EC"},
 		{name:"Hg-190",br:7.300000e-08,mode:"&alpha;"},
@@ -5483,7 +5483,7 @@ var decaydata = [
 	Electron_energy:3.036700e-01,
 	Photon_energy:2.521770e+00,
 	DCC_ing:4.000000e-11,
-	DCC_ext:7.430000e-17,
+	DCC_ext:7.140000e-17,
 	Progenies:[
 		{name:"Hg-194",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5501,7 +5501,7 @@ var decaydata = [
 	Electron_energy:5.971800e-01,
 	Photon_energy:9.143300e-01,
 	DCC_ing:8.100000e-12,
-	DCC_ext:2.780000e-17,
+	DCC_ext:2.530000e-17,
 	Progenies:[
 		{name:"Hg-194",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5519,7 +5519,7 @@ var decaydata = [
 	Electron_energy:7.840000e-03,
 	Photon_energy:2.710000e-03,
 	DCC_ing:1.400000e-09,
-	DCC_ext:3.770000e-23,
+	DCC_ext:3.120000e-23,
 	Progenies:[
 		{name:"Au-194",br:1,mode:"EC"},
 	]
@@ -5537,7 +5537,7 @@ var decaydata = [
 	Electron_energy:4.206000e-02,
 	Photon_energy:1.038550e+00,
 	DCC_ing:4.200000e-10,
-	DCC_ext:3.200000e-17,
+	DCC_ext:3.070000e-17,
 	Progenies:[
 		{name:"Pt-194",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5555,7 +5555,7 @@ var decaydata = [
 	Electron_energy:1.421500e-01,
 	Photon_energy:2.333900e+00,
 	DCC_ing:2.100000e-09,
-	DCC_ext:6.740000e-17,
+	DCC_ext:6.510000e-17,
 	Progenies:[
 		{name:"Pt-194",br:1,mode:"&beta;-"},
 	]
@@ -5573,7 +5573,7 @@ var decaydata = [
 	Electron_energy:4.533000e-02,
 	Photon_energy:4.510000e-03,
 	DCC_ing:2.400000e-09,
-	DCC_ext:1.620000e-20,
+	DCC_ext:9.950000e-21,
 	Progenies:[
 		{name:"Ir-194",br:1,mode:"&beta;-"},
 	]
@@ -5591,7 +5591,7 @@ var decaydata = [
 	Electron_energy:8.104600e-01,
 	Photon_energy:9.107000e-02,
 	DCC_ing:1.300000e-09,
-	DCC_ext:4.510000e-18,
+	DCC_ext:2.710000e-18,
 	Progenies:[
 		{name:"Pt-194",br:1,mode:"&beta;-"},
 	]
@@ -5618,7 +5618,7 @@ var decaydata = [
 	Electron_energy:4.695000e-02,
 	Photon_energy:1.023930e+00,
 	DCC_ing:4.000000e-10,
-	DCC_ext:3.090000e-17,
+	DCC_ext:2.980000e-17,
 	Progenies:[
 		{name:"Au-193m",br:8.919700e-01,mode:"&beta;+ & EC"},
 		{name:"Hg-193",br:7.100000e-02,mode:"IT"},
@@ -5638,7 +5638,7 @@ var decaydata = [
 	Electron_energy:7.401000e-02,
 	Photon_energy:8.377100e-01,
 	DCC_ing:8.200000e-11,
-	DCC_ext:2.510000e-17,
+	DCC_ext:2.410000e-17,
 	Progenies:[
 		{name:"Au-193",br:9.645900e-01,mode:"&beta;+ & EC"},
 		{name:"Au-193m",br:3.540800e-02,mode:"&beta;+ & EC"},
@@ -5657,7 +5657,7 @@ var decaydata = [
 	Electron_energy:9.039000e-02,
 	Photon_energy:1.979000e-01,
 	DCC_ing:0,
-	DCC_ext:4.850000e-18,
+	DCC_ext:4.640000e-18,
 	Progenies:[
 		{name:"Au-193",br:9.997000e-01,mode:"IT"},
 		{name:"Pt-193m",br:3.000000e-04,mode:"EC"},
@@ -5676,7 +5676,7 @@ var decaydata = [
 	Electron_energy:5.750000e-02,
 	Photon_energy:1.673400e-01,
 	DCC_ing:1.300000e-10,
-	DCC_ext:3.270000e-18,
+	DCC_ext:2.990000e-18,
 	Progenies:[
 		{name:"Pt-193",br:1,mode:"EC"},
 	]
@@ -5694,7 +5694,7 @@ var decaydata = [
 	Electron_energy:1.377300e-01,
 	Photon_energy:1.322000e-02,
 	DCC_ing:4.500000e-10,
-	DCC_ext:1.280000e-19,
+	DCC_ext:1.020000e-19,
 	Progenies:[
 		{name:"Pt-193",br:1,mode:"IT"},
 	]
@@ -5712,7 +5712,7 @@ var decaydata = [
 	Electron_energy:7.140000e-03,
 	Photon_energy:2.580000e-03,
 	DCC_ing:3.100000e-11,
-	DCC_ext:2.230000e-23,
+	DCC_ext:1.820000e-23,
 	Progenies:[
 		{name:"Ir-193",br:1,mode:"EC"},
 	]
@@ -5730,7 +5730,7 @@ var decaydata = [
 	Electron_energy:3.796800e-01,
 	Photon_energy:6.742000e-02,
 	DCC_ing:8.100000e-10,
-	DCC_ext:2.250000e-18,
+	DCC_ext:1.590000e-18,
 	Progenies:[
 		{name:"Ir-193",br:9.965200e-01,mode:"&beta;-"},
 		{name:"Ir-193m",br:3.475700e-03,mode:"&beta;-"},
@@ -5749,7 +5749,7 @@ var decaydata = [
 	Electron_energy:7.760000e-02,
 	Photon_energy:2.660000e-03,
 	DCC_ing:2.700000e-10,
-	DCC_ext:3.620000e-21,
+	DCC_ext:2.850000e-21,
 	Progenies:[
 		{name:"Ir-193",br:1,mode:"IT"},
 	]
@@ -5776,7 +5776,7 @@ var decaydata = [
 	Electron_energy:6.359000e-02,
 	Photon_energy:2.748900e-01,
 	DCC_ing:0,
-	DCC_ext:5.990000e-18,
+	DCC_ext:5.600000e-18,
 	Progenies:[
 		{name:"Au-192",br:1,mode:"EC"},
 	]
@@ -5794,7 +5794,7 @@ var decaydata = [
 	Electron_energy:9.044000e-02,
 	Photon_energy:1.939190e+00,
 	DCC_ing:0,
-	DCC_ext:6.350000e-17,
+	DCC_ext:6.080000e-17,
 	Progenies:[
 		{name:"Pt-192",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5812,7 +5812,7 @@ var decaydata = [
 	Electron_energy:5.395000e-02,
 	Photon_energy:2.920000e-03,
 	DCC_ing:0,
-	DCC_ext:1.380000e-21,
+	DCC_ext:1.160000e-21,
 	Progenies:[
 		{name:"Ir-192",br:9.998300e-01,mode:"IT"},
 		{name:"Pt-192",br:1.750000e-04,mode:"&beta;-"},
@@ -5831,7 +5831,7 @@ var decaydata = [
 	Electron_energy:1.616600e-01,
 	Photon_energy:6.570000e-03,
 	DCC_ing:3.100000e-10,
-	DCC_ext:8.750000e-21,
+	DCC_ext:7.440000e-21,
 	Progenies:[
 		{name:"Ir-192",br:1,mode:"IT"},
 	]
@@ -5849,7 +5849,7 @@ var decaydata = [
 	Electron_energy:2.176900e-01,
 	Photon_energy:8.164900e-01,
 	DCC_ing:1.400000e-09,
-	DCC_ext:2.280000e-17,
+	DCC_ext:2.180000e-17,
 	Progenies:[
 		{name:"Pt-192",br:9.513000e-01,mode:"&beta;-"},
 		{name:"Os-192",br:4.870000e-02,mode:"EC"},
@@ -5886,7 +5886,7 @@ var decaydata = [
 	Electron_energy:1.378100e-01,
 	Photon_energy:1.489500e+00,
 	DCC_ing:0,
-	DCC_ext:4.390000e-17,
+	DCC_ext:4.220000e-17,
 	Progenies:[
 		{name:"Au-191",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5904,7 +5904,7 @@ var decaydata = [
 	Electron_energy:8.649000e-02,
 	Photon_energy:5.946200e-01,
 	DCC_ing:0,
-	DCC_ext:1.570000e-17,
+	DCC_ext:1.500000e-17,
 	Progenies:[
 		{name:"Pt-191",br:1,mode:"&beta;+ & EC"},
 	]
@@ -5922,7 +5922,7 @@ var decaydata = [
 	Electron_energy:7.485000e-02,
 	Photon_energy:2.960200e-01,
 	DCC_ing:3.400000e-10,
-	DCC_ext:6.640000e-18,
+	DCC_ext:6.210000e-18,
 	Progenies:[
 		{name:"Ir-191",br:1,mode:"EC"},
 	]
@@ -5940,7 +5940,7 @@ var decaydata = [
 	Electron_energy:9.707000e-02,
 	Photon_energy:7.643000e-02,
 	DCC_ing:0,
-	DCC_ext:1.170000e-18,
+	DCC_ext:1.030000e-18,
 	Progenies:[
 		{name:"Ir-191",br:1,mode:"IT"},
 	]
@@ -5958,7 +5958,7 @@ var decaydata = [
 	Electron_energy:6.635000e-02,
 	Photon_energy:8.030000e-03,
 	DCC_ing:9.600000e-11,
-	DCC_ext:6.490000e-20,
+	DCC_ext:5.080000e-20,
 	Progenies:[
 		{name:"Os-191",br:1,mode:"IT"},
 	]
@@ -5976,7 +5976,7 @@ var decaydata = [
 	Electron_energy:1.371600e-01,
 	Photon_energy:8.430000e-02,
 	DCC_ing:5.700000e-10,
-	DCC_ext:1.320000e-18,
+	DCC_ext:1.140000e-18,
 	Progenies:[
 		{name:"Ir-191",br:1,mode:"&beta;-"},
 	]
@@ -6003,7 +6003,7 @@ var decaydata = [
 	Electron_energy:7.984500e-01,
 	Photon_energy:2.455020e+00,
 	DCC_ing:0,
-	DCC_ext:7.480000e-17,
+	DCC_ext:7.040000e-17,
 	Progenies:[
 		{name:"Hg-190",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6021,7 +6021,7 @@ var decaydata = [
 	Electron_energy:1.528810e+00,
 	Photon_energy:1.291420e+00,
 	DCC_ing:0,
-	DCC_ext:4.300000e-17,
+	DCC_ext:3.700000e-17,
 	Progenies:[
 		{name:"Hg-190",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6039,7 +6039,7 @@ var decaydata = [
 	Electron_energy:5.388000e-02,
 	Photon_energy:2.018200e-01,
 	DCC_ing:0,
-	DCC_ext:3.770000e-18,
+	DCC_ext:3.440000e-18,
 	Progenies:[
 		{name:"Au-190",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6057,7 +6057,7 @@ var decaydata = [
 	Electron_energy:2.129200e-01,
 	Photon_energy:2.380710e+00,
 	DCC_ing:0,
-	DCC_ext:7.920000e-17,
+	DCC_ext:7.570000e-17,
 	Progenies:[
 		{name:"Pt-190",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6093,7 +6093,7 @@ var decaydata = [
 	Electron_energy:2.892000e-02,
 	Photon_energy:5.774000e-02,
 	DCC_ing:1.200000e-10,
-	DCC_ext:6.940000e-19,
+	DCC_ext:5.690000e-19,
 	Progenies:[
 		{name:"Os-190m",br:9.140000e-01,mode:"EC"},
 		{name:"Ir-190",br:8.600000e-02,mode:"IT"},
@@ -6112,7 +6112,7 @@ var decaydata = [
 	Electron_energy:2.397000e-02,
 	Photon_energy:2.370000e-03,
 	DCC_ing:8.000000e-12,
-	DCC_ext:8.770000e-24,
+	DCC_ext:7.120000e-24,
 	Progenies:[
 		{name:"Ir-190",br:1,mode:"IT"},
 	]
@@ -6130,7 +6130,7 @@ var decaydata = [
 	Electron_energy:7.456000e-02,
 	Photon_energy:1.476790e+00,
 	DCC_ing:1.200000e-09,
-	DCC_ext:4.150000e-17,
+	DCC_ext:4.010000e-17,
 	Progenies:[
 		{name:"Os-190",br:1,mode:"EC"},
 	]
@@ -6148,7 +6148,7 @@ var decaydata = [
 	Electron_energy:1.165500e-01,
 	Photon_energy:1.589350e+00,
 	DCC_ing:0,
-	DCC_ext:4.510000e-17,
+	DCC_ext:4.370000e-17,
 	Progenies:[
 		{name:"Os-190",br:1,mode:"IT"},
 	]
@@ -6166,7 +6166,7 @@ var decaydata = [
 	Electron_energy:4.456100e-01,
 	Photon_energy:9.257300e-01,
 	DCC_ing:0,
-	DCC_ext:2.700000e-17,
+	DCC_ext:2.540000e-17,
 	Progenies:[
 		{name:"Os-190",br:5.440000e-01,mode:"&beta;-"},
 		{name:"Re-190",br:4.560000e-01,mode:"IT"},
@@ -6185,7 +6185,7 @@ var decaydata = [
 	Electron_energy:4.771100e-01,
 	Photon_energy:1.511100e-01,
 	DCC_ing:0,
-	DCC_ext:3.090000e-18,
+	DCC_ext:2.340000e-18,
 	Progenies:[
 		{name:"Re-190",br:1,mode:"&beta;-"},
 	]
@@ -6203,7 +6203,7 @@ var decaydata = [
 	Electron_energy:6.862700e-01,
 	Photon_energy:1.337580e+00,
 	DCC_ing:0,
-	DCC_ext:4.020000e-17,
+	DCC_ext:3.770000e-17,
 	Progenies:[
 		{name:"Os-190",br:1,mode:"&beta;-"},
 	]
@@ -6230,7 +6230,7 @@ var decaydata = [
 	Electron_energy:9.962000e-02,
 	Photon_energy:4.870400e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:1.260000e-17,
+	DCC_ext:1.200000e-17,
 	Progenies:[
 		{name:"Ir-189",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6248,7 +6248,7 @@ var decaydata = [
 	Electron_energy:4.577000e-02,
 	Photon_energy:7.933000e-02,
 	DCC_ing:2.400000e-10,
-	DCC_ext:1.160000e-18,
+	DCC_ext:1.010000e-18,
 	Progenies:[
 		{name:"Os-189",br:9.257400e-01,mode:"EC"},
 		{name:"Os-189m",br:7.426400e-02,mode:"EC"},
@@ -6267,7 +6267,7 @@ var decaydata = [
 	Electron_energy:3.259900e-01,
 	Photon_energy:5.564000e-02,
 	DCC_ing:7.800000e-10,
-	DCC_ext:1.870000e-18,
+	DCC_ext:1.320000e-18,
 	Progenies:[
 		{name:"Os-189",br:8.778900e-01,mode:"&beta;-"},
 		{name:"Os-189m",br:1.221100e-01,mode:"&beta;-"},
@@ -6286,7 +6286,7 @@ var decaydata = [
 	Electron_energy:2.860000e-02,
 	Photon_energy:2.250000e-03,
 	DCC_ing:1.800000e-11,
-	DCC_ext:7.690000e-24,
+	DCC_ext:6.200000e-24,
 	Progenies:[
 		{name:"Os-189",br:1,mode:"IT"},
 	]
@@ -6313,7 +6313,7 @@ var decaydata = [
 	Electron_energy:8.234000e-02,
 	Photon_energy:2.054800e-01,
 	DCC_ing:7.600000e-10,
-	DCC_ext:4.260000e-18,
+	DCC_ext:3.960000e-18,
 	Progenies:[
 		{name:"Ir-188",br:1,mode:"EC"},
 		{name:"Os-184",br:2.900000e-07,mode:"&alpha;"},
@@ -6332,7 +6332,7 @@ var decaydata = [
 	Electron_energy:5.084000e-02,
 	Photon_energy:2.097410e+00,
 	DCC_ing:6.300000e-10,
-	DCC_ext:6.970000e-17,
+	DCC_ext:6.680000e-17,
 	Progenies:[
 		{name:"Os-188",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6350,7 +6350,7 @@ var decaydata = [
 	Electron_energy:9.966000e-02,
 	Photon_energy:1.890000e-03,
 	DCC_ing:2.100000e-09,
-	DCC_ext:1.470000e-19,
+	DCC_ext:4.510000e-20,
 	Progenies:[
 		{name:"Re-188",br:1,mode:"&beta;-"},
 	]
@@ -6368,7 +6368,7 @@ var decaydata = [
 	Electron_energy:9.761000e-02,
 	Photon_energy:7.153000e-02,
 	DCC_ing:3.000000e-11,
-	DCC_ext:8.690000e-19,
+	DCC_ext:7.240000e-19,
 	Progenies:[
 		{name:"Re-188",br:1,mode:"IT"},
 	]
@@ -6386,7 +6386,7 @@ var decaydata = [
 	Electron_energy:7.793400e-01,
 	Photon_energy:6.125000e-02,
 	DCC_ing:1.400000e-09,
-	DCC_ext:3.350000e-18,
+	DCC_ext:1.700000e-18,
 	Progenies:[
 		{name:"Os-188",br:1,mode:"&beta;-"},
 	]
@@ -6413,7 +6413,7 @@ var decaydata = [
 	Electron_energy:1.360200e-01,
 	Photon_energy:1.065230e+00,
 	DCC_ing:0,
-	DCC_ext:3.350000e-17,
+	DCC_ext:3.200000e-17,
 	Progenies:[
 		{name:"Pt-187",br:1,mode:"&beta;+ & EC"},
 		{name:"Ir-183",br:3.000000e-05,mode:"&alpha;"},
@@ -6432,7 +6432,7 @@ var decaydata = [
 	Electron_energy:1.549000e-01,
 	Photon_energy:6.182500e-01,
 	DCC_ing:0,
-	DCC_ext:1.650000e-17,
+	DCC_ext:1.570000e-17,
 	Progenies:[
 		{name:"Ir-187",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6450,7 +6450,7 @@ var decaydata = [
 	Electron_energy:5.677000e-02,
 	Photon_energy:3.324500e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:8.660000e-18,
+	DCC_ext:8.250000e-18,
 	Progenies:[
 		{name:"Os-187",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6468,7 +6468,7 @@ var decaydata = [
 	Electron_energy:2.994800e-01,
 	Photon_energy:4.483300e-01,
 	DCC_ing:6.300000e-10,
-	DCC_ext:1.320000e-17,
+	DCC_ext:1.240000e-17,
 	Progenies:[
 		{name:"Re-187",br:1,mode:"&beta;-"},
 	]
@@ -6513,7 +6513,7 @@ var decaydata = [
 	Electron_energy:1.075110e+00,
 	Photon_energy:1.498340e+00,
 	DCC_ing:0,
-	DCC_ext:4.740000e-17,
+	DCC_ext:4.300000e-17,
 	Progenies:[
 		{name:"Pt-186",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6531,7 +6531,7 @@ var decaydata = [
 	Electron_energy:4.513000e-02,
 	Photon_energy:6.844200e-01,
 	DCC_ing:9.300000e-11,
-	DCC_ext:1.910000e-17,
+	DCC_ext:1.830000e-17,
 	Progenies:[
 		{name:"Ir-186m",br:8.194200e-01,mode:"EC"},
 		{name:"Ir-186",br:1.805800e-01,mode:"EC"},
@@ -6551,7 +6551,7 @@ var decaydata = [
 	Electron_energy:1.103200e-01,
 	Photon_energy:1.252270e+00,
 	DCC_ing:6.100000e-11,
-	DCC_ext:3.910000e-17,
+	DCC_ext:3.750000e-17,
 	Progenies:[
 		{name:"Os-186",br:7.500000e-01,mode:"&beta;+ & EC"},
 		{name:"Ir-186",br:2.500000e-01,mode:"IT"},
@@ -6570,7 +6570,7 @@ var decaydata = [
 	Electron_energy:1.452500e-01,
 	Photon_energy:1.665140e+00,
 	DCC_ing:4.900000e-10,
-	DCC_ext:5.030000e-17,
+	DCC_ext:4.830000e-17,
 	Progenies:[
 		{name:"Os-186",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6588,7 +6588,7 @@ var decaydata = [
 	Electron_energy:1.266900e-01,
 	Photon_energy:2.067000e-02,
 	DCC_ing:2.200000e-09,
-	DCC_ext:1.420000e-19,
+	DCC_ext:1.140000e-19,
 	Progenies:[
 		{name:"Re-186",br:1,mode:"IT"},
 	]
@@ -6606,7 +6606,7 @@ var decaydata = [
 	Electron_energy:3.362400e-01,
 	Photon_energy:2.079000e-02,
 	DCC_ing:1.500000e-09,
-	DCC_ext:9.200000e-19,
+	DCC_ext:3.640000e-19,
 	Progenies:[
 		{name:"Os-186",br:9.253000e-01,mode:"&beta;-"},
 		{name:"W-186",br:7.470000e-02,mode:"EC"},
@@ -6643,7 +6643,7 @@ var decaydata = [
 	Electron_energy:1.071040e+00,
 	Photon_energy:1.420160e+00,
 	DCC_ing:3.300000e-11,
-	DCC_ext:4.330000e-17,
+	DCC_ext:3.970000e-17,
 	Progenies:[
 		{name:"W-186",br:1,mode:"&beta;-"},
 	]
@@ -6670,7 +6670,7 @@ var decaydata = [
 	Electron_energy:1.227800e-01,
 	Photon_energy:8.581000e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:2.630000e-17,
+	DCC_ext:2.510000e-17,
 	Progenies:[
 		{name:"Os-185",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6688,7 +6688,7 @@ var decaydata = [
 	Electron_energy:1.840000e-02,
 	Photon_energy:6.917200e-01,
 	DCC_ing:5.100000e-10,
-	DCC_ext:1.990000e-17,
+	DCC_ext:1.920000e-17,
 	Progenies:[
 		{name:"Re-185",br:1,mode:"EC"},
 	]
@@ -6706,7 +6706,7 @@ var decaydata = [
 	Electron_energy:7.415500e-01,
 	Photon_energy:1.547400e-01,
 	DCC_ing:6.800000e-11,
-	DCC_ext:4.710000e-18,
+	DCC_ext:3.250000e-18,
 	Progenies:[
 		{name:"W-185",br:1,mode:"&beta;-"},
 	]
@@ -6724,7 +6724,7 @@ var decaydata = [
 	Electron_energy:1.737800e-01,
 	Photon_energy:2.873000e-02,
 	DCC_ing:0,
-	DCC_ext:4.310000e-19,
+	DCC_ext:3.920000e-19,
 	Progenies:[
 		{name:"W-185",br:1,mode:"IT"},
 	]
@@ -6742,7 +6742,7 @@ var decaydata = [
 	Electron_energy:1.269600e-01,
 	Photon_energy:5.000000e-05,
 	DCC_ing:4.400000e-10,
-	DCC_ext:1.450000e-19,
+	DCC_ext:1.820000e-21,
 	Progenies:[
 		{name:"Re-185",br:1,mode:"&beta;-"},
 	]
@@ -6769,7 +6769,7 @@ var decaydata = [
 	Electron_energy:2.003800e-01,
 	Photon_energy:7.266100e-01,
 	DCC_ing:0,
-	DCC_ext:1.780000e-17,
+	DCC_ext:1.680000e-17,
 	Progenies:[
 		{name:"Ir-184",br:1,mode:"&beta;+ & EC"},
 		{name:"Os-180",br:1.700000e-05,mode:"&alpha;"},
@@ -6788,7 +6788,7 @@ var decaydata = [
 	Electron_energy:3.194000e-01,
 	Photon_energy:1.964360e+00,
 	DCC_ing:1.700000e-10,
-	DCC_ext:6.010000e-17,
+	DCC_ext:5.740000e-17,
 	Progenies:[
 		{name:"Os-184",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6815,7 +6815,7 @@ var decaydata = [
 	Electron_energy:1.412900e-01,
 	Photon_energy:3.835800e-01,
 	DCC_ing:1.500000e-09,
-	DCC_ext:1.000000e-17,
+	DCC_ext:9.560000e-18,
 	Progenies:[
 		{name:"Re-184",br:7.540000e-01,mode:"IT"},
 		{name:"W-184",br:2.460000e-01,mode:"EC"},
@@ -6834,7 +6834,7 @@ var decaydata = [
 	Electron_energy:5.620000e-02,
 	Photon_energy:8.918500e-01,
 	DCC_ing:1.000000e-09,
-	DCC_ext:2.630000e-17,
+	DCC_ext:2.530000e-17,
 	Progenies:[
 		{name:"W-184",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6852,7 +6852,7 @@ var decaydata = [
 	Electron_energy:4.786800e-01,
 	Photon_energy:2.386700e-01,
 	DCC_ing:5.200000e-10,
-	DCC_ext:5.990000e-18,
+	DCC_ext:5.240000e-18,
 	Progenies:[
 		{name:"Ta-184",br:1,mode:"&beta;-"},
 	]
@@ -6870,7 +6870,7 @@ var decaydata = [
 	Electron_energy:5.425500e-01,
 	Photon_energy:1.572670e+00,
 	DCC_ing:6.800000e-10,
-	DCC_ext:4.630000e-17,
+	DCC_ext:4.410000e-17,
 	Progenies:[
 		{name:"W-184",br:1,mode:"&beta;-"},
 	]
@@ -6897,7 +6897,7 @@ var decaydata = [
 	Electron_energy:1.515700e-01,
 	Photon_energy:1.188860e+00,
 	DCC_ing:0,
-	DCC_ext:3.660000e-17,
+	DCC_ext:3.490000e-17,
 	Progenies:[
 		{name:"Os-183m",br:7.097200e-01,mode:"&beta;+ & EC"},
 		{name:"Os-183",br:2.902800e-01,mode:"&beta;+ & EC"},
@@ -6916,7 +6916,7 @@ var decaydata = [
 	Electron_energy:4.163000e-02,
 	Photon_energy:1.006200e+00,
 	DCC_ing:0,
-	DCC_ext:3.120000e-17,
+	DCC_ext:3.010000e-17,
 	Progenies:[
 		{name:"Re-183",br:8.500000e-01,mode:"&beta;+ & EC"},
 		{name:"Os-183",br:1.500000e-01,mode:"IT"},
@@ -6935,7 +6935,7 @@ var decaydata = [
 	Electron_energy:7.922000e-02,
 	Photon_energy:6.288200e-01,
 	DCC_ing:0,
-	DCC_ext:1.600000e-17,
+	DCC_ext:1.530000e-17,
 	Progenies:[
 		{name:"Re-183",br:1,mode:"&beta;+ & EC"},
 	]
@@ -6953,7 +6953,7 @@ var decaydata = [
 	Electron_energy:1.092600e-01,
 	Photon_energy:1.574600e-01,
 	DCC_ing:0,
-	DCC_ext:2.540000e-18,
+	DCC_ext:2.290000e-18,
 	Progenies:[
 		{name:"W-183",br:1,mode:"EC"},
 	]
@@ -6971,7 +6971,7 @@ var decaydata = [
 	Electron_energy:4.478200e-01,
 	Photon_energy:7.749100e-01,
 	DCC_ing:7.300000e-11,
-	DCC_ext:2.360000e-17,
+	DCC_ext:2.200000e-17,
 	Progenies:[
 		{name:"Ta-183",br:1,mode:"&beta;-"},
 	]
@@ -6989,7 +6989,7 @@ var decaydata = [
 	Electron_energy:3.536600e-01,
 	Photon_energy:2.962800e-01,
 	DCC_ing:1.300000e-09,
-	DCC_ext:6.700000e-18,
+	DCC_ext:6.080000e-18,
 	Progenies:[
 		{name:"W-183",br:1,mode:"&beta;-"},
 	]
@@ -7016,7 +7016,7 @@ var decaydata = [
 	Electron_energy:1.047410e+00,
 	Photon_energy:1.412100e+00,
 	DCC_ing:4.800000e-11,
-	DCC_ext:4.390000e-17,
+	DCC_ext:3.980000e-17,
 	Progenies:[
 		{name:"Os-182",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7034,7 +7034,7 @@ var decaydata = [
 	Electron_energy:5.649000e-02,
 	Photon_energy:4.316900e-01,
 	DCC_ing:5.600000e-10,
-	DCC_ext:1.100000e-17,
+	DCC_ext:1.050000e-17,
 	Progenies:[
 		{name:"Re-182m",br:1,mode:"EC"},
 	]
@@ -7052,7 +7052,7 @@ var decaydata = [
 	Electron_energy:9.222000e-02,
 	Photon_energy:1.221380e+00,
 	DCC_ing:2.700000e-10,
-	DCC_ext:3.730000e-17,
+	DCC_ext:3.580000e-17,
 	Progenies:[
 		{name:"W-182",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7070,7 +7070,7 @@ var decaydata = [
 	Electron_energy:2.045300e-01,
 	Photon_energy:1.798210e+00,
 	DCC_ing:1.400000e-09,
-	DCC_ext:5.250000e-17,
+	DCC_ext:5.030000e-17,
 	Progenies:[
 		{name:"W-182",br:1,mode:"EC"},
 	]
@@ -7088,7 +7088,7 @@ var decaydata = [
 	Electron_energy:2.440600e-01,
 	Photon_energy:9.134700e-01,
 	DCC_ing:4.200000e-11,
-	DCC_ext:2.510000e-17,
+	DCC_ext:2.400000e-17,
 	Progenies:[
 		{name:"Ta-182",br:4.907000e-01,mode:"&beta;-"},
 		{name:"Hf-182",br:4.200000e-01,mode:"IT"},
@@ -7108,7 +7108,7 @@ var decaydata = [
 	Electron_energy:2.664700e-01,
 	Photon_energy:2.659000e-01,
 	DCC_ing:1.200000e-11,
-	DCC_ext:5.400000e-18,
+	DCC_ext:5.060000e-18,
 	Progenies:[
 		{name:"Ta-182",br:1,mode:"IT"},
 	]
@@ -7126,7 +7126,7 @@ var decaydata = [
 	Electron_energy:6.324000e-02,
 	Photon_energy:2.397200e-01,
 	DCC_ing:3.000000e-09,
-	DCC_ext:6.110000e-18,
+	DCC_ext:5.860000e-18,
 	Progenies:[
 		{name:"Ta-182",br:1,mode:"&beta;-"},
 	]
@@ -7144,7 +7144,7 @@ var decaydata = [
 	Electron_energy:2.104500e-01,
 	Photon_energy:1.291830e+00,
 	DCC_ing:1.500000e-09,
-	DCC_ext:4.030000e-17,
+	DCC_ext:3.870000e-17,
 	Progenies:[
 		{name:"W-182",br:1,mode:"&beta;-"},
 	]
@@ -7171,7 +7171,7 @@ var decaydata = [
 	Electron_energy:9.182000e-02,
 	Photon_energy:1.383500e+00,
 	DCC_ing:8.900000e-11,
-	DCC_ext:4.170000e-17,
+	DCC_ext:4.010000e-17,
 	Progenies:[
 		{name:"Re-181",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7189,7 +7189,7 @@ var decaydata = [
 	Electron_energy:1.360000e-01,
 	Photon_energy:8.044400e-01,
 	DCC_ing:4.200000e-10,
-	DCC_ext:2.220000e-17,
+	DCC_ext:2.130000e-17,
 	Progenies:[
 		{name:"W-181",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7207,7 +7207,7 @@ var decaydata = [
 	Electron_energy:1.289000e-02,
 	Photon_energy:4.042000e-02,
 	DCC_ing:7.600000e-11,
-	DCC_ext:3.810000e-19,
+	DCC_ext:2.990000e-19,
 	Progenies:[
 		{name:"Ta-181",br:1,mode:"EC"},
 	]
@@ -7225,7 +7225,7 @@ var decaydata = [
 	Electron_energy:8.511500e-01,
 	Photon_energy:5.740300e-01,
 	DCC_ing:0,
-	DCC_ext:1.790000e-17,
+	DCC_ext:1.570000e-17,
 	Progenies:[
 		{name:"Hf-181",br:1,mode:"&beta;-"},
 	]
@@ -7243,7 +7243,7 @@ var decaydata = [
 	Electron_energy:2.052300e-01,
 	Photon_energy:5.324200e-01,
 	DCC_ing:1.100000e-09,
-	DCC_ext:1.450000e-17,
+	DCC_ext:1.380000e-17,
 	Progenies:[
 		{name:"Ta-181",br:1,mode:"&beta;-"},
 	]
@@ -7270,7 +7270,7 @@ var decaydata = [
 	Electron_energy:1.243940e+00,
 	Photon_energy:1.595480e+00,
 	DCC_ing:0,
-	DCC_ext:4.980000e-17,
+	DCC_ext:4.500000e-17,
 	Progenies:[
 		{name:"Os-180",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7288,7 +7288,7 @@ var decaydata = [
 	Electron_energy:2.984000e-02,
 	Photon_energy:1.265300e-01,
 	DCC_ing:1.700000e-11,
-	DCC_ext:2.520000e-18,
+	DCC_ext:2.330000e-18,
 	Progenies:[
 		{name:"Re-180",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7306,7 +7306,7 @@ var decaydata = [
 	Electron_energy:1.720100e-01,
 	Photon_energy:1.202790e+00,
 	DCC_ing:0,
-	DCC_ext:3.630000e-17,
+	DCC_ext:3.480000e-17,
 	Progenies:[
 		{name:"W-180",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7324,7 +7324,7 @@ var decaydata = [
 	Electron_energy:5.651000e-02,
 	Photon_energy:4.824000e-02,
 	DCC_ing:5.400000e-11,
-	DCC_ext:5.180000e-19,
+	DCC_ext:3.850000e-19,
 	Progenies:[
 		{name:"Hf-180",br:8.600000e-01,mode:"EC"},
 		{name:"W-180",br:1.400000e-01,mode:"&beta;-"},
@@ -7343,7 +7343,7 @@ var decaydata = [
 	Electron_energy:1.437400e-01,
 	Photon_energy:9.883900e-01,
 	DCC_ing:1.700000e-10,
-	DCC_ext:2.600000e-17,
+	DCC_ext:2.510000e-17,
 	Progenies:[
 		{name:"Hf-180",br:9.970000e-01,mode:"IT"},
 		{name:"Ta-180m",br:3.000000e-03,mode:"&beta;-"},
@@ -7380,7 +7380,7 @@ var decaydata = [
 	Electron_energy:6.351800e-01,
 	Photon_energy:1.514750e+00,
 	DCC_ing:0,
-	DCC_ext:4.880000e-17,
+	DCC_ext:4.610000e-17,
 	Progenies:[
 		{name:"Hf-180",br:1,mode:"&beta;-"},
 	]
@@ -7407,7 +7407,7 @@ var decaydata = [
 	Electron_energy:6.683000e-02,
 	Photon_energy:1.084110e+00,
 	DCC_ing:0,
-	DCC_ext:3.190000e-17,
+	DCC_ext:3.070000e-17,
 	Progenies:[
 		{name:"W-179",br:7.607900e-01,mode:"&beta;+ & EC"},
 		{name:"W-179m",br:2.392100e-01,mode:"&beta;+ & EC"},
@@ -7426,7 +7426,7 @@ var decaydata = [
 	Electron_energy:1.660800e-01,
 	Photon_energy:5.605000e-02,
 	DCC_ing:0,
-	DCC_ext:8.730000e-19,
+	DCC_ext:7.760000e-19,
 	Progenies:[
 		{name:"W-179",br:9.972000e-01,mode:"IT"},
 		{name:"Ta-179",br:2.800000e-03,mode:"EC"},
@@ -7445,7 +7445,7 @@ var decaydata = [
 	Electron_energy:3.257000e-02,
 	Photon_energy:5.539000e-02,
 	DCC_ing:3.300000e-12,
-	DCC_ext:4.690000e-19,
+	DCC_ext:3.690000e-19,
 	Progenies:[
 		{name:"Ta-179",br:1,mode:"EC"},
 	]
@@ -7463,7 +7463,7 @@ var decaydata = [
 	Electron_energy:7.800000e-03,
 	Photon_energy:2.560000e-02,
 	DCC_ing:6.500000e-11,
-	DCC_ext:2.240000e-19,
+	DCC_ext:1.760000e-19,
 	Progenies:[
 		{name:"Hf-179",br:1,mode:"EC"},
 	]
@@ -7481,7 +7481,7 @@ var decaydata = [
 	Electron_energy:1.896900e-01,
 	Photon_energy:9.206900e-01,
 	DCC_ing:1.200000e-09,
-	DCC_ext:2.350000e-17,
+	DCC_ext:2.260000e-17,
 	Progenies:[
 		{name:"Hf-179",br:1,mode:"IT"},
 	]
@@ -7499,7 +7499,7 @@ var decaydata = [
 	Electron_energy:7.092600e-01,
 	Photon_energy:9.742900e-01,
 	DCC_ing:0,
-	DCC_ext:2.980000e-17,
+	DCC_ext:2.770000e-17,
 	Progenies:[
 		{name:"Lu-179",br:1,mode:"&beta;-"},
 	]
@@ -7517,7 +7517,7 @@ var decaydata = [
 	Electron_energy:4.869300e-01,
 	Photon_energy:2.976000e-02,
 	DCC_ing:2.100000e-10,
-	DCC_ext:1.680000e-18,
+	DCC_ext:7.690000e-19,
 	Progenies:[
 		{name:"Hf-179",br:1,mode:"&beta;-"},
 	]
@@ -7544,7 +7544,7 @@ var decaydata = [
 	Electron_energy:6.192400e-01,
 	Photon_energy:1.708490e+00,
 	DCC_ing:2.500000e-11,
-	DCC_ext:5.600000e-17,
+	DCC_ext:5.260000e-17,
 	Progenies:[
 		{name:"W-178",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7562,7 +7562,7 @@ var decaydata = [
 	Electron_energy:7.490000e-03,
 	Photon_energy:1.637000e-02,
 	DCC_ing:2.200000e-10,
-	DCC_ext:1.430000e-19,
+	DCC_ext:1.120000e-19,
 	Progenies:[
 		{name:"Ta-178",br:1,mode:"EC"},
 	]
@@ -7580,7 +7580,7 @@ var decaydata = [
 	Electron_energy:1.615500e-01,
 	Photon_energy:1.155800e+00,
 	DCC_ing:7.200000e-11,
-	DCC_ext:2.920000e-17,
+	DCC_ext:2.790000e-17,
 	Progenies:[
 		{name:"Hf-178",br:1,mode:"EC"},
 	]
@@ -7598,7 +7598,7 @@ var decaydata = [
 	Electron_energy:3.912000e-02,
 	Photon_energy:1.218200e-01,
 	DCC_ing:0,
-	DCC_ext:2.670000e-18,
+	DCC_ext:2.480000e-18,
 	Progenies:[
 		{name:"Hf-178",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7616,7 +7616,7 @@ var decaydata = [
 	Electron_energy:2.113200e-01,
 	Photon_energy:2.238310e+00,
 	DCC_ing:4.700000e-09,
-	DCC_ext:6.090000e-17,
+	DCC_ext:5.860000e-17,
 	Progenies:[
 		{name:"Hf-178",br:1,mode:"IT"},
 	]
@@ -7634,7 +7634,7 @@ var decaydata = [
 	Electron_energy:4.907300e-01,
 	Photon_energy:1.048130e+00,
 	DCC_ing:3.800000e-11,
-	DCC_ext:2.770000e-17,
+	DCC_ext:2.600000e-17,
 	Progenies:[
 		{name:"Hf-178",br:1,mode:"&beta;-"},
 	]
@@ -7652,7 +7652,7 @@ var decaydata = [
 	Electron_energy:1.925100e-01,
 	Photon_energy:3.813000e-02,
 	DCC_ing:1.200000e-10,
-	DCC_ext:1.300000e-18,
+	DCC_ext:1.010000e-18,
 	Progenies:[
 		{name:"Lu-178",br:1,mode:"&beta;-"},
 	]
@@ -7670,7 +7670,7 @@ var decaydata = [
 	Electron_energy:7.560700e-01,
 	Photon_energy:1.256100e-01,
 	DCC_ing:4.700000e-11,
-	DCC_ext:5.610000e-18,
+	DCC_ext:3.950000e-18,
 	Progenies:[
 		{name:"Hf-178",br:1,mode:"&beta;-"},
 	]
@@ -7697,7 +7697,7 @@ var decaydata = [
 	Electron_energy:9.698000e-02,
 	Photon_energy:9.185000e-01,
 	DCC_ing:5.800000e-11,
-	DCC_ext:2.490000e-17,
+	DCC_ext:2.390000e-17,
 	Progenies:[
 		{name:"Ta-177",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7715,7 +7715,7 @@ var decaydata = [
 	Electron_energy:2.396000e-02,
 	Photon_energy:6.775000e-02,
 	DCC_ing:1.100000e-10,
-	DCC_ext:8.950000e-19,
+	DCC_ext:7.800000e-19,
 	Progenies:[
 		{name:"Hf-177",br:1,mode:"EC"},
 	]
@@ -7733,7 +7733,7 @@ var decaydata = [
 	Electron_energy:5.077700e-01,
 	Photon_energy:2.286350e+00,
 	DCC_ing:8.100000e-11,
-	DCC_ext:5.860000e-17,
+	DCC_ext:5.630000e-17,
 	Progenies:[
 		{name:"Hf-177",br:1,mode:"IT"},
 	]
@@ -7751,7 +7751,7 @@ var decaydata = [
 	Electron_energy:2.687200e-01,
 	Photon_energy:1.000480e+00,
 	DCC_ing:1.700000e-09,
-	DCC_ext:2.460000e-17,
+	DCC_ext:2.350000e-17,
 	Progenies:[
 		{name:"Hf-177",br:7.830000e-01,mode:"&beta;-"},
 		{name:"Lu-177",br:2.170000e-01,mode:"IT"},
@@ -7770,7 +7770,7 @@ var decaydata = [
 	Electron_energy:4.357600e-01,
 	Photon_energy:1.951800e-01,
 	DCC_ing:8.800000e-11,
-	DCC_ext:6.510000e-18,
+	DCC_ext:5.550000e-18,
 	Progenies:[
 		{name:"Lu-177",br:1,mode:"&beta;-"},
 	]
@@ -7788,7 +7788,7 @@ var decaydata = [
 	Electron_energy:1.479200e-01,
 	Photon_energy:3.509000e-02,
 	DCC_ing:5.300000e-10,
-	DCC_ext:9.370000e-19,
+	DCC_ext:7.400000e-19,
 	Progenies:[
 		{name:"Hf-177",br:1,mode:"&beta;-"},
 	]
@@ -7815,7 +7815,7 @@ var decaydata = [
 	Electron_energy:8.492000e-02,
 	Photon_energy:2.232170e+00,
 	DCC_ing:3.100000e-10,
-	DCC_ext:7.360000e-17,
+	DCC_ext:7.080000e-17,
 	Progenies:[
 		{name:"Hf-176",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7833,7 +7833,7 @@ var decaydata = [
 	Electron_energy:4.782500e-01,
 	Photon_energy:1.461000e-02,
 	DCC_ing:1.700000e-10,
-	DCC_ext:9.930000e-19,
+	DCC_ext:1.950000e-19,
 	Progenies:[
 		{name:"Hf-176",br:9.990500e-01,mode:"&beta;-"},
 		{name:"Yb-176",br:9.500000e-04,mode:"EC"},
@@ -7852,7 +7852,7 @@ var decaydata = [
 	Electron_energy:3.026100e-01,
 	Photon_energy:4.799000e-01,
 	DCC_ing:1.800000e-09,
-	DCC_ext:1.230000e-17,
+	DCC_ext:1.160000e-17,
 	Progenies:[
 		{name:"Hf-176",br:1,mode:"&beta;-"},
 	]
@@ -7879,7 +7879,7 @@ var decaydata = [
 	Electron_energy:9.971600e-01,
 	Photon_energy:1.968210e+00,
 	DCC_ing:0,
-	DCC_ext:6.520000e-17,
+	DCC_ext:6.090000e-17,
 	Progenies:[
 		{name:"Yb-176",br:1,mode:"&beta;-"},
 	]
@@ -7906,7 +7906,7 @@ var decaydata = [
 	Electron_energy:6.632000e-02,
 	Photon_energy:1.112620e+00,
 	DCC_ing:2.100000e-10,
-	DCC_ext:3.370000e-17,
+	DCC_ext:3.230000e-17,
 	Progenies:[
 		{name:"Hf-175",br:1,mode:"&beta;+ & EC"},
 	]
@@ -7924,7 +7924,7 @@ var decaydata = [
 	Electron_energy:4.502000e-02,
 	Photon_energy:3.533700e-01,
 	DCC_ing:4.100000e-10,
-	DCC_ext:8.650000e-18,
+	DCC_ext:8.270000e-18,
 	Progenies:[
 		{name:"Lu-175",br:1,mode:"EC"},
 	]
@@ -7942,7 +7942,7 @@ var decaydata = [
 	Electron_energy:5.195700e-01,
 	Photon_energy:1.084770e+00,
 	DCC_ing:2.700000e-11,
-	DCC_ext:3.360000e-17,
+	DCC_ext:3.180000e-17,
 	Progenies:[
 		{name:"Yb-175",br:1,mode:"&beta;-"},
 	]
@@ -7960,7 +7960,7 @@ var decaydata = [
 	Electron_energy:1.307700e-01,
 	Photon_energy:3.910000e-02,
 	DCC_ing:4.400000e-10,
-	DCC_ext:1.160000e-18,
+	DCC_ext:9.780000e-19,
 	Progenies:[
 		{name:"Lu-175",br:1,mode:"&beta;-"},
 	]
@@ -7987,7 +7987,7 @@ var decaydata = [
 	Electron_energy:4.670400e-01,
 	Photon_energy:9.767100e-01,
 	DCC_ing:5.700000e-11,
-	DCC_ext:2.980000e-17,
+	DCC_ext:2.780000e-17,
 	Progenies:[
 		{name:"Hf-174",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8023,7 +8023,7 @@ var decaydata = [
 	Electron_energy:1.188000e-01,
 	Photon_energy:6.260000e-02,
 	DCC_ing:5.300000e-10,
-	DCC_ext:6.860000e-19,
+	DCC_ext:5.860000e-19,
 	Progenies:[
 		{name:"Lu-174",br:9.938000e-01,mode:"IT"},
 		{name:"Yb-174",br:6.200000e-03,mode:"EC"},
@@ -8042,7 +8042,7 @@ var decaydata = [
 	Electron_energy:4.582000e-02,
 	Photon_energy:1.162500e-01,
 	DCC_ing:2.700000e-10,
-	DCC_ext:2.560000e-18,
+	DCC_ext:2.400000e-18,
 	Progenies:[
 		{name:"Yb-174",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8060,7 +8060,7 @@ var decaydata = [
 	Electron_energy:5.128500e-01,
 	Photon_energy:1.778680e+00,
 	DCC_ing:0,
-	DCC_ext:5.270000e-17,
+	DCC_ext:5.030000e-17,
 	Progenies:[
 		{name:"Yb-174",br:1,mode:"&beta;-"},
 	]
@@ -8087,7 +8087,7 @@ var decaydata = [
 	Electron_energy:1.686400e-01,
 	Photon_energy:5.824000e-01,
 	DCC_ing:1.900000e-10,
-	DCC_ext:1.650000e-17,
+	DCC_ext:1.570000e-17,
 	Progenies:[
 		{name:"Hf-173",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8105,7 +8105,7 @@ var decaydata = [
 	Electron_energy:5.235000e-02,
 	Photon_energy:3.970000e-01,
 	DCC_ing:2.300000e-10,
-	DCC_ext:8.880000e-18,
+	DCC_ext:8.410000e-18,
 	Progenies:[
 		{name:"Lu-173",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8123,7 +8123,7 @@ var decaydata = [
 	Electron_energy:5.259000e-02,
 	Photon_energy:1.834200e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:3.130000e-18,
+	DCC_ext:2.880000e-18,
 	Progenies:[
 		{name:"Yb-173",br:1,mode:"EC"},
 	]
@@ -8141,7 +8141,7 @@ var decaydata = [
 	Electron_energy:7.213400e-01,
 	Photon_energy:8.312700e-01,
 	DCC_ing:0,
-	DCC_ext:2.470000e-17,
+	DCC_ext:2.260000e-17,
 	Progenies:[
 		{name:"Tm-173",br:1,mode:"&beta;-"},
 	]
@@ -8159,7 +8159,7 @@ var decaydata = [
 	Electron_energy:3.102600e-01,
 	Photon_energy:3.884800e-01,
 	DCC_ing:3.100000e-10,
-	DCC_ext:1.120000e-17,
+	DCC_ext:1.040000e-17,
 	Progenies:[
 		{name:"Yb-173",br:1,mode:"&beta;-"},
 	]
@@ -8186,7 +8186,7 @@ var decaydata = [
 	Electron_energy:5.512900e-01,
 	Photon_energy:1.696650e+00,
 	DCC_ing:5.300000e-11,
-	DCC_ext:5.300000e-17,
+	DCC_ext:5.010000e-17,
 	Progenies:[
 		{name:"Hf-172",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8204,7 +8204,7 @@ var decaydata = [
 	Electron_energy:8.284000e-02,
 	Photon_energy:1.061600e-01,
 	DCC_ing:1.000000e-09,
-	DCC_ext:1.140000e-18,
+	DCC_ext:9.720000e-19,
 	Progenies:[
 		{name:"Lu-172m",br:1,mode:"EC"},
 	]
@@ -8222,7 +8222,7 @@ var decaydata = [
 	Electron_energy:4.038000e-02,
 	Photon_energy:1.510000e-03,
 	DCC_ing:0,
-	DCC_ext:7.650000e-24,
+	DCC_ext:6.180000e-24,
 	Progenies:[
 		{name:"Lu-172",br:1,mode:"IT"},
 	]
@@ -8240,7 +8240,7 @@ var decaydata = [
 	Electron_energy:1.153500e-01,
 	Photon_energy:1.956480e+00,
 	DCC_ing:1.300000e-09,
-	DCC_ext:6.010000e-17,
+	DCC_ext:5.800000e-17,
 	Progenies:[
 		{name:"Yb-172",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8258,7 +8258,7 @@ var decaydata = [
 	Electron_energy:1.386500e-01,
 	Photon_energy:5.165700e-01,
 	DCC_ing:1.000000e-09,
-	DCC_ext:1.430000e-17,
+	DCC_ext:1.370000e-17,
 	Progenies:[
 		{name:"Tm-172",br:1,mode:"&beta;-"},
 	]
@@ -8276,7 +8276,7 @@ var decaydata = [
 	Electron_energy:5.327300e-01,
 	Photon_energy:4.744200e-01,
 	DCC_ing:1.700000e-09,
-	DCC_ext:1.650000e-17,
+	DCC_ext:1.500000e-17,
 	Progenies:[
 		{name:"Yb-172",br:1,mode:"&beta;-"},
 	]
@@ -8303,7 +8303,7 @@ var decaydata = [
 	Electron_energy:6.905000e-02,
 	Photon_energy:2.080000e-03,
 	DCC_ing:0,
-	DCC_ext:3.410000e-21,
+	DCC_ext:2.690000e-21,
 	Progenies:[
 		{name:"Lu-171",br:1,mode:"IT"},
 	]
@@ -8321,7 +8321,7 @@ var decaydata = [
 	Electron_energy:9.278000e-02,
 	Photon_energy:6.503200e-01,
 	DCC_ing:6.700000e-10,
-	DCC_ext:1.800000e-17,
+	DCC_ext:1.730000e-17,
 	Progenies:[
 		{name:"Yb-171",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8339,7 +8339,7 @@ var decaydata = [
 	Electron_energy:4.204500e-01,
 	Photon_energy:3.731000e-01,
 	DCC_ing:3.600000e-10,
-	DCC_ext:9.980000e-18,
+	DCC_ext:9.000000e-18,
 	Progenies:[
 		{name:"Tm-171",br:1,mode:"&beta;-"},
 	]
@@ -8357,7 +8357,7 @@ var decaydata = [
 	Electron_energy:2.547000e-02,
 	Photon_energy:6.200000e-04,
 	DCC_ing:1.100000e-10,
-	DCC_ext:1.440000e-20,
+	DCC_ext:4.220000e-21,
 	Progenies:[
 		{name:"Yb-171",br:1,mode:"&beta;-"},
 	]
@@ -8384,7 +8384,7 @@ var decaydata = [
 	Electron_energy:1.604920e+00,
 	Photon_energy:1.060240e+00,
 	DCC_ing:0,
-	DCC_ext:3.570000e-17,
+	DCC_ext:3.020000e-17,
 	Progenies:[
 		{name:"Hf-170",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8402,7 +8402,7 @@ var decaydata = [
 	Electron_energy:6.870000e-02,
 	Photon_energy:4.402700e-01,
 	DCC_ing:4.800000e-10,
-	DCC_ext:1.090000e-17,
+	DCC_ext:1.050000e-17,
 	Progenies:[
 		{name:"Lu-170",br:1,mode:"EC"},
 	]
@@ -8420,7 +8420,7 @@ var decaydata = [
 	Electron_energy:5.847000e-02,
 	Photon_energy:2.563550e+00,
 	DCC_ing:9.900000e-10,
-	DCC_ext:8.660000e-17,
+	DCC_ext:8.330000e-17,
 	Progenies:[
 		{name:"Yb-170",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8438,7 +8438,7 @@ var decaydata = [
 	Electron_energy:3.279900e-01,
 	Photon_energy:4.140000e-03,
 	DCC_ing:1.300000e-09,
-	DCC_ext:5.660000e-19,
+	DCC_ext:5.560000e-20,
 	Progenies:[
 		{name:"Yb-170",br:9.986900e-01,mode:"&beta;-"},
 		{name:"Er-170",br:1.310000e-03,mode:"EC"},
@@ -8466,7 +8466,7 @@ var decaydata = [
 	Electron_energy:8.366100e-01,
 	Photon_energy:1.704100e+00,
 	DCC_ing:0,
-	DCC_ext:5.340000e-17,
+	DCC_ext:5.010000e-17,
 	Progenies:[
 		{name:"Er-170",br:1,mode:"&beta;-"},
 	]
@@ -8493,7 +8493,7 @@ var decaydata = [
 	Electron_energy:1.308900e-01,
 	Photon_energy:6.416100e-01,
 	DCC_ing:0,
-	DCC_ext:1.780000e-17,
+	DCC_ext:1.690000e-17,
 	Progenies:[
 		{name:"Lu-169",br:9.690400e-01,mode:"&beta;+ & EC"},
 		{name:"Lu-169m",br:3.096000e-02,mode:"&beta;+ & EC"},
@@ -8512,7 +8512,7 @@ var decaydata = [
 	Electron_energy:2.735000e-02,
 	Photon_energy:1.680000e-03,
 	DCC_ing:0,
-	DCC_ext:1.930000e-24,
+	DCC_ext:1.570000e-24,
 	Progenies:[
 		{name:"Lu-169",br:1,mode:"IT"},
 	]
@@ -8530,7 +8530,7 @@ var decaydata = [
 	Electron_energy:4.769000e-02,
 	Photon_energy:1.316630e+00,
 	DCC_ing:4.600000e-10,
-	DCC_ext:4.090000e-17,
+	DCC_ext:3.930000e-17,
 	Progenies:[
 		{name:"Yb-169",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8548,7 +8548,7 @@ var decaydata = [
 	Electron_energy:1.471300e-01,
 	Photon_energy:3.301500e-01,
 	DCC_ing:7.100000e-10,
-	DCC_ext:5.660000e-18,
+	DCC_ext:5.220000e-18,
 	Progenies:[
 		{name:"Tm-169",br:1,mode:"EC"},
 	]
@@ -8566,7 +8566,7 @@ var decaydata = [
 	Electron_energy:1.034600e-01,
 	Photon_energy:6.000000e-05,
 	DCC_ing:3.700000e-10,
-	DCC_ext:1.010000e-19,
+	DCC_ext:6.160000e-22,
 	Progenies:[
 		{name:"Tm-169",br:1,mode:"&beta;-"},
 	]
@@ -8593,7 +8593,7 @@ var decaydata = [
 	Electron_energy:8.471000e-02,
 	Photon_energy:1.243190e+00,
 	DCC_ing:0,
-	DCC_ext:3.580000e-17,
+	DCC_ext:3.450000e-17,
 	Progenies:[
 		{name:"Er-168",br:9.999000e-01,mode:"&beta;+ & EC"},
 		{name:"Yb-168",br:1.000000e-04,mode:"&beta;-"},
@@ -8621,7 +8621,7 @@ var decaydata = [
 	Electron_energy:4.331900e-01,
 	Photon_energy:3.948300e-01,
 	DCC_ing:0,
-	DCC_ext:1.130000e-17,
+	DCC_ext:1.030000e-17,
 	Progenies:[
 		{name:"Ho-168",br:1,mode:"&beta;-"},
 	]
@@ -8639,7 +8639,7 @@ var decaydata = [
 	Electron_energy:5.176000e-02,
 	Photon_energy:7.270000e-03,
 	DCC_ing:0,
-	DCC_ext:4.130000e-20,
+	DCC_ext:3.310000e-20,
 	Progenies:[
 		{name:"Ho-168",br:1,mode:"IT"},
 	]
@@ -8657,7 +8657,7 @@ var decaydata = [
 	Electron_energy:8.138300e-01,
 	Photon_energy:8.762300e-01,
 	DCC_ing:0,
-	DCC_ext:2.850000e-17,
+	DCC_ext:2.600000e-17,
 	Progenies:[
 		{name:"Er-168",br:1,mode:"&beta;-"},
 	]
@@ -8684,7 +8684,7 @@ var decaydata = [
 	Electron_energy:4.951500e-01,
 	Photon_energy:6.171100e-01,
 	DCC_ing:0,
-	DCC_ext:1.810000e-17,
+	DCC_ext:1.640000e-17,
 	Progenies:[
 		{name:"Lu-167",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8702,7 +8702,7 @@ var decaydata = [
 	Electron_energy:1.109400e-01,
 	Photon_energy:1.692020e+00,
 	DCC_ing:0,
-	DCC_ext:5.410000e-17,
+	DCC_ext:5.190000e-17,
 	Progenies:[
 		{name:"Yb-167",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8720,7 +8720,7 @@ var decaydata = [
 	Electron_energy:9.520000e-02,
 	Photon_energy:2.696100e-01,
 	DCC_ing:6.700000e-12,
-	DCC_ext:4.440000e-18,
+	DCC_ext:4.070000e-18,
 	Progenies:[
 		{name:"Tm-167",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8738,7 +8738,7 @@ var decaydata = [
 	Electron_energy:1.331700e-01,
 	Photon_energy:1.482300e-01,
 	DCC_ing:5.600000e-10,
-	DCC_ext:2.780000e-18,
+	DCC_ext:2.610000e-18,
 	Progenies:[
 		{name:"Er-167",br:1,mode:"EC"},
 	]
@@ -8756,7 +8756,7 @@ var decaydata = [
 	Electron_energy:1.111400e-01,
 	Photon_energy:9.667000e-02,
 	DCC_ing:0,
-	DCC_ext:2.220000e-18,
+	DCC_ext:2.120000e-18,
 	Progenies:[
 		{name:"Er-167",br:1,mode:"IT"},
 	]
@@ -8774,7 +8774,7 @@ var decaydata = [
 	Electron_energy:7.262100e-01,
 	Photon_energy:5.326300e-01,
 	DCC_ing:0,
-	DCC_ext:1.630000e-17,
+	DCC_ext:1.450000e-17,
 	Progenies:[
 		{name:"Ho-167",br:1,mode:"&beta;-"},
 	]
@@ -8792,7 +8792,7 @@ var decaydata = [
 	Electron_energy:2.329000e-01,
 	Photon_energy:3.660600e-01,
 	DCC_ing:8.300000e-11,
-	DCC_ext:9.980000e-18,
+	DCC_ext:9.360000e-18,
 	Progenies:[
 		{name:"Er-167",br:1,mode:"&beta;-"},
 	]
@@ -8819,7 +8819,7 @@ var decaydata = [
 	Electron_energy:4.173000e-02,
 	Photon_energy:8.676000e-02,
 	DCC_ing:9.500000e-10,
-	DCC_ext:7.520000e-19,
+	DCC_ext:6.070000e-19,
 	Progenies:[
 		{name:"Tm-166",br:1,mode:"EC"},
 	]
@@ -8837,7 +8837,7 @@ var decaydata = [
 	Electron_energy:8.918000e-02,
 	Photon_energy:1.976760e+00,
 	DCC_ing:2.800000e-10,
-	DCC_ext:6.350000e-17,
+	DCC_ext:6.110000e-17,
 	Progenies:[
 		{name:"Er-166",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8855,7 +8855,7 @@ var decaydata = [
 	Electron_energy:1.497300e-01,
 	Photon_energy:1.624900e+00,
 	DCC_ing:2.000000e-09,
-	DCC_ext:4.770000e-17,
+	DCC_ext:4.610000e-17,
 	Progenies:[
 		{name:"Er-166",br:1,mode:"&beta;-"},
 	]
@@ -8873,7 +8873,7 @@ var decaydata = [
 	Electron_energy:1.666700e-01,
 	Photon_energy:4.333000e-02,
 	DCC_ing:1.600000e-09,
-	DCC_ext:6.130000e-19,
+	DCC_ext:4.150000e-19,
 	Progenies:[
 		{name:"Ho-166",br:1,mode:"&beta;-"},
 	]
@@ -8891,7 +8891,7 @@ var decaydata = [
 	Electron_energy:6.963300e-01,
 	Photon_energy:3.007000e-02,
 	DCC_ing:1.400000e-09,
-	DCC_ext:2.190000e-18,
+	DCC_ext:8.130000e-19,
 	Progenies:[
 		{name:"Er-166",br:1,mode:"&beta;-"},
 	]
@@ -8918,7 +8918,7 @@ var decaydata = [
 	Electron_energy:3.750600e-01,
 	Photon_energy:1.110230e+00,
 	DCC_ing:0,
-	DCC_ext:3.330000e-17,
+	DCC_ext:3.140000e-17,
 	Progenies:[
 		{name:"Yb-165",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8936,7 +8936,7 @@ var decaydata = [
 	Electron_energy:1.517800e-01,
 	Photon_energy:3.390400e-01,
 	DCC_ing:0,
-	DCC_ext:8.290000e-18,
+	DCC_ext:7.770000e-18,
 	Progenies:[
 		{name:"Tm-165",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8954,7 +8954,7 @@ var decaydata = [
 	Electron_energy:6.371000e-02,
 	Photon_energy:5.624600e-01,
 	DCC_ing:0,
-	DCC_ext:1.480000e-17,
+	DCC_ext:1.420000e-17,
 	Progenies:[
 		{name:"Er-165",br:1,mode:"&beta;+ & EC"},
 	]
@@ -8972,7 +8972,7 @@ var decaydata = [
 	Electron_energy:7.990000e-03,
 	Photon_energy:3.788000e-02,
 	DCC_ing:1.900000e-11,
-	DCC_ext:2.480000e-19,
+	DCC_ext:1.980000e-19,
 	Progenies:[
 		{name:"Ho-165",br:1,mode:"EC"},
 	]
@@ -8990,7 +8990,7 @@ var decaydata = [
 	Electron_energy:8.966400e-01,
 	Photon_energy:8.363100e-01,
 	DCC_ing:0,
-	DCC_ext:2.940000e-17,
+	DCC_ext:2.650000e-17,
 	Progenies:[
 		{name:"Dy-165m",br:8.902800e-01,mode:"&beta;-"},
 		{name:"Dy-165",br:1.097200e-01,mode:"&beta;-"},
@@ -9009,7 +9009,7 @@ var decaydata = [
 	Electron_energy:1.048500e-01,
 	Photon_energy:1.917000e-02,
 	DCC_ing:0,
-	DCC_ext:3.940000e-19,
+	DCC_ext:3.640000e-19,
 	Progenies:[
 		{name:"Dy-165",br:9.776000e-01,mode:"IT"},
 		{name:"Ho-165",br:2.240000e-02,mode:"&beta;-"},
@@ -9028,7 +9028,7 @@ var decaydata = [
 	Electron_energy:4.472800e-01,
 	Photon_energy:2.673000e-02,
 	DCC_ing:1.100000e-10,
-	DCC_ext:1.450000e-18,
+	DCC_ext:6.470000e-19,
 	Progenies:[
 		{name:"Ho-165",br:1,mode:"&beta;-"},
 	]
@@ -9055,7 +9055,7 @@ var decaydata = [
 	Electron_energy:9.450000e-03,
 	Photon_energy:5.420000e-02,
 	DCC_ing:0,
-	DCC_ext:6.580000e-19,
+	DCC_ext:5.810000e-19,
 	Progenies:[
 		{name:"Tm-164",br:1,mode:"EC"},
 	]
@@ -9073,7 +9073,7 @@ var decaydata = [
 	Electron_energy:5.993500e-01,
 	Photon_energy:7.760400e-01,
 	DCC_ing:0,
-	DCC_ext:2.480000e-17,
+	DCC_ext:2.260000e-17,
 	Progenies:[
 		{name:"Er-164",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9091,7 +9091,7 @@ var decaydata = [
 	Electron_energy:9.264000e-02,
 	Photon_energy:4.723000e-02,
 	DCC_ing:1.600000e-11,
-	DCC_ext:2.910000e-19,
+	DCC_ext:2.330000e-19,
 	Progenies:[
 		{name:"Ho-164",br:1,mode:"IT"},
 	]
@@ -9109,7 +9109,7 @@ var decaydata = [
 	Electron_energy:1.470200e-01,
 	Photon_energy:2.973000e-02,
 	DCC_ing:9.500000e-12,
-	DCC_ext:4.160000e-19,
+	DCC_ext:1.800000e-19,
 	Progenies:[
 		{name:"Dy-164",br:6.000000e-01,mode:"EC"},
 		{name:"Er-164",br:4.000000e-01,mode:"&beta;-"},
@@ -9137,7 +9137,7 @@ var decaydata = [
 	Electron_energy:8.248800e-01,
 	Photon_energy:2.445530e+00,
 	DCC_ing:0,
-	DCC_ext:7.790000e-17,
+	DCC_ext:7.370000e-17,
 	Progenies:[
 		{name:"Dy-164",br:1,mode:"&beta;-"},
 	]
@@ -9164,7 +9164,7 @@ var decaydata = [
 	Electron_energy:2.718300e-01,
 	Photon_energy:7.277300e-01,
 	DCC_ing:0,
-	DCC_ext:2.220000e-17,
+	DCC_ext:2.080000e-17,
 	Progenies:[
 		{name:"Tm-163",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9182,7 +9182,7 @@ var decaydata = [
 	Electron_energy:7.161000e-02,
 	Photon_energy:1.319980e+00,
 	DCC_ing:0,
-	DCC_ext:4.030000e-17,
+	DCC_ext:3.870000e-17,
 	Progenies:[
 		{name:"Er-163",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9200,7 +9200,7 @@ var decaydata = [
 	Electron_energy:8.080000e-03,
 	Photon_energy:4.032000e-02,
 	DCC_ing:0,
-	DCC_ext:2.880000e-19,
+	DCC_ext:2.360000e-19,
 	Progenies:[
 		{name:"Ho-163",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9236,7 +9236,7 @@ var decaydata = [
 	Electron_energy:3.596800e-01,
 	Photon_energy:7.887300e-01,
 	DCC_ing:0,
-	DCC_ext:2.280000e-17,
+	DCC_ext:2.150000e-17,
 	Progenies:[
 		{name:"Dy-163",br:1,mode:"&beta;-"},
 	]
@@ -9263,7 +9263,7 @@ var decaydata = [
 	Electron_energy:3.736000e-02,
 	Photon_energy:2.519100e-01,
 	DCC_ing:2.300000e-11,
-	DCC_ext:5.540000e-18,
+	DCC_ext:5.250000e-18,
 	Progenies:[
 		{name:"Tm-162",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9281,7 +9281,7 @@ var decaydata = [
 	Electron_energy:5.647500e-01,
 	Photon_energy:1.915520e+00,
 	DCC_ing:2.900000e-11,
-	DCC_ext:6.340000e-17,
+	DCC_ext:5.980000e-17,
 	Progenies:[
 		{name:"Er-162",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9308,7 +9308,7 @@ var decaydata = [
 	Electron_energy:7.394000e-02,
 	Photon_energy:5.613700e-01,
 	DCC_ing:2.600000e-11,
-	DCC_ext:1.610000e-17,
+	DCC_ext:1.550000e-17,
 	Progenies:[
 		{name:"Ho-162",br:6.200000e-01,mode:"IT"},
 		{name:"Dy-162",br:3.800000e-01,mode:"&beta;+ & EC"},
@@ -9327,7 +9327,7 @@ var decaydata = [
 	Electron_energy:5.984000e-02,
 	Photon_energy:1.640400e-01,
 	DCC_ing:3.300000e-12,
-	DCC_ext:3.990000e-18,
+	DCC_ext:3.770000e-18,
 	Progenies:[
 		{name:"Dy-162",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9345,7 +9345,7 @@ var decaydata = [
 	Electron_energy:3.386600e-01,
 	Photon_energy:4.170100e-01,
 	DCC_ing:0,
-	DCC_ext:1.220000e-17,
+	DCC_ext:1.130000e-17,
 	Progenies:[
 		{name:"Tb-162",br:1,mode:"&beta;-"},
 	]
@@ -9363,7 +9363,7 @@ var decaydata = [
 	Electron_energy:5.327000e-01,
 	Photon_energy:1.106580e+00,
 	DCC_ing:0,
-	DCC_ext:3.380000e-17,
+	DCC_ext:3.180000e-17,
 	Progenies:[
 		{name:"Dy-162",br:1,mode:"&beta;-"},
 	]
@@ -9390,7 +9390,7 @@ var decaydata = [
 	Electron_energy:2.307600e-01,
 	Photon_energy:1.299200e+00,
 	DCC_ing:0,
-	DCC_ext:3.910000e-17,
+	DCC_ext:3.720000e-17,
 	Progenies:[
 		{name:"Er-161",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9408,7 +9408,7 @@ var decaydata = [
 	Electron_energy:5.222000e-02,
 	Photon_energy:9.905200e-01,
 	DCC_ing:8.000000e-11,
-	DCC_ext:2.970000e-17,
+	DCC_ext:2.870000e-17,
 	Progenies:[
 		{name:"Ho-161",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9426,7 +9426,7 @@ var decaydata = [
 	Electron_energy:3.360000e-02,
 	Photon_energy:5.820000e-02,
 	DCC_ing:1.300000e-11,
-	DCC_ext:4.150000e-19,
+	DCC_ext:3.510000e-19,
 	Progenies:[
 		{name:"Dy-161",br:1,mode:"EC"},
 	]
@@ -9444,7 +9444,7 @@ var decaydata = [
 	Electron_energy:2.024800e-01,
 	Photon_energy:3.652000e-02,
 	DCC_ing:7.200000e-10,
-	DCC_ext:4.610000e-19,
+	DCC_ext:2.230000e-19,
 	Progenies:[
 		{name:"Dy-161",br:1,mode:"&beta;-"},
 	]
@@ -9471,7 +9471,7 @@ var decaydata = [
 	Electron_energy:7.027000e-02,
 	Photon_energy:1.695010e+00,
 	DCC_ing:0,
-	DCC_ext:5.090000e-17,
+	DCC_ext:4.920000e-17,
 	Progenies:[
 		{name:"Dy-160",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9489,7 +9489,7 @@ var decaydata = [
 	Electron_energy:2.592500e-01,
 	Photon_energy:1.126350e+00,
 	DCC_ing:1.600000e-09,
-	DCC_ext:3.520000e-17,
+	DCC_ext:3.370000e-17,
 	Progenies:[
 		{name:"Dy-160",br:1,mode:"&beta;-"},
 	]
@@ -9525,7 +9525,7 @@ var decaydata = [
 	Electron_energy:7.379000e-02,
 	Photon_energy:9.635000e-01,
 	DCC_ing:0,
-	DCC_ext:2.890000e-17,
+	DCC_ext:2.780000e-17,
 	Progenies:[
 		{name:"Ho-159",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9543,7 +9543,7 @@ var decaydata = [
 	Electron_energy:5.759000e-02,
 	Photon_energy:3.857200e-01,
 	DCC_ing:7.900000e-12,
-	DCC_ext:8.490000e-18,
+	DCC_ext:8.070000e-18,
 	Progenies:[
 		{name:"Dy-159",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9561,7 +9561,7 @@ var decaydata = [
 	Electron_energy:1.307000e-02,
 	Photon_energy:4.561000e-02,
 	DCC_ing:1.000000e-10,
-	DCC_ext:2.590000e-19,
+	DCC_ext:2.080000e-19,
 	Progenies:[
 		{name:"Tb-159",br:1,mode:"EC"},
 	]
@@ -9579,7 +9579,7 @@ var decaydata = [
 	Electron_energy:8.922600e-01,
 	Photon_energy:3.031700e-01,
 	DCC_ing:0,
-	DCC_ext:9.700000e-18,
+	DCC_ext:7.530000e-18,
 	Progenies:[
 		{name:"Gd-159",br:1,mode:"&beta;-"},
 	]
@@ -9597,7 +9597,7 @@ var decaydata = [
 	Electron_energy:3.095800e-01,
 	Photon_energy:5.388000e-02,
 	DCC_ing:4.900000e-10,
-	DCC_ext:1.760000e-18,
+	DCC_ext:1.230000e-18,
 	Progenies:[
 		{name:"Tb-159",br:1,mode:"&beta;-"},
 	]
@@ -9624,7 +9624,7 @@ var decaydata = [
 	Electron_energy:1.116500e-01,
 	Photon_energy:8.048100e-01,
 	DCC_ing:1.100000e-09,
-	DCC_ext:2.400000e-17,
+	DCC_ext:2.310000e-17,
 	Progenies:[
 		{name:"Gd-158",br:8.340000e-01,mode:"EC"},
 		{name:"Dy-158",br:1.660000e-01,mode:"&beta;-"},
@@ -9652,7 +9652,7 @@ var decaydata = [
 	Electron_energy:8.919900e-01,
 	Photon_energy:1.297760e+00,
 	DCC_ing:9.400000e-11,
-	DCC_ext:4.350000e-17,
+	DCC_ext:4.020000e-17,
 	Progenies:[
 		{name:"Gd-158",br:1,mode:"&beta;-"},
 	]
@@ -9679,7 +9679,7 @@ var decaydata = [
 	Electron_energy:9.288000e-02,
 	Photon_energy:5.834900e-01,
 	DCC_ing:6.500000e-12,
-	DCC_ext:1.520000e-17,
+	DCC_ext:1.450000e-17,
 	Progenies:[
 		{name:"Dy-157",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9697,7 +9697,7 @@ var decaydata = [
 	Electron_energy:1.378000e-02,
 	Photon_energy:3.471700e-01,
 	DCC_ing:6.100000e-11,
-	DCC_ext:8.560000e-18,
+	DCC_ext:8.230000e-18,
 	Progenies:[
 		{name:"Tb-157",br:1,mode:"EC"},
 	]
@@ -9715,7 +9715,7 @@ var decaydata = [
 	Electron_energy:5.730000e-03,
 	Photon_energy:5.650000e-03,
 	DCC_ing:3.400000e-11,
-	DCC_ext:2.410000e-20,
+	DCC_ext:1.940000e-20,
 	Progenies:[
 		{name:"Gd-157",br:1,mode:"EC"},
 	]
@@ -9733,7 +9733,7 @@ var decaydata = [
 	Electron_energy:8.750000e-01,
 	Photon_energy:4.141600e-01,
 	DCC_ing:0,
-	DCC_ext:1.360000e-17,
+	DCC_ext:1.130000e-17,
 	Progenies:[
 		{name:"Eu-157",br:1,mode:"&beta;-"},
 	]
@@ -9751,7 +9751,7 @@ var decaydata = [
 	Electron_energy:3.961100e-01,
 	Photon_energy:2.929700e-01,
 	DCC_ing:6.000000e-10,
-	DCC_ext:8.030000e-18,
+	DCC_ext:7.110000e-18,
 	Progenies:[
 		{name:"Gd-157",br:1,mode:"&beta;-"},
 	]
@@ -9778,7 +9778,7 @@ var decaydata = [
 	Electron_energy:9.432000e-02,
 	Photon_energy:6.781000e-02,
 	DCC_ing:0,
-	DCC_ext:6.490000e-19,
+	DCC_ext:5.770000e-19,
 	Progenies:[
 		{name:"Ho-156",br:1,mode:"EC"},
 	]
@@ -9796,7 +9796,7 @@ var decaydata = [
 	Electron_energy:6.654700e-01,
 	Photon_energy:2.106370e+00,
 	DCC_ing:0,
-	DCC_ext:6.640000e-17,
+	DCC_ext:6.260000e-17,
 	Progenies:[
 		{name:"Dy-156",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9823,7 +9823,7 @@ var decaydata = [
 	Electron_energy:8.738000e-02,
 	Photon_energy:4.760000e-03,
 	DCC_ing:8.100000e-11,
-	DCC_ext:3.180000e-20,
+	DCC_ext:2.680000e-20,
 	Progenies:[
 		{name:"Tb-156",br:1,mode:"IT"},
 	]
@@ -9841,7 +9841,7 @@ var decaydata = [
 	Electron_energy:1.705000e-02,
 	Photon_energy:3.695000e-02,
 	DCC_ing:1.700000e-10,
-	DCC_ext:2.580000e-19,
+	DCC_ext:2.060000e-19,
 	Progenies:[
 		{name:"Tb-156",br:1,mode:"IT"},
 	]
@@ -9859,7 +9859,7 @@ var decaydata = [
 	Electron_energy:8.351000e-02,
 	Photon_energy:1.937050e+00,
 	DCC_ing:1.200000e-09,
-	DCC_ext:5.940000e-17,
+	DCC_ext:5.730000e-17,
 	Progenies:[
 		{name:"Gd-156",br:1,mode:"EC"},
 	]
@@ -9877,7 +9877,7 @@ var decaydata = [
 	Electron_energy:2.092500e-01,
 	Photon_energy:1.149800e-01,
 	DCC_ing:2.500000e-10,
-	DCC_ext:2.730000e-18,
+	DCC_ext:2.350000e-18,
 	Progenies:[
 		{name:"Eu-156",br:1,mode:"&beta;-"},
 	]
@@ -9895,7 +9895,7 @@ var decaydata = [
 	Electron_energy:4.578800e-01,
 	Photon_energy:1.234160e+00,
 	DCC_ing:2.200000e-09,
-	DCC_ext:4.180000e-17,
+	DCC_ext:3.940000e-17,
 	Progenies:[
 		{name:"Gd-156",br:1,mode:"&beta;-"},
 	]
@@ -9922,7 +9922,7 @@ var decaydata = [
 	Electron_energy:2.175600e-01,
 	Photon_energy:6.141900e-01,
 	DCC_ing:3.700000e-11,
-	DCC_ext:1.760000e-17,
+	DCC_ext:1.660000e-17,
 	Progenies:[
 		{name:"Dy-155",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9940,7 +9940,7 @@ var decaydata = [
 	Electron_energy:2.722000e-02,
 	Photon_energy:6.686700e-01,
 	DCC_ing:1.300000e-10,
-	DCC_ext:1.900000e-17,
+	DCC_ext:1.830000e-17,
 	Progenies:[
 		{name:"Tb-155",br:1,mode:"&beta;+ & EC"},
 	]
@@ -9958,7 +9958,7 @@ var decaydata = [
 	Electron_energy:4.340000e-02,
 	Photon_energy:1.776900e-01,
 	DCC_ing:2.100000e-10,
-	DCC_ext:3.020000e-18,
+	DCC_ext:2.800000e-18,
 	Progenies:[
 		{name:"Gd-155",br:1,mode:"EC"},
 	]
@@ -9976,7 +9976,7 @@ var decaydata = [
 	Electron_energy:5.673700e-01,
 	Photon_energy:1.029400e-01,
 	DCC_ing:2.900000e-11,
-	DCC_ext:3.040000e-18,
+	DCC_ext:1.870000e-18,
 	Progenies:[
 		{name:"Eu-155",br:1,mode:"&beta;-"},
 	]
@@ -9994,7 +9994,7 @@ var decaydata = [
 	Electron_energy:6.471000e-02,
 	Photon_energy:6.118000e-02,
 	DCC_ing:3.200000e-10,
-	DCC_ext:9.460000e-19,
+	DCC_ext:8.140000e-19,
 	Progenies:[
 		{name:"Gd-155",br:1,mode:"&beta;-"},
 	]
@@ -10021,7 +10021,7 @@ var decaydata = [
 	Electron_energy:3.758000e-02,
 	Photon_energy:7.593000e-02,
 	DCC_ing:0,
-	DCC_ext:1.100000e-18,
+	DCC_ext:1.000000e-18,
 	Progenies:[
 		{name:"Ho-154",br:9.953000e-01,mode:"&beta;+ & EC"},
 		{name:"Dy-150",br:4.700000e-03,mode:"&alpha;"},
@@ -10040,7 +10040,7 @@ var decaydata = [
 	Electron_energy:5.433500e-01,
 	Photon_energy:2.436700e+00,
 	DCC_ing:0,
-	DCC_ext:7.200000e-17,
+	DCC_ext:6.850000e-17,
 	Progenies:[
 		{name:"Dy-154",br:1,mode:"&beta;+ & EC"},
 		{name:"Tb-150m",br:1.000000e-05,mode:"&alpha;"},
@@ -10059,7 +10059,7 @@ var decaydata = [
 	Electron_energy:1.092660e+00,
 	Photon_energy:1.881730e+00,
 	DCC_ing:0,
-	DCC_ext:5.940000e-17,
+	DCC_ext:5.470000e-17,
 	Progenies:[
 		{name:"Dy-154",br:9.998100e-01,mode:"&beta;+ & EC"},
 		{name:"Tb-150",br:1.900000e-04,mode:"&alpha;"},
@@ -10096,7 +10096,7 @@ var decaydata = [
 	Electron_energy:6.809000e-02,
 	Photon_energy:2.283130e+00,
 	DCC_ing:6.500000e-10,
-	DCC_ext:7.650000e-17,
+	DCC_ext:7.350000e-17,
 	Progenies:[
 		{name:"Gd-154",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10114,7 +10114,7 @@ var decaydata = [
 	Electron_energy:7.450000e-02,
 	Photon_energy:7.061000e-02,
 	DCC_ing:0,
-	DCC_ext:8.340000e-19,
+	DCC_ext:7.170000e-19,
 	Progenies:[
 		{name:"Eu-154",br:1,mode:"IT"},
 	]
@@ -10132,7 +10132,7 @@ var decaydata = [
 	Electron_energy:2.730100e-01,
 	Photon_energy:1.249290e+00,
 	DCC_ing:2.000000e-09,
-	DCC_ext:3.930000e-17,
+	DCC_ext:3.760000e-17,
 	Progenies:[
 		{name:"Gd-154",br:9.998000e-01,mode:"&beta;-"},
 		{name:"Sm-154",br:2.000000e-04,mode:"EC"},
@@ -10160,7 +10160,7 @@ var decaydata = [
 	Electron_energy:9.492200e-01,
 	Photon_energy:1.799600e+00,
 	DCC_ing:0,
-	DCC_ext:5.920000e-17,
+	DCC_ext:5.520000e-17,
 	Progenies:[
 		{name:"Sm-154",br:1,mode:"&beta;-"},
 	]
@@ -10178,7 +10178,7 @@ var decaydata = [
 	Electron_energy:8.705500e-01,
 	Photon_energy:1.793260e+00,
 	DCC_ing:0,
-	DCC_ext:6.210000e-17,
+	DCC_ext:5.800000e-17,
 	Progenies:[
 		{name:"Sm-154",br:1,mode:"&beta;-"},
 	]
@@ -10205,7 +10205,7 @@ var decaydata = [
 	Electron_energy:6.951600e-01,
 	Photon_energy:1.061790e+00,
 	DCC_ing:0,
-	DCC_ext:3.150000e-17,
+	DCC_ext:2.890000e-17,
 	Progenies:[
 		{name:"Dy-153",br:9.982000e-01,mode:"&beta;+ & EC"},
 		{name:"Tb-149",br:1.800000e-03,mode:"&alpha;"},
@@ -10224,7 +10224,7 @@ var decaydata = [
 	Electron_energy:5.386700e-01,
 	Photon_energy:1.028140e+00,
 	DCC_ing:0,
-	DCC_ext:3.080000e-17,
+	DCC_ext:2.860000e-17,
 	Progenies:[
 		{name:"Dy-153",br:9.994900e-01,mode:"&beta;+ & EC"},
 		{name:"Tb-149m",br:5.100000e-04,mode:"&alpha;"},
@@ -10243,7 +10243,7 @@ var decaydata = [
 	Electron_energy:9.012000e-02,
 	Photon_energy:8.745900e-01,
 	DCC_ing:0,
-	DCC_ext:2.460000e-17,
+	DCC_ext:2.360000e-17,
 	Progenies:[
 		{name:"Tb-153",br:1,mode:"&beta;+ & EC"},
 		{name:"Gd-149",br:9.400000e-05,mode:"&alpha;"},
@@ -10262,7 +10262,7 @@ var decaydata = [
 	Electron_energy:4.810000e-02,
 	Photon_energy:3.318400e-01,
 	DCC_ing:2.500000e-10,
-	DCC_ext:8.020000e-18,
+	DCC_ext:7.680000e-18,
 	Progenies:[
 		{name:"Gd-153",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10280,7 +10280,7 @@ var decaydata = [
 	Electron_energy:4.376000e-02,
 	Photon_energy:1.056600e-01,
 	DCC_ing:2.700000e-10,
-	DCC_ext:1.180000e-18,
+	DCC_ext:1.050000e-18,
 	Progenies:[
 		{name:"Eu-153",br:1,mode:"EC"},
 	]
@@ -10298,7 +10298,7 @@ var decaydata = [
 	Electron_energy:6.880800e-01,
 	Photon_energy:7.643000e-02,
 	DCC_ing:0,
-	DCC_ext:2.890000e-18,
+	DCC_ext:1.490000e-18,
 	Progenies:[
 		{name:"Sm-153",br:1,mode:"&beta;-"},
 	]
@@ -10316,7 +10316,7 @@ var decaydata = [
 	Electron_energy:2.698700e-01,
 	Photon_energy:6.425000e-02,
 	DCC_ing:7.400000e-10,
-	DCC_ext:1.120000e-18,
+	DCC_ext:7.270000e-19,
 	Progenies:[
 		{name:"Eu-153",br:1,mode:"&beta;-"},
 	]
@@ -10343,7 +10343,7 @@ var decaydata = [
 	Electron_energy:1.295000e-02,
 	Photon_energy:2.866900e-01,
 	DCC_ing:0,
-	DCC_ext:6.730000e-18,
+	DCC_ext:6.450000e-18,
 	Progenies:[
 		{name:"Tb-152",br:9.990000e-01,mode:"EC"},
 		{name:"Gd-148",br:1.000000e-03,mode:"&alpha;"},
@@ -10362,7 +10362,7 @@ var decaydata = [
 	Electron_energy:1.519800e-01,
 	Photon_energy:7.619300e-01,
 	DCC_ing:0,
-	DCC_ext:2.040000e-17,
+	DCC_ext:1.970000e-17,
 	Progenies:[
 		{name:"Tb-152",br:7.880000e-01,mode:"IT"},
 		{name:"Gd-152",br:2.120000e-01,mode:"&beta;+ & EC"},
@@ -10381,7 +10381,7 @@ var decaydata = [
 	Electron_energy:2.503300e-01,
 	Photon_energy:1.493240e+00,
 	DCC_ing:0,
-	DCC_ext:4.730000e-17,
+	DCC_ext:4.510000e-17,
 	Progenies:[
 		{name:"Gd-152",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10399,7 +10399,7 @@ var decaydata = [
 	Electron_energy:5.059800e-01,
 	Photon_energy:2.963200e-01,
 	DCC_ing:5.000000e-10,
-	DCC_ext:9.970000e-18,
+	DCC_ext:8.680000e-18,
 	Progenies:[
 		{name:"Gd-152",br:7.200000e-01,mode:"&beta;-"},
 		{name:"Sm-152",br:2.800000e-01,mode:"&beta;+ & EC"},
@@ -10418,7 +10418,7 @@ var decaydata = [
 	Electron_energy:6.664000e-02,
 	Photon_energy:7.526000e-02,
 	DCC_ing:0,
-	DCC_ext:1.100000e-18,
+	DCC_ext:9.680000e-19,
 	Progenies:[
 		{name:"Eu-152",br:1,mode:"IT"},
 	]
@@ -10436,7 +10436,7 @@ var decaydata = [
 	Electron_energy:1.285600e-01,
 	Photon_energy:1.175910e+00,
 	DCC_ing:1.400000e-09,
-	DCC_ext:3.610000e-17,
+	DCC_ext:3.470000e-17,
 	Progenies:[
 		{name:"Sm-152",br:7.210000e-01,mode:"&beta;+ & EC"},
 		{name:"Gd-152",br:2.790000e-01,mode:"&beta;-"},
@@ -10473,7 +10473,7 @@ var decaydata = [
 	Electron_energy:9.055200e-01,
 	Photon_energy:1.518880e+00,
 	DCC_ing:0,
-	DCC_ext:4.850000e-17,
+	DCC_ext:4.500000e-17,
 	Progenies:[
 		{name:"Sm-152",br:1,mode:"&beta;-"},
 	]
@@ -10491,7 +10491,7 @@ var decaydata = [
 	Electron_energy:3.313700e-01,
 	Photon_energy:1.643600e-01,
 	DCC_ing:0,
-	DCC_ext:4.810000e-18,
+	DCC_ext:4.140000e-18,
 	Progenies:[
 		{name:"Pm-152",br:1,mode:"&beta;-"},
 	]
@@ -10509,7 +10509,7 @@ var decaydata = [
 	Electron_energy:1.328290e+00,
 	Photon_energy:2.865800e-01,
 	DCC_ing:0,
-	DCC_ext:1.250000e-17,
+	DCC_ext:8.960000e-18,
 	Progenies:[
 		{name:"Sm-152",br:1,mode:"&beta;-"},
 	]
@@ -10536,7 +10536,7 @@ var decaydata = [
 	Electron_energy:6.526000e-02,
 	Photon_energy:1.372320e+00,
 	DCC_ing:0,
-	DCC_ext:4.220000e-17,
+	DCC_ext:4.070000e-17,
 	Progenies:[
 		{name:"Tb-151",br:5.337700e-01,mode:"&beta;+ & EC"},
 		{name:"Tb-151m",br:4.102300e-01,mode:"&beta;+ & EC"},
@@ -10556,7 +10556,7 @@ var decaydata = [
 	Electron_energy:7.927000e-02,
 	Photon_energy:8.079000e-02,
 	DCC_ing:0,
-	DCC_ext:1.960000e-18,
+	DCC_ext:1.880000e-18,
 	Progenies:[
 		{name:"Tb-151",br:9.340000e-01,mode:"IT"},
 		{name:"Gd-151",br:6.600000e-02,mode:"&beta;+ & EC"},
@@ -10575,7 +10575,7 @@ var decaydata = [
 	Electron_energy:7.996000e-02,
 	Photon_energy:9.941300e-01,
 	DCC_ing:3.400000e-10,
-	DCC_ext:2.760000e-17,
+	DCC_ext:2.660000e-17,
 	Progenies:[
 		{name:"Gd-151",br:1,mode:"&beta;+ & EC"},
 		{name:"Eu-147",br:9.500000e-05,mode:"&alpha;"},
@@ -10594,7 +10594,7 @@ var decaydata = [
 	Electron_energy:3.937000e-02,
 	Photon_energy:7.077000e-02,
 	DCC_ing:2.000000e-10,
-	DCC_ext:9.870000e-19,
+	DCC_ext:9.210000e-19,
 	Progenies:[
 		{name:"Eu-151",br:1,mode:"EC"},
 		{name:"Sm-147",br:1.000000e-08,mode:"&alpha;"},
@@ -10613,7 +10613,7 @@ var decaydata = [
 	Electron_energy:6.194600e-01,
 	Photon_energy:8.517500e-01,
 	DCC_ing:3.000000e-11,
-	DCC_ext:2.680000e-17,
+	DCC_ext:2.480000e-17,
 	Progenies:[
 		{name:"Pm-151",br:1,mode:"&beta;-"},
 	]
@@ -10631,7 +10631,7 @@ var decaydata = [
 	Electron_energy:3.047700e-01,
 	Photon_energy:3.289000e-01,
 	DCC_ing:7.300000e-10,
-	DCC_ext:9.210000e-18,
+	DCC_ext:8.460000e-18,
 	Progenies:[
 		{name:"Sm-151",br:1,mode:"&beta;-"},
 	]
@@ -10649,7 +10649,7 @@ var decaydata = [
 	Electron_energy:1.997000e-02,
 	Photon_energy:1.000000e-05,
 	DCC_ing:9.800000e-11,
-	DCC_ext:5.530000e-21,
+	DCC_ext:4.740000e-24,
 	Progenies:[
 		{name:"Eu-151",br:1,mode:"&beta;-"},
 	]
@@ -10676,7 +10676,7 @@ var decaydata = [
 	Electron_energy:1.985710e+00,
 	Photon_energy:1.884340e+00,
 	DCC_ing:0,
-	DCC_ext:6.350000e-17,
+	DCC_ext:5.560000e-17,
 	Progenies:[
 		{name:"Dy-150",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10694,7 +10694,7 @@ var decaydata = [
 	Electron_energy:7.000000e-03,
 	Photon_energy:2.784700e-01,
 	DCC_ing:0,
-	DCC_ext:7.260000e-18,
+	DCC_ext:7.000000e-18,
 	Progenies:[
 		{name:"Tb-150",br:6.400000e-01,mode:"&beta;+ & EC"},
 		{name:"Gd-146",br:3.600000e-01,mode:"&alpha;"},
@@ -10713,7 +10713,7 @@ var decaydata = [
 	Electron_energy:1.267100e-01,
 	Photon_energy:2.520240e+00,
 	DCC_ing:0,
-	DCC_ext:7.400000e-17,
+	DCC_ext:7.150000e-17,
 	Progenies:[
 		{name:"Gd-150",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10731,7 +10731,7 @@ var decaydata = [
 	Electron_energy:2.889600e-01,
 	Photon_energy:2.440260e+00,
 	DCC_ing:2.500000e-10,
-	DCC_ext:8.090000e-17,
+	DCC_ext:7.730000e-17,
 	Progenies:[
 		{name:"Gd-150",br:1,mode:"&beta;+ & EC"},
 		{name:"Eu-146",br:7.000000e-06,mode:"&alpha;"},
@@ -10750,7 +10750,7 @@ var decaydata = [
 	Electron_energy:3.121800e-01,
 	Photon_energy:4.935000e-02,
 	DCC_ing:3.800000e-10,
-	DCC_ext:1.890000e-18,
+	DCC_ext:1.330000e-18,
 	Progenies:[
 		{name:"Gd-150",br:8.900000e-01,mode:"&beta;-"},
 		{name:"Sm-150",br:1.100000e-01,mode:"&beta;+ & EC"},
@@ -10787,7 +10787,7 @@ var decaydata = [
 	Electron_energy:2.847000e-02,
 	Photon_energy:1.555390e+00,
 	DCC_ing:1.300000e-09,
-	DCC_ext:4.500000e-17,
+	DCC_ext:4.350000e-17,
 	Progenies:[
 		{name:"Sm-150",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10805,7 +10805,7 @@ var decaydata = [
 	Electron_energy:8.101000e-01,
 	Photon_energy:1.470460e+00,
 	DCC_ing:2.600000e-10,
-	DCC_ext:4.880000e-17,
+	DCC_ext:4.540000e-17,
 	Progenies:[
 		{name:"Sm-150",br:1,mode:"&beta;-"},
 	]
@@ -10832,7 +10832,7 @@ var decaydata = [
 	Electron_energy:1.120200e-01,
 	Photon_energy:1.622190e+00,
 	DCC_ing:0,
-	DCC_ext:5.110000e-17,
+	DCC_ext:4.910000e-17,
 	Progenies:[
 		{name:"Tb-149",br:5.668200e-01,mode:"&beta;+ & EC"},
 		{name:"Tb-149m",br:4.331800e-01,mode:"&beta;+ & EC"},
@@ -10851,7 +10851,7 @@ var decaydata = [
 	Electron_energy:2.090500e-01,
 	Photon_energy:1.374760e+00,
 	DCC_ing:0,
-	DCC_ext:4.150000e-17,
+	DCC_ext:3.980000e-17,
 	Progenies:[
 		{name:"Gd-149",br:9.997800e-01,mode:"&beta;+ & EC"},
 		{name:"Eu-145",br:2.200000e-04,mode:"&alpha;"},
@@ -10870,7 +10870,7 @@ var decaydata = [
 	Electron_energy:8.706000e-02,
 	Photon_energy:1.361160e+00,
 	DCC_ing:2.500000e-10,
-	DCC_ext:4.200000e-17,
+	DCC_ext:4.050000e-17,
 	Progenies:[
 		{name:"Gd-149",br:8.330000e-01,mode:"&beta;+ & EC"},
 		{name:"Eu-145",br:1.670000e-01,mode:"&alpha;"},
@@ -10889,7 +10889,7 @@ var decaydata = [
 	Electron_energy:6.859000e-02,
 	Photon_energy:5.292300e-01,
 	DCC_ing:4.500000e-10,
-	DCC_ext:1.370000e-17,
+	DCC_ext:1.320000e-17,
 	Progenies:[
 		{name:"Eu-149",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10907,7 +10907,7 @@ var decaydata = [
 	Electron_energy:2.411000e-02,
 	Photon_energy:6.612000e-02,
 	DCC_ing:1.000000e-10,
-	DCC_ext:1.020000e-18,
+	DCC_ext:9.600000e-19,
 	Progenies:[
 		{name:"Sm-149",br:1,mode:"EC"},
 	]
@@ -10925,7 +10925,7 @@ var decaydata = [
 	Electron_energy:5.042200e-01,
 	Photon_energy:3.713200e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:1.050000e-17,
+	DCC_ext:9.350000e-18,
 	Progenies:[
 		{name:"Pm-149",br:1,mode:"&beta;-"},
 	]
@@ -10943,7 +10943,7 @@ var decaydata = [
 	Electron_energy:3.650300e-01,
 	Photon_energy:1.189000e-02,
 	DCC_ing:9.900000e-10,
-	DCC_ext:9.510000e-19,
+	DCC_ext:3.360000e-19,
 	Progenies:[
 		{name:"Sm-149",br:1,mode:"&beta;-"},
 	]
@@ -10970,7 +10970,7 @@ var decaydata = [
 	Electron_energy:2.782000e-02,
 	Photon_energy:7.169900e-01,
 	DCC_ing:0,
-	DCC_ext:2.060000e-17,
+	DCC_ext:1.990000e-17,
 	Progenies:[
 		{name:"Tb-148",br:1,mode:"&beta;+ & EC"},
 	]
@@ -10988,7 +10988,7 @@ var decaydata = [
 	Electron_energy:3.105500e-01,
 	Photon_energy:3.138980e+00,
 	DCC_ing:0,
-	DCC_ext:9.520000e-17,
+	DCC_ext:9.150000e-17,
 	Progenies:[
 		{name:"Gd-148",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11006,7 +11006,7 @@ var decaydata = [
 	Electron_energy:8.411300e-01,
 	Photon_energy:2.359000e+00,
 	DCC_ing:0,
-	DCC_ext:7.710000e-17,
+	DCC_ext:7.240000e-17,
 	Progenies:[
 		{name:"Gd-148",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11042,7 +11042,7 @@ var decaydata = [
 	Electron_energy:2.241000e-02,
 	Photon_energy:2.228670e+00,
 	DCC_ing:1.300000e-09,
-	DCC_ext:6.710000e-17,
+	DCC_ext:6.490000e-17,
 	Progenies:[
 		{name:"Sm-148",br:1,mode:"&beta;+ & EC"},
 		{name:"Pm-144",br:9.400000e-09,mode:"&alpha;"},
@@ -11061,7 +11061,7 @@ var decaydata = [
 	Electron_energy:1.699400e-01,
 	Photon_energy:1.991560e+00,
 	DCC_ing:1.700000e-09,
-	DCC_ext:5.970000e-17,
+	DCC_ext:5.760000e-17,
 	Progenies:[
 		{name:"Sm-148",br:9.580000e-01,mode:"&beta;-"},
 		{name:"Pm-148",br:4.200000e-02,mode:"IT"},
@@ -11080,7 +11080,7 @@ var decaydata = [
 	Electron_energy:7.284000e-01,
 	Photon_energy:5.743400e-01,
 	DCC_ing:2.700000e-09,
-	DCC_ext:2.020000e-17,
+	DCC_ext:1.800000e-17,
 	Progenies:[
 		{name:"Sm-148",br:1,mode:"&beta;-"},
 	]
@@ -11116,7 +11116,7 @@ var decaydata = [
 	Electron_energy:1.680700e+00,
 	Photon_energy:9.337400e-01,
 	DCC_ing:0,
-	DCC_ext:3.230000e-17,
+	DCC_ext:2.700000e-17,
 	Progenies:[
 		{name:"Nd-148",br:1,mode:"&beta;-"},
 	]
@@ -11134,7 +11134,7 @@ var decaydata = [
 	Electron_energy:1.663730e+00,
 	Photon_energy:9.904900e-01,
 	DCC_ing:0,
-	DCC_ext:3.660000e-17,
+	DCC_ext:3.100000e-17,
 	Progenies:[
 		{name:"Nd-148",br:1,mode:"&beta;-"},
 	]
@@ -11161,7 +11161,7 @@ var decaydata = [
 	Electron_energy:3.195700e-01,
 	Photon_energy:1.911630e+00,
 	DCC_ing:0,
-	DCC_ext:6.340000e-17,
+	DCC_ext:6.040000e-17,
 	Progenies:[
 		{name:"Gd-147",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11179,7 +11179,7 @@ var decaydata = [
 	Electron_energy:2.810100e-01,
 	Photon_energy:2.184490e+00,
 	DCC_ing:1.600000e-10,
-	DCC_ext:6.930000e-17,
+	DCC_ext:6.640000e-17,
 	Progenies:[
 		{name:"Gd-147",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11197,7 +11197,7 @@ var decaydata = [
 	Electron_energy:6.166000e-02,
 	Photon_energy:1.403020e+00,
 	DCC_ing:6.100000e-10,
-	DCC_ext:4.120000e-17,
+	DCC_ext:3.980000e-17,
 	Progenies:[
 		{name:"Eu-147",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11215,7 +11215,7 @@ var decaydata = [
 	Electron_energy:4.308000e-02,
 	Photon_energy:4.720600e-01,
 	DCC_ing:4.400000e-10,
-	DCC_ext:1.290000e-17,
+	DCC_ext:1.240000e-17,
 	Progenies:[
 		{name:"Sm-147",br:9.999800e-01,mode:"&beta;+ & EC"},
 		{name:"Pm-143",br:2.200000e-05,mode:"&alpha;"},
@@ -11234,7 +11234,7 @@ var decaydata = [
 	Electron_energy:8.896300e-01,
 	Photon_energy:4.887200e-01,
 	DCC_ing:3.300000e-11,
-	DCC_ext:1.550000e-17,
+	DCC_ext:1.330000e-17,
 	Progenies:[
 		{name:"Nd-147",br:1,mode:"&beta;-"},
 	]
@@ -11252,7 +11252,7 @@ var decaydata = [
 	Electron_energy:2.701500e-01,
 	Photon_energy:1.407800e-01,
 	DCC_ing:1.100000e-09,
-	DCC_ext:3.640000e-18,
+	DCC_ext:3.150000e-18,
 	Progenies:[
 		{name:"Pm-147",br:1,mode:"&beta;-"},
 	]
@@ -11270,7 +11270,7 @@ var decaydata = [
 	Electron_energy:6.193000e-02,
 	Photon_energy:0,
 	DCC_ing:2.600000e-10,
-	DCC_ext:4.810000e-20,
+	DCC_ext:2.080000e-22,
 	Progenies:[
 		{name:"Sm-147",br:1,mode:"&beta;-"},
 	]
@@ -11306,7 +11306,7 @@ var decaydata = [
 	Electron_energy:1.464360e+00,
 	Photon_energy:3.625610e+00,
 	DCC_ing:0,
-	DCC_ext:1.240000e-16,
+	DCC_ext:1.150000e-16,
 	Progenies:[
 		{name:"Gd-146",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11324,7 +11324,7 @@ var decaydata = [
 	Electron_energy:1.273500e-01,
 	Photon_energy:2.526200e-01,
 	DCC_ing:9.600000e-10,
-	DCC_ext:4.000000e-18,
+	DCC_ext:3.720000e-18,
 	Progenies:[
 		{name:"Eu-146",br:1,mode:"EC"},
 	]
@@ -11342,7 +11342,7 @@ var decaydata = [
 	Electron_energy:4.551000e-02,
 	Photon_energy:2.400670e+00,
 	DCC_ing:1.300000e-09,
-	DCC_ext:7.490000e-17,
+	DCC_ext:7.230000e-17,
 	Progenies:[
 		{name:"Sm-146",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11360,7 +11360,7 @@ var decaydata = [
 	Electron_energy:9.410000e-02,
 	Photon_energy:7.512300e-01,
 	DCC_ing:9.000000e-10,
-	DCC_ext:2.190000e-17,
+	DCC_ext:2.110000e-17,
 	Progenies:[
 		{name:"Nd-146",br:6.600000e-01,mode:"EC"},
 		{name:"Sm-146",br:3.400000e-01,mode:"&beta;-"},
@@ -11397,7 +11397,7 @@ var decaydata = [
 	Electron_energy:1.327720e+00,
 	Photon_energy:1.010480e+00,
 	DCC_ing:0,
-	DCC_ext:3.660000e-17,
+	DCC_ext:3.210000e-17,
 	Progenies:[
 		{name:"Nd-146",br:1,mode:"&beta;-"},
 	]
@@ -11424,7 +11424,7 @@ var decaydata = [
 	Electron_energy:1.927000e-01,
 	Photon_energy:6.813800e-01,
 	DCC_ing:0,
-	DCC_ext:2.070000e-17,
+	DCC_ext:1.980000e-17,
 	Progenies:[
 		{name:"Gd-145",br:9.430000e-01,mode:"IT"},
 		{name:"Eu-145",br:5.700000e-02,mode:"&beta;+ & EC"},
@@ -11443,7 +11443,7 @@ var decaydata = [
 	Electron_energy:3.456100e-01,
 	Photon_energy:2.423580e+00,
 	DCC_ing:4.400000e-11,
-	DCC_ext:8.250000e-17,
+	DCC_ext:7.870000e-17,
 	Progenies:[
 		{name:"Eu-145",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11461,7 +11461,7 @@ var decaydata = [
 	Electron_energy:2.538000e-02,
 	Photon_energy:1.279770e+00,
 	DCC_ing:7.500000e-10,
-	DCC_ext:4.060000e-17,
+	DCC_ext:3.910000e-17,
 	Progenies:[
 		{name:"Sm-145",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11479,7 +11479,7 @@ var decaydata = [
 	Electron_energy:3.072000e-02,
 	Photon_energy:6.424000e-02,
 	DCC_ing:2.100000e-10,
-	DCC_ext:2.940000e-19,
+	DCC_ext:2.370000e-19,
 	Progenies:[
 		{name:"Pm-145",br:1,mode:"EC"},
 	]
@@ -11497,7 +11497,7 @@ var decaydata = [
 	Electron_energy:1.258000e-02,
 	Photon_energy:3.150000e-02,
 	DCC_ing:1.100000e-10,
-	DCC_ext:1.230000e-19,
+	DCC_ext:9.990000e-20,
 	Progenies:[
 		{name:"Nd-145",br:1,mode:"EC"},
 		{name:"Pr-141",br:2.800000e-09,mode:"&alpha;"},
@@ -11516,7 +11516,7 @@ var decaydata = [
 	Electron_energy:6.794200e-01,
 	Photon_energy:8.142400e-01,
 	DCC_ing:0,
-	DCC_ext:2.500000e-17,
+	DCC_ext:2.300000e-17,
 	Progenies:[
 		{name:"Pr-145",br:1,mode:"&beta;-"},
 	]
@@ -11534,7 +11534,7 @@ var decaydata = [
 	Electron_energy:6.757200e-01,
 	Photon_energy:1.861000e-02,
 	DCC_ing:3.900000e-10,
-	DCC_ext:2.020000e-18,
+	DCC_ext:6.540000e-19,
 	Progenies:[
 		{name:"Nd-145",br:1,mode:"&beta;-"},
 	]
@@ -11561,7 +11561,7 @@ var decaydata = [
 	Electron_energy:5.858200e-01,
 	Photon_energy:9.086000e-01,
 	DCC_ing:0,
-	DCC_ext:2.970000e-17,
+	DCC_ext:2.730000e-17,
 	Progenies:[
 		{name:"Eu-144",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11579,7 +11579,7 @@ var decaydata = [
 	Electron_energy:2.076100e+00,
 	Photon_energy:1.091740e+00,
 	DCC_ing:0,
-	DCC_ext:4.010000e-17,
+	DCC_ext:3.260000e-17,
 	Progenies:[
 		{name:"Sm-144",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11606,7 +11606,7 @@ var decaydata = [
 	Electron_energy:1.712000e-02,
 	Photon_energy:1.563110e+00,
 	DCC_ing:9.700000e-10,
-	DCC_ext:4.590000e-17,
+	DCC_ext:4.450000e-17,
 	Progenies:[
 		{name:"Nd-144",br:1,mode:"EC"},
 	]
@@ -11624,7 +11624,7 @@ var decaydata = [
 	Electron_energy:9.162000e-02,
 	Photon_energy:1.936000e-02,
 	DCC_ing:5.200000e-09,
-	DCC_ext:4.220000e-19,
+	DCC_ext:3.230000e-19,
 	Progenies:[
 		{name:"Pr-144",br:9.902300e-01,mode:"&beta;-"},
 		{name:"Pr-144m",br:9.769900e-03,mode:"&beta;-"},
@@ -11643,7 +11643,7 @@ var decaydata = [
 	Electron_energy:4.746000e-02,
 	Photon_energy:1.335000e-02,
 	DCC_ing:0,
-	DCC_ext:8.740000e-20,
+	DCC_ext:7.910000e-20,
 	Progenies:[
 		{name:"Pr-144",br:9.993000e-01,mode:"IT"},
 		{name:"Nd-144",br:7.000000e-04,mode:"&beta;-"},
@@ -11662,7 +11662,7 @@ var decaydata = [
 	Electron_energy:1.208430e+00,
 	Photon_energy:2.885000e-02,
 	DCC_ing:5.000000e-11,
-	DCC_ext:4.180000e-18,
+	DCC_ext:1.280000e-18,
 	Progenies:[
 		{name:"Nd-144",br:1,mode:"&beta;-"},
 	]
@@ -11698,7 +11698,7 @@ var decaydata = [
 	Electron_energy:1.285410e+00,
 	Photon_energy:2.121080e+00,
 	DCC_ing:0,
-	DCC_ext:6.750000e-17,
+	DCC_ext:6.210000e-17,
 	Progenies:[
 		{name:"Eu-143",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11716,7 +11716,7 @@ var decaydata = [
 	Electron_energy:1.367570e+00,
 	Photon_energy:1.122680e+00,
 	DCC_ing:0,
-	DCC_ext:3.830000e-17,
+	DCC_ext:3.350000e-17,
 	Progenies:[
 		{name:"Sm-143",br:9.987900e-01,mode:"&beta;+ & EC"},
 		{name:"Sm-143m",br:1.206900e-03,mode:"&beta;+ & EC"},
@@ -11735,7 +11735,7 @@ var decaydata = [
 	Electron_energy:7.200000e-02,
 	Photon_energy:6.844200e-01,
 	DCC_ing:0,
-	DCC_ext:2.090000e-17,
+	DCC_ext:2.020000e-17,
 	Progenies:[
 		{name:"Sm-143",br:9.976000e-01,mode:"IT"},
 		{name:"Pm-143",br:2.400000e-03,mode:"&beta;+ & EC"},
@@ -11754,7 +11754,7 @@ var decaydata = [
 	Electron_energy:4.977800e-01,
 	Photon_energy:5.289000e-01,
 	DCC_ing:0,
-	DCC_ext:1.630000e-17,
+	DCC_ext:1.470000e-17,
 	Progenies:[
 		{name:"Pm-143",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11772,7 +11772,7 @@ var decaydata = [
 	Electron_energy:8.270000e-03,
 	Photon_energy:3.157200e-01,
 	DCC_ing:2.300000e-10,
-	DCC_ext:8.820000e-18,
+	DCC_ext:8.540000e-18,
 	Progenies:[
 		{name:"Nd-143",br:1,mode:"EC"},
 	]
@@ -11790,7 +11790,7 @@ var decaydata = [
 	Electron_energy:1.299460e+00,
 	Photon_energy:2.630600e-01,
 	DCC_ing:5.600000e-11,
-	DCC_ext:1.240000e-17,
+	DCC_ext:8.860000e-18,
 	Progenies:[
 		{name:"Ce-143",br:1,mode:"&beta;-"},
 	]
@@ -11808,7 +11808,7 @@ var decaydata = [
 	Electron_energy:4.363600e-01,
 	Photon_energy:2.795800e-01,
 	DCC_ing:1.100000e-09,
-	DCC_ext:7.910000e-18,
+	DCC_ext:6.940000e-18,
 	Progenies:[
 		{name:"Pr-143",br:1,mode:"&beta;-"},
 	]
@@ -11826,7 +11826,7 @@ var decaydata = [
 	Electron_energy:3.150000e-01,
 	Photon_energy:0,
 	DCC_ing:1.200000e-09,
-	DCC_ext:5.130000e-19,
+	DCC_ext:1.500000e-20,
 	Progenies:[
 		{name:"Nd-143",br:1,mode:"&beta;-"},
 	]
@@ -11853,7 +11853,7 @@ var decaydata = [
 	Electron_energy:7.390400e-01,
 	Photon_energy:1.043160e+00,
 	DCC_ing:0,
-	DCC_ext:3.320000e-17,
+	DCC_ext:3.030000e-17,
 	Progenies:[
 		{name:"Eu-142",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11871,7 +11871,7 @@ var decaydata = [
 	Electron_energy:1.768250e+00,
 	Photon_energy:3.430490e+00,
 	DCC_ing:0,
-	DCC_ext:1.100000e-16,
+	DCC_ext:1.020000e-16,
 	Progenies:[
 		{name:"Sm-142",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11889,7 +11889,7 @@ var decaydata = [
 	Electron_energy:2.767020e+00,
 	Photon_energy:1.197030e+00,
 	DCC_ing:0,
-	DCC_ext:4.750000e-17,
+	DCC_ext:3.630000e-17,
 	Progenies:[
 		{name:"Sm-142",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11907,7 +11907,7 @@ var decaydata = [
 	Electron_energy:4.458000e-02,
 	Photon_energy:1.105100e-01,
 	DCC_ing:1.900000e-10,
-	DCC_ext:2.560000e-18,
+	DCC_ext:2.390000e-18,
 	Progenies:[
 		{name:"Pm-142",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11925,7 +11925,7 @@ var decaydata = [
 	Electron_energy:1.312170e+00,
 	Photon_energy:8.561300e-01,
 	DCC_ing:0,
-	DCC_ext:2.900000e-17,
+	DCC_ext:2.470000e-17,
 	Progenies:[
 		{name:"Nd-142",br:1,mode:"&beta;+ & EC"},
 	]
@@ -11961,7 +11961,7 @@ var decaydata = [
 	Electron_energy:8.097800e-01,
 	Photon_energy:5.810000e-02,
 	DCC_ing:1.300000e-09,
-	DCC_ext:3.870000e-18,
+	DCC_ext:2.070000e-18,
 	Progenies:[
 		{name:"Nd-142",br:9.998400e-01,mode:"&beta;-"},
 		{name:"Ce-142",br:1.640000e-04,mode:"EC"},
@@ -11989,7 +11989,7 @@ var decaydata = [
 	Electron_energy:4.141000e-01,
 	Photon_energy:1.046930e+00,
 	DCC_ing:3.500000e-11,
-	DCC_ext:3.290000e-17,
+	DCC_ext:3.120000e-17,
 	Progenies:[
 		{name:"La-142",br:1,mode:"&beta;-"},
 	]
@@ -12007,7 +12007,7 @@ var decaydata = [
 	Electron_energy:8.696600e-01,
 	Photon_energy:2.373780e+00,
 	DCC_ing:1.800000e-10,
-	DCC_ext:8.440000e-17,
+	DCC_ext:7.920000e-17,
 	Progenies:[
 		{name:"Ce-142",br:1,mode:"&beta;-"},
 	]
@@ -12034,7 +12034,7 @@ var decaydata = [
 	Electron_energy:3.995100e-01,
 	Photon_energy:1.949380e+00,
 	DCC_ing:6.500000e-11,
-	DCC_ext:6.000000e-17,
+	DCC_ext:5.720000e-17,
 	Progenies:[
 		{name:"Pm-141",br:9.969000e-01,mode:"&beta;+ & EC"},
 		{name:"Sm-141",br:3.100000e-03,mode:"IT"},
@@ -12053,7 +12053,7 @@ var decaydata = [
 	Electron_energy:7.125500e-01,
 	Photon_energy:1.408910e+00,
 	DCC_ing:3.900000e-11,
-	DCC_ext:4.440000e-17,
+	DCC_ext:4.130000e-17,
 	Progenies:[
 		{name:"Pm-141",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12071,7 +12071,7 @@ var decaydata = [
 	Electron_energy:6.053500e-01,
 	Photon_energy:7.349000e-01,
 	DCC_ing:3.600000e-11,
-	DCC_ext:2.340000e-17,
+	DCC_ext:2.120000e-17,
 	Progenies:[
 		{name:"Nd-141",br:9.983300e-01,mode:"&beta;+ & EC"},
 		{name:"Nd-141m",br:1.665100e-03,mode:"&beta;+ & EC"},
@@ -12090,7 +12090,7 @@ var decaydata = [
 	Electron_energy:6.218000e-02,
 	Photon_energy:6.946700e-01,
 	DCC_ing:0,
-	DCC_ext:2.120000e-17,
+	DCC_ext:2.060000e-17,
 	Progenies:[
 		{name:"Nd-141",br:9.996800e-01,mode:"IT"},
 		{name:"Pr-141",br:3.200000e-04,mode:"&beta;+ & EC"},
@@ -12109,7 +12109,7 @@ var decaydata = [
 	Electron_energy:1.648000e-02,
 	Photon_energy:7.648000e-02,
 	DCC_ing:8.300000e-12,
-	DCC_ext:1.560000e-18,
+	DCC_ext:1.490000e-18,
 	Progenies:[
 		{name:"Pr-141",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12127,7 +12127,7 @@ var decaydata = [
 	Electron_energy:9.624100e-01,
 	Photon_energy:9.271000e-01,
 	DCC_ing:7.000000e-11,
-	DCC_ext:3.010000e-17,
+	DCC_ext:2.710000e-17,
 	Progenies:[
 		{name:"La-141",br:1,mode:"&beta;-"},
 	]
@@ -12145,7 +12145,7 @@ var decaydata = [
 	Electron_energy:9.875800e-01,
 	Photon_energy:2.678000e-02,
 	DCC_ing:3.600000e-10,
-	DCC_ext:3.330000e-18,
+	DCC_ext:1.100000e-18,
 	Progenies:[
 		{name:"Ce-141",br:1,mode:"&beta;-"},
 	]
@@ -12163,7 +12163,7 @@ var decaydata = [
 	Electron_energy:1.710300e-01,
 	Photon_energy:7.680000e-02,
 	DCC_ing:7.100000e-10,
-	DCC_ext:1.760000e-18,
+	DCC_ext:1.500000e-18,
 	Progenies:[
 		{name:"Pr-141",br:1,mode:"&beta;-"},
 	]
@@ -12190,7 +12190,7 @@ var decaydata = [
 	Electron_energy:1.709800e-01,
 	Photon_energy:5.677300e-01,
 	DCC_ing:0,
-	DCC_ext:1.680000e-17,
+	DCC_ext:1.590000e-17,
 	Progenies:[
 		{name:"Pm-140",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12208,7 +12208,7 @@ var decaydata = [
 	Electron_energy:9.931700e-01,
 	Photon_energy:3.032420e+00,
 	DCC_ing:0,
-	DCC_ext:9.490000e-17,
+	DCC_ext:8.960000e-17,
 	Progenies:[
 		{name:"Nd-140",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12226,7 +12226,7 @@ var decaydata = [
 	Electron_energy:2.043170e+00,
 	Photon_energy:1.050560e+00,
 	DCC_ing:0,
-	DCC_ext:3.790000e-17,
+	DCC_ext:3.080000e-17,
 	Progenies:[
 		{name:"Nd-140",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12244,7 +12244,7 @@ var decaydata = [
 	Electron_energy:6.930000e-03,
 	Photon_energy:2.874000e-02,
 	DCC_ing:0,
-	DCC_ext:8.640000e-20,
+	DCC_ext:7.120000e-20,
 	Progenies:[
 		{name:"Pr-140",br:1,mode:"EC"},
 	]
@@ -12262,7 +12262,7 @@ var decaydata = [
 	Electron_energy:5.516300e-01,
 	Photon_energy:5.466600e-01,
 	DCC_ing:0,
-	DCC_ext:1.690000e-17,
+	DCC_ext:1.520000e-17,
 	Progenies:[
 		{name:"Ce-140",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12280,7 +12280,7 @@ var decaydata = [
 	Electron_energy:1.936120e+00,
 	Photon_energy:1.769230e+00,
 	DCC_ing:0,
-	DCC_ext:6.700000e-17,
+	DCC_ext:5.880000e-17,
 	Progenies:[
 		{name:"Ba-140",br:1,mode:"&beta;-"},
 	]
@@ -12298,7 +12298,7 @@ var decaydata = [
 	Electron_energy:3.202200e-01,
 	Photon_energy:1.826400e-01,
 	DCC_ing:2.600000e-09,
-	DCC_ext:5.510000e-18,
+	DCC_ext:4.900000e-18,
 	Progenies:[
 		{name:"La-140",br:1,mode:"&beta;-"},
 	]
@@ -12316,7 +12316,7 @@ var decaydata = [
 	Electron_energy:5.345500e-01,
 	Photon_energy:2.308370e+00,
 	DCC_ing:2.000000e-09,
-	DCC_ext:7.730000e-17,
+	DCC_ext:7.350000e-17,
 	Progenies:[
 		{name:"Ce-140",br:1,mode:"&beta;-"},
 	]
@@ -12343,7 +12343,7 @@ var decaydata = [
 	Electron_energy:1.087070e+00,
 	Photon_energy:1.453950e+00,
 	DCC_ing:0,
-	DCC_ext:4.580000e-17,
+	DCC_ext:4.170000e-17,
 	Progenies:[
 		{name:"Pm-139",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12361,7 +12361,7 @@ var decaydata = [
 	Electron_energy:1.041640e+00,
 	Photon_energy:9.390100e-01,
 	DCC_ing:0,
-	DCC_ext:3.040000e-17,
+	DCC_ext:2.690000e-17,
 	Progenies:[
 		{name:"Nd-139",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12379,7 +12379,7 @@ var decaydata = [
 	Electron_energy:7.950000e-02,
 	Photon_energy:1.585230e+00,
 	DCC_ing:2.500000e-10,
-	DCC_ext:4.810000e-17,
+	DCC_ext:4.640000e-17,
 	Progenies:[
 		{name:"Pr-139",br:8.820000e-01,mode:"&beta;+ & EC"},
 		{name:"Nd-139",br:1.180000e-01,mode:"IT"},
@@ -12398,7 +12398,7 @@ var decaydata = [
 	Electron_energy:2.084100e-01,
 	Photon_energy:4.431100e-01,
 	DCC_ing:2.000000e-11,
-	DCC_ext:1.300000e-17,
+	DCC_ext:1.220000e-17,
 	Progenies:[
 		{name:"Pr-139",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12416,7 +12416,7 @@ var decaydata = [
 	Electron_energy:4.783000e-02,
 	Photon_energy:1.298400e-01,
 	DCC_ing:3.100000e-11,
-	DCC_ext:3.250000e-18,
+	DCC_ext:3.070000e-18,
 	Progenies:[
 		{name:"Ce-139",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12434,7 +12434,7 @@ var decaydata = [
 	Electron_energy:3.550000e-02,
 	Photon_energy:1.599200e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:3.130000e-18,
+	DCC_ext:2.980000e-18,
 	Progenies:[
 		{name:"La-139",br:1,mode:"EC"},
 	]
@@ -12452,7 +12452,7 @@ var decaydata = [
 	Electron_energy:1.659820e+00,
 	Photon_energy:3.030200e-01,
 	DCC_ing:0,
-	DCC_ext:1.540000e-17,
+	DCC_ext:1.060000e-17,
 	Progenies:[
 		{name:"Ba-139",br:1,mode:"&beta;-"},
 	]
@@ -12470,7 +12470,7 @@ var decaydata = [
 	Electron_energy:9.012400e-01,
 	Photon_energy:4.573000e-02,
 	DCC_ing:1.200000e-10,
-	DCC_ext:3.200000e-18,
+	DCC_ext:1.220000e-18,
 	Progenies:[
 		{name:"La-139",br:1,mode:"&beta;-"},
 	]
@@ -12497,7 +12497,7 @@ var decaydata = [
 	Electron_energy:8.180000e-03,
 	Photon_energy:4.382000e-02,
 	DCC_ing:6.400000e-10,
-	DCC_ext:4.700000e-19,
+	DCC_ext:4.400000e-19,
 	Progenies:[
 		{name:"Pr-138",br:1,mode:"EC"},
 	]
@@ -12515,7 +12515,7 @@ var decaydata = [
 	Electron_energy:2.207900e-01,
 	Photon_energy:2.477560e+00,
 	DCC_ing:1.300000e-10,
-	DCC_ext:7.580000e-17,
+	DCC_ext:7.310000e-17,
 	Progenies:[
 		{name:"Ce-138",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12533,7 +12533,7 @@ var decaydata = [
 	Electron_energy:1.161690e+00,
 	Photon_energy:8.152900e-01,
 	DCC_ing:0,
-	DCC_ext:2.700000e-17,
+	DCC_ext:2.330000e-17,
 	Progenies:[
 		{name:"Ce-138",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12551,7 +12551,7 @@ var decaydata = [
 	Electron_energy:3.772000e-02,
 	Photon_energy:1.231590e+00,
 	DCC_ing:1.100000e-09,
-	DCC_ext:4.030000e-17,
+	DCC_ext:3.880000e-17,
 	Progenies:[
 		{name:"Ba-138",br:6.640000e-01,mode:"EC"},
 		{name:"Ce-138",br:3.360000e-01,mode:"&beta;-"},
@@ -12579,7 +12579,7 @@ var decaydata = [
 	Electron_energy:3.201000e-01,
 	Photon_energy:4.148700e-01,
 	DCC_ing:0,
-	DCC_ext:1.340000e-17,
+	DCC_ext:1.230000e-17,
 	Progenies:[
 		{name:"Cs-138",br:8.100000e-01,mode:"IT"},
 		{name:"Ba-138",br:1.900000e-01,mode:"&beta;-"},
@@ -12598,7 +12598,7 @@ var decaydata = [
 	Electron_energy:6.596400e-01,
 	Photon_energy:1.122180e+00,
 	DCC_ing:0,
-	DCC_ext:3.870000e-17,
+	DCC_ext:3.600000e-17,
 	Progenies:[
 		{name:"Cs-138",br:1,mode:"&beta;-"},
 	]
@@ -12616,7 +12616,7 @@ var decaydata = [
 	Electron_energy:1.246210e+00,
 	Photon_energy:2.361110e+00,
 	DCC_ing:9.200000e-11,
-	DCC_ext:8.220000e-17,
+	DCC_ext:7.630000e-17,
 	Progenies:[
 		{name:"Ba-138",br:1,mode:"&beta;-"},
 	]
@@ -12643,7 +12643,7 @@ var decaydata = [
 	Electron_energy:1.112020e+00,
 	Photon_energy:1.783480e+00,
 	DCC_ing:0,
-	DCC_ext:5.400000e-17,
+	DCC_ext:4.960000e-17,
 	Progenies:[
 		{name:"Nd-137",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12661,7 +12661,7 @@ var decaydata = [
 	Electron_energy:3.246600e-01,
 	Photon_energy:1.178940e+00,
 	DCC_ing:0,
-	DCC_ext:3.590000e-17,
+	DCC_ext:3.400000e-17,
 	Progenies:[
 		{name:"Pr-137",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12679,7 +12679,7 @@ var decaydata = [
 	Electron_energy:1.946900e-01,
 	Photon_energy:3.693100e-01,
 	DCC_ing:4.000000e-11,
-	DCC_ext:1.080000e-17,
+	DCC_ext:1.010000e-17,
 	Progenies:[
 		{name:"Ce-137",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12697,7 +12697,7 @@ var decaydata = [
 	Electron_energy:2.067400e-01,
 	Photon_energy:5.578000e-02,
 	DCC_ing:5.400000e-10,
-	DCC_ext:9.990000e-19,
+	DCC_ext:9.560000e-19,
 	Progenies:[
 		{name:"Ce-137",br:9.922000e-01,mode:"IT"},
 		{name:"La-137",br:7.800000e-03,mode:"EC"},
@@ -12716,7 +12716,7 @@ var decaydata = [
 	Electron_energy:1.648000e-02,
 	Photon_energy:3.882000e-02,
 	DCC_ing:2.500000e-11,
-	DCC_ext:3.790000e-19,
+	DCC_ext:3.580000e-19,
 	Progenies:[
 		{name:"La-137",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12734,7 +12734,7 @@ var decaydata = [
 	Electron_energy:6.480000e-03,
 	Photon_energy:2.502000e-02,
 	DCC_ing:8.100000e-11,
-	DCC_ext:5.140000e-20,
+	DCC_ext:4.360000e-20,
 	Progenies:[
 		{name:"Ba-137",br:1,mode:"EC"},
 	]
@@ -12752,7 +12752,7 @@ var decaydata = [
 	Electron_energy:1.695150e+00,
 	Photon_energy:1.907600e-01,
 	DCC_ing:0,
-	DCC_ext:1.090000e-17,
+	DCC_ext:6.170000e-18,
 	Progenies:[
 		{name:"Cs-137",br:1,mode:"&beta;-"},
 	]
@@ -12770,7 +12770,7 @@ var decaydata = [
 	Electron_energy:1.883600e-01,
 	Photon_energy:0,
 	DCC_ing:1.300000e-08,
-	DCC_ext:2.570000e-19,
+	DCC_ext:4.390000e-21,
 	Progenies:[
 		{name:"Ba-137m",br:9.439900e-01,mode:"&beta;-"},
 		{name:"Ba-137",br:5.600500e-02,mode:"&beta;-"},
@@ -12789,7 +12789,7 @@ var decaydata = [
 	Electron_energy:6.534000e-02,
 	Photon_energy:5.963100e-01,
 	DCC_ing:0,
-	DCC_ext:1.790000e-17,
+	DCC_ext:1.730000e-17,
 	Progenies:[
 		{name:"Ba-137",br:1,mode:"IT"},
 	]
@@ -12816,7 +12816,7 @@ var decaydata = [
 	Electron_energy:2.143620e+00,
 	Photon_energy:2.717760e+00,
 	DCC_ing:0,
-	DCC_ext:8.810000e-17,
+	DCC_ext:7.900000e-17,
 	Progenies:[
 		{name:"Nd-136",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12834,7 +12834,7 @@ var decaydata = [
 	Electron_energy:8.046000e-02,
 	Photon_energy:2.793300e-01,
 	DCC_ing:9.900000e-11,
-	DCC_ext:6.610000e-18,
+	DCC_ext:6.320000e-18,
 	Progenies:[
 		{name:"Pr-136",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12852,7 +12852,7 @@ var decaydata = [
 	Electron_energy:7.544800e-01,
 	Photon_energy:2.145840e+00,
 	DCC_ing:3.300000e-11,
-	DCC_ext:6.830000e-17,
+	DCC_ext:6.430000e-17,
 	Progenies:[
 		{name:"Ce-136",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12879,7 +12879,7 @@ var decaydata = [
 	Electron_energy:2.940600e-01,
 	Photon_energy:4.070300e-01,
 	DCC_ing:0,
-	DCC_ext:1.210000e-17,
+	DCC_ext:1.110000e-17,
 	Progenies:[
 		{name:"Ba-136",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12897,7 +12897,7 @@ var decaydata = [
 	Electron_energy:1.449000e-01,
 	Photon_energy:2.128300e+00,
 	DCC_ing:3.000000e-09,
-	DCC_ext:6.620000e-17,
+	DCC_ext:6.390000e-17,
 	Progenies:[
 		{name:"Ba-136",br:1,mode:"&beta;-"},
 	]
@@ -12924,7 +12924,7 @@ var decaydata = [
 	Electron_energy:1.055080e+00,
 	Photon_energy:1.261720e+00,
 	DCC_ing:0,
-	DCC_ext:3.820000e-17,
+	DCC_ext:3.460000e-17,
 	Progenies:[
 		{name:"Pr-135",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12942,7 +12942,7 @@ var decaydata = [
 	Electron_energy:5.793100e-01,
 	Photon_energy:8.741100e-01,
 	DCC_ing:0,
-	DCC_ext:2.620000e-17,
+	DCC_ext:2.410000e-17,
 	Progenies:[
 		{name:"Ce-135",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12960,7 +12960,7 @@ var decaydata = [
 	Electron_energy:2.959000e-02,
 	Photon_energy:8.236600e-01,
 	DCC_ing:7.900000e-10,
-	DCC_ext:2.320000e-17,
+	DCC_ext:2.240000e-17,
 	Progenies:[
 		{name:"La-135",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12978,7 +12978,7 @@ var decaydata = [
 	Electron_energy:6.690000e-03,
 	Photon_energy:3.607000e-02,
 	DCC_ing:3.000000e-11,
-	DCC_ext:3.500000e-19,
+	DCC_ext:3.320000e-19,
 	Progenies:[
 		{name:"Ba-135",br:1,mode:"&beta;+ & EC"},
 	]
@@ -12996,7 +12996,7 @@ var decaydata = [
 	Electron_energy:2.079900e-01,
 	Photon_energy:6.023000e-02,
 	DCC_ing:4.300000e-10,
-	DCC_ext:1.140000e-18,
+	DCC_ext:1.090000e-18,
 	Progenies:[
 		{name:"Ba-135",br:1,mode:"IT"},
 	]
@@ -13014,7 +13014,7 @@ var decaydata = [
 	Electron_energy:3.465200e-01,
 	Photon_energy:1.581480e+00,
 	DCC_ing:9.300000e-10,
-	DCC_ext:5.290000e-17,
+	DCC_ext:5.040000e-17,
 	Progenies:[
 		{name:"Xe-135",br:8.343200e-01,mode:"&beta;-"},
 		{name:"Xe-135m",br:1.656800e-01,mode:"&beta;-"},
@@ -13033,7 +13033,7 @@ var decaydata = [
 	Electron_energy:3.606000e-02,
 	Photon_energy:1.597230e+00,
 	DCC_ing:1.900000e-11,
-	DCC_ext:4.940000e-17,
+	DCC_ext:4.780000e-17,
 	Progenies:[
 		{name:"Cs-135",br:1,mode:"IT"},
 	]
@@ -13051,7 +13051,7 @@ var decaydata = [
 	Electron_energy:1.007800e-01,
 	Photon_energy:4.249100e-01,
 	DCC_ing:0,
-	DCC_ext:1.230000e-17,
+	DCC_ext:1.190000e-17,
 	Progenies:[
 		{name:"Xe-135",br:9.940000e-01,mode:"IT"},
 		{name:"Cs-135",br:6.000000e-03,mode:"&beta;-"},
@@ -13070,7 +13070,7 @@ var decaydata = [
 	Electron_energy:3.208400e-01,
 	Photon_energy:2.482800e-01,
 	DCC_ing:0,
-	DCC_ext:6.970000e-18,
+	DCC_ext:6.250000e-18,
 	Progenies:[
 		{name:"Cs-135",br:1,mode:"&beta;-"},
 	]
@@ -13088,7 +13088,7 @@ var decaydata = [
 	Electron_energy:8.938000e-02,
 	Photon_energy:0,
 	DCC_ing:2.000000e-09,
-	DCC_ext:8.410000e-20,
+	DCC_ext:3.750000e-22,
 	Progenies:[
 		{name:"Ba-135",br:1,mode:"&beta;-"},
 	]
@@ -13115,7 +13115,7 @@ var decaydata = [
 	Electron_energy:1.727600e-01,
 	Photon_energy:5.420900e-01,
 	DCC_ing:0,
-	DCC_ext:1.450000e-17,
+	DCC_ext:1.370000e-17,
 	Progenies:[
 		{name:"Pr-134m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13133,7 +13133,7 @@ var decaydata = [
 	Electron_energy:1.527360e+00,
 	Photon_energy:2.310110e+00,
 	DCC_ing:0,
-	DCC_ext:7.650000e-17,
+	DCC_ext:6.980000e-17,
 	Progenies:[
 		{name:"Ce-134",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13151,7 +13151,7 @@ var decaydata = [
 	Electron_energy:1.080060e+00,
 	Photon_energy:3.150430e+00,
 	DCC_ing:0,
-	DCC_ext:9.760000e-17,
+	DCC_ext:9.180000e-17,
 	Progenies:[
 		{name:"Ce-134",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13169,7 +13169,7 @@ var decaydata = [
 	Electron_energy:7.190000e-03,
 	Photon_energy:2.809000e-02,
 	DCC_ing:2.500000e-09,
-	DCC_ext:9.950000e-20,
+	DCC_ext:8.780000e-20,
 	Progenies:[
 		{name:"La-134",br:1,mode:"EC"},
 	]
@@ -13187,7 +13187,7 @@ var decaydata = [
 	Electron_energy:7.647400e-01,
 	Photon_energy:7.196200e-01,
 	DCC_ing:0,
-	DCC_ext:2.280000e-17,
+	DCC_ext:2.040000e-17,
 	Progenies:[
 		{name:"Ba-134",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13205,7 +13205,7 @@ var decaydata = [
 	Electron_energy:1.121600e-01,
 	Photon_energy:2.725000e-02,
 	DCC_ing:2.000000e-11,
-	DCC_ext:3.550000e-19,
+	DCC_ext:3.330000e-19,
 	Progenies:[
 		{name:"Cs-134",br:1,mode:"IT"},
 	]
@@ -13223,7 +13223,7 @@ var decaydata = [
 	Electron_energy:1.638800e-01,
 	Photon_energy:1.555080e+00,
 	DCC_ing:1.900000e-08,
-	DCC_ext:4.750000e-17,
+	DCC_ext:4.580000e-17,
 	Progenies:[
 		{name:"Ba-134",br:1,mode:"&beta;-"},
 		{name:"Xe-134",br:3.000000e-06,mode:"EC"},
@@ -13251,7 +13251,7 @@ var decaydata = [
 	Electron_energy:9.131000e-02,
 	Photon_energy:2.887100e-01,
 	DCC_ing:0,
-	DCC_ext:7.160000e-18,
+	DCC_ext:6.860000e-18,
 	Progenies:[
 		{name:"I-134",br:9.770000e-01,mode:"IT"},
 		{name:"Xe-134",br:2.300000e-02,mode:"&beta;-"},
@@ -13270,7 +13270,7 @@ var decaydata = [
 	Electron_energy:2.265500e-01,
 	Photon_energy:8.713900e-01,
 	DCC_ing:1.100000e-10,
-	DCC_ext:2.510000e-17,
+	DCC_ext:2.400000e-17,
 	Progenies:[
 		{name:"I-134",br:1,mode:"&beta;-"},
 	]
@@ -13288,7 +13288,7 @@ var decaydata = [
 	Electron_energy:5.775800e-01,
 	Photon_energy:2.595340e+00,
 	DCC_ing:1.100000e-10,
-	DCC_ext:8.280000e-17,
+	DCC_ext:7.900000e-17,
 	Progenies:[
 		{name:"Xe-134",br:1,mode:"&beta;-"},
 	]
@@ -13315,7 +13315,7 @@ var decaydata = [
 	Electron_energy:7.393000e-02,
 	Photon_energy:1.737280e+00,
 	DCC_ing:0,
-	DCC_ext:5.350000e-17,
+	DCC_ext:5.150000e-17,
 	Progenies:[
 		{name:"La-133",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13333,7 +13333,7 @@ var decaydata = [
 	Electron_energy:3.816900e-01,
 	Photon_energy:5.430000e-01,
 	DCC_ing:0,
-	DCC_ext:1.470000e-17,
+	DCC_ext:1.350000e-17,
 	Progenies:[
 		{name:"La-133",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13351,7 +13351,7 @@ var decaydata = [
 	Electron_energy:5.033000e-02,
 	Photon_energy:1.604700e-01,
 	DCC_ing:0,
-	DCC_ext:4.070000e-18,
+	DCC_ext:3.880000e-18,
 	Progenies:[
 		{name:"Ba-133",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13369,7 +13369,7 @@ var decaydata = [
 	Electron_energy:2.259200e-01,
 	Photon_energy:6.856000e-02,
 	DCC_ing:5.400000e-10,
-	DCC_ext:1.340000e-18,
+	DCC_ext:1.280000e-18,
 	Progenies:[
 		{name:"Ba-133",br:9.999000e-01,mode:"IT"},
 		{name:"Cs-133",br:9.600000e-05,mode:"EC"},
@@ -13388,7 +13388,7 @@ var decaydata = [
 	Electron_energy:5.531000e-02,
 	Photon_energy:4.029500e-01,
 	DCC_ing:1.500000e-09,
-	DCC_ext:9.630000e-18,
+	DCC_ext:9.240000e-18,
 	Progenies:[
 		{name:"Cs-133",br:1,mode:"EC"},
 	]
@@ -13406,7 +13406,7 @@ var decaydata = [
 	Electron_energy:6.784800e-01,
 	Photon_energy:2.743380e+00,
 	DCC_ing:0,
-	DCC_ext:9.320000e-17,
+	DCC_ext:8.850000e-17,
 	Progenies:[
 		{name:"Te-133",br:8.266200e-01,mode:"&beta;-"},
 		{name:"Te-133m",br:1.733800e-01,mode:"&beta;-"},
@@ -13425,7 +13425,7 @@ var decaydata = [
 	Electron_energy:3.879500e-01,
 	Photon_energy:1.859700e+00,
 	DCC_ing:2.800000e-10,
-	DCC_ext:5.890000e-17,
+	DCC_ext:5.640000e-17,
 	Progenies:[
 		{name:"I-133",br:8.250000e-01,mode:"&beta;-"},
 		{name:"Te-133",br:1.750000e-01,mode:"IT"},
@@ -13444,7 +13444,7 @@ var decaydata = [
 	Electron_energy:6.897000e-01,
 	Photon_energy:1.200670e+00,
 	DCC_ing:7.200000e-11,
-	DCC_ext:3.940000e-17,
+	DCC_ext:3.670000e-17,
 	Progenies:[
 		{name:"I-133",br:1,mode:"&beta;-"},
 	]
@@ -13462,7 +13462,7 @@ var decaydata = [
 	Electron_energy:4.141500e-01,
 	Photon_energy:6.120000e-01,
 	DCC_ing:4.300000e-09,
-	DCC_ext:1.900000e-17,
+	DCC_ext:1.770000e-17,
 	Progenies:[
 		{name:"Xe-133",br:9.711500e-01,mode:"&beta;-"},
 		{name:"Xe-133m",br:2.884600e-02,mode:"&beta;-"},
@@ -13481,7 +13481,7 @@ var decaydata = [
 	Electron_energy:1.923500e-01,
 	Photon_energy:4.097000e-02,
 	DCC_ing:0,
-	DCC_ext:6.240000e-19,
+	DCC_ext:5.970000e-19,
 	Progenies:[
 		{name:"Xe-133",br:1,mode:"IT"},
 	]
@@ -13499,7 +13499,7 @@ var decaydata = [
 	Electron_energy:1.379100e-01,
 	Photon_energy:4.744000e-02,
 	DCC_ing:0,
-	DCC_ext:6.050000e-19,
+	DCC_ext:4.230000e-19,
 	Progenies:[
 		{name:"Cs-133",br:1,mode:"&beta;-"},
 	]
@@ -13526,7 +13526,7 @@ var decaydata = [
 	Electron_energy:1.804000e-02,
 	Photon_energy:2.727200e-01,
 	DCC_ing:0,
-	DCC_ext:6.170000e-18,
+	DCC_ext:5.910000e-18,
 	Progenies:[
 		{name:"La-132",br:1,mode:"EC"},
 	]
@@ -13544,7 +13544,7 @@ var decaydata = [
 	Electron_energy:1.126200e-01,
 	Photon_energy:6.706100e-01,
 	DCC_ing:0,
-	DCC_ext:1.900000e-17,
+	DCC_ext:1.830000e-17,
 	Progenies:[
 		{name:"La-132",br:7.600000e-01,mode:"IT"},
 		{name:"Ba-132",br:2.400000e-01,mode:"&beta;+ & EC"},
@@ -13563,7 +13563,7 @@ var decaydata = [
 	Electron_energy:5.693100e-01,
 	Photon_energy:1.995230e+00,
 	DCC_ing:3.900000e-10,
-	DCC_ext:6.420000e-17,
+	DCC_ext:6.060000e-17,
 	Progenies:[
 		{name:"Ba-132",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13581,7 +13581,7 @@ var decaydata = [
 	Electron_energy:1.430000e-02,
 	Photon_energy:7.151200e-01,
 	DCC_ing:5.000000e-10,
-	DCC_ext:2.090000e-17,
+	DCC_ext:2.030000e-17,
 	Progenies:[
 		{name:"Xe-132",br:9.813000e-01,mode:"&beta;+ & EC"},
 		{name:"Ba-132",br:1.870000e-02,mode:"&beta;-"},
@@ -13609,7 +13609,7 @@ var decaydata = [
 	Electron_energy:1.614100e-01,
 	Photon_energy:3.403400e-01,
 	DCC_ing:2.200000e-10,
-	DCC_ext:9.960000e-18,
+	DCC_ext:9.530000e-18,
 	Progenies:[
 		{name:"I-132",br:8.600000e-01,mode:"IT"},
 		{name:"Xe-132",br:1.400000e-01,mode:"&beta;-"},
@@ -13628,7 +13628,7 @@ var decaydata = [
 	Electron_energy:1.108000e-01,
 	Photon_energy:2.344400e-01,
 	DCC_ing:3.800000e-09,
-	DCC_ext:5.330000e-18,
+	DCC_ext:5.060000e-18,
 	Progenies:[
 		{name:"I-132",br:1,mode:"&beta;-"},
 	]
@@ -13646,7 +13646,7 @@ var decaydata = [
 	Electron_energy:4.929900e-01,
 	Photon_energy:2.264510e+00,
 	DCC_ing:2.900000e-10,
-	DCC_ext:7.100000e-17,
+	DCC_ext:6.780000e-17,
 	Progenies:[
 		{name:"Xe-132",br:1,mode:"&beta;-"},
 	]
@@ -13673,7 +13673,7 @@ var decaydata = [
 	Electron_energy:6.153300e-01,
 	Photon_energy:1.626710e+00,
 	DCC_ing:0,
-	DCC_ext:5.040000e-17,
+	DCC_ext:4.740000e-17,
 	Progenies:[
 		{name:"La-131",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13691,7 +13691,7 @@ var decaydata = [
 	Electron_energy:1.962600e-01,
 	Photon_energy:6.633200e-01,
 	DCC_ing:3.500000e-11,
-	DCC_ext:1.850000e-17,
+	DCC_ext:1.760000e-17,
 	Progenies:[
 		{name:"Ba-131",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13709,7 +13709,7 @@ var decaydata = [
 	Electron_energy:1.101700e-01,
 	Photon_energy:7.734000e-02,
 	DCC_ing:4.900000e-12,
-	DCC_ext:1.190000e-18,
+	DCC_ext:1.100000e-18,
 	Progenies:[
 		{name:"Ba-131",br:1,mode:"IT"},
 	]
@@ -13727,7 +13727,7 @@ var decaydata = [
 	Electron_energy:4.551000e-02,
 	Photon_energy:4.763400e-01,
 	DCC_ing:4.500000e-10,
-	DCC_ext:1.240000e-17,
+	DCC_ext:1.200000e-17,
 	Progenies:[
 		{name:"Cs-131",br:1,mode:"EC"},
 	]
@@ -13745,7 +13745,7 @@ var decaydata = [
 	Electron_energy:6.350000e-03,
 	Photon_energy:2.315000e-02,
 	DCC_ing:5.800000e-11,
-	DCC_ext:3.620000e-20,
+	DCC_ext:3.170000e-20,
 	Progenies:[
 		{name:"Xe-131",br:1,mode:"EC"},
 	]
@@ -13763,7 +13763,7 @@ var decaydata = [
 	Electron_energy:5.867400e-01,
 	Photon_energy:2.073300e+00,
 	DCC_ing:1.000000e-10,
-	DCC_ext:6.860000e-17,
+	DCC_ext:6.510000e-17,
 	Progenies:[
 		{name:"Te-131",br:9.179300e-01,mode:"&beta;-"},
 		{name:"Te-131m",br:8.206700e-02,mode:"&beta;-"},
@@ -13782,7 +13782,7 @@ var decaydata = [
 	Electron_energy:1.870100e-01,
 	Photon_energy:1.454470e+00,
 	DCC_ing:1.900000e-09,
-	DCC_ext:4.510000e-17,
+	DCC_ext:4.340000e-17,
 	Progenies:[
 		{name:"I-131",br:7.780000e-01,mode:"&beta;-"},
 		{name:"Te-131",br:2.220000e-01,mode:"IT"},
@@ -13801,7 +13801,7 @@ var decaydata = [
 	Electron_energy:7.121800e-01,
 	Photon_energy:4.199800e-01,
 	DCC_ing:8.700000e-11,
-	DCC_ext:1.340000e-17,
+	DCC_ext:1.160000e-17,
 	Progenies:[
 		{name:"I-131",br:1,mode:"&beta;-"},
 	]
@@ -13819,7 +13819,7 @@ var decaydata = [
 	Electron_energy:1.918400e-01,
 	Photon_energy:3.827500e-01,
 	DCC_ing:2.200000e-08,
-	DCC_ext:1.090000e-17,
+	DCC_ext:1.030000e-17,
 	Progenies:[
 		{name:"Xe-131",br:9.882400e-01,mode:"&beta;-"},
 		{name:"Xe-131m",br:1.175900e-02,mode:"&beta;-"},
@@ -13838,7 +13838,7 @@ var decaydata = [
 	Electron_energy:1.470400e-01,
 	Photon_energy:2.057000e-02,
 	DCC_ing:0,
-	DCC_ext:1.010000e-19,
+	DCC_ext:9.460000e-20,
 	Progenies:[
 		{name:"Xe-131",br:1,mode:"IT"},
 	]
@@ -13865,7 +13865,7 @@ var decaydata = [
 	Electron_energy:7.379000e-02,
 	Photon_energy:5.002700e-01,
 	DCC_ing:0,
-	DCC_ext:1.340000e-17,
+	DCC_ext:1.290000e-17,
 	Progenies:[
 		{name:"La-130",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13883,7 +13883,7 @@ var decaydata = [
 	Electron_energy:1.111330e+00,
 	Photon_energy:2.232420e+00,
 	DCC_ing:0,
-	DCC_ext:7.110000e-17,
+	DCC_ext:6.600000e-17,
 	Progenies:[
 		{name:"Ba-130",br:1,mode:"&beta;+ & EC"},
 	]
@@ -13901,7 +13901,7 @@ var decaydata = [
 	Electron_energy:9.373000e-02,
 	Photon_energy:7.368000e-02,
 	DCC_ing:0,
-	DCC_ext:8.120000e-19,
+	DCC_ext:7.140000e-19,
 	Progenies:[
 		{name:"Cs-130",br:9.984000e-01,mode:"IT"},
 		{name:"Xe-130",br:1.600000e-03,mode:"EC"},
@@ -13920,7 +13920,7 @@ var decaydata = [
 	Electron_energy:3.868500e-01,
 	Photon_energy:5.025900e-01,
 	DCC_ing:2.800000e-11,
-	DCC_ext:1.520000e-17,
+	DCC_ext:1.400000e-17,
 	Progenies:[
 		{name:"Xe-130",br:9.840000e-01,mode:"&beta;+ & EC"},
 		{name:"Ba-130",br:1.600000e-02,mode:"&beta;-"},
@@ -13948,7 +13948,7 @@ var decaydata = [
 	Electron_energy:1.778200e-01,
 	Photon_energy:1.096600e-01,
 	DCC_ing:0,
-	DCC_ext:3.490000e-18,
+	DCC_ext:3.060000e-18,
 	Progenies:[
 		{name:"I-130",br:8.400000e-01,mode:"IT"},
 		{name:"Xe-130",br:1.600000e-01,mode:"&beta;-"},
@@ -13967,7 +13967,7 @@ var decaydata = [
 	Electron_energy:2.786400e-01,
 	Photon_energy:2.137170e+00,
 	DCC_ing:2.000000e-09,
-	DCC_ext:6.470000e-17,
+	DCC_ext:6.230000e-17,
 	Progenies:[
 		{name:"Xe-130",br:1,mode:"&beta;-"},
 	]
@@ -13994,7 +13994,7 @@ var decaydata = [
 	Electron_energy:1.403990e+00,
 	Photon_energy:8.860600e-01,
 	DCC_ing:0,
-	DCC_ext:3.120000e-17,
+	DCC_ext:2.680000e-17,
 	Progenies:[
 		{name:"Sb-130",br:8.600500e-01,mode:"&beta;-"},
 		{name:"Sb-130m",br:1.399500e-01,mode:"&beta;-"},
@@ -14013,7 +14013,7 @@ var decaydata = [
 	Electron_energy:4.611800e-01,
 	Photon_energy:9.371700e-01,
 	DCC_ing:0,
-	DCC_ext:2.730000e-17,
+	DCC_ext:2.570000e-17,
 	Progenies:[
 		{name:"Sb-130m",br:1,mode:"&beta;-"},
 	]
@@ -14031,7 +14031,7 @@ var decaydata = [
 	Electron_energy:7.578800e-01,
 	Photon_energy:3.272380e+00,
 	DCC_ing:9.100000e-11,
-	DCC_ext:1.020000e-16,
+	DCC_ext:9.720000e-17,
 	Progenies:[
 		{name:"Te-130",br:1,mode:"&beta;-"},
 	]
@@ -14049,7 +14049,7 @@ var decaydata = [
 	Electron_energy:1.029000e+00,
 	Photon_energy:2.707730e+00,
 	DCC_ing:0,
-	DCC_ext:8.670000e-17,
+	DCC_ext:8.180000e-17,
 	Progenies:[
 		{name:"Te-130",br:1,mode:"&beta;-"},
 	]
@@ -14076,7 +14076,7 @@ var decaydata = [
 	Electron_energy:6.134800e-01,
 	Photon_energy:9.211800e-01,
 	DCC_ing:0,
-	DCC_ext:2.760000e-17,
+	DCC_ext:2.540000e-17,
 	Progenies:[
 		{name:"Ba-129",br:9.238400e-01,mode:"&beta;+ & EC"},
 		{name:"Ba-129m",br:7.616400e-02,mode:"&beta;+ & EC"},
@@ -14095,7 +14095,7 @@ var decaydata = [
 	Electron_energy:4.185000e-02,
 	Photon_energy:1.583300e+00,
 	DCC_ing:0,
-	DCC_ext:4.800000e-17,
+	DCC_ext:4.630000e-17,
 	Progenies:[
 		{name:"Cs-129",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14113,7 +14113,7 @@ var decaydata = [
 	Electron_energy:1.270000e-01,
 	Photon_energy:3.331300e-01,
 	DCC_ing:0,
-	DCC_ext:9.480000e-18,
+	DCC_ext:8.940000e-18,
 	Progenies:[
 		{name:"Cs-129",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14131,7 +14131,7 @@ var decaydata = [
 	Electron_energy:1.753000e-02,
 	Photon_energy:2.802000e-01,
 	DCC_ing:6.000000e-11,
-	DCC_ext:6.950000e-18,
+	DCC_ext:6.710000e-18,
 	Progenies:[
 		{name:"Xe-129",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14149,7 +14149,7 @@ var decaydata = [
 	Electron_energy:1.844200e-01,
 	Photon_energy:5.172000e-02,
 	DCC_ing:0,
-	DCC_ext:2.950000e-19,
+	DCC_ext:2.760000e-19,
 	Progenies:[
 		{name:"Xe-129",br:1,mode:"IT"},
 	]
@@ -14167,7 +14167,7 @@ var decaydata = [
 	Electron_energy:1.257590e+00,
 	Photon_energy:1.008060e+00,
 	DCC_ing:0,
-	DCC_ext:3.480000e-17,
+	DCC_ext:3.070000e-17,
 	Progenies:[
 		{name:"Sb-129",br:1,mode:"&beta;-"},
 	]
@@ -14185,7 +14185,7 @@ var decaydata = [
 	Electron_energy:3.952500e-01,
 	Photon_energy:1.460080e+00,
 	DCC_ing:4.200000e-10,
-	DCC_ext:4.710000e-17,
+	DCC_ext:4.490000e-17,
 	Progenies:[
 		{name:"Te-129",br:7.738100e-01,mode:"&beta;-"},
 		{name:"Te-129m",br:2.261900e-01,mode:"&beta;-"},
@@ -14204,7 +14204,7 @@ var decaydata = [
 	Electron_energy:2.708800e-01,
 	Photon_energy:3.757000e-02,
 	DCC_ing:3.000000e-09,
-	DCC_ext:1.340000e-18,
+	DCC_ext:9.060000e-19,
 	Progenies:[
 		{name:"Te-129",br:6.300000e-01,mode:"IT"},
 		{name:"I-129",br:3.700000e-01,mode:"&beta;-"},
@@ -14223,7 +14223,7 @@ var decaydata = [
 	Electron_energy:5.435600e-01,
 	Photon_energy:6.254000e-02,
 	DCC_ing:6.300000e-11,
-	DCC_ext:2.700000e-18,
+	DCC_ext:1.680000e-18,
 	Progenies:[
 		{name:"I-129",br:1,mode:"&beta;-"},
 	]
@@ -14241,7 +14241,7 @@ var decaydata = [
 	Electron_energy:6.507000e-02,
 	Photon_energy:2.517000e-02,
 	DCC_ing:1.100000e-07,
-	DCC_ext:7.880000e-20,
+	DCC_ext:3.970000e-20,
 	Progenies:[
 		{name:"Xe-129",br:1,mode:"&beta;-"},
 	]
@@ -14268,7 +14268,7 @@ var decaydata = [
 	Electron_energy:1.333990e+00,
 	Photon_energy:2.828250e+00,
 	DCC_ing:0,
-	DCC_ext:8.960000e-17,
+	DCC_ext:8.330000e-17,
 	Progenies:[
 		{name:"Ba-128",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14286,7 +14286,7 @@ var decaydata = [
 	Electron_energy:8.620000e-03,
 	Photon_energy:6.651000e-02,
 	DCC_ing:2.700000e-09,
-	DCC_ext:1.150000e-18,
+	DCC_ext:1.100000e-18,
 	Progenies:[
 		{name:"Cs-128",br:1,mode:"EC"},
 	]
@@ -14304,7 +14304,7 @@ var decaydata = [
 	Electron_energy:8.734400e-01,
 	Photon_energy:8.916500e-01,
 	DCC_ing:0,
-	DCC_ext:2.810000e-17,
+	DCC_ext:2.530000e-17,
 	Progenies:[
 		{name:"Xe-128",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14322,7 +14322,7 @@ var decaydata = [
 	Electron_energy:7.463100e-01,
 	Photon_energy:6.762000e-02,
 	DCC_ing:4.600000e-11,
-	DCC_ext:3.600000e-18,
+	DCC_ext:1.980000e-18,
 	Progenies:[
 		{name:"Xe-128",br:9.310000e-01,mode:"&beta;-"},
 		{name:"Te-128",br:6.900000e-02,mode:"&beta;+ & EC"},
@@ -14350,7 +14350,7 @@ var decaydata = [
 	Electron_energy:2.457100e-01,
 	Photon_energy:6.040600e-01,
 	DCC_ing:1.500000e-10,
-	DCC_ext:1.620000e-17,
+	DCC_ext:1.540000e-17,
 	Progenies:[
 		{name:"Sb-128m",br:1,mode:"&beta;-"},
 	]
@@ -14368,7 +14368,7 @@ var decaydata = [
 	Electron_energy:9.579800e-01,
 	Photon_energy:1.906280e+00,
 	DCC_ing:3.300000e-11,
-	DCC_ext:5.980000e-17,
+	DCC_ext:5.580000e-17,
 	Progenies:[
 		{name:"Te-128",br:9.640000e-01,mode:"&beta;-"},
 		{name:"Sb-128",br:3.600000e-02,mode:"IT"},
@@ -14387,7 +14387,7 @@ var decaydata = [
 	Electron_energy:4.999200e-01,
 	Photon_energy:3.093440e+00,
 	DCC_ing:7.600000e-10,
-	DCC_ext:9.460000e-17,
+	DCC_ext:9.070000e-17,
 	Progenies:[
 		{name:"Te-128",br:1,mode:"&beta;-"},
 	]
@@ -14414,7 +14414,7 @@ var decaydata = [
 	Electron_energy:5.971000e-01,
 	Photon_energy:7.282400e-01,
 	DCC_ing:0,
-	DCC_ext:2.250000e-17,
+	DCC_ext:2.050000e-17,
 	Progenies:[
 		{name:"Cs-127",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14432,7 +14432,7 @@ var decaydata = [
 	Electron_energy:2.934000e-02,
 	Photon_energy:4.333600e-01,
 	DCC_ing:2.400000e-11,
-	DCC_ext:1.170000e-17,
+	DCC_ext:1.120000e-17,
 	Progenies:[
 		{name:"Xe-127",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14450,7 +14450,7 @@ var decaydata = [
 	Electron_energy:1.292700e-01,
 	Photon_energy:1.685400e-01,
 	DCC_ing:0,
-	DCC_ext:3.360000e-18,
+	DCC_ext:3.180000e-18,
 	Progenies:[
 		{name:"Xe-127",br:1,mode:"IT"},
 	]
@@ -14468,7 +14468,7 @@ var decaydata = [
 	Electron_energy:3.251000e-02,
 	Photon_energy:2.806300e-01,
 	DCC_ing:0,
-	DCC_ext:6.450000e-18,
+	DCC_ext:6.190000e-18,
 	Progenies:[
 		{name:"I-127",br:1,mode:"EC"},
 	]
@@ -14486,7 +14486,7 @@ var decaydata = [
 	Electron_energy:1.114020e+00,
 	Photon_energy:5.685700e-01,
 	DCC_ing:0,
-	DCC_ext:1.990000e-17,
+	DCC_ext:1.680000e-17,
 	Progenies:[
 		{name:"Sb-127",br:1,mode:"&beta;-"},
 	]
@@ -14504,7 +14504,7 @@ var decaydata = [
 	Electron_energy:5.199000e-01,
 	Photon_energy:1.907510e+00,
 	DCC_ing:2.000000e-10,
-	DCC_ext:6.250000e-17,
+	DCC_ext:5.940000e-17,
 	Progenies:[
 		{name:"Sb-127",br:1,mode:"&beta;-"},
 	]
@@ -14522,7 +14522,7 @@ var decaydata = [
 	Electron_energy:3.160000e-01,
 	Photon_energy:6.933500e-01,
 	DCC_ing:1.700000e-09,
-	DCC_ext:2.110000e-17,
+	DCC_ext:1.990000e-17,
 	Progenies:[
 		{name:"Te-127",br:8.232000e-01,mode:"&beta;-"},
 		{name:"Te-127m",br:1.768000e-01,mode:"&beta;-"},
@@ -14541,7 +14541,7 @@ var decaydata = [
 	Electron_energy:8.237000e-02,
 	Photon_energy:1.133000e-02,
 	DCC_ing:2.300000e-09,
-	DCC_ext:2.850000e-20,
+	DCC_ext:1.770000e-20,
 	Progenies:[
 		{name:"Te-127",br:9.760000e-01,mode:"IT"},
 		{name:"I-127",br:2.400000e-02,mode:"&beta;-"},
@@ -14560,7 +14560,7 @@ var decaydata = [
 	Electron_energy:2.245600e-01,
 	Photon_energy:4.880000e-03,
 	DCC_ing:1.700000e-10,
-	DCC_ext:4.580000e-19,
+	DCC_ext:1.360000e-19,
 	Progenies:[
 		{name:"I-127",br:1,mode:"&beta;-"},
 	]
@@ -14587,7 +14587,7 @@ var decaydata = [
 	Electron_energy:1.784000e-02,
 	Photon_energy:5.802600e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:1.670000e-17,
+	DCC_ext:1.620000e-17,
 	Progenies:[
 		{name:"Cs-126",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14605,7 +14605,7 @@ var decaydata = [
 	Electron_energy:1.319270e+00,
 	Photon_energy:1.154500e+00,
 	DCC_ing:0,
-	DCC_ext:3.760000e-17,
+	DCC_ext:3.310000e-17,
 	Progenies:[
 		{name:"Xe-126",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14623,7 +14623,7 @@ var decaydata = [
 	Electron_energy:1.605800e-01,
 	Photon_energy:4.353500e-01,
 	DCC_ing:2.900000e-08,
-	DCC_ext:1.270000e-17,
+	DCC_ext:1.210000e-17,
 	Progenies:[
 		{name:"Te-126",br:5.270000e-01,mode:"&beta;+ & EC"},
 		{name:"Xe-126",br:4.730000e-01,mode:"&beta;-"},
@@ -14651,7 +14651,7 @@ var decaydata = [
 	Electron_energy:1.380200e-01,
 	Photon_energy:5.685000e-02,
 	DCC_ing:4.700000e-09,
-	DCC_ext:8.110000e-19,
+	DCC_ext:6.350000e-19,
 	Progenies:[
 		{name:"Sb-126m",br:1,mode:"&beta;-"},
 	]
@@ -14669,7 +14669,7 @@ var decaydata = [
 	Electron_energy:6.321500e-01,
 	Photon_energy:1.548300e+00,
 	DCC_ing:3.600000e-11,
-	DCC_ext:4.750000e-17,
+	DCC_ext:4.480000e-17,
 	Progenies:[
 		{name:"Te-126",br:8.600000e-01,mode:"&beta;-"},
 		{name:"Sb-126",br:1.400000e-01,mode:"IT"},
@@ -14688,7 +14688,7 @@ var decaydata = [
 	Electron_energy:3.544900e-01,
 	Photon_energy:2.755240e+00,
 	DCC_ing:2.400000e-09,
-	DCC_ext:8.350000e-17,
+	DCC_ext:8.030000e-17,
 	Progenies:[
 		{name:"Te-126",br:1,mode:"&beta;-"},
 	]
@@ -14715,7 +14715,7 @@ var decaydata = [
 	Electron_energy:3.524200e-01,
 	Photon_energy:7.550400e-01,
 	DCC_ing:3.500000e-11,
-	DCC_ext:2.270000e-17,
+	DCC_ext:2.130000e-17,
 	Progenies:[
 		{name:"Xe-125",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14733,7 +14733,7 @@ var decaydata = [
 	Electron_energy:3.504000e-02,
 	Photon_energy:2.723100e-01,
 	DCC_ing:0,
-	DCC_ext:6.320000e-18,
+	DCC_ext:6.070000e-18,
 	Progenies:[
 		{name:"I-125",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14751,7 +14751,7 @@ var decaydata = [
 	Electron_energy:1.923000e-02,
 	Photon_energy:4.283000e-02,
 	DCC_ing:1.500000e-08,
-	DCC_ext:5.350000e-20,
+	DCC_ext:4.860000e-20,
 	Progenies:[
 		{name:"Te-125",br:1,mode:"EC"},
 	]
@@ -14769,7 +14769,7 @@ var decaydata = [
 	Electron_energy:8.070100e-01,
 	Photon_energy:3.463600e-01,
 	DCC_ing:0,
-	DCC_ext:1.140000e-17,
+	DCC_ext:9.380000e-18,
 	Progenies:[
 		{name:"Sb-125",br:1,mode:"&beta;-"},
 	]
@@ -14787,7 +14787,7 @@ var decaydata = [
 	Electron_energy:8.036900e-01,
 	Photon_energy:3.346300e-01,
 	DCC_ing:3.100000e-09,
-	DCC_ext:1.270000e-17,
+	DCC_ext:1.060000e-17,
 	Progenies:[
 		{name:"Sb-125",br:1,mode:"&beta;-"},
 	]
@@ -14805,7 +14805,7 @@ var decaydata = [
 	Electron_energy:1.009800e-01,
 	Photon_energy:4.373100e-01,
 	DCC_ing:1.100000e-09,
-	DCC_ext:1.230000e-17,
+	DCC_ext:1.180000e-17,
 	Progenies:[
 		{name:"Te-125",br:7.686400e-01,mode:"&beta;-"},
 		{name:"Te-125m",br:2.313600e-01,mode:"&beta;-"},
@@ -14824,7 +14824,7 @@ var decaydata = [
 	Electron_energy:1.090700e-01,
 	Photon_energy:3.598000e-02,
 	DCC_ing:8.700000e-10,
-	DCC_ext:5.080000e-20,
+	DCC_ext:4.610000e-20,
 	Progenies:[
 		{name:"Te-125",br:1,mode:"IT"},
 	]
@@ -14851,7 +14851,7 @@ var decaydata = [
 	Electron_energy:1.743300e-01,
 	Photon_energy:5.727800e-01,
 	DCC_ing:0,
-	DCC_ext:1.650000e-17,
+	DCC_ext:1.570000e-17,
 	Progenies:[
 		{name:"Cs-124",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14869,7 +14869,7 @@ var decaydata = [
 	Electron_energy:1.990810e+00,
 	Photon_energy:1.160700e+00,
 	DCC_ing:0,
-	DCC_ext:4.090000e-17,
+	DCC_ext:3.390000e-17,
 	Progenies:[
 		{name:"Xe-124",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14896,7 +14896,7 @@ var decaydata = [
 	Electron_energy:1.942800e-01,
 	Photon_energy:1.113240e+00,
 	DCC_ing:1.300000e-08,
-	DCC_ext:3.480000e-17,
+	DCC_ext:3.330000e-17,
 	Progenies:[
 		{name:"Te-124",br:1,mode:"&beta;+ & EC"},
 	]
@@ -14914,7 +14914,7 @@ var decaydata = [
 	Electron_energy:2.561000e-02,
 	Photon_energy:3.700000e-04,
 	DCC_ing:8.000000e-12,
-	DCC_ext:7.080000e-25,
+	DCC_ext:6.920000e-25,
 	Progenies:[
 		{name:"Sb-124m",br:1,mode:"IT"},
 	]
@@ -14932,7 +14932,7 @@ var decaydata = [
 	Electron_energy:1.156600e-01,
 	Photon_energy:4.401300e-01,
 	DCC_ing:0,
-	DCC_ext:1.320000e-17,
+	DCC_ext:1.260000e-17,
 	Progenies:[
 		{name:"Sb-124",br:7.500000e-01,mode:"IT"},
 		{name:"Te-124",br:2.500000e-01,mode:"&beta;-"},
@@ -14951,7 +14951,7 @@ var decaydata = [
 	Electron_energy:3.831100e-01,
 	Photon_energy:1.853110e+00,
 	DCC_ing:2.500000e-09,
-	DCC_ext:6.110000e-17,
+	DCC_ext:5.820000e-17,
 	Progenies:[
 		{name:"Te-124",br:1,mode:"&beta;-"},
 	]
@@ -14987,7 +14987,7 @@ var decaydata = [
 	Electron_energy:9.508900e-01,
 	Photon_energy:1.085950e+00,
 	DCC_ing:0,
-	DCC_ext:3.380000e-17,
+	DCC_ext:3.050000e-17,
 	Progenies:[
 		{name:"Xe-123",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15005,7 +15005,7 @@ var decaydata = [
 	Electron_energy:1.874900e-01,
 	Photon_energy:6.410600e-01,
 	DCC_ing:0,
-	DCC_ext:1.880000e-17,
+	DCC_ext:1.780000e-17,
 	Progenies:[
 		{name:"I-123",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15023,7 +15023,7 @@ var decaydata = [
 	Electron_energy:2.818000e-02,
 	Photon_energy:1.730300e-01,
 	DCC_ing:2.100000e-10,
-	DCC_ext:3.540000e-18,
+	DCC_ext:3.370000e-18,
 	Progenies:[
 		{name:"Te-123",br:9.999600e-01,mode:"EC"},
 		{name:"Te-123m",br:4.442000e-05,mode:"EC"},
@@ -15042,7 +15042,7 @@ var decaydata = [
 	Electron_energy:9.899000e-02,
 	Photon_energy:1.477200e-01,
 	DCC_ing:1.400000e-09,
-	DCC_ext:3.100000e-18,
+	DCC_ext:2.950000e-18,
 	Progenies:[
 		{name:"Te-123",br:1,mode:"IT"},
 	]
@@ -15060,7 +15060,7 @@ var decaydata = [
 	Electron_energy:2.750000e-03,
 	Photon_energy:3.500000e-04,
 	DCC_ing:4.400000e-09,
-	DCC_ext:3.460000e-23,
+	DCC_ext:3.270000e-23,
 	Progenies:[
 		{name:"Sb-123",br:1,mode:"EC"},
 	]
@@ -15078,7 +15078,7 @@ var decaydata = [
 	Electron_energy:4.788400e-01,
 	Photon_energy:1.407200e-01,
 	DCC_ing:3.800000e-11,
-	DCC_ext:4.050000e-18,
+	DCC_ext:3.080000e-18,
 	Progenies:[
 		{name:"Sb-123",br:1,mode:"&beta;-"},
 	]
@@ -15096,7 +15096,7 @@ var decaydata = [
 	Electron_energy:5.226900e-01,
 	Photon_energy:6.890000e-03,
 	DCC_ing:2.100000e-09,
-	DCC_ext:1.250000e-18,
+	DCC_ext:2.750000e-19,
 	Progenies:[
 		{name:"Sb-123",br:1,mode:"&beta;-"},
 	]
@@ -15123,7 +15123,7 @@ var decaydata = [
 	Electron_energy:1.000000e-02,
 	Photon_energy:6.839000e-02,
 	DCC_ing:0,
-	DCC_ext:1.230000e-18,
+	DCC_ext:1.180000e-18,
 	Progenies:[
 		{name:"I-122",br:1,mode:"EC"},
 	]
@@ -15141,7 +15141,7 @@ var decaydata = [
 	Electron_energy:1.105520e+00,
 	Photon_energy:9.619000e-01,
 	DCC_ing:0,
-	DCC_ext:3.110000e-17,
+	DCC_ext:2.750000e-17,
 	Progenies:[
 		{name:"Te-122",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15159,7 +15159,7 @@ var decaydata = [
 	Electron_energy:9.368000e-02,
 	Photon_energy:7.073000e-02,
 	DCC_ing:0,
-	DCC_ext:5.980000e-19,
+	DCC_ext:4.770000e-19,
 	Progenies:[
 		{name:"Sb-122",br:1,mode:"IT"},
 	]
@@ -15177,7 +15177,7 @@ var decaydata = [
 	Electron_energy:5.618300e-01,
 	Photon_energy:4.453200e-01,
 	DCC_ing:1.700000e-09,
-	DCC_ext:1.430000e-17,
+	DCC_ext:1.290000e-17,
 	Progenies:[
 		{name:"Te-122",br:9.759000e-01,mode:"&beta;-"},
 		{name:"Sn-122",br:2.410000e-02,mode:"&beta;+ & EC"},
@@ -15214,7 +15214,7 @@ var decaydata = [
 	Electron_energy:1.347510e+00,
 	Photon_energy:1.182080e+00,
 	DCC_ing:0,
-	DCC_ext:3.790000e-17,
+	DCC_ext:3.320000e-17,
 	Progenies:[
 		{name:"Xe-121",br:8.300000e-01,mode:"&beta;+ & EC"},
 		{name:"Cs-121",br:1.700000e-01,mode:"IT"},
@@ -15233,7 +15233,7 @@ var decaydata = [
 	Electron_energy:1.739050e+00,
 	Photon_energy:1.173270e+00,
 	DCC_ing:0,
-	DCC_ext:3.940000e-17,
+	DCC_ext:3.360000e-17,
 	Progenies:[
 		{name:"Xe-121",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15251,7 +15251,7 @@ var decaydata = [
 	Electron_energy:5.818900e-01,
 	Photon_energy:1.471990e+00,
 	DCC_ing:0,
-	DCC_ext:4.790000e-17,
+	DCC_ext:4.500000e-17,
 	Progenies:[
 		{name:"I-121",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15269,7 +15269,7 @@ var decaydata = [
 	Electron_energy:6.649000e-02,
 	Photon_energy:3.994700e-01,
 	DCC_ing:8.200000e-11,
-	DCC_ext:1.050000e-17,
+	DCC_ext:1.000000e-17,
 	Progenies:[
 		{name:"Te-121",br:9.971400e-01,mode:"&beta;+ & EC"},
 		{name:"Te-121m",br:2.863100e-03,mode:"&beta;+ & EC"},
@@ -15288,7 +15288,7 @@ var decaydata = [
 	Electron_energy:8.167000e-02,
 	Photon_energy:2.175900e-01,
 	DCC_ing:2.300000e-09,
-	DCC_ext:5.300000e-18,
+	DCC_ext:5.090000e-18,
 	Progenies:[
 		{name:"Te-121",br:8.860000e-01,mode:"IT"},
 		{name:"Sb-121",br:1.140000e-01,mode:"EC"},
@@ -15307,7 +15307,7 @@ var decaydata = [
 	Electron_energy:9.780000e-03,
 	Photon_energy:5.774600e-01,
 	DCC_ing:4.300000e-10,
-	DCC_ext:1.640000e-17,
+	DCC_ext:1.590000e-17,
 	Progenies:[
 		{name:"Sb-121",br:1,mode:"EC"},
 	]
@@ -15325,7 +15325,7 @@ var decaydata = [
 	Electron_energy:1.528760e+00,
 	Photon_energy:6.346000e-02,
 	DCC_ing:0,
-	DCC_ext:5.880000e-18,
+	DCC_ext:1.950000e-18,
 	Progenies:[
 		{name:"Sn-121",br:9.880000e-01,mode:"&beta;-"},
 		{name:"In-121",br:1.200000e-02,mode:"IT"},
@@ -15344,7 +15344,7 @@ var decaydata = [
 	Electron_energy:9.868700e-01,
 	Photon_energy:9.266200e-01,
 	DCC_ing:0,
-	DCC_ext:3.140000e-17,
+	DCC_ext:2.830000e-17,
 	Progenies:[
 		{name:"Sn-121",br:8.865000e-01,mode:"&beta;-"},
 		{name:"Sn-121m",br:1.135000e-01,mode:"&beta;-"},
@@ -15363,7 +15363,7 @@ var decaydata = [
 	Electron_energy:3.539000e-02,
 	Photon_energy:5.150000e-03,
 	DCC_ing:3.800000e-10,
-	DCC_ext:3.650000e-20,
+	DCC_ext:5.990000e-21,
 	Progenies:[
 		{name:"Sn-121",br:7.760000e-01,mode:"IT"},
 		{name:"Sb-121",br:2.240000e-01,mode:"&beta;-"},
@@ -15382,7 +15382,7 @@ var decaydata = [
 	Electron_energy:1.155800e-01,
 	Photon_energy:0,
 	DCC_ing:2.300000e-10,
-	DCC_ext:1.260000e-19,
+	DCC_ext:8.620000e-22,
 	Progenies:[
 		{name:"Sb-121",br:1,mode:"&beta;-"},
 	]
@@ -15409,7 +15409,7 @@ var decaydata = [
 	Electron_energy:4.610000e-02,
 	Photon_energy:4.014600e-01,
 	DCC_ing:0,
-	DCC_ext:1.050000e-17,
+	DCC_ext:1.010000e-17,
 	Progenies:[
 		{name:"I-120",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15427,7 +15427,7 @@ var decaydata = [
 	Electron_energy:9.069700e-01,
 	Photon_energy:3.524830e+00,
 	DCC_ing:2.100000e-10,
-	DCC_ext:1.120000e-16,
+	DCC_ext:1.060000e-16,
 	Progenies:[
 		{name:"Te-120",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15445,7 +15445,7 @@ var decaydata = [
 	Electron_energy:1.168000e+00,
 	Photon_energy:2.661080e+00,
 	DCC_ing:3.400000e-10,
-	DCC_ext:8.990000e-17,
+	DCC_ext:8.370000e-17,
 	Progenies:[
 		{name:"Te-120",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15472,7 +15472,7 @@ var decaydata = [
 	Electron_energy:4.492000e-02,
 	Photon_energy:2.466280e+00,
 	DCC_ing:1.200000e-09,
-	DCC_ext:7.630000e-17,
+	DCC_ext:7.360000e-17,
 	Progenies:[
 		{name:"Sn-120",br:1,mode:"EC"},
 	]
@@ -15490,7 +15490,7 @@ var decaydata = [
 	Electron_energy:3.077100e-01,
 	Photon_energy:4.521300e-01,
 	DCC_ing:1.400000e-11,
-	DCC_ext:1.350000e-17,
+	DCC_ext:1.250000e-17,
 	Progenies:[
 		{name:"Sn-120",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15517,7 +15517,7 @@ var decaydata = [
 	Electron_energy:5.116300e-01,
 	Photon_energy:9.110200e-01,
 	DCC_ing:0,
-	DCC_ext:2.680000e-17,
+	DCC_ext:2.490000e-17,
 	Progenies:[
 		{name:"Te-119",br:9.904600e-01,mode:"&beta;+ & EC"},
 		{name:"Te-119m",br:9.542100e-03,mode:"&beta;+ & EC"},
@@ -15536,7 +15536,7 @@ var decaydata = [
 	Electron_energy:1.801000e-02,
 	Photon_energy:1.505890e+00,
 	DCC_ing:0,
-	DCC_ext:4.710000e-17,
+	DCC_ext:4.540000e-17,
 	Progenies:[
 		{name:"Sb-119",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15554,7 +15554,7 @@ var decaydata = [
 	Electron_energy:1.430000e-02,
 	Photon_energy:7.679300e-01,
 	DCC_ing:0,
-	DCC_ext:2.290000e-17,
+	DCC_ext:2.220000e-17,
 	Progenies:[
 		{name:"Sb-119",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15572,7 +15572,7 @@ var decaydata = [
 	Electron_energy:2.583000e-02,
 	Photon_energy:2.341000e-02,
 	DCC_ing:8.000000e-11,
-	DCC_ext:1.890000e-20,
+	DCC_ext:1.860000e-20,
 	Progenies:[
 		{name:"Sn-119",br:1,mode:"EC"},
 	]
@@ -15590,7 +15590,7 @@ var decaydata = [
 	Electron_energy:6.898000e-01,
 	Photon_energy:2.302070e+00,
 	DCC_ing:0,
-	DCC_ext:7.840000e-17,
+	DCC_ext:7.420000e-17,
 	Progenies:[
 		{name:"In-119",br:9.978700e-01,mode:"&beta;-"},
 		{name:"In-119m",br:2.132800e-03,mode:"&beta;-"},
@@ -15609,7 +15609,7 @@ var decaydata = [
 	Electron_energy:8.185800e-01,
 	Photon_energy:1.637990e+00,
 	DCC_ing:0,
-	DCC_ext:5.640000e-17,
+	DCC_ext:5.260000e-17,
 	Progenies:[
 		{name:"In-119m",br:9.009100e-01,mode:"&beta;-"},
 		{name:"In-119",br:9.909200e-02,mode:"&beta;-"},
@@ -15628,7 +15628,7 @@ var decaydata = [
 	Electron_energy:1.022140e+00,
 	Photon_energy:6.603000e-02,
 	DCC_ing:4.700000e-11,
-	DCC_ext:4.580000e-18,
+	DCC_ext:2.220000e-18,
 	Progenies:[
 		{name:"Sn-119",br:9.440000e-01,mode:"&beta;-"},
 		{name:"In-119",br:5.600000e-02,mode:"IT"},
@@ -15647,7 +15647,7 @@ var decaydata = [
 	Electron_energy:6.147800e-01,
 	Photon_energy:7.701400e-01,
 	DCC_ing:0,
-	DCC_ext:2.470000e-17,
+	DCC_ext:2.280000e-17,
 	Progenies:[
 		{name:"Sn-119",br:9.905200e-01,mode:"&beta;-"},
 		{name:"Sn-119m",br:9.477300e-03,mode:"&beta;-"},
@@ -15666,7 +15666,7 @@ var decaydata = [
 	Electron_energy:7.808000e-02,
 	Photon_energy:1.509000e-02,
 	DCC_ing:3.400000e-10,
-	DCC_ext:1.150000e-20,
+	DCC_ext:1.140000e-20,
 	Progenies:[
 		{name:"Sn-119",br:1,mode:"IT"},
 	]
@@ -15693,7 +15693,7 @@ var decaydata = [
 	Electron_energy:1.105460e+00,
 	Photon_energy:3.751270e+00,
 	DCC_ing:0,
-	DCC_ext:1.170000e-16,
+	DCC_ext:1.110000e-16,
 	Progenies:[
 		{name:"Te-118",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15711,7 +15711,7 @@ var decaydata = [
 	Electron_energy:1.964530e+00,
 	Photon_energy:2.016310e+00,
 	DCC_ing:0,
-	DCC_ext:6.770000e-17,
+	DCC_ext:5.990000e-17,
 	Progenies:[
 		{name:"Te-118",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15729,7 +15729,7 @@ var decaydata = [
 	Electron_energy:6.090000e-03,
 	Photon_energy:1.993000e-02,
 	DCC_ing:0,
-	DCC_ext:1.990000e-20,
+	DCC_ext:1.880000e-20,
 	Progenies:[
 		{name:"Sb-118",br:1,mode:"EC"},
 	]
@@ -15747,7 +15747,7 @@ var decaydata = [
 	Electron_energy:3.737000e-02,
 	Photon_energy:2.613020e+00,
 	DCC_ing:2.100000e-10,
-	DCC_ext:8.170000e-17,
+	DCC_ext:7.900000e-17,
 	Progenies:[
 		{name:"Sn-118",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15765,7 +15765,7 @@ var decaydata = [
 	Electron_energy:8.730300e-01,
 	Photon_energy:8.038600e-01,
 	DCC_ing:0,
-	DCC_ext:2.560000e-17,
+	DCC_ext:2.290000e-17,
 	Progenies:[
 		{name:"Sn-118",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15783,7 +15783,7 @@ var decaydata = [
 	Electron_energy:6.708100e-01,
 	Photon_energy:2.776490e+00,
 	DCC_ing:0,
-	DCC_ext:9.070000e-17,
+	DCC_ext:8.650000e-17,
 	Progenies:[
 		{name:"Sn-118",br:1,mode:"&beta;-"},
 	]
@@ -15801,7 +15801,7 @@ var decaydata = [
 	Electron_energy:1.614000e-01,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:2.030000e-19,
+	DCC_ext:2.060000e-21,
 	Progenies:[
 		{name:"In-118",br:1,mode:"&beta;-"},
 	]
@@ -15819,7 +15819,7 @@ var decaydata = [
 	Electron_energy:1.879160e+00,
 	Photon_energy:7.782000e-02,
 	DCC_ing:0,
-	DCC_ext:8.550000e-18,
+	DCC_ext:3.250000e-18,
 	Progenies:[
 		{name:"Sn-118",br:1,mode:"&beta;-"},
 	]
@@ -15846,7 +15846,7 @@ var decaydata = [
 	Electron_energy:2.138700e-01,
 	Photon_energy:1.549210e+00,
 	DCC_ing:0,
-	DCC_ext:4.980000e-17,
+	DCC_ext:4.770000e-17,
 	Progenies:[
 		{name:"Sb-117",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15864,7 +15864,7 @@ var decaydata = [
 	Electron_energy:2.981000e-02,
 	Photon_energy:1.864200e-01,
 	DCC_ing:1.800000e-11,
-	DCC_ext:4.020000e-18,
+	DCC_ext:3.830000e-18,
 	Progenies:[
 		{name:"Sn-117",br:1,mode:"&beta;+ & EC"},
 	]
@@ -15882,7 +15882,7 @@ var decaydata = [
 	Electron_energy:1.281310e+00,
 	Photon_energy:1.302750e+00,
 	DCC_ing:0,
-	DCC_ext:4.770000e-17,
+	DCC_ext:4.280000e-17,
 	Progenies:[
 		{name:"Cd-117",br:8.470300e-01,mode:"&beta;-"},
 		{name:"Cd-117m",br:1.529700e-01,mode:"&beta;-"},
@@ -15901,7 +15901,7 @@ var decaydata = [
 	Electron_energy:2.278800e-01,
 	Photon_energy:2.043680e+00,
 	DCC_ing:2.800000e-10,
-	DCC_ext:6.900000e-17,
+	DCC_ext:6.610000e-17,
 	Progenies:[
 		{name:"In-117",br:9.900200e-01,mode:"&beta;-"},
 		{name:"In-117m",br:9.983100e-03,mode:"&beta;-"},
@@ -15920,7 +15920,7 @@ var decaydata = [
 	Electron_energy:4.378900e-01,
 	Photon_energy:1.079630e+00,
 	DCC_ing:2.800000e-10,
-	DCC_ext:3.540000e-17,
+	DCC_ext:3.340000e-17,
 	Progenies:[
 		{name:"In-117m",br:9.150700e-01,mode:"&beta;-"},
 		{name:"In-117",br:8.493300e-02,mode:"&beta;-"},
@@ -15939,7 +15939,7 @@ var decaydata = [
 	Electron_energy:4.344000e-01,
 	Photon_energy:9.100000e-02,
 	DCC_ing:1.200000e-10,
-	DCC_ext:2.960000e-18,
+	DCC_ext:2.190000e-18,
 	Progenies:[
 		{name:"Sn-117",br:5.290000e-01,mode:"&beta;-"},
 		{name:"In-117",br:4.710000e-01,mode:"IT"},
@@ -15958,7 +15958,7 @@ var decaydata = [
 	Electron_energy:2.673000e-01,
 	Photon_energy:6.939000e-01,
 	DCC_ing:3.100000e-11,
-	DCC_ext:1.980000e-17,
+	DCC_ext:1.880000e-17,
 	Progenies:[
 		{name:"Sn-117",br:9.964700e-01,mode:"&beta;-"},
 		{name:"Sn-117m",br:3.532100e-03,mode:"&beta;-"},
@@ -15977,7 +15977,7 @@ var decaydata = [
 	Electron_energy:1.615800e-01,
 	Photon_energy:1.581000e-01,
 	DCC_ing:7.100000e-10,
-	DCC_ext:3.250000e-18,
+	DCC_ext:3.090000e-18,
 	Progenies:[
 		{name:"Sn-117",br:1,mode:"IT"},
 	]
@@ -16004,7 +16004,7 @@ var decaydata = [
 	Electron_energy:6.178000e-02,
 	Photon_energy:1.122300e-01,
 	DCC_ing:1.700000e-10,
-	DCC_ext:2.020000e-18,
+	DCC_ext:1.910000e-18,
 	Progenies:[
 		{name:"Sb-116",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16022,7 +16022,7 @@ var decaydata = [
 	Electron_energy:1.407700e-01,
 	Photon_energy:3.102940e+00,
 	DCC_ing:6.700000e-11,
-	DCC_ext:9.710000e-17,
+	DCC_ext:9.370000e-17,
 	Progenies:[
 		{name:"Sn-116",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16040,7 +16040,7 @@ var decaydata = [
 	Electron_energy:5.138200e-01,
 	Photon_energy:2.278770e+00,
 	DCC_ing:2.600000e-11,
-	DCC_ext:7.480000e-17,
+	DCC_ext:7.110000e-17,
 	Progenies:[
 		{name:"Sn-116",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16058,7 +16058,7 @@ var decaydata = [
 	Electron_energy:3.127900e-01,
 	Photon_energy:2.469050e+00,
 	DCC_ing:6.400000e-11,
-	DCC_ext:8.170000e-17,
+	DCC_ext:7.840000e-17,
 	Progenies:[
 		{name:"Sn-116",br:1,mode:"&beta;-"},
 	]
@@ -16085,7 +16085,7 @@ var decaydata = [
 	Electron_energy:1.754020e+00,
 	Photon_energy:2.147330e+00,
 	DCC_ing:0,
-	DCC_ext:7.800000e-17,
+	DCC_ext:7.040000e-17,
 	Progenies:[
 		{name:"Cd-116",br:1,mode:"&beta;-"},
 	]
@@ -16112,7 +16112,7 @@ var decaydata = [
 	Electron_energy:6.938800e-01,
 	Photon_energy:2.604120e+00,
 	DCC_ing:0,
-	DCC_ext:8.490000e-17,
+	DCC_ext:8.040000e-17,
 	Progenies:[
 		{name:"Sb-115",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16130,7 +16130,7 @@ var decaydata = [
 	Electron_energy:8.123600e-01,
 	Photon_energy:2.244860e+00,
 	DCC_ing:0,
-	DCC_ext:7.240000e-17,
+	DCC_ext:6.810000e-17,
 	Progenies:[
 		{name:"Sb-115",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16148,7 +16148,7 @@ var decaydata = [
 	Electron_energy:2.341700e-01,
 	Photon_energy:8.893900e-01,
 	DCC_ing:2.400000e-11,
-	DCC_ext:2.610000e-17,
+	DCC_ext:2.480000e-17,
 	Progenies:[
 		{name:"Sn-115",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16166,7 +16166,7 @@ var decaydata = [
 	Electron_energy:1.092810e+00,
 	Photon_energy:4.831400e-01,
 	DCC_ing:6.000000e-11,
-	DCC_ext:1.850000e-17,
+	DCC_ext:1.540000e-17,
 	Progenies:[
 		{name:"Cd-115",br:9.421000e-01,mode:"&beta;-"},
 		{name:"Cd-115m",br:5.787000e-02,mode:"&beta;-"},
@@ -16185,7 +16185,7 @@ var decaydata = [
 	Electron_energy:6.044800e-01,
 	Photon_energy:3.291000e-02,
 	DCC_ing:3.300000e-09,
-	DCC_ext:2.300000e-18,
+	DCC_ext:1.100000e-18,
 	Progenies:[
 		{name:"In-115",br:9.998900e-01,mode:"&beta;-"},
 		{name:"In-115m",br:1.057800e-04,mode:"&beta;-"},
@@ -16204,7 +16204,7 @@ var decaydata = [
 	Electron_energy:3.181700e-01,
 	Photon_energy:1.925500e-01,
 	DCC_ing:1.400000e-09,
-	DCC_ext:6.090000e-18,
+	DCC_ext:5.400000e-18,
 	Progenies:[
 		{name:"In-115m",br:1,mode:"&beta;-"},
 	]
@@ -16222,7 +16222,7 @@ var decaydata = [
 	Electron_energy:1.748400e-01,
 	Photon_energy:1.627200e-01,
 	DCC_ing:8.600000e-11,
-	DCC_ext:4.240000e-18,
+	DCC_ext:4.070000e-18,
 	Progenies:[
 		{name:"In-115",br:9.500000e-01,mode:"IT"},
 		{name:"Sn-115",br:5.000000e-02,mode:"&beta;-"},
@@ -16241,7 +16241,7 @@ var decaydata = [
 	Electron_energy:1.525600e-01,
 	Photon_energy:0,
 	DCC_ing:3.200000e-08,
-	DCC_ext:1.870000e-19,
+	DCC_ext:1.780000e-21,
 	Progenies:[
 		{name:"Sn-115",br:1,mode:"&beta;-"},
 	]
@@ -16268,7 +16268,7 @@ var decaydata = [
 	Electron_energy:1.551000e-01,
 	Photon_energy:1.281650e+00,
 	DCC_ing:0,
-	DCC_ext:4.030000e-17,
+	DCC_ext:3.870000e-17,
 	Progenies:[
 		{name:"Sb-114",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16286,7 +16286,7 @@ var decaydata = [
 	Electron_energy:1.218360e+00,
 	Photon_energy:2.689300e+00,
 	DCC_ing:0,
-	DCC_ext:8.900000e-17,
+	DCC_ext:8.300000e-17,
 	Progenies:[
 		{name:"Sn-114",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16304,7 +16304,7 @@ var decaydata = [
 	Electron_energy:1.450000e-01,
 	Photon_energy:8.041000e-02,
 	DCC_ing:4.100000e-09,
-	DCC_ext:1.980000e-18,
+	DCC_ext:1.910000e-18,
 	Progenies:[
 		{name:"In-114",br:9.675000e-01,mode:"IT"},
 		{name:"Cd-114",br:3.250000e-02,mode:"EC"},
@@ -16323,7 +16323,7 @@ var decaydata = [
 	Electron_energy:7.740200e-01,
 	Photon_energy:2.320000e-03,
 	DCC_ing:0,
-	DCC_ext:1.810000e-18,
+	DCC_ext:2.100000e-19,
 	Progenies:[
 		{name:"Sn-114",br:9.950000e-01,mode:"&beta;-"},
 		{name:"Cd-114",br:5.000000e-03,mode:"&beta;+ & EC"},
@@ -16351,7 +16351,7 @@ var decaydata = [
 	Electron_energy:5.317300e-01,
 	Photon_energy:2.588000e-02,
 	DCC_ing:0,
-	DCC_ext:1.670000e-18,
+	DCC_ext:6.690000e-19,
 	Progenies:[
 		{name:"Ag-114",br:1,mode:"&beta;-"},
 	]
@@ -16369,7 +16369,7 @@ var decaydata = [
 	Electron_energy:2.109130e+00,
 	Photon_energy:2.589100e-01,
 	DCC_ing:0,
-	DCC_ext:1.550000e-17,
+	DCC_ext:8.980000e-18,
 	Progenies:[
 		{name:"Cd-114",br:1,mode:"&beta;-"},
 	]
@@ -16396,7 +16396,7 @@ var decaydata = [
 	Electron_energy:1.702270e+00,
 	Photon_energy:2.220810e+00,
 	DCC_ing:0,
-	DCC_ext:7.540000e-17,
+	DCC_ext:6.830000e-17,
 	Progenies:[
 		{name:"Sb-113",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16414,7 +16414,7 @@ var decaydata = [
 	Electron_energy:7.202700e-01,
 	Photon_energy:1.268300e+00,
 	DCC_ing:0,
-	DCC_ext:3.870000e-17,
+	DCC_ext:3.590000e-17,
 	Progenies:[
 		{name:"Sn-113",br:7.756900e-01,mode:"&beta;+ & EC"},
 		{name:"Sn-113m",br:2.243100e-01,mode:"&beta;+ & EC"},
@@ -16433,7 +16433,7 @@ var decaydata = [
 	Electron_energy:5.879000e-02,
 	Photon_energy:1.368000e-02,
 	DCC_ing:0,
-	DCC_ext:1.670000e-20,
+	DCC_ext:1.540000e-20,
 	Progenies:[
 		{name:"Sn-113",br:9.110000e-01,mode:"IT"},
 		{name:"In-113",br:8.900000e-02,mode:"EC"},
@@ -16452,7 +16452,7 @@ var decaydata = [
 	Electron_energy:6.260000e-03,
 	Photon_energy:2.369000e-02,
 	DCC_ing:7.300000e-10,
-	DCC_ext:1.540000e-19,
+	DCC_ext:1.490000e-19,
 	Progenies:[
 		{name:"In-113m",br:9.999800e-01,mode:"EC"},
 		{name:"In-113",br:2.235200e-05,mode:"EC"},
@@ -16471,7 +16471,7 @@ var decaydata = [
 	Electron_energy:1.360900e-01,
 	Photon_energy:2.606300e-01,
 	DCC_ing:2.800000e-11,
-	DCC_ext:7.110000e-18,
+	DCC_ext:6.880000e-18,
 	Progenies:[
 		{name:"In-113",br:1,mode:"IT"},
 	]
@@ -16489,7 +16489,7 @@ var decaydata = [
 	Electron_energy:2.277900e-01,
 	Photon_energy:2.134000e-01,
 	DCC_ing:0,
-	DCC_ext:6.340000e-18,
+	DCC_ext:5.770000e-18,
 	Progenies:[
 		{name:"Ag-113",br:6.400000e-01,mode:"IT"},
 		{name:"Cd-113",br:3.600000e-01,mode:"&beta;-"},
@@ -16508,7 +16508,7 @@ var decaydata = [
 	Electron_energy:7.614000e-01,
 	Photon_energy:7.194000e-02,
 	DCC_ing:0,
-	DCC_ext:3.750000e-18,
+	DCC_ext:2.110000e-18,
 	Progenies:[
 		{name:"Cd-113",br:9.826100e-01,mode:"&beta;-"},
 		{name:"Cd-113m",br:1.738800e-02,mode:"&beta;-"},
@@ -16527,7 +16527,7 @@ var decaydata = [
 	Electron_energy:1.846800e-01,
 	Photon_energy:7.000000e-05,
 	DCC_ing:2.300000e-08,
-	DCC_ext:2.470000e-19,
+	DCC_ext:4.500000e-21,
 	Progenies:[
 		{name:"In-113",br:9.986000e-01,mode:"&beta;-"},
 		{name:"Cd-113",br:1.400000e-03,mode:"IT"},
@@ -16546,7 +16546,7 @@ var decaydata = [
 	Electron_energy:9.260000e-02,
 	Photon_energy:0,
 	DCC_ing:2.500000e-08,
-	DCC_ext:9.050000e-20,
+	DCC_ext:4.660000e-22,
 	Progenies:[
 		{name:"In-113",br:1,mode:"&beta;-"},
 	]
@@ -16573,7 +16573,7 @@ var decaydata = [
 	Electron_energy:1.216600e-01,
 	Photon_energy:3.473000e-02,
 	DCC_ing:0,
-	DCC_ext:4.800000e-19,
+	DCC_ext:4.570000e-19,
 	Progenies:[
 		{name:"In-112",br:1,mode:"IT"},
 	]
@@ -16591,7 +16591,7 @@ var decaydata = [
 	Electron_energy:2.451700e-01,
 	Photon_energy:2.674900e-01,
 	DCC_ing:1.000000e-11,
-	DCC_ext:8.100000e-18,
+	DCC_ext:7.430000e-18,
 	Progenies:[
 		{name:"Cd-112",br:5.600000e-01,mode:"&beta;+ & EC"},
 		{name:"Sn-112",br:4.400000e-01,mode:"&beta;-"},
@@ -16619,7 +16619,7 @@ var decaydata = [
 	Electron_energy:8.998000e-02,
 	Photon_energy:5.080000e-03,
 	DCC_ing:0,
-	DCC_ext:6.840000e-20,
+	DCC_ext:1.400000e-21,
 	Progenies:[
 		{name:"Ag-112",br:1,mode:"&beta;-"},
 	]
@@ -16637,7 +16637,7 @@ var decaydata = [
 	Electron_energy:1.353990e+00,
 	Photon_energy:6.904800e-01,
 	DCC_ing:4.300000e-10,
-	DCC_ext:2.620000e-17,
+	DCC_ext:2.200000e-17,
 	Progenies:[
 		{name:"Cd-112",br:1,mode:"&beta;-"},
 	]
@@ -16664,7 +16664,7 @@ var decaydata = [
 	Electron_energy:1.363950e+00,
 	Photon_energy:1.485890e+00,
 	DCC_ing:0,
-	DCC_ext:4.690000e-17,
+	DCC_ext:4.210000e-17,
 	Progenies:[
 		{name:"Sn-111",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16682,7 +16682,7 @@ var decaydata = [
 	Electron_energy:1.915300e-01,
 	Photon_energy:4.903000e-01,
 	DCC_ing:2.300000e-11,
-	DCC_ext:1.500000e-17,
+	DCC_ext:1.420000e-17,
 	Progenies:[
 		{name:"In-111",br:9.979300e-01,mode:"&beta;+ & EC"},
 		{name:"In-111m",br:2.074500e-03,mode:"&beta;+ & EC"},
@@ -16701,7 +16701,7 @@ var decaydata = [
 	Electron_energy:6.745000e-02,
 	Photon_energy:4.705600e-01,
 	DCC_ing:0,
-	DCC_ext:1.370000e-17,
+	DCC_ext:1.330000e-17,
 	Progenies:[
 		{name:"In-111",br:1,mode:"IT"},
 	]
@@ -16719,7 +16719,7 @@ var decaydata = [
 	Electron_energy:3.481000e-02,
 	Photon_energy:4.061100e-01,
 	DCC_ing:2.900000e-10,
-	DCC_ext:9.650000e-18,
+	DCC_ext:9.260000e-18,
 	Progenies:[
 		{name:"Cd-111",br:9.999500e-01,mode:"EC"},
 		{name:"Cd-111m",br:4.999800e-05,mode:"EC"},
@@ -16738,7 +16738,7 @@ var decaydata = [
 	Electron_energy:1.065500e-01,
 	Photon_energy:2.842500e-01,
 	DCC_ing:0,
-	DCC_ext:6.960000e-18,
+	DCC_ext:6.690000e-18,
 	Progenies:[
 		{name:"Cd-111",br:1,mode:"IT"},
 	]
@@ -16756,7 +16756,7 @@ var decaydata = [
 	Electron_energy:8.408900e-01,
 	Photon_energy:4.780000e-02,
 	DCC_ing:0,
-	DCC_ext:3.430000e-18,
+	DCC_ext:1.600000e-18,
 	Progenies:[
 		{name:"Ag-111m",br:9.975600e-01,mode:"&beta;-"},
 		{name:"Ag-111",br:2.436800e-03,mode:"&beta;-"},
@@ -16775,7 +16775,7 @@ var decaydata = [
 	Electron_energy:5.677000e-02,
 	Photon_energy:7.860000e-03,
 	DCC_ing:0,
-	DCC_ext:9.400000e-20,
+	DCC_ext:8.830000e-20,
 	Progenies:[
 		{name:"Ag-111",br:9.930000e-01,mode:"IT"},
 		{name:"Cd-111",br:7.000000e-03,mode:"&beta;-"},
@@ -16794,7 +16794,7 @@ var decaydata = [
 	Electron_energy:3.538800e-01,
 	Photon_energy:2.648000e-02,
 	DCC_ing:1.300000e-09,
-	DCC_ext:1.320000e-18,
+	DCC_ext:7.140000e-19,
 	Progenies:[
 		{name:"Cd-111",br:1,mode:"&beta;-"},
 	]
@@ -16821,7 +16821,7 @@ var decaydata = [
 	Electron_energy:1.517000e-02,
 	Photon_energy:2.918000e-01,
 	DCC_ing:3.500000e-10,
-	DCC_ext:7.260000e-18,
+	DCC_ext:7.000000e-18,
 	Progenies:[
 		{name:"In-110m",br:1,mode:"EC"},
 	]
@@ -16839,7 +16839,7 @@ var decaydata = [
 	Electron_energy:6.282400e-01,
 	Photon_energy:1.578240e+00,
 	DCC_ing:1.000000e-10,
-	DCC_ext:4.970000e-17,
+	DCC_ext:4.670000e-17,
 	Progenies:[
 		{name:"Cd-110",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16857,7 +16857,7 @@ var decaydata = [
 	Electron_energy:1.222000e-02,
 	Photon_energy:3.097160e+00,
 	DCC_ing:2.400000e-10,
-	DCC_ext:9.540000e-17,
+	DCC_ext:9.230000e-17,
 	Progenies:[
 		{name:"Cd-110",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16875,7 +16875,7 @@ var decaydata = [
 	Electron_energy:7.576000e-02,
 	Photon_energy:2.760560e+00,
 	DCC_ing:2.800000e-09,
-	DCC_ext:8.670000e-17,
+	DCC_ext:8.390000e-17,
 	Progenies:[
 		{name:"Cd-110",br:9.864000e-01,mode:"&beta;-"},
 		{name:"Ag-110",br:1.360000e-02,mode:"IT"},
@@ -16894,7 +16894,7 @@ var decaydata = [
 	Electron_energy:1.181200e+00,
 	Photon_energy:3.070000e-02,
 	DCC_ing:0,
-	DCC_ext:4.020000e-18,
+	DCC_ext:1.220000e-18,
 	Progenies:[
 		{name:"Cd-110",br:9.970000e-01,mode:"&beta;-"},
 		{name:"Pd-110",br:3.000000e-03,mode:"EC"},
@@ -16931,7 +16931,7 @@ var decaydata = [
 	Electron_energy:5.710000e-02,
 	Photon_energy:2.206300e+00,
 	DCC_ing:0,
-	DCC_ext:7.280000e-17,
+	DCC_ext:7.010000e-17,
 	Progenies:[
 		{name:"In-109",br:7.173400e-01,mode:"&beta;+ & EC"},
 		{name:"In-109m",br:2.826600e-01,mode:"&beta;+ & EC"},
@@ -16950,7 +16950,7 @@ var decaydata = [
 	Electron_energy:4.159000e-02,
 	Photon_energy:6.085000e-01,
 	DCC_ing:0,
-	DCC_ext:1.830000e-17,
+	DCC_ext:1.770000e-17,
 	Progenies:[
 		{name:"In-109",br:1,mode:"IT"},
 	]
@@ -16968,7 +16968,7 @@ var decaydata = [
 	Electron_energy:3.344000e-02,
 	Photon_energy:6.440700e-01,
 	DCC_ing:6.600000e-11,
-	DCC_ext:1.860000e-17,
+	DCC_ext:1.800000e-17,
 	Progenies:[
 		{name:"Cd-109",br:1,mode:"&beta;+ & EC"},
 	]
@@ -16986,7 +16986,7 @@ var decaydata = [
 	Electron_energy:8.270000e-02,
 	Photon_energy:2.652000e-02,
 	DCC_ing:2.000000e-09,
-	DCC_ext:6.390000e-20,
+	DCC_ext:5.790000e-20,
 	Progenies:[
 		{name:"Ag-109",br:1,mode:"EC"},
 	]
@@ -17004,7 +17004,7 @@ var decaydata = [
 	Electron_energy:7.695000e-02,
 	Photon_energy:1.108000e-02,
 	DCC_ing:0,
-	DCC_ext:5.590000e-20,
+	DCC_ext:4.960000e-20,
 	Progenies:[
 		{name:"Ag-109",br:1,mode:"IT"},
 	]
@@ -17022,7 +17022,7 @@ var decaydata = [
 	Electron_energy:9.319900e-01,
 	Photon_energy:2.994800e-01,
 	DCC_ing:0,
-	DCC_ext:1.020000e-17,
+	DCC_ext:7.900000e-18,
 	Progenies:[
 		{name:"Pd-109",br:1,mode:"&beta;-"},
 	]
@@ -17040,7 +17040,7 @@ var decaydata = [
 	Electron_energy:7.770000e-02,
 	Photon_energy:1.111900e-01,
 	DCC_ing:0,
-	DCC_ext:2.570000e-18,
+	DCC_ext:2.460000e-18,
 	Progenies:[
 		{name:"Pd-109",br:1,mode:"IT"},
 	]
@@ -17058,7 +17058,7 @@ var decaydata = [
 	Electron_energy:4.379500e-01,
 	Photon_energy:1.177000e-02,
 	DCC_ing:5.500000e-10,
-	DCC_ext:6.910000e-19,
+	DCC_ext:8.970000e-20,
 	Progenies:[
 		{name:"Ag-109",br:1,mode:"&beta;-"},
 	]
@@ -17085,7 +17085,7 @@ var decaydata = [
 	Electron_energy:2.693000e-02,
 	Photon_energy:6.847200e-01,
 	DCC_ing:0,
-	DCC_ext:1.860000e-17,
+	DCC_ext:1.800000e-17,
 	Progenies:[
 		{name:"In-108m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17103,7 +17103,7 @@ var decaydata = [
 	Electron_energy:7.020600e-01,
 	Photon_energy:2.765480e+00,
 	DCC_ing:0,
-	DCC_ext:9.390000e-17,
+	DCC_ext:8.890000e-17,
 	Progenies:[
 		{name:"Cd-108",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17121,7 +17121,7 @@ var decaydata = [
 	Electron_energy:1.620000e-01,
 	Photon_energy:3.916400e+00,
 	DCC_ing:0,
-	DCC_ext:1.230000e-16,
+	DCC_ext:1.190000e-16,
 	Progenies:[
 		{name:"Cd-108",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17139,7 +17139,7 @@ var decaydata = [
 	Electron_energy:1.591000e-02,
 	Photon_energy:1.620880e+00,
 	DCC_ing:2.300000e-09,
-	DCC_ext:4.770000e-17,
+	DCC_ext:4.620000e-17,
 	Progenies:[
 		{name:"Pd-108",br:9.130000e-01,mode:"EC"},
 		{name:"Ag-108",br:8.700000e-02,mode:"IT"},
@@ -17158,7 +17158,7 @@ var decaydata = [
 	Electron_energy:6.070800e-01,
 	Photon_energy:1.855000e-02,
 	DCC_ing:0,
-	DCC_ext:1.800000e-18,
+	DCC_ext:6.060000e-19,
 	Progenies:[
 		{name:"Cd-108",br:9.715000e-01,mode:"&beta;-"},
 		{name:"Pd-108",br:2.850000e-02,mode:"&beta;+ & EC"},
@@ -17186,7 +17186,7 @@ var decaydata = [
 	Electron_energy:4.802800e-01,
 	Photon_energy:6.258000e-02,
 	DCC_ing:0,
-	DCC_ext:2.270000e-18,
+	DCC_ext:1.370000e-18,
 	Progenies:[
 		{name:"Rh-108",br:1,mode:"&beta;-"},
 	]
@@ -17204,7 +17204,7 @@ var decaydata = [
 	Electron_energy:1.820940e+00,
 	Photon_energy:3.171600e-01,
 	DCC_ing:0,
-	DCC_ext:1.490000e-17,
+	DCC_ext:9.630000e-18,
 	Progenies:[
 		{name:"Pd-108",br:1,mode:"&beta;-"},
 	]
@@ -17231,7 +17231,7 @@ var decaydata = [
 	Electron_energy:3.263100e-01,
 	Photon_energy:1.530720e+00,
 	DCC_ing:0,
-	DCC_ext:4.910000e-17,
+	DCC_ext:4.660000e-17,
 	Progenies:[
 		{name:"Cd-107",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17249,7 +17249,7 @@ var decaydata = [
 	Electron_energy:8.697000e-02,
 	Photon_energy:3.370000e-02,
 	DCC_ing:6.200000e-11,
-	DCC_ext:2.250000e-19,
+	DCC_ext:2.130000e-19,
 	Progenies:[
 		{name:"Ag-107",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17267,7 +17267,7 @@ var decaydata = [
 	Electron_energy:1.070350e+00,
 	Photon_energy:3.453200e-01,
 	DCC_ing:0,
-	DCC_ext:1.340000e-17,
+	DCC_ext:1.050000e-17,
 	Progenies:[
 		{name:"Rh-107",br:1,mode:"&beta;-"},
 	]
@@ -17285,7 +17285,7 @@ var decaydata = [
 	Electron_energy:4.406700e-01,
 	Photon_energy:3.132600e-01,
 	DCC_ing:2.400000e-11,
-	DCC_ext:9.330000e-18,
+	DCC_ext:8.280000e-18,
 	Progenies:[
 		{name:"Pd-107",br:1,mode:"&beta;-"},
 	]
@@ -17303,7 +17303,7 @@ var decaydata = [
 	Electron_energy:9.580000e-03,
 	Photon_energy:0,
 	DCC_ing:3.700000e-11,
-	DCC_ext:6.820000e-22,
+	DCC_ext:2.580000e-26,
 	Progenies:[
 		{name:"Ag-107",br:1,mode:"&beta;-"},
 	]
@@ -17330,7 +17330,7 @@ var decaydata = [
 	Electron_energy:1.278700e-01,
 	Photon_energy:1.209140e+00,
 	DCC_ing:0,
-	DCC_ext:3.560000e-17,
+	DCC_ext:3.420000e-17,
 	Progenies:[
 		{name:"In-106m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17348,7 +17348,7 @@ var decaydata = [
 	Electron_energy:1.588870e+00,
 	Photon_energy:2.824300e+00,
 	DCC_ing:0,
-	DCC_ext:9.560000e-17,
+	DCC_ext:8.810000e-17,
 	Progenies:[
 		{name:"Cd-106",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17366,7 +17366,7 @@ var decaydata = [
 	Electron_energy:1.084350e+00,
 	Photon_energy:3.554120e+00,
 	DCC_ing:0,
-	DCC_ext:1.120000e-16,
+	DCC_ext:1.050000e-16,
 	Progenies:[
 		{name:"Cd-106",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17384,7 +17384,7 @@ var decaydata = [
 	Electron_energy:4.966600e-01,
 	Photon_energy:6.996400e-01,
 	DCC_ing:3.200000e-11,
-	DCC_ext:2.130000e-17,
+	DCC_ext:1.960000e-17,
 	Progenies:[
 		{name:"Pd-106",br:9.900000e-01,mode:"&beta;+ & EC"},
 		{name:"Cd-106",br:1.000000e-02,mode:"&beta;-"},
@@ -17403,7 +17403,7 @@ var decaydata = [
 	Electron_energy:1.311000e-02,
 	Photon_energy:2.809120e+00,
 	DCC_ing:1.500000e-09,
-	DCC_ext:8.670000e-17,
+	DCC_ext:8.390000e-17,
 	Progenies:[
 		{name:"Pd-106",br:1,mode:"EC"},
 	]
@@ -17430,7 +17430,7 @@ var decaydata = [
 	Electron_energy:3.492200e-01,
 	Photon_energy:2.852580e+00,
 	DCC_ing:1.600000e-10,
-	DCC_ext:8.940000e-17,
+	DCC_ext:8.590000e-17,
 	Progenies:[
 		{name:"Pd-106",br:1,mode:"&beta;-"},
 	]
@@ -17448,7 +17448,7 @@ var decaydata = [
 	Electron_energy:1.003000e-02,
 	Photon_energy:0,
 	DCC_ing:7.000000e-09,
-	DCC_ext:8.640000e-22,
+	DCC_ext:4.560000e-26,
 	Progenies:[
 		{name:"Rh-106",br:1,mode:"&beta;-"},
 	]
@@ -17466,7 +17466,7 @@ var decaydata = [
 	Electron_energy:1.411140e+00,
 	Photon_energy:2.060600e-01,
 	DCC_ing:0,
-	DCC_ext:1.010000e-17,
+	DCC_ext:6.430000e-18,
 	Progenies:[
 		{name:"Pd-106",br:1,mode:"&beta;-"},
 	]
@@ -17493,7 +17493,7 @@ var decaydata = [
 	Electron_energy:1.035820e+00,
 	Photon_energy:1.930740e+00,
 	DCC_ing:0,
-	DCC_ext:6.200000e-17,
+	DCC_ext:5.740000e-17,
 	Progenies:[
 		{name:"Cd-105",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17511,7 +17511,7 @@ var decaydata = [
 	Electron_energy:2.166700e-01,
 	Photon_energy:1.299450e+00,
 	DCC_ing:0,
-	DCC_ext:4.240000e-17,
+	DCC_ext:4.050000e-17,
 	Progenies:[
 		{name:"Ag-105m",br:8.296300e-01,mode:"&beta;+ & EC"},
 		{name:"Ag-105",br:1.703700e-01,mode:"&beta;+ & EC"},
@@ -17530,7 +17530,7 @@ var decaydata = [
 	Electron_energy:2.520000e-02,
 	Photon_energy:1.260000e-03,
 	DCC_ing:0,
-	DCC_ext:2.790000e-20,
+	DCC_ext:2.690000e-20,
 	Progenies:[
 		{name:"Ag-105",br:9.966000e-01,mode:"IT"},
 		{name:"Pd-105",br:3.400000e-03,mode:"&beta;+ & EC"},
@@ -17549,7 +17549,7 @@ var decaydata = [
 	Electron_energy:1.915000e-02,
 	Photon_energy:5.138000e-01,
 	DCC_ing:4.700000e-10,
-	DCC_ext:1.400000e-17,
+	DCC_ext:1.350000e-17,
 	Progenies:[
 		{name:"Pd-105",br:1,mode:"EC"},
 	]
@@ -17567,7 +17567,7 @@ var decaydata = [
 	Electron_energy:1.270820e+00,
 	Photon_energy:7.981200e-01,
 	DCC_ing:0,
-	DCC_ext:2.740000e-17,
+	DCC_ext:2.350000e-17,
 	Progenies:[
 		{name:"Ru-105",br:1,mode:"&beta;-"},
 	]
@@ -17585,7 +17585,7 @@ var decaydata = [
 	Electron_energy:4.406000e-01,
 	Photon_energy:7.480200e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:2.290000e-17,
+	DCC_ext:2.150000e-17,
 	Progenies:[
 		{name:"Rh-105",br:1,mode:"&beta;-"},
 	]
@@ -17603,7 +17603,7 @@ var decaydata = [
 	Electron_energy:1.533100e-01,
 	Photon_energy:7.727000e-02,
 	DCC_ing:3.700000e-10,
-	DCC_ext:2.280000e-18,
+	DCC_ext:2.020000e-18,
 	Progenies:[
 		{name:"Pd-105",br:1,mode:"&beta;-"},
 	]
@@ -17630,7 +17630,7 @@ var decaydata = [
 	Electron_energy:3.059000e-02,
 	Photon_energy:2.512600e-01,
 	DCC_ing:5.400000e-11,
-	DCC_ext:6.310000e-18,
+	DCC_ext:6.040000e-18,
 	Progenies:[
 		{name:"Ag-104m",br:1,mode:"EC"},
 	]
@@ -17648,7 +17648,7 @@ var decaydata = [
 	Electron_energy:7.330700e-01,
 	Photon_energy:1.804670e+00,
 	DCC_ing:5.400000e-11,
-	DCC_ext:5.830000e-17,
+	DCC_ext:5.470000e-17,
 	Progenies:[
 		{name:"Pd-104",br:9.993000e-01,mode:"&beta;+ & EC"},
 		{name:"Ag-104",br:7.000000e-04,mode:"IT"},
@@ -17667,7 +17667,7 @@ var decaydata = [
 	Electron_energy:9.166000e-02,
 	Photon_energy:2.706580e+00,
 	DCC_ing:6.000000e-11,
-	DCC_ext:8.430000e-17,
+	DCC_ext:8.140000e-17,
 	Progenies:[
 		{name:"Pd-104",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17685,7 +17685,7 @@ var decaydata = [
 	Electron_energy:8.461000e-02,
 	Photon_energy:4.409000e-02,
 	DCC_ing:0,
-	DCC_ext:2.970000e-19,
+	DCC_ext:2.490000e-19,
 	Progenies:[
 		{name:"Rh-104",br:9.987000e-01,mode:"IT"},
 		{name:"Pd-104",br:1.300000e-03,mode:"&beta;-"},
@@ -17704,7 +17704,7 @@ var decaydata = [
 	Electron_energy:9.822500e-01,
 	Photon_energy:1.242000e-02,
 	DCC_ing:0,
-	DCC_ext:2.770000e-18,
+	DCC_ext:5.830000e-19,
 	Progenies:[
 		{name:"Pd-104",br:9.955000e-01,mode:"&beta;-"},
 		{name:"Ru-104",br:4.500000e-03,mode:"EC"},
@@ -17732,7 +17732,7 @@ var decaydata = [
 	Electron_energy:1.601360e+00,
 	Photon_energy:2.245290e+00,
 	DCC_ing:8.000000e-11,
-	DCC_ext:7.890000e-17,
+	DCC_ext:7.190000e-17,
 	Progenies:[
 		{name:"Ru-104",br:1,mode:"&beta;-"},
 	]
@@ -17759,7 +17759,7 @@ var decaydata = [
 	Electron_energy:1.540410e+00,
 	Photon_energy:2.752790e+00,
 	DCC_ing:0,
-	DCC_ext:9.160000e-17,
+	DCC_ext:8.440000e-17,
 	Progenies:[
 		{name:"Cd-103",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17777,7 +17777,7 @@ var decaydata = [
 	Electron_energy:3.635600e-01,
 	Photon_energy:2.089140e+00,
 	DCC_ing:0,
-	DCC_ext:6.970000e-17,
+	DCC_ext:6.640000e-17,
 	Progenies:[
 		{name:"Ag-103",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17795,7 +17795,7 @@ var decaydata = [
 	Electron_energy:1.972500e-01,
 	Photon_energy:8.439600e-01,
 	DCC_ing:4.300000e-11,
-	DCC_ext:2.500000e-17,
+	DCC_ext:2.380000e-17,
 	Progenies:[
 		{name:"Pd-103",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17813,7 +17813,7 @@ var decaydata = [
 	Electron_energy:5.810000e-03,
 	Photon_energy:1.457000e-02,
 	DCC_ing:1.900000e-10,
-	DCC_ext:8.220000e-21,
+	DCC_ext:8.380000e-21,
 	Progenies:[
 		{name:"Rh-103m",br:9.987500e-01,mode:"EC"},
 		{name:"Rh-103",br:1.251200e-03,mode:"EC"},
@@ -17832,7 +17832,7 @@ var decaydata = [
 	Electron_energy:6.604000e-02,
 	Photon_energy:4.961600e-01,
 	DCC_ing:7.300000e-10,
-	DCC_ext:1.440000e-17,
+	DCC_ext:1.390000e-17,
 	Progenies:[
 		{name:"Rh-103m",br:9.875500e-01,mode:"&beta;-"},
 		{name:"Rh-103",br:1.245300e-02,mode:"&beta;-"},
@@ -17851,7 +17851,7 @@ var decaydata = [
 	Electron_energy:3.768000e-02,
 	Photon_energy:1.720000e-03,
 	DCC_ing:3.800000e-12,
-	DCC_ext:6.620000e-22,
+	DCC_ext:6.700000e-22,
 	Progenies:[
 		{name:"Rh-103",br:1,mode:"IT"},
 	]
@@ -17878,7 +17878,7 @@ var decaydata = [
 	Electron_energy:7.558000e-02,
 	Photon_energy:8.380300e-01,
 	DCC_ing:0,
-	DCC_ext:2.460000e-17,
+	DCC_ext:2.370000e-17,
 	Progenies:[
 		{name:"Ag-102m",br:9.462400e-01,mode:"&beta;+ & EC"},
 		{name:"Ag-102",br:5.376200e-02,mode:"&beta;+ & EC"},
@@ -17897,7 +17897,7 @@ var decaydata = [
 	Electron_energy:3.963800e-01,
 	Photon_energy:1.993290e+00,
 	DCC_ing:0,
-	DCC_ext:6.780000e-17,
+	DCC_ext:6.440000e-17,
 	Progenies:[
 		{name:"Pd-102",br:5.100000e-01,mode:"&beta;+ & EC"},
 		{name:"Ag-102",br:4.900000e-01,mode:"IT"},
@@ -17916,7 +17916,7 @@ var decaydata = [
 	Electron_energy:8.429900e-01,
 	Photon_energy:3.409180e+00,
 	DCC_ing:4.000000e-11,
-	DCC_ext:1.100000e-16,
+	DCC_ext:1.050000e-16,
 	Progenies:[
 		{name:"Pd-102",br:1,mode:"&beta;+ & EC"},
 	]
@@ -17934,7 +17934,7 @@ var decaydata = [
 	Electron_energy:1.249000e-02,
 	Photon_energy:2.153560e+00,
 	DCC_ing:2.600000e-09,
-	DCC_ext:6.510000e-17,
+	DCC_ext:6.300000e-17,
 	Progenies:[
 		{name:"Ru-102",br:9.976700e-01,mode:"&beta;+ & EC"},
 		{name:"Rh-102",br:2.330000e-03,mode:"IT"},
@@ -17953,7 +17953,7 @@ var decaydata = [
 	Electron_energy:1.717200e-01,
 	Photon_energy:5.059700e-01,
 	DCC_ing:1.200000e-09,
-	DCC_ext:1.490000e-17,
+	DCC_ext:1.420000e-17,
 	Progenies:[
 		{name:"Ru-102",br:7.800000e-01,mode:"&beta;+ & EC"},
 		{name:"Pd-102",br:2.200000e-01,mode:"&beta;-"},
@@ -17981,7 +17981,7 @@ var decaydata = [
 	Electron_energy:7.902000e-01,
 	Photon_energy:2.474420e+00,
 	DCC_ing:0,
-	DCC_ext:8.270000e-17,
+	DCC_ext:7.800000e-17,
 	Progenies:[
 		{name:"Ru-102",br:9.800000e-01,mode:"&beta;-"},
 		{name:"Tc-102",br:2.000000e-02,mode:"IT"},
@@ -18000,7 +18000,7 @@ var decaydata = [
 	Electron_energy:3.508500e-01,
 	Photon_energy:1.854000e-02,
 	DCC_ing:0,
-	DCC_ext:1.040000e-18,
+	DCC_ext:4.500000e-19,
 	Progenies:[
 		{name:"Tc-102",br:1,mode:"&beta;-"},
 	]
@@ -18018,7 +18018,7 @@ var decaydata = [
 	Electron_energy:1.944100e+00,
 	Photon_energy:8.076000e-02,
 	DCC_ing:0,
-	DCC_ext:8.800000e-18,
+	DCC_ext:3.250000e-18,
 	Progenies:[
 		{name:"Ru-102",br:1,mode:"&beta;-"},
 	]
@@ -18045,7 +18045,7 @@ var decaydata = [
 	Electron_energy:1.068540e+00,
 	Photon_energy:2.485300e+00,
 	DCC_ing:0,
-	DCC_ext:8.170000e-17,
+	DCC_ext:7.630000e-17,
 	Progenies:[
 		{name:"Ag-101",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18063,7 +18063,7 @@ var decaydata = [
 	Electron_energy:8.395500e-01,
 	Photon_energy:1.570310e+00,
 	DCC_ing:0,
-	DCC_ext:4.910000e-17,
+	DCC_ext:4.560000e-17,
 	Progenies:[
 		{name:"Pd-101",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18081,7 +18081,7 @@ var decaydata = [
 	Electron_energy:3.277000e-02,
 	Photon_energy:3.517700e-01,
 	DCC_ing:9.400000e-11,
-	DCC_ext:9.670000e-18,
+	DCC_ext:9.320000e-18,
 	Progenies:[
 		{name:"Rh-101m",br:9.973000e-01,mode:"&beta;+ & EC"},
 		{name:"Rh-101",br:2.700000e-03,mode:"&beta;+ & EC"},
@@ -18100,7 +18100,7 @@ var decaydata = [
 	Electron_energy:1.993000e-02,
 	Photon_energy:2.876700e-01,
 	DCC_ing:2.200000e-10,
-	DCC_ext:7.420000e-18,
+	DCC_ext:7.160000e-18,
 	Progenies:[
 		{name:"Ru-101",br:9.360000e-01,mode:"EC"},
 		{name:"Rh-101",br:6.400000e-02,mode:"IT"},
@@ -18119,7 +18119,7 @@ var decaydata = [
 	Electron_energy:2.665000e-02,
 	Photon_energy:2.878100e-01,
 	DCC_ing:5.500000e-10,
-	DCC_ext:6.500000e-18,
+	DCC_ext:6.200000e-18,
 	Progenies:[
 		{name:"Ru-101",br:1,mode:"EC"},
 	]
@@ -18137,7 +18137,7 @@ var decaydata = [
 	Electron_energy:5.524000e-01,
 	Photon_energy:1.470590e+00,
 	DCC_ing:4.100000e-11,
-	DCC_ext:4.850000e-17,
+	DCC_ext:4.570000e-17,
 	Progenies:[
 		{name:"Tc-101",br:1,mode:"&beta;-"},
 	]
@@ -18155,7 +18155,7 @@ var decaydata = [
 	Electron_energy:4.724500e-01,
 	Photon_energy:3.367200e-01,
 	DCC_ing:1.900000e-11,
-	DCC_ext:1.000000e-17,
+	DCC_ext:8.900000e-18,
 	Progenies:[
 		{name:"Ru-101",br:1,mode:"&beta;-"},
 	]
@@ -18182,7 +18182,7 @@ var decaydata = [
 	Electron_energy:1.906810e+00,
 	Photon_energy:2.824820e+00,
 	DCC_ing:0,
-	DCC_ext:9.490000e-17,
+	DCC_ext:8.640000e-17,
 	Progenies:[
 		{name:"Pd-100",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18200,7 +18200,7 @@ var decaydata = [
 	Electron_energy:4.546000e-02,
 	Photon_energy:1.231400e-01,
 	DCC_ing:9.400000e-10,
-	DCC_ext:1.500000e-18,
+	DCC_ext:1.280000e-18,
 	Progenies:[
 		{name:"Rh-100",br:1,mode:"EC"},
 	]
@@ -18218,7 +18218,7 @@ var decaydata = [
 	Electron_energy:8.017000e-02,
 	Photon_energy:6.370000e-02,
 	DCC_ing:0,
-	DCC_ext:1.260000e-18,
+	DCC_ext:1.200000e-18,
 	Progenies:[
 		{name:"Rh-100",br:9.830000e-01,mode:"IT"},
 		{name:"Ru-100",br:1.700000e-02,mode:"&beta;+ & EC"},
@@ -18237,7 +18237,7 @@ var decaydata = [
 	Electron_energy:4.943000e-02,
 	Photon_energy:2.742530e+00,
 	DCC_ing:7.100000e-10,
-	DCC_ext:9.100000e-17,
+	DCC_ext:8.750000e-17,
 	Progenies:[
 		{name:"Ru-100",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18264,7 +18264,7 @@ var decaydata = [
 	Electron_energy:1.307600e+00,
 	Photon_energy:2.309160e+00,
 	DCC_ing:0,
-	DCC_ext:7.520000e-17,
+	DCC_ext:6.950000e-17,
 	Progenies:[
 		{name:"Pd-99",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18282,7 +18282,7 @@ var decaydata = [
 	Electron_energy:4.498400e-01,
 	Photon_energy:1.283260e+00,
 	DCC_ing:0,
-	DCC_ext:3.960000e-17,
+	DCC_ext:3.730000e-17,
 	Progenies:[
 		{name:"Rh-99m",br:9.664700e-01,mode:"&beta;+ & EC"},
 		{name:"Rh-99",br:3.352900e-02,mode:"&beta;+ & EC"},
@@ -18301,7 +18301,7 @@ var decaydata = [
 	Electron_energy:3.674000e-02,
 	Photon_energy:6.510800e-01,
 	DCC_ing:6.600000e-11,
-	DCC_ext:1.890000e-17,
+	DCC_ext:1.820000e-17,
 	Progenies:[
 		{name:"Ru-99",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18319,7 +18319,7 @@ var decaydata = [
 	Electron_energy:6.114000e-02,
 	Photon_energy:5.626900e-01,
 	DCC_ing:5.100000e-10,
-	DCC_ext:1.550000e-17,
+	DCC_ext:1.490000e-17,
 	Progenies:[
 		{name:"Ru-99",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18337,7 +18337,7 @@ var decaydata = [
 	Electron_energy:1.414750e+00,
 	Photon_energy:7.566900e-01,
 	DCC_ing:0,
-	DCC_ext:2.990000e-17,
+	DCC_ext:2.530000e-17,
 	Progenies:[
 		{name:"Mo-99",br:9.800000e-01,mode:"&beta;-"},
 		{name:"Nb-99",br:2.000000e-02,mode:"IT"},
@@ -18356,7 +18356,7 @@ var decaydata = [
 	Electron_energy:1.513220e+00,
 	Photon_energy:1.742500e-01,
 	DCC_ing:0,
-	DCC_ext:7.580000e-18,
+	DCC_ext:3.730000e-18,
 	Progenies:[
 		{name:"Mo-99",br:1,mode:"&beta;-"},
 	]
@@ -18374,7 +18374,7 @@ var decaydata = [
 	Electron_energy:3.928800e-01,
 	Photon_energy:1.484100e-01,
 	DCC_ing:6.000000e-10,
-	DCC_ext:5.070000e-18,
+	DCC_ext:4.260000e-18,
 	Progenies:[
 		{name:"Tc-99m",br:8.773000e-01,mode:"&beta;-"},
 		{name:"Tc-99",br:1.227000e-01,mode:"&beta;-"},
@@ -18393,7 +18393,7 @@ var decaydata = [
 	Electron_energy:1.618000e-02,
 	Photon_energy:1.265900e-01,
 	DCC_ing:2.200000e-11,
-	DCC_ext:2.750000e-18,
+	DCC_ext:2.600000e-18,
 	Progenies:[
 		{name:"Tc-99",br:9.999600e-01,mode:"IT"},
 		{name:"Ru-99",br:3.700000e-05,mode:"&beta;-"},
@@ -18412,7 +18412,7 @@ var decaydata = [
 	Electron_energy:1.012500e-01,
 	Photon_energy:0,
 	DCC_ing:6.400000e-10,
-	DCC_ext:1.010000e-19,
+	DCC_ext:5.330000e-22,
 	Progenies:[
 		{name:"Ru-99",br:1,mode:"&beta;-"},
 	]
@@ -18439,7 +18439,7 @@ var decaydata = [
 	Electron_energy:4.548000e-02,
 	Photon_energy:4.153900e-01,
 	DCC_ing:0,
-	DCC_ext:1.110000e-17,
+	DCC_ext:1.060000e-17,
 	Progenies:[
 		{name:"Rh-98",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18457,7 +18457,7 @@ var decaydata = [
 	Electron_energy:1.337060e+00,
 	Photon_energy:1.811500e+00,
 	DCC_ing:0,
-	DCC_ext:5.840000e-17,
+	DCC_ext:5.330000e-17,
 	Progenies:[
 		{name:"Ru-98",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18475,7 +18475,7 @@ var decaydata = [
 	Electron_energy:1.415200e-01,
 	Photon_energy:1.412720e+00,
 	DCC_ing:2.000000e-09,
-	DCC_ext:4.300000e-17,
+	DCC_ext:4.150000e-17,
 	Progenies:[
 		{name:"Ru-98",br:1,mode:"&beta;-"},
 	]
@@ -18502,7 +18502,7 @@ var decaydata = [
 	Electron_energy:7.635800e-01,
 	Photon_energy:2.817700e+00,
 	DCC_ing:0,
-	DCC_ext:9.140000e-17,
+	DCC_ext:8.680000e-17,
 	Progenies:[
 		{name:"Mo-98",br:1,mode:"&beta;-"},
 	]
@@ -18529,7 +18529,7 @@ var decaydata = [
 	Electron_energy:7.524400e-01,
 	Photon_energy:2.381280e+00,
 	DCC_ing:0,
-	DCC_ext:7.750000e-17,
+	DCC_ext:7.300000e-17,
 	Progenies:[
 		{name:"Rh-97",br:9.883800e-01,mode:"&beta;+ & EC"},
 		{name:"Rh-97m",br:1.162200e-02,mode:"&beta;+ & EC"},
@@ -18548,7 +18548,7 @@ var decaydata = [
 	Electron_energy:1.991900e-01,
 	Photon_energy:2.201690e+00,
 	DCC_ing:0,
-	DCC_ext:7.360000e-17,
+	DCC_ext:7.040000e-17,
 	Progenies:[
 		{name:"Ru-97",br:9.440000e-01,mode:"&beta;+ & EC"},
 		{name:"Rh-97",br:5.600000e-02,mode:"IT"},
@@ -18567,7 +18567,7 @@ var decaydata = [
 	Electron_energy:5.211400e-01,
 	Photon_energy:1.444830e+00,
 	DCC_ing:0,
-	DCC_ext:4.470000e-17,
+	DCC_ext:4.220000e-17,
 	Progenies:[
 		{name:"Ru-97",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18585,7 +18585,7 @@ var decaydata = [
 	Electron_energy:1.318000e-02,
 	Photon_energy:2.407700e-01,
 	DCC_ing:1.500000e-10,
-	DCC_ext:5.830000e-18,
+	DCC_ext:5.600000e-18,
 	Progenies:[
 		{name:"Tc-97",br:9.995800e-01,mode:"EC"},
 		{name:"Tc-97m",br:4.217900e-04,mode:"EC"},
@@ -18604,7 +18604,7 @@ var decaydata = [
 	Electron_energy:8.686000e-02,
 	Photon_energy:9.550000e-03,
 	DCC_ing:5.500000e-10,
-	DCC_ext:7.600000e-21,
+	DCC_ext:7.110000e-21,
 	Progenies:[
 		{name:"Tc-97",br:1,mode:"IT"},
 	]
@@ -18622,7 +18622,7 @@ var decaydata = [
 	Electron_energy:5.540000e-03,
 	Photon_energy:1.136000e-02,
 	DCC_ing:6.800000e-11,
-	DCC_ext:2.260000e-21,
+	DCC_ext:2.170000e-21,
 	Progenies:[
 		{name:"Mo-97",br:1,mode:"EC"},
 	]
@@ -18640,7 +18640,7 @@ var decaydata = [
 	Electron_energy:7.212100e-01,
 	Photon_energy:8.792300e-01,
 	DCC_ing:2.100000e-09,
-	DCC_ext:2.860000e-17,
+	DCC_ext:2.630000e-17,
 	Progenies:[
 		{name:"Nb-97",br:1,mode:"&beta;-"},
 	]
@@ -18658,7 +18658,7 @@ var decaydata = [
 	Electron_energy:4.683200e-01,
 	Photon_energy:6.650000e-01,
 	DCC_ing:6.800000e-11,
-	DCC_ext:2.090000e-17,
+	DCC_ext:1.950000e-17,
 	Progenies:[
 		{name:"Mo-97",br:1,mode:"&beta;-"},
 	]
@@ -18685,7 +18685,7 @@ var decaydata = [
 	Electron_energy:2.257000e-01,
 	Photon_energy:1.440270e+00,
 	DCC_ing:0,
-	DCC_ext:4.330000e-17,
+	DCC_ext:4.150000e-17,
 	Progenies:[
 		{name:"Rh-96m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18703,7 +18703,7 @@ var decaydata = [
 	Electron_energy:5.672900e-01,
 	Photon_energy:1.281850e+00,
 	DCC_ing:0,
-	DCC_ext:4.220000e-17,
+	DCC_ext:3.940000e-17,
 	Progenies:[
 		{name:"Rh-96",br:6.000000e-01,mode:"IT"},
 		{name:"Ru-96",br:4.000000e-01,mode:"&beta;+ & EC"},
@@ -18722,7 +18722,7 @@ var decaydata = [
 	Electron_energy:7.419300e-01,
 	Photon_energy:3.926560e+00,
 	DCC_ing:0,
-	DCC_ext:1.240000e-16,
+	DCC_ext:1.180000e-16,
 	Progenies:[
 		{name:"Ru-96",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18749,7 +18749,7 @@ var decaydata = [
 	Electron_energy:2.689000e-02,
 	Photon_energy:4.799000e-02,
 	DCC_ing:1.200000e-11,
-	DCC_ext:1.310000e-18,
+	DCC_ext:1.270000e-18,
 	Progenies:[
 		{name:"Tc-96",br:9.800000e-01,mode:"IT"},
 		{name:"Mo-96",br:2.000000e-02,mode:"&beta;+ & EC"},
@@ -18768,7 +18768,7 @@ var decaydata = [
 	Electron_energy:8.870000e-03,
 	Photon_energy:2.503200e+00,
 	DCC_ing:1.100000e-09,
-	DCC_ext:7.720000e-17,
+	DCC_ext:7.480000e-17,
 	Progenies:[
 		{name:"Mo-96",br:1,mode:"EC"},
 	]
@@ -18786,7 +18786,7 @@ var decaydata = [
 	Electron_energy:2.534400e-01,
 	Photon_energy:2.461440e+00,
 	DCC_ing:1.100000e-09,
-	DCC_ext:7.660000e-17,
+	DCC_ext:7.380000e-17,
 	Progenies:[
 		{name:"Mo-96",br:1,mode:"&beta;-"},
 	]
@@ -18813,7 +18813,7 @@ var decaydata = [
 	Electron_energy:1.821900e-01,
 	Photon_energy:8.972500e-01,
 	DCC_ing:0,
-	DCC_ext:2.920000e-17,
+	DCC_ext:2.780000e-17,
 	Progenies:[
 		{name:"Rh-95",br:8.800000e-01,mode:"IT"},
 		{name:"Ru-95",br:1.200000e-01,mode:"&beta;+ & EC"},
@@ -18832,7 +18832,7 @@ var decaydata = [
 	Electron_energy:8.972500e-01,
 	Photon_energy:2.560330e+00,
 	DCC_ing:0,
-	DCC_ext:8.410000e-17,
+	DCC_ext:7.920000e-17,
 	Progenies:[
 		{name:"Ru-95",br:1,mode:"&beta;+ & EC"},
 	]
@@ -18850,7 +18850,7 @@ var decaydata = [
 	Electron_energy:8.308000e-02,
 	Photon_energy:1.241860e+00,
 	DCC_ing:0,
-	DCC_ext:3.810000e-17,
+	DCC_ext:3.670000e-17,
 	Progenies:[
 		{name:"Tc-95",br:9.738700e-01,mode:"&beta;+ & EC"},
 		{name:"Tc-95m",br:2.613100e-02,mode:"&beta;+ & EC"},
@@ -18869,7 +18869,7 @@ var decaydata = [
 	Electron_energy:1.544000e-02,
 	Photon_energy:6.887400e-01,
 	DCC_ing:5.600000e-10,
-	DCC_ext:1.990000e-17,
+	DCC_ext:1.930000e-17,
 	Progenies:[
 		{name:"Mo-95",br:9.612000e-01,mode:"&beta;+ & EC"},
 		{name:"Tc-95",br:3.880000e-02,mode:"IT"},
@@ -18888,7 +18888,7 @@ var decaydata = [
 	Electron_energy:6.850000e-03,
 	Photon_energy:7.964700e-01,
 	DCC_ing:1.800000e-10,
-	DCC_ext:2.410000e-17,
+	DCC_ext:2.340000e-17,
 	Progenies:[
 		{name:"Mo-95",br:1,mode:"EC"},
 	]
@@ -18906,7 +18906,7 @@ var decaydata = [
 	Electron_energy:1.428780e+00,
 	Photon_energy:1.108050e+00,
 	DCC_ing:4.600000e-11,
-	DCC_ext:4.330000e-17,
+	DCC_ext:3.800000e-17,
 	Progenies:[
 		{name:"Zr-95",br:1,mode:"&beta;-"},
 	]
@@ -18924,7 +18924,7 @@ var decaydata = [
 	Electron_energy:1.185200e-01,
 	Photon_energy:7.321200e-01,
 	DCC_ing:9.500000e-10,
-	DCC_ext:2.250000e-17,
+	DCC_ext:2.170000e-17,
 	Progenies:[
 		{name:"Nb-95",br:9.892000e-01,mode:"&beta;-"},
 		{name:"Nb-95m",br:1.080200e-02,mode:"&beta;-"},
@@ -18943,7 +18943,7 @@ var decaydata = [
 	Electron_energy:1.799800e-01,
 	Photon_energy:6.967000e-02,
 	DCC_ing:5.600000e-10,
-	DCC_ext:1.640000e-18,
+	DCC_ext:1.540000e-18,
 	Progenies:[
 		{name:"Nb-95",br:9.440000e-01,mode:"IT"},
 		{name:"Mo-95",br:5.600000e-02,mode:"&beta;-"},
@@ -18962,7 +18962,7 @@ var decaydata = [
 	Electron_energy:4.456000e-02,
 	Photon_energy:7.644900e-01,
 	DCC_ing:5.800000e-10,
-	DCC_ext:2.350000e-17,
+	DCC_ext:2.270000e-17,
 	Progenies:[
 		{name:"Mo-95",br:1,mode:"&beta;-"},
 	]
@@ -18989,7 +18989,7 @@ var decaydata = [
 	Electron_energy:2.901160e+00,
 	Photon_energy:3.763370e+00,
 	DCC_ing:0,
-	DCC_ext:1.330000e-16,
+	DCC_ext:1.180000e-16,
 	Progenies:[
 		{name:"Ru-94",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19007,7 +19007,7 @@ var decaydata = [
 	Electron_energy:8.460000e-03,
 	Photon_energy:5.196900e-01,
 	DCC_ing:9.400000e-11,
-	DCC_ext:1.480000e-17,
+	DCC_ext:1.440000e-17,
 	Progenies:[
 		{name:"Tc-94m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19025,7 +19025,7 @@ var decaydata = [
 	Electron_energy:7.543400e-01,
 	Photon_energy:1.956650e+00,
 	DCC_ing:1.000000e-10,
-	DCC_ext:6.290000e-17,
+	DCC_ext:5.910000e-17,
 	Progenies:[
 		{name:"Mo-94",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19043,7 +19043,7 @@ var decaydata = [
 	Electron_energy:4.754000e-02,
 	Photon_energy:2.660770e+00,
 	DCC_ing:2.000000e-10,
-	DCC_ext:8.190000e-17,
+	DCC_ext:7.930000e-17,
 	Progenies:[
 		{name:"Mo-94",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19061,7 +19061,7 @@ var decaydata = [
 	Electron_energy:3.564000e-02,
 	Photon_energy:1.168000e-02,
 	DCC_ing:0,
-	DCC_ext:1.420000e-19,
+	DCC_ext:1.340000e-19,
 	Progenies:[
 		{name:"Nb-94",br:9.950000e-01,mode:"IT"},
 		{name:"Mo-94",br:5.000000e-03,mode:"&beta;-"},
@@ -19080,7 +19080,7 @@ var decaydata = [
 	Electron_energy:1.684000e-01,
 	Photon_energy:1.558130e+00,
 	DCC_ing:1.700000e-09,
-	DCC_ext:4.820000e-17,
+	DCC_ext:4.650000e-17,
 	Progenies:[
 		{name:"Mo-94",br:1,mode:"&beta;-"},
 	]
@@ -19107,7 +19107,7 @@ var decaydata = [
 	Electron_energy:8.381000e-01,
 	Photon_energy:1.426970e+00,
 	DCC_ing:0,
-	DCC_ext:4.970000e-17,
+	DCC_ext:4.620000e-17,
 	Progenies:[
 		{name:"Y-94",br:1,mode:"&beta;-"},
 	]
@@ -19125,7 +19125,7 @@ var decaydata = [
 	Electron_energy:1.813290e+00,
 	Photon_energy:7.724500e-01,
 	DCC_ing:8.100000e-11,
-	DCC_ext:3.060000e-17,
+	DCC_ext:2.470000e-17,
 	Progenies:[
 		{name:"Zr-94",br:1,mode:"&beta;-"},
 	]
@@ -19152,7 +19152,7 @@ var decaydata = [
 	Electron_energy:1.015300e-01,
 	Photon_energy:9.522100e-01,
 	DCC_ing:2.500000e-11,
-	DCC_ext:3.200000e-17,
+	DCC_ext:3.080000e-17,
 	Progenies:[
 		{name:"Tc-93",br:7.660000e-01,mode:"IT"},
 		{name:"Mo-93",br:2.340000e-01,mode:"&beta;+ & EC"},
@@ -19171,7 +19171,7 @@ var decaydata = [
 	Electron_energy:4.359000e-02,
 	Photon_energy:1.568640e+00,
 	DCC_ing:5.500000e-11,
-	DCC_ext:5.190000e-17,
+	DCC_ext:5.000000e-17,
 	Progenies:[
 		{name:"Mo-93",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19189,7 +19189,7 @@ var decaydata = [
 	Electron_energy:1.045000e-01,
 	Photon_energy:2.318270e+00,
 	DCC_ing:1.100000e-10,
-	DCC_ext:7.460000e-17,
+	DCC_ext:7.200000e-17,
 	Progenies:[
 		{name:"Mo-93",br:9.988000e-01,mode:"IT"},
 		{name:"Nb-93",br:1.200000e-03,mode:"EC"},
@@ -19208,7 +19208,7 @@ var decaydata = [
 	Electron_energy:5.550000e-03,
 	Photon_energy:1.070000e-02,
 	DCC_ing:3.100000e-09,
-	DCC_ext:1.700000e-21,
+	DCC_ext:1.570000e-21,
 	Progenies:[
 		{name:"Nb-93m",br:8.800000e-01,mode:"EC"},
 		{name:"Nb-93",br:1.200000e-01,mode:"EC"},
@@ -19227,7 +19227,7 @@ var decaydata = [
 	Electron_energy:8.094200e-01,
 	Photon_energy:2.263650e+00,
 	DCC_ing:0,
-	DCC_ext:7.430000e-17,
+	DCC_ext:7.010000e-17,
 	Progenies:[
 		{name:"Y-93",br:1,mode:"&beta;-"},
 	]
@@ -19245,7 +19245,7 @@ var decaydata = [
 	Electron_energy:1.172120e+00,
 	Photon_energy:9.610000e-02,
 	DCC_ing:1.200000e-09,
-	DCC_ext:6.190000e-18,
+	DCC_ext:3.300000e-18,
 	Progenies:[
 		{name:"Zr-93",br:1,mode:"&beta;-"},
 	]
@@ -19263,7 +19263,7 @@ var decaydata = [
 	Electron_energy:1.941000e-02,
 	Photon_energy:0,
 	DCC_ing:1.100000e-09,
-	DCC_ext:4.840000e-21,
+	DCC_ext:1.020000e-24,
 	Progenies:[
 		{name:"Nb-93m",br:9.750000e-01,mode:"&beta;-"},
 		{name:"Nb-93",br:2.500000e-02,mode:"&beta;-"},
@@ -19282,7 +19282,7 @@ var decaydata = [
 	Electron_energy:2.944000e-02,
 	Photon_energy:2.000000e-03,
 	DCC_ing:1.200000e-10,
-	DCC_ext:3.040000e-22,
+	DCC_ext:2.800000e-22,
 	Progenies:[
 		{name:"Nb-93",br:1,mode:"IT"},
 	]
@@ -19309,7 +19309,7 @@ var decaydata = [
 	Electron_energy:7.939400e-01,
 	Photon_energy:2.084370e+00,
 	DCC_ing:0,
-	DCC_ext:6.260000e-17,
+	DCC_ext:5.880000e-17,
 	Progenies:[
 		{name:"Tc-92",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19327,7 +19327,7 @@ var decaydata = [
 	Electron_energy:1.798440e+00,
 	Photon_energy:3.827810e+00,
 	DCC_ing:0,
-	DCC_ext:1.250000e-16,
+	DCC_ext:1.160000e-16,
 	Progenies:[
 		{name:"Mo-92",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19354,7 +19354,7 @@ var decaydata = [
 	Electron_energy:6.470000e-03,
 	Photon_energy:9.688500e-01,
 	DCC_ing:0,
-	DCC_ext:3.020000e-17,
+	DCC_ext:2.930000e-17,
 	Progenies:[
 		{name:"Zr-92",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19372,7 +19372,7 @@ var decaydata = [
 	Electron_energy:7.850000e-03,
 	Photon_energy:1.505470e+00,
 	DCC_ing:0,
-	DCC_ext:4.600000e-17,
+	DCC_ext:4.450000e-17,
 	Progenies:[
 		{name:"Zr-92",br:1,mode:"EC"},
 	]
@@ -19390,7 +19390,7 @@ var decaydata = [
 	Electron_energy:2.025300e-01,
 	Photon_energy:1.336790e+00,
 	DCC_ing:4.300000e-10,
-	DCC_ext:4.480000e-17,
+	DCC_ext:4.290000e-17,
 	Progenies:[
 		{name:"Y-92",br:1,mode:"&beta;-"},
 	]
@@ -19408,7 +19408,7 @@ var decaydata = [
 	Electron_energy:1.449420e+00,
 	Photon_energy:2.516600e-01,
 	DCC_ing:4.900000e-10,
-	DCC_ext:1.220000e-17,
+	DCC_ext:8.270000e-18,
 	Progenies:[
 		{name:"Zr-92",br:1,mode:"&beta;-"},
 	]
@@ -19435,7 +19435,7 @@ var decaydata = [
 	Electron_energy:1.887090e+00,
 	Photon_energy:1.423050e+00,
 	DCC_ing:0,
-	DCC_ext:4.810000e-17,
+	DCC_ext:4.150000e-17,
 	Progenies:[
 		{name:"Mo-91m",br:9.797600e-01,mode:"&beta;+ & EC"},
 		{name:"Mo-91",br:2.024500e-02,mode:"&beta;+ & EC"},
@@ -19454,7 +19454,7 @@ var decaydata = [
 	Electron_energy:1.698500e+00,
 	Photon_energy:2.484650e+00,
 	DCC_ing:0,
-	DCC_ext:8.650000e-17,
+	DCC_ext:7.880000e-17,
 	Progenies:[
 		{name:"Mo-91",br:9.930200e-01,mode:"&beta;+ & EC"},
 		{name:"Mo-91m",br:6.978900e-03,mode:"&beta;+ & EC"},
@@ -19473,7 +19473,7 @@ var decaydata = [
 	Electron_energy:5.558700e-01,
 	Photon_energy:1.385720e+00,
 	DCC_ing:0,
-	DCC_ext:4.470000e-17,
+	DCC_ext:4.200000e-17,
 	Progenies:[
 		{name:"Mo-91",br:5.000000e-01,mode:"IT"},
 		{name:"Nb-91m",br:5.000000e-01,mode:"&beta;+ & EC"},
@@ -19492,7 +19492,7 @@ var decaydata = [
 	Electron_energy:1.450960e+00,
 	Photon_energy:9.772900e-01,
 	DCC_ing:0,
-	DCC_ext:3.270000e-17,
+	DCC_ext:2.810000e-17,
 	Progenies:[
 		{name:"Nb-91",br:9.996600e-01,mode:"&beta;+ & EC"},
 		{name:"Nb-91m",br:3.423200e-04,mode:"&beta;+ & EC"},
@@ -19511,7 +19511,7 @@ var decaydata = [
 	Electron_energy:9.630000e-02,
 	Photon_energy:3.399000e-02,
 	DCC_ing:0,
-	DCC_ext:8.090000e-19,
+	DCC_ext:7.810000e-19,
 	Progenies:[
 		{name:"Nb-91",br:9.660000e-01,mode:"IT"},
 		{name:"Zr-91",br:3.400000e-02,mode:"&beta;+ & EC"},
@@ -19530,7 +19530,7 @@ var decaydata = [
 	Electron_energy:5.780000e-03,
 	Photon_energy:1.181000e-02,
 	DCC_ing:0,
-	DCC_ext:4.810000e-20,
+	DCC_ext:4.630000e-20,
 	Progenies:[
 		{name:"Zr-91",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19548,7 +19548,7 @@ var decaydata = [
 	Electron_energy:6.549300e-01,
 	Photon_energy:7.071600e-01,
 	DCC_ing:6.500000e-10,
-	DCC_ext:2.360000e-17,
+	DCC_ext:2.160000e-17,
 	Progenies:[
 		{name:"Y-91m",br:5.824700e-01,mode:"&beta;-"},
 		{name:"Y-91",br:4.175300e-01,mode:"&beta;-"},
@@ -19567,7 +19567,7 @@ var decaydata = [
 	Electron_energy:2.793000e-02,
 	Photon_energy:5.282600e-01,
 	DCC_ing:1.100000e-11,
-	DCC_ext:1.550000e-17,
+	DCC_ext:1.500000e-17,
 	Progenies:[
 		{name:"Y-91",br:1,mode:"IT"},
 	]
@@ -19585,7 +19585,7 @@ var decaydata = [
 	Electron_energy:6.031800e-01,
 	Photon_energy:3.130000e-03,
 	DCC_ing:2.400000e-09,
-	DCC_ext:1.350000e-18,
+	DCC_ext:1.810000e-19,
 	Progenies:[
 		{name:"Zr-91",br:1,mode:"&beta;-"},
 	]
@@ -19612,7 +19612,7 @@ var decaydata = [
 	Electron_energy:2.107000e-01,
 	Photon_energy:8.331400e-01,
 	DCC_ing:2.200000e-10,
-	DCC_ext:2.320000e-17,
+	DCC_ext:2.220000e-17,
 	Progenies:[
 		{name:"Nb-90",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19630,7 +19630,7 @@ var decaydata = [
 	Electron_energy:4.031800e-01,
 	Photon_energy:4.213540e+00,
 	DCC_ing:1.200000e-09,
-	DCC_ext:1.420000e-16,
+	DCC_ext:1.360000e-16,
 	Progenies:[
 		{name:"Zr-90",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19648,7 +19648,7 @@ var decaydata = [
 	Electron_energy:4.696000e-02,
 	Photon_energy:6.353600e-01,
 	DCC_ing:1.700000e-10,
-	DCC_ext:1.750000e-17,
+	DCC_ext:1.690000e-17,
 	Progenies:[
 		{name:"Y-90",br:9.999800e-01,mode:"IT"},
 		{name:"Zr-90",br:1.800000e-05,mode:"&beta;-"},
@@ -19667,7 +19667,7 @@ var decaydata = [
 	Electron_energy:1.410410e+00,
 	Photon_energy:3.240620e+00,
 	DCC_ing:0,
-	DCC_ext:1.160000e-16,
+	DCC_ext:1.080000e-16,
 	Progenies:[
 		{name:"Sr-90",br:9.740000e-01,mode:"&beta;-"},
 		{name:"Rb-90",br:2.600000e-02,mode:"IT"},
@@ -19686,7 +19686,7 @@ var decaydata = [
 	Electron_energy:2.044290e+00,
 	Photon_energy:2.028570e+00,
 	DCC_ing:0,
-	DCC_ext:8.080000e-17,
+	DCC_ext:7.110000e-17,
 	Progenies:[
 		{name:"Sr-90",br:1,mode:"&beta;-"},
 	]
@@ -19704,7 +19704,7 @@ var decaydata = [
 	Electron_energy:1.957200e-01,
 	Photon_energy:0,
 	DCC_ing:2.800000e-08,
-	DCC_ext:2.640000e-19,
+	DCC_ext:3.220000e-21,
 	Progenies:[
 		{name:"Y-90",br:1,mode:"&beta;-"},
 	]
@@ -19722,7 +19722,7 @@ var decaydata = [
 	Electron_energy:9.331000e-01,
 	Photon_energy:0,
 	DCC_ing:2.700000e-09,
-	DCC_ext:2.260000e-18,
+	DCC_ext:2.090000e-19,
 	Progenies:[
 		{name:"Zr-90",br:1,mode:"&beta;-"},
 	]
@@ -19749,7 +19749,7 @@ var decaydata = [
 	Electron_energy:1.962040e+00,
 	Photon_energy:1.217270e+00,
 	DCC_ing:0,
-	DCC_ext:4.260000e-17,
+	DCC_ext:3.590000e-17,
 	Progenies:[
 		{name:"Nb-89",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19767,7 +19767,7 @@ var decaydata = [
 	Electron_energy:7.855100e-01,
 	Photon_energy:1.305800e+00,
 	DCC_ing:1.400000e-10,
-	DCC_ext:3.990000e-17,
+	DCC_ext:3.700000e-17,
 	Progenies:[
 		{name:"Zr-89m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19785,7 +19785,7 @@ var decaydata = [
 	Electron_energy:1.085930e+00,
 	Photon_energy:1.366790e+00,
 	DCC_ing:2.700000e-10,
-	DCC_ext:4.620000e-17,
+	DCC_ext:4.200000e-17,
 	Progenies:[
 		{name:"Zr-89",br:9.877200e-01,mode:"&beta;+ & EC"},
 		{name:"Zr-89m",br:1.227800e-02,mode:"&beta;+ & EC"},
@@ -19804,7 +19804,7 @@ var decaydata = [
 	Electron_energy:3.184000e-02,
 	Photon_energy:6.343900e-01,
 	DCC_ing:0,
-	DCC_ext:1.920000e-17,
+	DCC_ext:1.850000e-17,
 	Progenies:[
 		{name:"Zr-89",br:9.377000e-01,mode:"IT"},
 		{name:"Y-89",br:6.230000e-02,mode:"&beta;+ & EC"},
@@ -19823,7 +19823,7 @@ var decaydata = [
 	Electron_energy:1.019400e-01,
 	Photon_energy:1.158080e+00,
 	DCC_ing:7.900000e-10,
-	DCC_ext:3.580000e-17,
+	DCC_ext:3.450000e-17,
 	Progenies:[
 		{name:"Y-89",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19841,7 +19841,7 @@ var decaydata = [
 	Electron_energy:7.680000e-03,
 	Photon_energy:9.014000e-01,
 	DCC_ing:0,
-	DCC_ext:2.830000e-17,
+	DCC_ext:2.740000e-17,
 	Progenies:[
 		{name:"Y-89",br:1,mode:"IT"},
 	]
@@ -19859,7 +19859,7 @@ var decaydata = [
 	Electron_energy:1.370530e+00,
 	Photon_energy:1.931250e+00,
 	DCC_ing:0,
-	DCC_ext:6.900000e-17,
+	DCC_ext:6.300000e-17,
 	Progenies:[
 		{name:"Rb-89",br:1,mode:"&beta;-"},
 	]
@@ -19877,7 +19877,7 @@ var decaydata = [
 	Electron_energy:9.528300e-01,
 	Photon_energy:2.243040e+00,
 	DCC_ing:4.700000e-11,
-	DCC_ext:7.770000e-17,
+	DCC_ext:7.280000e-17,
 	Progenies:[
 		{name:"Sr-89",br:1,mode:"&beta;-"},
 	]
@@ -19895,7 +19895,7 @@ var decaydata = [
 	Electron_energy:5.845300e-01,
 	Photon_energy:8.000000e-05,
 	DCC_ing:2.600000e-09,
-	DCC_ext:1.200000e-18,
+	DCC_ext:7.910000e-20,
 	Progenies:[
 		{name:"Y-89",br:1,mode:"&beta;-"},
 	]
@@ -19922,7 +19922,7 @@ var decaydata = [
 	Electron_energy:1.458900e+00,
 	Photon_energy:4.106300e+00,
 	DCC_ing:0,
-	DCC_ext:1.320000e-16,
+	DCC_ext:1.240000e-16,
 	Progenies:[
 		{name:"Zr-88",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19940,7 +19940,7 @@ var decaydata = [
 	Electron_energy:1.455490e+00,
 	Photon_energy:4.218830e+00,
 	DCC_ing:6.300000e-11,
-	DCC_ext:1.330000e-16,
+	DCC_ext:1.260000e-16,
 	Progenies:[
 		{name:"Zr-88",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19958,7 +19958,7 @@ var decaydata = [
 	Electron_energy:1.603000e-02,
 	Photon_energy:3.917700e-01,
 	DCC_ing:4.500000e-10,
-	DCC_ext:1.070000e-17,
+	DCC_ext:1.030000e-17,
 	Progenies:[
 		{name:"Y-88",br:1,mode:"EC"},
 	]
@@ -19976,7 +19976,7 @@ var decaydata = [
 	Electron_energy:6.740000e-03,
 	Photon_energy:2.694950e+00,
 	DCC_ing:1.300000e-09,
-	DCC_ext:9.080000e-17,
+	DCC_ext:8.740000e-17,
 	Progenies:[
 		{name:"Sr-88",br:1,mode:"&beta;+ & EC"},
 	]
@@ -19994,7 +19994,7 @@ var decaydata = [
 	Electron_energy:3.688700e-01,
 	Photon_energy:1.953830e+00,
 	DCC_ing:0,
-	DCC_ext:6.850000e-17,
+	DCC_ext:6.510000e-17,
 	Progenies:[
 		{name:"Rb-88",br:1,mode:"&beta;-"},
 	]
@@ -20012,7 +20012,7 @@ var decaydata = [
 	Electron_energy:2.071960e+00,
 	Photon_energy:6.369600e-01,
 	DCC_ing:9.000000e-11,
-	DCC_ext:2.930000e-17,
+	DCC_ext:2.210000e-17,
 	Progenies:[
 		{name:"Sr-88",br:1,mode:"&beta;-"},
 	]
@@ -20039,7 +20039,7 @@ var decaydata = [
 	Electron_energy:1.770930e+00,
 	Photon_energy:1.220210e+00,
 	DCC_ing:0,
-	DCC_ext:3.920000e-17,
+	DCC_ext:3.360000e-17,
 	Progenies:[
 		{name:"Zr-87",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20057,7 +20057,7 @@ var decaydata = [
 	Electron_energy:8.217700e-01,
 	Photon_energy:9.270600e-01,
 	DCC_ing:0,
-	DCC_ext:2.920000e-17,
+	DCC_ext:2.660000e-17,
 	Progenies:[
 		{name:"Y-87m",br:9.970400e-01,mode:"&beta;+ & EC"},
 		{name:"Y-87",br:2.963600e-03,mode:"&beta;+ & EC"},
@@ -20076,7 +20076,7 @@ var decaydata = [
 	Electron_energy:7.941000e-02,
 	Photon_energy:3.071900e-01,
 	DCC_ing:0,
-	DCC_ext:8.510000e-18,
+	DCC_ext:8.220000e-18,
 	Progenies:[
 		{name:"Y-87",br:9.843000e-01,mode:"IT"},
 		{name:"Sr-87",br:1.570000e-02,mode:"&beta;+ & EC"},
@@ -20095,7 +20095,7 @@ var decaydata = [
 	Electron_energy:7.150000e-03,
 	Photon_energy:4.462200e-01,
 	DCC_ing:5.500000e-10,
-	DCC_ext:1.260000e-17,
+	DCC_ext:1.220000e-17,
 	Progenies:[
 		{name:"Sr-87m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20113,7 +20113,7 @@ var decaydata = [
 	Electron_energy:6.724000e-02,
 	Photon_energy:3.201600e-01,
 	DCC_ing:3.000000e-11,
-	DCC_ext:8.890000e-18,
+	DCC_ext:8.600000e-18,
 	Progenies:[
 		{name:"Sr-87",br:9.970000e-01,mode:"IT"},
 		{name:"Rb-87",br:3.000000e-03,mode:"EC"},
@@ -20132,7 +20132,7 @@ var decaydata = [
 	Electron_energy:1.328120e+00,
 	Photon_energy:7.919200e-01,
 	DCC_ing:0,
-	DCC_ext:3.010000e-17,
+	DCC_ext:2.580000e-17,
 	Progenies:[
 		{name:"Rb-87",br:1,mode:"&beta;-"},
 	]
@@ -20150,7 +20150,7 @@ var decaydata = [
 	Electron_energy:1.154000e-01,
 	Photon_energy:0,
 	DCC_ing:1.500000e-09,
-	DCC_ext:1.200000e-19,
+	DCC_ext:6.520000e-22,
 	Progenies:[
 		{name:"Sr-87",br:1,mode:"&beta;-"},
 	]
@@ -20177,7 +20177,7 @@ var decaydata = [
 	Electron_energy:3.103000e-02,
 	Photon_energy:2.952300e-01,
 	DCC_ing:8.600000e-10,
-	DCC_ext:7.160000e-18,
+	DCC_ext:6.890000e-18,
 	Progenies:[
 		{name:"Y-86",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20195,7 +20195,7 @@ var decaydata = [
 	Electron_energy:2.430000e-02,
 	Photon_energy:2.202900e-01,
 	DCC_ing:5.600000e-11,
-	DCC_ext:5.630000e-18,
+	DCC_ext:5.400000e-18,
 	Progenies:[
 		{name:"Y-86",br:9.931000e-01,mode:"IT"},
 		{name:"Sr-86",br:6.900000e-03,mode:"&beta;+ & EC"},
@@ -20214,7 +20214,7 @@ var decaydata = [
 	Electron_energy:2.178700e-01,
 	Photon_energy:3.577700e+00,
 	DCC_ing:9.600000e-10,
-	DCC_ext:1.150000e-16,
+	DCC_ext:1.110000e-16,
 	Progenies:[
 		{name:"Sr-86",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20232,7 +20232,7 @@ var decaydata = [
 	Electron_energy:9.970000e-03,
 	Photon_energy:5.460900e-01,
 	DCC_ing:0,
-	DCC_ext:1.610000e-17,
+	DCC_ext:1.560000e-17,
 	Progenies:[
 		{name:"Rb-86",br:1,mode:"IT"},
 	]
@@ -20250,7 +20250,7 @@ var decaydata = [
 	Electron_energy:6.679900e-01,
 	Photon_energy:9.304000e-02,
 	DCC_ing:2.800000e-09,
-	DCC_ext:4.440000e-18,
+	DCC_ext:3.000000e-18,
 	Progenies:[
 		{name:"Sr-86",br:9.999500e-01,mode:"&beta;-"},
 		{name:"Kr-86",br:5.200000e-05,mode:"EC"},
@@ -20287,7 +20287,7 @@ var decaydata = [
 	Electron_energy:1.325210e+00,
 	Photon_energy:1.471810e+00,
 	DCC_ing:0,
-	DCC_ext:4.720000e-17,
+	DCC_ext:4.250000e-17,
 	Progenies:[
 		{name:"Y-85m",br:9.684100e-01,mode:"&beta;+ & EC"},
 		{name:"Y-85",br:3.158800e-02,mode:"&beta;+ & EC"},
@@ -20306,7 +20306,7 @@ var decaydata = [
 	Electron_energy:5.765100e-01,
 	Photon_energy:1.324210e+00,
 	DCC_ing:0,
-	DCC_ext:4.270000e-17,
+	DCC_ext:4.000000e-17,
 	Progenies:[
 		{name:"Sr-85",br:9.600000e-01,mode:"&beta;+ & EC"},
 		{name:"Sr-85m",br:3.999800e-02,mode:"&beta;+ & EC"},
@@ -20325,7 +20325,7 @@ var decaydata = [
 	Electron_energy:4.881400e-01,
 	Photon_energy:1.079460e+00,
 	DCC_ing:0,
-	DCC_ext:3.250000e-17,
+	DCC_ext:3.060000e-17,
 	Progenies:[
 		{name:"Sr-85m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20343,7 +20343,7 @@ var decaydata = [
 	Electron_energy:1.296000e-02,
 	Photon_energy:2.177300e-01,
 	DCC_ing:6.100000e-12,
-	DCC_ext:5.470000e-18,
+	DCC_ext:5.250000e-18,
 	Progenies:[
 		{name:"Sr-85",br:8.660000e-01,mode:"IT"},
 		{name:"Rb-85",br:1.340000e-01,mode:"&beta;+ & EC"},
@@ -20362,7 +20362,7 @@ var decaydata = [
 	Electron_energy:8.900000e-03,
 	Photon_energy:5.001300e-01,
 	DCC_ing:5.600000e-10,
-	DCC_ext:1.430000e-17,
+	DCC_ext:1.390000e-17,
 	Progenies:[
 		{name:"Rb-85",br:1,mode:"EC"},
 	]
@@ -20380,7 +20380,7 @@ var decaydata = [
 	Electron_energy:1.038420e+00,
 	Photon_energy:6.604000e-02,
 	DCC_ing:0,
-	DCC_ext:4.690000e-18,
+	DCC_ext:2.280000e-18,
 	Progenies:[
 		{name:"Kr-85m",br:9.977900e-01,mode:"&beta;-"},
 		{name:"Kr-85",br:2.211200e-03,mode:"&beta;-"},
@@ -20399,7 +20399,7 @@ var decaydata = [
 	Electron_energy:2.549000e-01,
 	Photon_energy:1.574100e-01,
 	DCC_ing:0,
-	DCC_ext:4.080000e-18,
+	DCC_ext:3.560000e-18,
 	Progenies:[
 		{name:"Rb-85",br:7.860000e-01,mode:"&beta;-"},
 		{name:"Kr-85",br:2.140000e-01,mode:"IT"},
@@ -20418,7 +20418,7 @@ var decaydata = [
 	Electron_energy:2.506800e-01,
 	Photon_energy:2.230000e-03,
 	DCC_ing:0,
-	DCC_ext:4.380000e-19,
+	DCC_ext:6.970000e-20,
 	Progenies:[
 		{name:"Rb-85",br:1,mode:"&beta;-"},
 	]
@@ -20445,7 +20445,7 @@ var decaydata = [
 	Electron_energy:1.225250e+00,
 	Photon_energy:3.975080e+00,
 	DCC_ing:0,
-	DCC_ext:1.270000e-16,
+	DCC_ext:1.200000e-16,
 	Progenies:[
 		{name:"Sr-84",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20463,7 +20463,7 @@ var decaydata = [
 	Electron_energy:8.133000e-02,
 	Photon_energy:3.830500e-01,
 	DCC_ing:0,
-	DCC_ext:1.030000e-17,
+	DCC_ext:9.900000e-18,
 	Progenies:[
 		{name:"Rb-84",br:1,mode:"IT"},
 	]
@@ -20481,7 +20481,7 @@ var decaydata = [
 	Electron_energy:1.633400e-01,
 	Photon_energy:9.076900e-01,
 	DCC_ing:2.800000e-09,
-	DCC_ext:2.800000e-17,
+	DCC_ext:2.680000e-17,
 	Progenies:[
 		{name:"Kr-84",br:9.620000e-01,mode:"&beta;+ & EC"},
 		{name:"Sr-84",br:3.800000e-02,mode:"&beta;-"},
@@ -20509,7 +20509,7 @@ var decaydata = [
 	Electron_energy:8.982600e-01,
 	Photon_energy:2.768420e+00,
 	DCC_ing:0,
-	DCC_ext:9.100000e-17,
+	DCC_ext:8.600000e-17,
 	Progenies:[
 		{name:"Kr-84",br:1,mode:"&beta;-"},
 	]
@@ -20527,7 +20527,7 @@ var decaydata = [
 	Electron_energy:5.499400e-01,
 	Photon_energy:4.201700e-01,
 	DCC_ing:0,
-	DCC_ext:1.290000e-17,
+	DCC_ext:1.150000e-17,
 	Progenies:[
 		{name:"Br-84",br:1,mode:"&beta;-"},
 	]
@@ -20545,7 +20545,7 @@ var decaydata = [
 	Electron_energy:1.236410e+00,
 	Photon_energy:1.759460e+00,
 	DCC_ing:8.800000e-11,
-	DCC_ext:6.460000e-17,
+	DCC_ext:5.910000e-17,
 	Progenies:[
 		{name:"Kr-84",br:1,mode:"&beta;-"},
 	]
@@ -20572,7 +20572,7 @@ var decaydata = [
 	Electron_energy:8.176800e-01,
 	Photon_energy:8.369500e-01,
 	DCC_ing:0,
-	DCC_ext:2.590000e-17,
+	DCC_ext:2.320000e-17,
 	Progenies:[
 		{name:"Sr-83",br:6.000000e-01,mode:"&beta;+ & EC"},
 		{name:"Y-83",br:4.000000e-01,mode:"IT"},
@@ -20591,7 +20591,7 @@ var decaydata = [
 	Electron_energy:1.313820e+00,
 	Photon_energy:1.345750e+00,
 	DCC_ing:0,
-	DCC_ext:4.350000e-17,
+	DCC_ext:3.900000e-17,
 	Progenies:[
 		{name:"Sr-83",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20609,7 +20609,7 @@ var decaydata = [
 	Electron_energy:1.603800e-01,
 	Photon_energy:8.213000e-01,
 	DCC_ing:4.900000e-10,
-	DCC_ext:2.480000e-17,
+	DCC_ext:2.380000e-17,
 	Progenies:[
 		{name:"Rb-83",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20627,7 +20627,7 @@ var decaydata = [
 	Electron_energy:8.300000e-03,
 	Photon_energy:4.914300e-01,
 	DCC_ing:1.900000e-09,
-	DCC_ext:1.420000e-17,
+	DCC_ext:1.370000e-17,
 	Progenies:[
 		{name:"Kr-83m",br:7.429200e-01,mode:"EC"},
 		{name:"Kr-83",br:2.570800e-01,mode:"EC"},
@@ -20646,7 +20646,7 @@ var decaydata = [
 	Electron_energy:1.257010e+00,
 	Photon_energy:9.849300e-01,
 	DCC_ing:0,
-	DCC_ext:3.540000e-17,
+	DCC_ext:3.120000e-17,
 	Progenies:[
 		{name:"Br-83",br:1,mode:"&beta;-"},
 	]
@@ -20664,7 +20664,7 @@ var decaydata = [
 	Electron_energy:4.528200e-01,
 	Photon_energy:2.625410e+00,
 	DCC_ing:4.700000e-11,
-	DCC_ext:8.450000e-17,
+	DCC_ext:8.070000e-17,
 	Progenies:[
 		{name:"Br-83",br:1,mode:"&beta;-"},
 	]
@@ -20682,7 +20682,7 @@ var decaydata = [
 	Electron_energy:3.257500e-01,
 	Photon_energy:6.870000e-03,
 	DCC_ing:4.300000e-11,
-	DCC_ext:7.350000e-19,
+	DCC_ext:2.110000e-19,
 	Progenies:[
 		{name:"Kr-83m",br:9.984500e-01,mode:"&beta;-"},
 		{name:"Kr-83",br:1.551900e-03,mode:"&beta;-"},
@@ -20701,7 +20701,7 @@ var decaydata = [
 	Electron_energy:3.881000e-02,
 	Photon_energy:2.750000e-03,
 	DCC_ing:0,
-	DCC_ext:1.100000e-22,
+	DCC_ext:9.320000e-23,
 	Progenies:[
 		{name:"Kr-83",br:1,mode:"IT"},
 	]
@@ -20728,7 +20728,7 @@ var decaydata = [
 	Electron_energy:5.350000e-03,
 	Photon_energy:7.880000e-03,
 	DCC_ing:6.100000e-09,
-	DCC_ext:4.310000e-22,
+	DCC_ext:3.650000e-22,
 	Progenies:[
 		{name:"Rb-82",br:1,mode:"EC"},
 	]
@@ -20746,7 +20746,7 @@ var decaydata = [
 	Electron_energy:9.352000e-02,
 	Photon_energy:2.921150e+00,
 	DCC_ing:1.300000e-10,
-	DCC_ext:9.080000e-17,
+	DCC_ext:8.770000e-17,
 	Progenies:[
 		{name:"Kr-82",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20764,7 +20764,7 @@ var decaydata = [
 	Electron_energy:1.411230e+00,
 	Photon_energy:1.108300e+00,
 	DCC_ing:0,
-	DCC_ext:3.640000e-17,
+	DCC_ext:3.190000e-17,
 	Progenies:[
 		{name:"Kr-82",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20782,7 +20782,7 @@ var decaydata = [
 	Electron_energy:7.036000e-02,
 	Photon_energy:8.090000e-03,
 	DCC_ing:0,
-	DCC_ext:1.700000e-19,
+	DCC_ext:9.220000e-20,
 	Progenies:[
 		{name:"Br-82",br:9.760000e-01,mode:"IT"},
 		{name:"Kr-82",br:2.400000e-02,mode:"&beta;-"},
@@ -20801,7 +20801,7 @@ var decaydata = [
 	Electron_energy:1.454300e-01,
 	Photon_energy:2.638920e+00,
 	DCC_ing:5.400000e-10,
-	DCC_ext:8.240000e-17,
+	DCC_ext:7.960000e-17,
 	Progenies:[
 		{name:"Kr-82",br:1,mode:"&beta;-"},
 	]
@@ -20828,7 +20828,7 @@ var decaydata = [
 	Electron_energy:1.965810e+00,
 	Photon_energy:1.170160e+00,
 	DCC_ing:0,
-	DCC_ext:3.900000e-17,
+	DCC_ext:3.250000e-17,
 	Progenies:[
 		{name:"Sr-81",br:1,mode:"&beta;+ & EC"},
 	]
@@ -20846,7 +20846,7 @@ var decaydata = [
 	Electron_energy:9.742500e-01,
 	Photon_energy:1.386600e+00,
 	DCC_ing:7.700000e-11,
-	DCC_ext:4.230000e-17,
+	DCC_ext:3.880000e-17,
 	Progenies:[
 		{name:"Rb-81",br:9.985600e-01,mode:"&beta;+ & EC"},
 		{name:"Rb-81m",br:1.442200e-03,mode:"&beta;+ & EC"},
@@ -20865,7 +20865,7 @@ var decaydata = [
 	Electron_energy:8.169000e-02,
 	Photon_energy:3.028000e-02,
 	DCC_ing:9.700000e-12,
-	DCC_ext:6.730000e-19,
+	DCC_ext:6.330000e-19,
 	Progenies:[
 		{name:"Rb-81",br:9.760000e-01,mode:"IT"},
 		{name:"Kr-81",br:2.378600e-02,mode:"&beta;+ & EC"},
@@ -20885,7 +20885,7 @@ var decaydata = [
 	Electron_energy:1.222300e-01,
 	Photon_energy:5.081300e-01,
 	DCC_ing:5.400000e-11,
-	DCC_ext:1.490000e-17,
+	DCC_ext:1.420000e-17,
 	Progenies:[
 		{name:"Kr-81m",br:9.569100e-01,mode:"&beta;+ & EC"},
 		{name:"Kr-81",br:4.309100e-02,mode:"&beta;+ & EC"},
@@ -20904,7 +20904,7 @@ var decaydata = [
 	Electron_energy:5.960000e-02,
 	Photon_energy:1.308500e-01,
 	DCC_ing:0,
-	DCC_ext:3.140000e-18,
+	DCC_ext:3.000000e-18,
 	Progenies:[
 		{name:"Kr-81",br:9.999800e-01,mode:"IT"},
 		{name:"Br-81",br:2.500000e-05,mode:"EC"},
@@ -20923,7 +20923,7 @@ var decaydata = [
 	Electron_energy:5.180000e-03,
 	Photon_energy:7.190000e-03,
 	DCC_ing:0,
-	DCC_ext:2.180000e-20,
+	DCC_ext:2.100000e-20,
 	Progenies:[
 		{name:"Br-81",br:1,mode:"EC"},
 	]
@@ -20941,7 +20941,7 @@ var decaydata = [
 	Electron_energy:8.710000e-02,
 	Photon_energy:1.834000e-02,
 	DCC_ing:5.300000e-11,
-	DCC_ext:2.550000e-19,
+	DCC_ext:2.350000e-19,
 	Progenies:[
 		{name:"Se-81",br:9.994800e-01,mode:"IT"},
 		{name:"Br-81",br:5.200000e-04,mode:"&beta;-"},
@@ -20960,7 +20960,7 @@ var decaydata = [
 	Electron_energy:6.108100e-01,
 	Photon_energy:8.010000e-03,
 	DCC_ing:2.700000e-11,
-	DCC_ext:1.490000e-18,
+	DCC_ext:3.030000e-19,
 	Progenies:[
 		{name:"Br-81",br:1,mode:"&beta;-"},
 	]
@@ -20987,7 +20987,7 @@ var decaydata = [
 	Electron_energy:4.184000e-02,
 	Photon_energy:4.370900e-01,
 	DCC_ing:3.400000e-10,
-	DCC_ext:1.250000e-17,
+	DCC_ext:1.210000e-17,
 	Progenies:[
 		{name:"Rb-80",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21005,7 +21005,7 @@ var decaydata = [
 	Electron_energy:2.045450e+00,
 	Photon_energy:1.190010e+00,
 	DCC_ing:0,
-	DCC_ext:4.150000e-17,
+	DCC_ext:3.460000e-17,
 	Progenies:[
 		{name:"Kr-80",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21023,7 +21023,7 @@ var decaydata = [
 	Electron_energy:6.173000e-02,
 	Photon_energy:2.416000e-02,
 	DCC_ing:1.100000e-10,
-	DCC_ext:4.610000e-20,
+	DCC_ext:3.790000e-20,
 	Progenies:[
 		{name:"Br-80",br:1,mode:"IT"},
 	]
@@ -21041,7 +21041,7 @@ var decaydata = [
 	Electron_energy:7.246600e-01,
 	Photon_energy:7.607000e-02,
 	DCC_ing:3.100000e-11,
-	DCC_ext:3.870000e-18,
+	DCC_ext:2.310000e-18,
 	Progenies:[
 		{name:"Kr-80",br:9.170000e-01,mode:"&beta;-"},
 		{name:"Se-80",br:8.300000e-02,mode:"&beta;+ & EC"},
@@ -21078,7 +21078,7 @@ var decaydata = [
 	Electron_energy:1.857240e+00,
 	Photon_energy:1.180080e+00,
 	DCC_ing:0,
-	DCC_ext:3.920000e-17,
+	DCC_ext:3.300000e-17,
 	Progenies:[
 		{name:"Rb-79",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21096,7 +21096,7 @@ var decaydata = [
 	Electron_energy:8.098700e-01,
 	Photon_energy:1.449270e+00,
 	DCC_ing:5.000000e-11,
-	DCC_ext:4.360000e-17,
+	DCC_ext:4.060000e-17,
 	Progenies:[
 		{name:"Kr-79",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21114,7 +21114,7 @@ var decaydata = [
 	Electron_energy:2.372000e-02,
 	Photon_energy:2.549000e-01,
 	DCC_ing:0,
-	DCC_ext:7.150000e-18,
+	DCC_ext:6.890000e-18,
 	Progenies:[
 		{name:"Br-79",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21132,7 +21132,7 @@ var decaydata = [
 	Electron_energy:8.771000e-01,
 	Photon_energy:3.378000e-02,
 	DCC_ing:0,
-	DCC_ext:3.060000e-18,
+	DCC_ext:1.150000e-18,
 	Progenies:[
 		{name:"Se-79m",br:9.718800e-01,mode:"&beta;-"},
 		{name:"Se-79",br:2.812100e-02,mode:"&beta;-"},
@@ -21151,7 +21151,7 @@ var decaydata = [
 	Electron_energy:8.196000e-02,
 	Photon_energy:1.375000e-02,
 	DCC_ing:0,
-	DCC_ext:1.590000e-19,
+	DCC_ext:1.440000e-19,
 	Progenies:[
 		{name:"Se-79",br:9.994400e-01,mode:"IT"},
 		{name:"Br-79",br:5.600000e-04,mode:"&beta;-"},
@@ -21170,7 +21170,7 @@ var decaydata = [
 	Electron_energy:5.292000e-02,
 	Photon_energy:0,
 	DCC_ing:2.900000e-09,
-	DCC_ext:3.490000e-20,
+	DCC_ext:5.820000e-23,
 	Progenies:[
 		{name:"Br-79",br:1,mode:"&beta;-"},
 	]
@@ -21197,7 +21197,7 @@ var decaydata = [
 	Electron_energy:1.499240e+00,
 	Photon_energy:3.214860e+00,
 	DCC_ing:0,
-	DCC_ext:1.060000e-16,
+	DCC_ext:9.860000e-17,
 	Progenies:[
 		{name:"Kr-78",br:9.000000e-01,mode:"&beta;+ & EC"},
 		{name:"Rb-78",br:1.000000e-01,mode:"IT"},
@@ -21216,7 +21216,7 @@ var decaydata = [
 	Electron_energy:1.288920e+00,
 	Photon_energy:4.091840e+00,
 	DCC_ing:0,
-	DCC_ext:1.430000e-16,
+	DCC_ext:1.340000e-16,
 	Progenies:[
 		{name:"Kr-78",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21234,7 +21234,7 @@ var decaydata = [
 	Electron_energy:1.023450e+00,
 	Photon_energy:1.033610e+00,
 	DCC_ing:0,
-	DCC_ext:3.270000e-17,
+	DCC_ext:2.940000e-17,
 	Progenies:[
 		{name:"Se-78",br:9.999000e-01,mode:"&beta;+ & EC"},
 		{name:"Kr-78",br:1.000000e-04,mode:"&beta;-"},
@@ -21262,7 +21262,7 @@ var decaydata = [
 	Electron_energy:2.272600e-01,
 	Photon_energy:2.780700e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:7.680000e-18,
+	DCC_ext:7.100000e-18,
 	Progenies:[
 		{name:"As-78",br:1,mode:"&beta;-"},
 	]
@@ -21280,7 +21280,7 @@ var decaydata = [
 	Electron_energy:1.245950e+00,
 	Photon_energy:1.306590e+00,
 	DCC_ing:2.100000e-10,
-	DCC_ext:4.570000e-17,
+	DCC_ext:4.110000e-17,
 	Progenies:[
 		{name:"Se-78",br:1,mode:"&beta;-"},
 	]
@@ -21307,7 +21307,7 @@ var decaydata = [
 	Electron_energy:1.686530e+00,
 	Photon_energy:1.545220e+00,
 	DCC_ing:0,
-	DCC_ext:5.020000e-17,
+	DCC_ext:4.420000e-17,
 	Progenies:[
 		{name:"Kr-77",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21325,7 +21325,7 @@ var decaydata = [
 	Electron_energy:6.744400e-01,
 	Photon_energy:1.038390e+00,
 	DCC_ing:0,
-	DCC_ext:3.040000e-17,
+	DCC_ext:2.800000e-17,
 	Progenies:[
 		{name:"Br-77",br:9.038600e-01,mode:"&beta;+ & EC"},
 		{name:"Br-77m",br:9.613500e-02,mode:"&beta;+ & EC"},
@@ -21344,7 +21344,7 @@ var decaydata = [
 	Electron_energy:8.762000e-02,
 	Photon_energy:1.967000e-02,
 	DCC_ing:0,
-	DCC_ext:2.750000e-19,
+	DCC_ext:2.550000e-19,
 	Progenies:[
 		{name:"Br-77",br:1,mode:"IT"},
 	]
@@ -21362,7 +21362,7 @@ var decaydata = [
 	Electron_energy:9.370000e-03,
 	Photon_energy:3.209000e-01,
 	DCC_ing:9.600000e-11,
-	DCC_ext:8.950000e-18,
+	DCC_ext:8.640000e-18,
 	Progenies:[
 		{name:"Se-77",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21380,7 +21380,7 @@ var decaydata = [
 	Electron_energy:7.368000e-02,
 	Photon_energy:8.884000e-02,
 	DCC_ing:0,
-	DCC_ext:2.000000e-18,
+	DCC_ext:1.910000e-18,
 	Progenies:[
 		{name:"Se-77",br:1,mode:"IT"},
 	]
@@ -21398,7 +21398,7 @@ var decaydata = [
 	Electron_energy:6.493400e-01,
 	Photon_energy:1.078650e+00,
 	DCC_ing:3.300000e-10,
-	DCC_ext:3.330000e-17,
+	DCC_ext:3.090000e-17,
 	Progenies:[
 		{name:"As-77",br:1,mode:"&beta;-"},
 	]
@@ -21416,7 +21416,7 @@ var decaydata = [
 	Electron_energy:2.258400e-01,
 	Photon_energy:8.320000e-03,
 	DCC_ing:4.000000e-10,
-	DCC_ext:5.450000e-19,
+	DCC_ext:2.190000e-19,
 	Progenies:[
 		{name:"Se-77",br:1,mode:"&beta;-"},
 	]
@@ -21443,7 +21443,7 @@ var decaydata = [
 	Electron_energy:1.539000e-02,
 	Photon_energy:4.276400e-01,
 	DCC_ing:0,
-	DCC_ext:1.130000e-17,
+	DCC_ext:1.090000e-17,
 	Progenies:[
 		{name:"Br-76",br:9.918900e-01,mode:"EC"},
 		{name:"Br-76m",br:8.114400e-03,mode:"EC"},
@@ -21462,7 +21462,7 @@ var decaydata = [
 	Electron_energy:6.902000e-02,
 	Photon_energy:4.328000e-02,
 	DCC_ing:0,
-	DCC_ext:3.890000e-19,
+	DCC_ext:3.400000e-19,
 	Progenies:[
 		{name:"Br-76",br:9.970000e-01,mode:"IT"},
 		{name:"Se-76",br:3.000000e-03,mode:"&beta;+ & EC"},
@@ -21481,7 +21481,7 @@ var decaydata = [
 	Electron_energy:6.497100e-01,
 	Photon_energy:2.793290e+00,
 	DCC_ing:4.600000e-10,
-	DCC_ext:9.320000e-17,
+	DCC_ext:8.830000e-17,
 	Progenies:[
 		{name:"Se-76",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21499,7 +21499,7 @@ var decaydata = [
 	Electron_energy:1.066990e+00,
 	Photon_energy:4.165800e-01,
 	DCC_ing:1.600000e-09,
-	DCC_ext:1.550000e-17,
+	DCC_ext:1.260000e-17,
 	Progenies:[
 		{name:"Se-76",br:1,mode:"&beta;-"},
 	]
@@ -21526,7 +21526,7 @@ var decaydata = [
 	Electron_energy:1.543020e+00,
 	Photon_energy:1.279980e+00,
 	DCC_ing:0,
-	DCC_ext:4.110000e-17,
+	DCC_ext:3.590000e-17,
 	Progenies:[
 		{name:"Br-75",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21544,7 +21544,7 @@ var decaydata = [
 	Electron_energy:5.282500e-01,
 	Photon_energy:1.198050e+00,
 	DCC_ing:7.900000e-11,
-	DCC_ext:3.530000e-17,
+	DCC_ext:3.320000e-17,
 	Progenies:[
 		{name:"Se-75",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21562,7 +21562,7 @@ var decaydata = [
 	Electron_energy:1.444000e-02,
 	Photon_energy:3.889800e-01,
 	DCC_ing:2.600000e-09,
-	DCC_ext:9.620000e-18,
+	DCC_ext:9.230000e-18,
 	Progenies:[
 		{name:"As-75",br:1,mode:"EC"},
 	]
@@ -21580,7 +21580,7 @@ var decaydata = [
 	Electron_energy:4.205800e-01,
 	Photon_energy:3.524000e-02,
 	DCC_ing:4.600000e-11,
-	DCC_ext:1.680000e-18,
+	DCC_ext:9.250000e-19,
 	Progenies:[
 		{name:"As-75",br:1,mode:"&beta;-"},
 	]
@@ -21607,7 +21607,7 @@ var decaydata = [
 	Electron_energy:6.006200e-01,
 	Photon_energy:1.057920e+00,
 	DCC_ing:0,
-	DCC_ext:3.080000e-17,
+	DCC_ext:2.860000e-17,
 	Progenies:[
 		{name:"Br-74",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21625,7 +21625,7 @@ var decaydata = [
 	Electron_energy:1.274730e+00,
 	Photon_energy:4.146650e+00,
 	DCC_ing:1.400000e-10,
-	DCC_ext:1.390000e-16,
+	DCC_ext:1.310000e-16,
 	Progenies:[
 		{name:"Se-74",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21643,7 +21643,7 @@ var decaydata = [
 	Electron_energy:1.061630e+00,
 	Photon_energy:4.612960e+00,
 	DCC_ing:8.400000e-11,
-	DCC_ext:1.600000e-16,
+	DCC_ext:1.520000e-16,
 	Progenies:[
 		{name:"Se-74",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21661,7 +21661,7 @@ var decaydata = [
 	Electron_energy:2.658400e-01,
 	Photon_energy:7.582300e-01,
 	DCC_ing:1.300000e-09,
-	DCC_ext:2.280000e-17,
+	DCC_ext:2.160000e-17,
 	Progenies:[
 		{name:"Ge-74",br:6.600000e-01,mode:"&beta;+ & EC"},
 		{name:"Se-74",br:3.400000e-01,mode:"&beta;-"},
@@ -21689,7 +21689,7 @@ var decaydata = [
 	Electron_energy:9.945400e-01,
 	Photon_energy:3.154010e+00,
 	DCC_ing:0,
-	DCC_ext:1.100000e-16,
+	DCC_ext:1.030000e-16,
 	Progenies:[
 		{name:"Ge-74",br:1,mode:"&beta;-"},
 	]
@@ -21716,7 +21716,7 @@ var decaydata = [
 	Electron_energy:1.343370e+00,
 	Photon_energy:1.433130e+00,
 	DCC_ing:0,
-	DCC_ext:4.530000e-17,
+	DCC_ext:4.070000e-17,
 	Progenies:[
 		{name:"Se-73m",br:9.988100e-01,mode:"&beta;+ & EC"},
 		{name:"Se-73",br:1.192000e-03,mode:"&beta;+ & EC"},
@@ -21735,7 +21735,7 @@ var decaydata = [
 	Electron_energy:1.642100e-01,
 	Photon_energy:2.632500e-01,
 	DCC_ing:2.800000e-11,
-	DCC_ext:7.880000e-18,
+	DCC_ext:7.340000e-18,
 	Progenies:[
 		{name:"Se-73",br:7.260000e-01,mode:"IT"},
 		{name:"As-73",br:2.740000e-01,mode:"&beta;+ & EC"},
@@ -21754,7 +21754,7 @@ var decaydata = [
 	Electron_energy:3.870900e-01,
 	Photon_energy:1.092370e+00,
 	DCC_ing:2.100000e-10,
-	DCC_ext:3.110000e-17,
+	DCC_ext:2.940000e-17,
 	Progenies:[
 		{name:"As-73",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21772,7 +21772,7 @@ var decaydata = [
 	Electron_energy:6.062000e-02,
 	Photon_energy:1.591000e-02,
 	DCC_ing:2.600000e-10,
-	DCC_ext:4.630000e-20,
+	DCC_ext:3.680000e-20,
 	Progenies:[
 		{name:"Ge-73",br:1,mode:"EC"},
 	]
@@ -21790,7 +21790,7 @@ var decaydata = [
 	Electron_energy:4.998900e-01,
 	Photon_energy:3.520300e-01,
 	DCC_ing:2.600000e-10,
-	DCC_ext:1.030000e-17,
+	DCC_ext:9.150000e-18,
 	Progenies:[
 		{name:"Ge-73",br:1,mode:"&beta;-"},
 	]
@@ -21817,7 +21817,7 @@ var decaydata = [
 	Electron_energy:2.788000e+00,
 	Photon_energy:2.962430e+00,
 	DCC_ing:0,
-	DCC_ext:1.040000e-16,
+	DCC_ext:9.120000e-17,
 	Progenies:[
 		{name:"Se-72",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21835,7 +21835,7 @@ var decaydata = [
 	Electron_energy:2.275000e-02,
 	Photon_energy:3.432000e-02,
 	DCC_ing:0,
-	DCC_ext:1.560000e-19,
+	DCC_ext:1.260000e-19,
 	Progenies:[
 		{name:"As-72",br:1,mode:"EC"},
 	]
@@ -21853,7 +21853,7 @@ var decaydata = [
 	Electron_energy:1.040850e+00,
 	Photon_energy:1.783180e+00,
 	DCC_ing:1.800000e-09,
-	DCC_ext:5.680000e-17,
+	DCC_ext:5.260000e-17,
 	Progenies:[
 		{name:"Ge-72",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21871,7 +21871,7 @@ var decaydata = [
 	Electron_energy:1.021400e-01,
 	Photon_energy:1.519400e-01,
 	DCC_ing:1.400000e-09,
-	DCC_ext:3.330000e-18,
+	DCC_ext:3.070000e-18,
 	Progenies:[
 		{name:"Ga-72",br:1,mode:"&beta;-"},
 	]
@@ -21889,7 +21889,7 @@ var decaydata = [
 	Electron_energy:5.059600e-01,
 	Photon_energy:2.707090e+00,
 	DCC_ing:1.100000e-09,
-	DCC_ext:9.150000e-17,
+	DCC_ext:8.720000e-17,
 	Progenies:[
 		{name:"Ge-72",br:1,mode:"&beta;-"},
 	]
@@ -21916,7 +21916,7 @@ var decaydata = [
 	Electron_energy:1.384350e+00,
 	Photon_energy:1.605630e+00,
 	DCC_ing:0,
-	DCC_ext:5.180000e-17,
+	DCC_ext:4.680000e-17,
 	Progenies:[
 		{name:"As-71",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21934,7 +21934,7 @@ var decaydata = [
 	Electron_energy:1.167100e-01,
 	Photon_energy:5.765000e-01,
 	DCC_ing:4.600000e-10,
-	DCC_ext:1.630000e-17,
+	DCC_ext:1.560000e-17,
 	Progenies:[
 		{name:"Ge-71",br:1,mode:"&beta;+ & EC"},
 	]
@@ -21952,7 +21952,7 @@ var decaydata = [
 	Electron_energy:5.010000e-03,
 	Photon_energy:4.160000e-03,
 	DCC_ing:1.200000e-11,
-	DCC_ext:6.220000e-24,
+	DCC_ext:4.920000e-24,
 	Progenies:[
 		{name:"Ga-71",br:1,mode:"EC"},
 	]
@@ -21970,7 +21970,7 @@ var decaydata = [
 	Electron_energy:5.430300e-01,
 	Photon_energy:1.560640e+00,
 	DCC_ing:2.400000e-10,
-	DCC_ext:4.690000e-17,
+	DCC_ext:4.440000e-17,
 	Progenies:[
 		{name:"Ga-71",br:1,mode:"&beta;-"},
 	]
@@ -21988,7 +21988,7 @@ var decaydata = [
 	Electron_energy:1.047360e+00,
 	Photon_energy:3.150300e-01,
 	DCC_ing:0,
-	DCC_ext:1.210000e-17,
+	DCC_ext:9.410000e-18,
 	Progenies:[
 		{name:"Ga-71",br:1,mode:"&beta;-"},
 	]
@@ -22015,7 +22015,7 @@ var decaydata = [
 	Electron_energy:2.374500e-01,
 	Photon_energy:7.211200e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:2.030000e-17,
+	DCC_ext:1.930000e-17,
 	Progenies:[
 		{name:"As-70",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22033,7 +22033,7 @@ var decaydata = [
 	Electron_energy:8.798700e-01,
 	Photon_energy:4.252850e+00,
 	DCC_ing:1.300000e-10,
-	DCC_ext:1.380000e-16,
+	DCC_ext:1.310000e-16,
 	Progenies:[
 		{name:"Ge-70",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22051,7 +22051,7 @@ var decaydata = [
 	Electron_energy:6.440800e-01,
 	Photon_energy:7.280000e-03,
 	DCC_ing:3.100000e-11,
-	DCC_ext:1.580000e-18,
+	DCC_ext:3.130000e-19,
 	Progenies:[
 		{name:"Ge-70",br:9.959000e-01,mode:"&beta;-"},
 		{name:"Zn-70",br:4.100000e-03,mode:"EC"},
@@ -22088,7 +22088,7 @@ var decaydata = [
 	Electron_energy:1.218170e+00,
 	Photon_energy:1.143150e+00,
 	DCC_ing:5.700000e-11,
-	DCC_ext:3.690000e-17,
+	DCC_ext:3.290000e-17,
 	Progenies:[
 		{name:"Ge-69",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22106,7 +22106,7 @@ var decaydata = [
 	Electron_energy:1.203000e-01,
 	Photon_energy:9.504900e-01,
 	DCC_ing:2.400000e-10,
-	DCC_ext:2.980000e-17,
+	DCC_ext:2.860000e-17,
 	Progenies:[
 		{name:"Ga-69",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22124,7 +22124,7 @@ var decaydata = [
 	Electron_energy:2.260000e-02,
 	Photon_energy:4.161600e-01,
 	DCC_ing:3.300000e-10,
-	DCC_ext:1.180000e-17,
+	DCC_ext:1.140000e-17,
 	Progenies:[
 		{name:"Zn-69",br:9.996700e-01,mode:"IT"},
 		{name:"Ga-69",br:3.300000e-04,mode:"&beta;-"},
@@ -22143,7 +22143,7 @@ var decaydata = [
 	Electron_energy:8.862700e-01,
 	Photon_energy:5.283800e-01,
 	DCC_ing:0,
-	DCC_ext:1.880000e-17,
+	DCC_ext:1.640000e-17,
 	Progenies:[
 		{name:"Zn-69",br:1,mode:"&beta;-"},
 	]
@@ -22161,7 +22161,7 @@ var decaydata = [
 	Electron_energy:3.215500e-01,
 	Photon_energy:0,
 	DCC_ing:3.100000e-11,
-	DCC_ext:5.240000e-19,
+	DCC_ext:1.510000e-20,
 	Progenies:[
 		{name:"Ga-69",br:1,mode:"&beta;-"},
 	]
@@ -22188,7 +22188,7 @@ var decaydata = [
 	Electron_energy:1.998470e+00,
 	Photon_energy:3.711250e+00,
 	DCC_ing:0,
-	DCC_ext:1.250000e-16,
+	DCC_ext:1.150000e-16,
 	Progenies:[
 		{name:"Ge-68",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22206,7 +22206,7 @@ var decaydata = [
 	Electron_energy:4.950000e-03,
 	Photon_energy:4.100000e-03,
 	DCC_ing:1.300000e-09,
-	DCC_ext:6.130000e-24,
+	DCC_ext:4.850000e-24,
 	Progenies:[
 		{name:"Ga-68",br:1,mode:"EC"},
 	]
@@ -22224,7 +22224,7 @@ var decaydata = [
 	Electron_energy:7.379400e-01,
 	Photon_energy:9.486900e-01,
 	DCC_ing:1.000000e-10,
-	DCC_ext:2.930000e-17,
+	DCC_ext:2.690000e-17,
 	Progenies:[
 		{name:"Zn-68",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22251,7 +22251,7 @@ var decaydata = [
 	Electron_energy:1.168810e+00,
 	Photon_energy:1.425410e+00,
 	DCC_ing:6.500000e-11,
-	DCC_ext:4.510000e-17,
+	DCC_ext:4.090000e-17,
 	Progenies:[
 		{name:"Ga-67",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22269,7 +22269,7 @@ var decaydata = [
 	Electron_energy:3.633000e-02,
 	Photon_energy:1.595400e-01,
 	DCC_ing:1.900000e-10,
-	DCC_ext:3.680000e-18,
+	DCC_ext:3.500000e-18,
 	Progenies:[
 		{name:"Zn-67",br:1,mode:"EC"},
 	]
@@ -22287,7 +22287,7 @@ var decaydata = [
 	Electron_energy:1.503800e-01,
 	Photon_energy:1.153500e-01,
 	DCC_ing:3.400000e-10,
-	DCC_ext:2.790000e-18,
+	DCC_ext:2.500000e-18,
 	Progenies:[
 		{name:"Zn-67",br:1,mode:"&beta;-"},
 	]
@@ -22314,7 +22314,7 @@ var decaydata = [
 	Electron_energy:9.835000e-02,
 	Photon_energy:6.780300e-01,
 	DCC_ing:1.000000e-10,
-	DCC_ext:1.900000e-17,
+	DCC_ext:1.820000e-17,
 	Progenies:[
 		{name:"Ga-66",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22332,7 +22332,7 @@ var decaydata = [
 	Electron_energy:9.633700e-01,
 	Photon_energy:2.494360e+00,
 	DCC_ing:1.200000e-09,
-	DCC_ext:8.780000e-17,
+	DCC_ext:8.200000e-17,
 	Progenies:[
 		{name:"Zn-66",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22350,7 +22350,7 @@ var decaydata = [
 	Electron_energy:7.336000e-02,
 	Photon_energy:0,
 	DCC_ing:3.000000e-09,
-	DCC_ext:6.260000e-20,
+	DCC_ext:2.260000e-22,
 	Progenies:[
 		{name:"Cu-66",br:1,mode:"&beta;-"},
 	]
@@ -22368,7 +22368,7 @@ var decaydata = [
 	Electron_energy:1.066370e+00,
 	Photon_energy:9.780000e-02,
 	DCC_ing:0,
-	DCC_ext:5.810000e-18,
+	DCC_ext:3.290000e-18,
 	Progenies:[
 		{name:"Zn-66",br:1,mode:"&beta;-"},
 	]
@@ -22395,7 +22395,7 @@ var decaydata = [
 	Electron_energy:8.158100e-01,
 	Photon_energy:1.164970e+00,
 	DCC_ing:3.700000e-11,
-	DCC_ext:3.520000e-17,
+	DCC_ext:3.240000e-17,
 	Progenies:[
 		{name:"Zn-65",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22413,7 +22413,7 @@ var decaydata = [
 	Electron_energy:6.870000e-03,
 	Photon_energy:5.819300e-01,
 	DCC_ing:3.900000e-09,
-	DCC_ext:1.870000e-17,
+	DCC_ext:1.800000e-17,
 	Progenies:[
 		{name:"Cu-65",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22431,7 +22431,7 @@ var decaydata = [
 	Electron_energy:6.276500e-01,
 	Photon_energy:5.583100e-01,
 	DCC_ing:1.800000e-10,
-	DCC_ext:1.990000e-17,
+	DCC_ext:1.800000e-17,
 	Progenies:[
 		{name:"Cu-65",br:1,mode:"&beta;-"},
 	]
@@ -22458,7 +22458,7 @@ var decaydata = [
 	Electron_energy:1.703070e+00,
 	Photon_energy:3.372570e+00,
 	DCC_ing:0,
-	DCC_ext:1.170000e-16,
+	DCC_ext:1.080000e-16,
 	Progenies:[
 		{name:"Zn-64",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22476,7 +22476,7 @@ var decaydata = [
 	Electron_energy:1.247500e-01,
 	Photon_energy:1.854800e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:5.550000e-18,
+	DCC_ext:5.210000e-18,
 	Progenies:[
 		{name:"Ni-64",br:6.100000e-01,mode:"&beta;+ & EC"},
 		{name:"Zn-64",br:3.900000e-01,mode:"&beta;-"},
@@ -22513,7 +22513,7 @@ var decaydata = [
 	Electron_energy:9.204000e-01,
 	Photon_energy:1.096690e+00,
 	DCC_ing:7.900000e-11,
-	DCC_ext:3.440000e-17,
+	DCC_ext:3.140000e-17,
 	Progenies:[
 		{name:"Cu-63",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22531,7 +22531,7 @@ var decaydata = [
 	Electron_energy:1.742000e-02,
 	Photon_energy:0,
 	DCC_ing:1.500000e-10,
-	DCC_ext:4.090000e-21,
+	DCC_ext:8.760000e-25,
 	Progenies:[
 		{name:"Cu-63",br:1,mode:"&beta;-"},
 	]
@@ -22558,7 +22558,7 @@ var decaydata = [
 	Electron_energy:3.264000e-02,
 	Photon_energy:4.430500e-01,
 	DCC_ing:9.400000e-10,
-	DCC_ext:1.260000e-17,
+	DCC_ext:1.220000e-17,
 	Progenies:[
 		{name:"Cu-62",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22576,7 +22576,7 @@ var decaydata = [
 	Electron_energy:1.284310e+00,
 	Photon_energy:1.006860e+00,
 	DCC_ing:0,
-	DCC_ext:3.270000e-17,
+	DCC_ext:2.870000e-17,
 	Progenies:[
 		{name:"Ni-62",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22594,7 +22594,7 @@ var decaydata = [
 	Electron_energy:1.097380e+00,
 	Photon_energy:2.692310e+00,
 	DCC_ing:4.700000e-11,
-	DCC_ext:9.230000e-17,
+	DCC_ext:8.670000e-17,
 	Progenies:[
 		{name:"Ni-62",br:1,mode:"&beta;-"},
 	]
@@ -22612,7 +22612,7 @@ var decaydata = [
 	Electron_energy:8.257700e-01,
 	Photon_energy:5.061000e-01,
 	DCC_ing:0,
-	DCC_ext:1.660000e-17,
+	DCC_ext:1.440000e-17,
 	Progenies:[
 		{name:"Co-62",br:1,mode:"&beta;-"},
 	]
@@ -22630,7 +22630,7 @@ var decaydata = [
 	Electron_energy:1.633560e+00,
 	Photon_energy:1.605040e+00,
 	DCC_ing:0,
-	DCC_ext:5.880000e-17,
+	DCC_ext:5.260000e-17,
 	Progenies:[
 		{name:"Ni-62",br:1,mode:"&beta;-"},
 	]
@@ -22657,7 +22657,7 @@ var decaydata = [
 	Electron_energy:1.857100e+00,
 	Photon_energy:1.532700e+00,
 	DCC_ing:0,
-	DCC_ext:5.290000e-17,
+	DCC_ext:4.610000e-17,
 	Progenies:[
 		{name:"Cu-61",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22675,7 +22675,7 @@ var decaydata = [
 	Electron_energy:3.090200e-01,
 	Photon_energy:8.236900e-01,
 	DCC_ing:1.200000e-10,
-	DCC_ext:2.460000e-17,
+	DCC_ext:2.330000e-17,
 	Progenies:[
 		{name:"Ni-61",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22693,7 +22693,7 @@ var decaydata = [
 	Electron_energy:1.093440e+00,
 	Photon_energy:1.391000e+00,
 	DCC_ing:0,
-	DCC_ext:4.800000e-17,
+	DCC_ext:4.390000e-17,
 	Progenies:[
 		{name:"Co-61",br:1,mode:"&beta;-"},
 	]
@@ -22711,7 +22711,7 @@ var decaydata = [
 	Electron_energy:4.664200e-01,
 	Photon_energy:9.696000e-02,
 	DCC_ing:7.400000e-11,
-	DCC_ext:2.800000e-18,
+	DCC_ext:1.790000e-18,
 	Progenies:[
 		{name:"Ni-61",br:1,mode:"&beta;-"},
 	]
@@ -22738,7 +22738,7 @@ var decaydata = [
 	Electron_energy:1.130110e+00,
 	Photon_energy:1.528240e+00,
 	DCC_ing:0,
-	DCC_ext:4.740000e-17,
+	DCC_ext:4.330000e-17,
 	Progenies:[
 		{name:"Cu-60",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22756,7 +22756,7 @@ var decaydata = [
 	Electron_energy:8.975100e-01,
 	Photon_energy:3.911140e+00,
 	DCC_ing:7.000000e-11,
-	DCC_ext:1.310000e-16,
+	DCC_ext:1.240000e-16,
 	Progenies:[
 		{name:"Ni-60",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22774,7 +22774,7 @@ var decaydata = [
 	Electron_energy:6.472000e-02,
 	Photon_energy:0,
 	DCC_ing:1.100000e-07,
-	DCC_ext:4.870000e-20,
+	DCC_ext:1.130000e-22,
 	Progenies:[
 		{name:"Co-60m",br:1,mode:"&beta;-"},
 	]
@@ -22792,7 +22792,7 @@ var decaydata = [
 	Electron_energy:5.647000e-02,
 	Photon_energy:6.680000e-03,
 	DCC_ing:1.700000e-12,
-	DCC_ext:1.240000e-19,
+	DCC_ext:1.140000e-19,
 	Progenies:[
 		{name:"Co-60",br:9.976000e-01,mode:"IT"},
 		{name:"Ni-60",br:2.400000e-03,mode:"&beta;-"},
@@ -22811,7 +22811,7 @@ var decaydata = [
 	Electron_energy:9.686000e-02,
 	Photon_energy:2.503840e+00,
 	DCC_ing:3.400000e-09,
-	DCC_ext:8.250000e-17,
+	DCC_ext:7.960000e-17,
 	Progenies:[
 		{name:"Ni-60",br:1,mode:"&beta;-"},
 	]
@@ -22838,7 +22838,7 @@ var decaydata = [
 	Electron_energy:1.489180e+00,
 	Photon_energy:1.445060e+00,
 	DCC_ing:0,
-	DCC_ext:4.760000e-17,
+	DCC_ext:4.240000e-17,
 	Progenies:[
 		{name:"Ni-59",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22856,7 +22856,7 @@ var decaydata = [
 	Electron_energy:4.530000e-03,
 	Photon_energy:2.360000e-03,
 	DCC_ing:6.300000e-11,
-	DCC_ext:4.520000e-22,
+	DCC_ext:4.370000e-22,
 	Progenies:[
 		{name:"Co-59",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22874,7 +22874,7 @@ var decaydata = [
 	Electron_energy:1.178800e-01,
 	Photon_energy:1.188270e+00,
 	DCC_ing:1.800000e-09,
-	DCC_ext:3.880000e-17,
+	DCC_ext:3.740000e-17,
 	Progenies:[
 		{name:"Co-59",br:1,mode:"&beta;-"},
 	]
@@ -22910,7 +22910,7 @@ var decaydata = [
 	Electron_energy:2.287000e-02,
 	Photon_energy:2.010000e-03,
 	DCC_ing:2.400000e-11,
-	DCC_ext:7.410000e-24,
+	DCC_ext:7.470000e-24,
 	Progenies:[
 		{name:"Co-58",br:1,mode:"IT"},
 	]
@@ -22928,7 +22928,7 @@ var decaydata = [
 	Electron_energy:3.395000e-02,
 	Photon_energy:9.749300e-01,
 	DCC_ing:7.400000e-10,
-	DCC_ext:2.990000e-17,
+	DCC_ext:2.890000e-17,
 	Progenies:[
 		{name:"Fe-58",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22946,7 +22946,7 @@ var decaydata = [
 	Electron_energy:1.744280e+00,
 	Photon_energy:2.385410e+00,
 	DCC_ing:0,
-	DCC_ext:8.300000e-17,
+	DCC_ext:7.560000e-17,
 	Progenies:[
 		{name:"Fe-58",br:1,mode:"&beta;-"},
 	]
@@ -22973,7 +22973,7 @@ var decaydata = [
 	Electron_energy:3.598690e+00,
 	Photon_energy:1.140730e+00,
 	DCC_ing:0,
-	DCC_ext:5.230000e-17,
+	DCC_ext:3.520000e-17,
 	Progenies:[
 		{name:"Ni-57",br:1,mode:"&beta;+ & EC"},
 	]
@@ -22991,7 +22991,7 @@ var decaydata = [
 	Electron_energy:1.571400e-01,
 	Photon_energy:1.938160e+00,
 	DCC_ing:8.700000e-10,
-	DCC_ext:6.330000e-17,
+	DCC_ext:6.080000e-17,
 	Progenies:[
 		{name:"Co-57",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23009,7 +23009,7 @@ var decaydata = [
 	Electron_energy:1.863000e-02,
 	Photon_energy:1.252200e-01,
 	DCC_ing:2.100000e-10,
-	DCC_ext:2.490000e-18,
+	DCC_ext:2.350000e-18,
 	Progenies:[
 		{name:"Fe-57",br:1,mode:"EC"},
 	]
@@ -23027,7 +23027,7 @@ var decaydata = [
 	Electron_energy:1.101270e+00,
 	Photon_energy:9.959000e-02,
 	DCC_ing:0,
-	DCC_ext:5.540000e-18,
+	DCC_ext:2.950000e-18,
 	Progenies:[
 		{name:"Fe-57",br:1,mode:"&beta;-"},
 	]
@@ -23054,7 +23054,7 @@ var decaydata = [
 	Electron_energy:7.340000e-03,
 	Photon_energy:1.720670e+00,
 	DCC_ing:8.600000e-10,
-	DCC_ext:5.160000e-17,
+	DCC_ext:4.990000e-17,
 	Progenies:[
 		{name:"Co-56",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23072,7 +23072,7 @@ var decaydata = [
 	Electron_energy:1.198300e-01,
 	Photon_energy:3.640390e+00,
 	DCC_ing:2.500000e-09,
-	DCC_ext:1.220000e-16,
+	DCC_ext:1.180000e-16,
 	Progenies:[
 		{name:"Fe-56",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23090,7 +23090,7 @@ var decaydata = [
 	Electron_energy:6.082600e-01,
 	Photon_energy:9.175000e-02,
 	DCC_ing:0,
-	DCC_ext:2.440000e-18,
+	DCC_ext:1.130000e-18,
 	Progenies:[
 		{name:"Mn-56",br:1,mode:"&beta;-"},
 	]
@@ -23108,7 +23108,7 @@ var decaydata = [
 	Electron_energy:8.299300e-01,
 	Photon_energy:1.691570e+00,
 	DCC_ing:2.500000e-10,
-	DCC_ext:5.810000e-17,
+	DCC_ext:5.420000e-17,
 	Progenies:[
 		{name:"Fe-56",br:1,mode:"&beta;-"},
 	]
@@ -23135,7 +23135,7 @@ var decaydata = [
 	Electron_energy:4.311900e-01,
 	Photon_energy:1.995970e+00,
 	DCC_ing:1.000000e-09,
-	DCC_ext:6.230000e-17,
+	DCC_ext:5.950000e-17,
 	Progenies:[
 		{name:"Fe-55",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23153,7 +23153,7 @@ var decaydata = [
 	Electron_energy:4.160000e-03,
 	Photon_energy:1.660000e-03,
 	DCC_ing:3.300000e-10,
-	DCC_ext:3.360000e-27,
+	DCC_ext:3.170000e-27,
 	Progenies:[
 		{name:"Mn-55",br:1,mode:"EC"},
 	]
@@ -23171,7 +23171,7 @@ var decaydata = [
 	Electron_energy:1.100670e+00,
 	Photon_energy:6.700000e-04,
 	DCC_ing:0,
-	DCC_ext:2.810000e-18,
+	DCC_ext:3.010000e-19,
 	Progenies:[
 		{name:"Mn-55",br:1,mode:"&beta;-"},
 	]
@@ -23198,7 +23198,7 @@ var decaydata = [
 	Electron_energy:2.048430e+00,
 	Photon_energy:3.930570e+00,
 	DCC_ing:0,
-	DCC_ext:1.300000e-16,
+	DCC_ext:1.210000e-16,
 	Progenies:[
 		{name:"Fe-54",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23216,7 +23216,7 @@ var decaydata = [
 	Electron_energy:4.200000e-03,
 	Photon_energy:8.360000e-01,
 	DCC_ing:7.100000e-10,
-	DCC_ext:2.590000e-17,
+	DCC_ext:2.510000e-17,
 	Progenies:[
 		{name:"Cr-54",br:1,mode:"&beta;+ & EC"},
 		{name:"Fe-54",br:2.900000e-06,mode:"&beta;-"},
@@ -23253,7 +23253,7 @@ var decaydata = [
 	Electron_energy:2.300000e-03,
 	Photon_energy:3.054690e+00,
 	DCC_ing:0,
-	DCC_ext:9.910000e-17,
+	DCC_ext:9.570000e-17,
 	Progenies:[
 		{name:"Fe-53",br:1,mode:"IT"},
 	]
@@ -23271,7 +23271,7 @@ var decaydata = [
 	Electron_energy:1.101310e+00,
 	Photon_energy:1.178160e+00,
 	DCC_ing:0,
-	DCC_ext:3.700000e-17,
+	DCC_ext:3.340000e-17,
 	Progenies:[
 		{name:"Mn-53",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23307,7 +23307,7 @@ var decaydata = [
 	Electron_energy:1.004810e+00,
 	Photon_energy:1.038160e+00,
 	DCC_ing:0,
-	DCC_ext:3.560000e-17,
+	DCC_ext:3.230000e-17,
 	Progenies:[
 		{name:"Cr-53",br:1,mode:"&beta;-"},
 	]
@@ -23334,7 +23334,7 @@ var decaydata = [
 	Electron_energy:1.916900e-01,
 	Photon_energy:7.404500e-01,
 	DCC_ing:1.400000e-09,
-	DCC_ext:2.090000e-17,
+	DCC_ext:1.990000e-17,
 	Progenies:[
 		{name:"Mn-52m",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23352,7 +23352,7 @@ var decaydata = [
 	Electron_energy:1.132100e+00,
 	Photon_energy:2.408570e+00,
 	DCC_ing:6.900000e-11,
-	DCC_ext:7.940000e-17,
+	DCC_ext:7.410000e-17,
 	Progenies:[
 		{name:"Cr-52",br:9.825000e-01,mode:"&beta;+ & EC"},
 		{name:"Mn-52",br:1.750000e-02,mode:"IT"},
@@ -23371,7 +23371,7 @@ var decaydata = [
 	Electron_energy:7.504000e-02,
 	Photon_energy:3.458460e+00,
 	DCC_ing:1.800000e-09,
-	DCC_ext:1.110000e-16,
+	DCC_ext:1.070000e-16,
 	Progenies:[
 		{name:"Cr-52",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23389,7 +23389,7 @@ var decaydata = [
 	Electron_energy:7.530400e-01,
 	Photon_energy:1.281900e-01,
 	DCC_ing:0,
-	DCC_ext:4.210000e-18,
+	DCC_ext:2.550000e-18,
 	Progenies:[
 		{name:"V-52",br:1,mode:"&beta;-"},
 	]
@@ -23407,7 +23407,7 @@ var decaydata = [
 	Electron_energy:1.068410e+00,
 	Photon_energy:1.444880e+00,
 	DCC_ing:0,
-	DCC_ext:5.130000e-17,
+	DCC_ext:4.710000e-17,
 	Progenies:[
 		{name:"Cr-52",br:1,mode:"&beta;-"},
 	]
@@ -23434,7 +23434,7 @@ var decaydata = [
 	Electron_energy:9.343500e-01,
 	Photon_energy:9.977200e-01,
 	DCC_ing:9.300000e-11,
-	DCC_ext:3.120000e-17,
+	DCC_ext:2.830000e-17,
 	Progenies:[
 		{name:"Cr-51",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23452,7 +23452,7 @@ var decaydata = [
 	Electron_energy:3.820000e-03,
 	Photon_energy:3.289000e-02,
 	DCC_ing:3.800000e-11,
-	DCC_ext:8.600000e-19,
+	DCC_ext:8.310000e-19,
 	Progenies:[
 		{name:"V-51",br:1,mode:"EC"},
 	]
@@ -23470,7 +23470,7 @@ var decaydata = [
 	Electron_energy:8.691500e-01,
 	Photon_energy:3.691600e-01,
 	DCC_ing:0,
-	DCC_ext:1.230000e-17,
+	DCC_ext:1.010000e-17,
 	Progenies:[
 		{name:"V-51",br:1,mode:"&beta;-"},
 	]
@@ -23497,7 +23497,7 @@ var decaydata = [
 	Electron_energy:1.524280e+00,
 	Photon_energy:4.639660e+00,
 	DCC_ing:0,
-	DCC_ext:1.520000e-16,
+	DCC_ext:1.430000e-16,
 	Progenies:[
 		{name:"Cr-50",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23515,7 +23515,7 @@ var decaydata = [
 	Electron_energy:1.580000e-02,
 	Photon_energy:1.423510e+00,
 	DCC_ing:0,
-	DCC_ext:4.800000e-17,
+	DCC_ext:4.620000e-17,
 	Progenies:[
 		{name:"Ti-50",br:8.300000e-01,mode:"EC"},
 		{name:"Cr-50",br:1.700000e-01,mode:"&beta;-"},
@@ -23543,7 +23543,7 @@ var decaydata = [
 	Electron_energy:1.636190e+00,
 	Photon_energy:3.202230e+00,
 	DCC_ing:0,
-	DCC_ext:1.100000e-16,
+	DCC_ext:1.020000e-16,
 	Progenies:[
 		{name:"Ti-50",br:1,mode:"&beta;-"},
 	]
@@ -23570,7 +23570,7 @@ var decaydata = [
 	Electron_energy:6.046500e-01,
 	Photon_energy:1.053790e+00,
 	DCC_ing:6.100000e-11,
-	DCC_ext:3.080000e-17,
+	DCC_ext:2.860000e-17,
 	Progenies:[
 		{name:"V-49",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23606,7 +23606,7 @@ var decaydata = [
 	Electron_energy:8.693400e-01,
 	Photon_energy:3.167510e+00,
 	DCC_ing:0,
-	DCC_ext:1.180000e-16,
+	DCC_ext:1.120000e-16,
 	Progenies:[
 		{name:"Sc-49",br:1,mode:"&beta;-"},
 	]
@@ -23624,7 +23624,7 @@ var decaydata = [
 	Electron_energy:8.177300e-01,
 	Photon_energy:1.040000e-03,
 	DCC_ing:8.200000e-11,
-	DCC_ext:1.900000e-18,
+	DCC_ext:1.870000e-19,
 	Progenies:[
 		{name:"Ti-49",br:1,mode:"&beta;-"},
 	]
@@ -23651,7 +23651,7 @@ var decaydata = [
 	Electron_energy:8.560000e-03,
 	Photon_energy:4.363200e-01,
 	DCC_ing:2.000000e-10,
-	DCC_ext:1.090000e-17,
+	DCC_ext:1.050000e-17,
 	Progenies:[
 		{name:"V-48",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23669,7 +23669,7 @@ var decaydata = [
 	Electron_energy:1.525900e-01,
 	Photon_energy:2.914000e+00,
 	DCC_ing:2.000000e-09,
-	DCC_ext:9.330000e-17,
+	DCC_ext:9.000000e-17,
 	Progenies:[
 		{name:"Ti-48",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23687,7 +23687,7 @@ var decaydata = [
 	Electron_energy:2.215500e-01,
 	Photon_energy:3.352870e+00,
 	DCC_ing:1.700000e-09,
-	DCC_ext:1.090000e-16,
+	DCC_ext:1.050000e-16,
 	Progenies:[
 		{name:"Ti-48",br:1,mode:"&beta;-"},
 	]
@@ -23714,7 +23714,7 @@ var decaydata = [
 	Electron_energy:8.026600e-01,
 	Photon_energy:9.951200e-01,
 	DCC_ing:6.300000e-11,
-	DCC_ext:3.080000e-17,
+	DCC_ext:2.820000e-17,
 	Progenies:[
 		{name:"Ti-47",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23732,7 +23732,7 @@ var decaydata = [
 	Electron_energy:3.521000e-01,
 	Photon_energy:1.052110e+00,
 	DCC_ing:1.600000e-09,
-	DCC_ext:3.520000e-17,
+	DCC_ext:3.340000e-17,
 	Progenies:[
 		{name:"Sc-47",br:1,mode:"&beta;-"},
 	]
@@ -23750,7 +23750,7 @@ var decaydata = [
 	Electron_energy:1.624100e-01,
 	Photon_energy:1.088600e-01,
 	DCC_ing:5.400000e-10,
-	DCC_ext:2.720000e-18,
+	DCC_ext:2.390000e-18,
 	Progenies:[
 		{name:"Ti-47",br:1,mode:"&beta;-"},
 	]
@@ -23777,7 +23777,7 @@ var decaydata = [
 	Electron_energy:1.120700e-01,
 	Photon_energy:2.009580e+00,
 	DCC_ing:1.500000e-09,
-	DCC_ext:6.410000e-17,
+	DCC_ext:6.190000e-17,
 	Progenies:[
 		{name:"Ti-46",br:1,mode:"&beta;-"},
 	]
@@ -23804,7 +23804,7 @@ var decaydata = [
 	Electron_energy:2.316110e+00,
 	Photon_energy:2.870960e+00,
 	DCC_ing:0,
-	DCC_ext:1.100000e-16,
+	DCC_ext:9.820000e-17,
 	Progenies:[
 		{name:"Ca-46",br:1,mode:"&beta;-"},
 	]
@@ -23831,7 +23831,7 @@ var decaydata = [
 	Electron_energy:3.727500e-01,
 	Photon_energy:8.703400e-01,
 	DCC_ing:1.500000e-10,
-	DCC_ext:2.600000e-17,
+	DCC_ext:2.450000e-17,
 	Progenies:[
 		{name:"Sc-45",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23849,7 +23849,7 @@ var decaydata = [
 	Electron_energy:9.959300e-01,
 	Photon_energy:1.835950e+00,
 	DCC_ing:5.400000e-11,
-	DCC_ext:6.460000e-17,
+	DCC_ext:5.990000e-17,
 	Progenies:[
 		{name:"Ca-45",br:1,mode:"&beta;-"},
 	]
@@ -23867,7 +23867,7 @@ var decaydata = [
 	Electron_energy:7.720000e-02,
 	Photon_energy:0,
 	DCC_ing:7.100000e-10,
-	DCC_ext:6.740000e-20,
+	DCC_ext:2.550000e-22,
 	Progenies:[
 		{name:"Sc-45",br:1,mode:"&beta;-"},
 	]
@@ -23894,7 +23894,7 @@ var decaydata = [
 	Electron_energy:1.081000e-02,
 	Photon_energy:1.396100e-01,
 	DCC_ing:5.800000e-09,
-	DCC_ext:1.900000e-18,
+	DCC_ext:1.530000e-18,
 	Progenies:[
 		{name:"Sc-44",br:1,mode:"EC"},
 	]
@@ -23912,7 +23912,7 @@ var decaydata = [
 	Electron_energy:3.278000e-02,
 	Photon_energy:2.743300e-01,
 	DCC_ing:2.400000e-09,
-	DCC_ext:7.450000e-18,
+	DCC_ext:7.190000e-18,
 	Progenies:[
 		{name:"Sc-44",br:9.880000e-01,mode:"IT"},
 		{name:"Ca-44",br:1.200000e-02,mode:"EC"},
@@ -23931,7 +23931,7 @@ var decaydata = [
 	Electron_energy:5.960600e-01,
 	Photon_energy:2.136920e+00,
 	DCC_ing:3.500000e-10,
-	DCC_ext:6.730000e-17,
+	DCC_ext:6.410000e-17,
 	Progenies:[
 		{name:"Ca-44",br:1,mode:"&beta;+ & EC"},
 	]
@@ -23949,7 +23949,7 @@ var decaydata = [
 	Electron_energy:5.244500e-01,
 	Photon_energy:1.937630e+00,
 	DCC_ing:0,
-	DCC_ext:6.650000e-17,
+	DCC_ext:6.290000e-17,
 	Progenies:[
 		{name:"K-44",br:1,mode:"&beta;-"},
 	]
@@ -23967,7 +23967,7 @@ var decaydata = [
 	Electron_energy:1.456670e+00,
 	Photon_energy:2.384640e+00,
 	DCC_ing:8.400000e-11,
-	DCC_ext:8.680000e-17,
+	DCC_ext:7.950000e-17,
 	Progenies:[
 		{name:"Ca-44",br:1,mode:"&beta;-"},
 	]
@@ -23994,7 +23994,7 @@ var decaydata = [
 	Electron_energy:4.194500e-01,
 	Photon_energy:9.840500e-01,
 	DCC_ing:1.900000e-10,
-	DCC_ext:2.930000e-17,
+	DCC_ext:2.760000e-17,
 	Progenies:[
 		{name:"Ca-43",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24012,7 +24012,7 @@ var decaydata = [
 	Electron_energy:1.356950e+00,
 	Photon_energy:1.535180e+00,
 	DCC_ing:0,
-	DCC_ext:5.540000e-17,
+	DCC_ext:5.000000e-17,
 	Progenies:[
 		{name:"K-43",br:1,mode:"&beta;-"},
 	]
@@ -24030,7 +24030,7 @@ var decaydata = [
 	Electron_energy:3.097400e-01,
 	Photon_energy:9.641400e-01,
 	DCC_ing:2.500000e-10,
-	DCC_ext:2.850000e-17,
+	DCC_ext:2.710000e-17,
 	Progenies:[
 		{name:"Ca-43",br:1,mode:"&beta;-"},
 	]
@@ -24057,7 +24057,7 @@ var decaydata = [
 	Electron_energy:1.256470e+00,
 	Photon_energy:4.204220e+00,
 	DCC_ing:0,
-	DCC_ext:1.370000e-16,
+	DCC_ext:1.300000e-16,
 	Progenies:[
 		{name:"Ca-42",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24075,7 +24075,7 @@ var decaydata = [
 	Electron_energy:2.325300e-01,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:3.320000e-19,
+	DCC_ext:4.840000e-21,
 	Progenies:[
 		{name:"K-42",br:1,mode:"&beta;-"},
 	]
@@ -24093,7 +24093,7 @@ var decaydata = [
 	Electron_energy:1.430340e+00,
 	Photon_energy:2.786900e-01,
 	DCC_ing:4.300000e-10,
-	DCC_ext:1.360000e-17,
+	DCC_ext:9.590000e-18,
 	Progenies:[
 		{name:"Ca-42",br:1,mode:"&beta;-"},
 	]
@@ -24138,7 +24138,7 @@ var decaydata = [
 	Electron_energy:4.637400e-01,
 	Photon_energy:1.283630e+00,
 	DCC_ing:0,
-	DCC_ext:4.330000e-17,
+	DCC_ext:4.100000e-17,
 	Progenies:[
 		{name:"K-41",br:1,mode:"&beta;-"},
 	]
@@ -24165,7 +24165,7 @@ var decaydata = [
 	Electron_energy:5.217600e-01,
 	Photon_energy:1.567100e-01,
 	DCC_ing:6.200000e-09,
-	DCC_ext:6.330000e-18,
+	DCC_ext:5.150000e-18,
 	Progenies:[
 		{name:"Ca-40",br:8.914000e-01,mode:"&beta;-"},
 		{name:"Ar-40",br:1.086000e-01,mode:"&beta;+ & EC"},
@@ -24193,7 +24193,7 @@ var decaydata = [
 	Electron_energy:1.526450e+00,
 	Photon_energy:4.082080e+00,
 	DCC_ing:0,
-	DCC_ext:1.500000e-16,
+	DCC_ext:1.400000e-16,
 	Progenies:[
 		{name:"Ar-40",br:1,mode:"&beta;-"},
 	]
@@ -24220,7 +24220,7 @@ var decaydata = [
 	Electron_energy:8.246300e-01,
 	Photon_energy:1.450890e+00,
 	DCC_ing:8.500000e-11,
-	DCC_ext:4.950000e-17,
+	DCC_ext:4.600000e-17,
 	Progenies:[
 		{name:"Ar-39",br:1,mode:"&beta;-"},
 	]
@@ -24238,7 +24238,7 @@ var decaydata = [
 	Electron_energy:2.187800e-01,
 	Photon_energy:0,
 	DCC_ing:0,
-	DCC_ext:3.050000e-19,
+	DCC_ext:4.020000e-21,
 	Progenies:[
 		{name:"K-39",br:1,mode:"&beta;-"},
 	]
@@ -24265,7 +24265,7 @@ var decaydata = [
 	Electron_energy:1.210710e+00,
 	Photon_energy:3.186650e+00,
 	DCC_ing:0,
-	DCC_ext:1.100000e-16,
+	DCC_ext:1.030000e-16,
 	Progenies:[
 		{name:"Ar-38",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24283,7 +24283,7 @@ var decaydata = [
 	Electron_energy:4.898400e-01,
 	Photon_energy:1.695280e+00,
 	DCC_ing:0,
-	DCC_ext:6.070000e-17,
+	DCC_ext:5.730000e-17,
 	Progenies:[
 		{name:"Cl-38",br:1,mode:"&beta;-"},
 	]
@@ -24301,7 +24301,7 @@ var decaydata = [
 	Electron_energy:1.550410e+00,
 	Photon_energy:1.443000e+00,
 	DCC_ing:1.200000e-10,
-	DCC_ext:5.580000e-17,
+	DCC_ext:4.940000e-17,
 	Progenies:[
 		{name:"Ar-38",br:1,mode:"&beta;-"},
 	]
@@ -24346,7 +24346,7 @@ var decaydata = [
 	Electron_energy:7.998000e-01,
 	Photon_energy:2.931050e+00,
 	DCC_ing:0,
-	DCC_ext:1.090000e-16,
+	DCC_ext:1.040000e-16,
 	Progenies:[
 		{name:"Cl-37",br:1,mode:"&beta;-"},
 	]
@@ -24373,7 +24373,7 @@ var decaydata = [
 	Electron_energy:2.731900e-01,
 	Photon_energy:1.400000e-04,
 	DCC_ing:9.300000e-10,
-	DCC_ext:4.210000e-19,
+	DCC_ext:1.240000e-20,
 	Progenies:[
 		{name:"Ar-36",br:9.810000e-01,mode:"&beta;-"},
 		{name:"S-36",br:1.900000e-02,mode:"&beta;+ & EC"},
@@ -24410,7 +24410,7 @@ var decaydata = [
 	Electron_energy:4.872000e-02,
 	Photon_energy:0,
 	DCC_ing:7.700000e-10,
-	DCC_ext:3.160000e-20,
+	DCC_ext:5.600000e-23,
 	Progenies:[
 		{name:"Cl-35",br:1,mode:"&beta;-"},
 	]
@@ -24437,7 +24437,7 @@ var decaydata = [
 	Electron_energy:4.595600e-01,
 	Photon_energy:2.112650e+00,
 	DCC_ing:0,
-	DCC_ext:7.180000e-17,
+	DCC_ext:6.820000e-17,
 	Progenies:[
 		{name:"S-34",br:5.540000e-01,mode:"&beta;+ & EC"},
 		{name:"Cl-34",br:4.460000e-01,mode:"IT"},
@@ -24456,7 +24456,7 @@ var decaydata = [
 	Electron_energy:2.050770e+00,
 	Photon_energy:1.021190e+00,
 	DCC_ing:0,
-	DCC_ext:3.640000e-17,
+	DCC_ext:2.960000e-17,
 	Progenies:[
 		{name:"S-34",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24483,7 +24483,7 @@ var decaydata = [
 	Electron_energy:7.642000e-02,
 	Photon_energy:0,
 	DCC_ing:2.400000e-10,
-	DCC_ext:6.590000e-20,
+	DCC_ext:2.380000e-22,
 	Progenies:[
 		{name:"S-33",br:1,mode:"&beta;-"},
 	]
@@ -24510,7 +24510,7 @@ var decaydata = [
 	Electron_energy:6.862000e-02,
 	Photon_energy:0,
 	DCC_ing:5.600000e-10,
-	DCC_ext:5.540000e-20,
+	DCC_ext:1.690000e-22,
 	Progenies:[
 		{name:"P-32",br:1,mode:"&beta;-"},
 	]
@@ -24528,7 +24528,7 @@ var decaydata = [
 	Electron_energy:6.947700e-01,
 	Photon_energy:0,
 	DCC_ing:2.400000e-09,
-	DCC_ext:1.490000e-18,
+	DCC_ext:1.060000e-19,
 	Progenies:[
 		{name:"S-32",br:1,mode:"&beta;-"},
 	]
@@ -24555,7 +24555,7 @@ var decaydata = [
 	Electron_energy:5.948500e-01,
 	Photon_energy:8.800000e-04,
 	DCC_ing:1.600000e-10,
-	DCC_ext:1.230000e-18,
+	DCC_ext:1.020000e-19,
 	Progenies:[
 		{name:"P-31",br:1,mode:"&beta;-"},
 	]
@@ -24582,7 +24582,7 @@ var decaydata = [
 	Electron_energy:1.438850e+00,
 	Photon_energy:1.022170e+00,
 	DCC_ing:0,
-	DCC_ext:3.370000e-17,
+	DCC_ext:2.920000e-17,
 	Progenies:[
 		{name:"Si-30",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24609,7 +24609,7 @@ var decaydata = [
 	Electron_energy:9.763500e-01,
 	Photon_energy:1.379410e+00,
 	DCC_ing:0,
-	DCC_ext:4.850000e-17,
+	DCC_ext:4.470000e-17,
 	Progenies:[
 		{name:"Si-29",br:1,mode:"&beta;-"},
 	]
@@ -24636,7 +24636,7 @@ var decaydata = [
 	Electron_energy:1.609900e-01,
 	Photon_energy:1.369960e+00,
 	DCC_ing:2.200000e-09,
-	DCC_ext:4.380000e-17,
+	DCC_ext:4.210000e-17,
 	Progenies:[
 		{name:"Al-28",br:1,mode:"&beta;-"},
 	]
@@ -24654,7 +24654,7 @@ var decaydata = [
 	Electron_energy:1.241650e+00,
 	Photon_energy:1.778850e+00,
 	DCC_ing:0,
-	DCC_ext:6.510000e-17,
+	DCC_ext:5.970000e-17,
 	Progenies:[
 		{name:"Si-28",br:1,mode:"&beta;-"},
 	]
@@ -24681,7 +24681,7 @@ var decaydata = [
 	Electron_energy:7.020600e-01,
 	Photon_energy:8.912200e-01,
 	DCC_ing:0,
-	DCC_ext:2.940000e-17,
+	DCC_ext:2.710000e-17,
 	Progenies:[
 		{name:"Al-27",br:1,mode:"&beta;-"},
 	]
@@ -24708,7 +24708,7 @@ var decaydata = [
 	Electron_energy:4.444200e-01,
 	Photon_energy:2.675060e+00,
 	DCC_ing:3.500000e-09,
-	DCC_ext:8.910000e-17,
+	DCC_ext:8.500000e-17,
 	Progenies:[
 		{name:"Mg-26",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24744,7 +24744,7 @@ var decaydata = [
 	Electron_energy:8.035400e-01,
 	Photon_energy:5.419300e-01,
 	DCC_ing:0,
-	DCC_ext:1.760000e-17,
+	DCC_ext:1.540000e-17,
 	Progenies:[
 		{name:"Na-24",br:1,mode:"&beta;-"},
 	]
@@ -24762,7 +24762,7 @@ var decaydata = [
 	Electron_energy:5.538100e-01,
 	Photon_energy:4.123190e+00,
 	DCC_ing:4.300000e-10,
-	DCC_ext:1.470000e-16,
+	DCC_ext:1.400000e-16,
 	Progenies:[
 		{name:"Mg-24",br:1,mode:"&beta;-"},
 	]
@@ -24798,7 +24798,7 @@ var decaydata = [
 	Electron_energy:1.940600e-01,
 	Photon_energy:2.192570e+00,
 	DCC_ing:3.200000e-09,
-	DCC_ext:6.900000e-17,
+	DCC_ext:6.640000e-17,
 	Progenies:[
 		{name:"Ne-22",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24843,7 +24843,7 @@ var decaydata = [
 	Electron_energy:9.624200e-01,
 	Photon_energy:1.021020e+00,
 	DCC_ing:0,
-	DCC_ext:3.200000e-17,
+	DCC_ext:2.890000e-17,
 	Progenies:[
 		{name:"F-19",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24861,7 +24861,7 @@ var decaydata = [
 	Electron_energy:1.760840e+00,
 	Photon_energy:9.397200e-01,
 	DCC_ing:0,
-	DCC_ext:3.510000e-17,
+	DCC_ext:2.930000e-17,
 	Progenies:[
 		{name:"F-19",br:1,mode:"&beta;-"},
 	]
@@ -24888,7 +24888,7 @@ var decaydata = [
 	Electron_energy:2.416000e-01,
 	Photon_energy:9.885800e-01,
 	DCC_ing:4.900000e-11,
-	DCC_ext:2.910000e-17,
+	DCC_ext:2.780000e-17,
 	Progenies:[
 		{name:"O-18",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24915,7 +24915,7 @@ var decaydata = [
 	Electron_energy:7.384800e-01,
 	Photon_energy:1.020800e+00,
 	DCC_ing:0,
-	DCC_ext:3.130000e-17,
+	DCC_ext:2.880000e-17,
 	Progenies:[
 		{name:"O-17",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24942,7 +24942,7 @@ var decaydata = [
 	Electron_energy:2.764610e+00,
 	Photon_energy:4.493240e+00,
 	DCC_ing:0,
-	DCC_ext:2.000000e-16,
+	DCC_ext:1.660000e-16,
 	Progenies:[
 		{name:"O-16",br:1,mode:"&beta;-"},
 	]
@@ -24969,7 +24969,7 @@ var decaydata = [
 	Electron_energy:7.346800e-01,
 	Photon_energy:1.020980e+00,
 	DCC_ing:0,
-	DCC_ext:3.130000e-17,
+	DCC_ext:2.880000e-17,
 	Progenies:[
 		{name:"N-15",br:1,mode:"&beta;+ & EC"},
 	]
@@ -24996,7 +24996,7 @@ var decaydata = [
 	Electron_energy:7.763400e-01,
 	Photon_energy:3.320120e+00,
 	DCC_ing:0,
-	DCC_ext:1.140000e-16,
+	DCC_ext:1.080000e-16,
 	Progenies:[
 		{name:"N-14",br:1,mode:"&beta;+ & EC"},
 	]
@@ -25014,7 +25014,7 @@ var decaydata = [
 	Electron_energy:4.945000e-02,
 	Photon_energy:0,
 	DCC_ing:5.800000e-10,
-	DCC_ext:3.140000e-20,
+	DCC_ext:5.040000e-23,
 	Progenies:[
 		{name:"N-14",br:1,mode:"&beta;-"},
 	]
@@ -25041,7 +25041,7 @@ var decaydata = [
 	Electron_energy:4.908500e-01,
 	Photon_energy:1.019990e+00,
 	DCC_ing:0,
-	DCC_ext:3.050000e-17,
+	DCC_ext:2.870000e-17,
 	Progenies:[
 		{name:"C-13",br:1,mode:"&beta;+ & EC"},
 	]
@@ -25077,7 +25077,7 @@ var decaydata = [
 	Electron_energy:3.847200e-01,
 	Photon_energy:1.019610e+00,
 	DCC_ing:2.400000e-11,
-	DCC_ext:3.030000e-17,
+	DCC_ext:2.870000e-17,
 	Progenies:[
 		{name:"B-11",br:1,mode:"&beta;+ & EC"},
 	]
@@ -25104,7 +25104,7 @@ var decaydata = [
 	Electron_energy:8.087300e-01,
 	Photon_energy:1.744330e+00,
 	DCC_ing:0,
-	DCC_ext:5.350000e-17,
+	DCC_ext:5.020000e-17,
 	Progenies:[
 		{name:"B-10",br:1,mode:"&beta;+ & EC"},
 	]
@@ -25122,7 +25122,7 @@ var decaydata = [
 	Electron_energy:2.524700e-01,
 	Photon_energy:0,
 	DCC_ing:1.100000e-09,
-	DCC_ext:3.630000e-19,
+	DCC_ext:5.070000e-21,
 	Progenies:[
 		{name:"B-10",br:1,mode:"&beta;-"},
 	]
@@ -25158,7 +25158,7 @@ var decaydata = [
 	Electron_energy:0,
 	Photon_energy:4.986000e-02,
 	DCC_ing:2.800000e-11,
-	DCC_ext:1.440000e-18,
+	DCC_ext:1.390000e-18,
 	Progenies:[
 		{name:"Li-7",br:1,mode:"EC"},
 	]
@@ -25203,7 +25203,7 @@ var decaydata = [
 	Electron_energy:5.670000e-03,
 	Photon_energy:0,
 	DCC_ing:4.200000e-11,
-	DCC_ext:3.410000e-23,
+	DCC_ext:2.490000e-28,
 	Progenies:[
 		{name:"He-3",br:1,mode:"&beta;-"},
 	]

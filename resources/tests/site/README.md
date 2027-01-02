@@ -569,18 +569,21 @@ rdc.html drawing its chains from a release of ENSDF instead of ICRP 107.
 The page draws and decays a chain from records of one shape, the ICRP 107
 file's. `rdc/js/rdc-ensdf.js` makes them from an ENSDF summary, by
 ensdf-core.js's `buildChain()`, the chains of the Chart of Nuclides. The Node
-test (27 checks) reads the release on the site: the names (m for a lone
-isomer, m1 and m2 where there are two, one name per state), the half-lives in
-the ICRP 107 file's words with nothing in them but numbers, units and one
-`<sup>`, the decay modes, the dose coefficients each state takes from ICRP 107
-by half-life (178Ta's 2.36 h ground state is ICRP 107's Ta-178m), those of the
-members left out of a chain counted with the member that feeds them (every chain
-of ICRP 107 without the members under a year, against shares followed down the
-file itself), and then every chain the element list can start, 4476 of them, at
-two settings: each member's arrows move the shares ensdf-core.js's decay system
+test (34 checks) reads the release on the site: the names (m for a lone isomer,
+m1 and m2 where there are two, one name per state), the half-lives in the ICRP
+107 file's words with nothing in them but numbers, units and one `<sup>`, the
+decay modes, the dose coefficients each state takes from ICRP 107 by half-life
+(178Ta's 2.36 h ground state is ICRP 107's Ta-178m), those of the members left
+out of a chain counted with the member that feeds them (every chain of ICRP 107
+without the members under a year, against shares followed down the file
+itself), and then every chain the element list can start, 4476 of them, at two
+settings: each member's arrows move the shares ensdf-core.js's decay system
 moves, every arrow ends at a member or in fission, the energies are
-`chainEmission()`'s, and no two circles touch. That last needed a layout of its own: rdc.html's
-45-degree grid puts each mass number 35 px below the last, and the
+`chainEmission()`'s with a fission's added, and no two circles touch. What a
+fission gives off is worked out from Z and A, as ICRP 107's was: it agrees with
+its records for the nuclides that both have, and is not known where ENSDF does
+not say how often a state splits. The circles needed a layout of their own:
+rdc.html's 45-degree grid puts each mass number 35 px below the last, and the
 beta-delayed neutrons of an ENSDF chain put members one or two mass numbers
 apart, so circles overlapped in 1862 of the 4476 chains. ENSDF chains get one
 row per mass number that holds a member instead, as ensdf-chain.js draws the
@@ -722,8 +725,13 @@ arrows, where they stand, their numbers and colours, and the text on an arrow;
 the elements' texts, free of words run together and powers of ten written flat;
 the cells of the periodic table in an element's box, one for each element, with
 the lanthanides 57-71 in their row (it held 56-70: lutetium lit no cell and
-barium two). Last, the numbers and the times typed into the page's fields, and
-the numbers, spans of time and shares it writes. 84 checks.
+barium two). The external coefficients: values of FGR 15 as the EPA revised it
+in July 2025, and the nuclides it has none for. A fission's energy: 28 nuclides
+against ICRP 107's own radiations in `dose_coefficients/data/`, and the heat of
+a gram of Cf-252, 40 W; the shares reached by a branch with no percentage,
+which are not known and are not none. Last, the numbers and the times typed
+into the page's fields, and the numbers, spans of time and shares it writes. 92
+checks.
 
 The page used to make some of these checks itself, on every load, writing
 what it found to the console, with more behind `?selftest=1` and
@@ -775,20 +783,27 @@ taking it along, in a real browser.
 The rules are the two Node tests'. This one proves the wiring, with real keys,
 a real mouse and a real finger: that what is pressed reaches the rule, and that
 the rule's answer is what the page then shows. What Sr-90's chain comes to is
-worked out again in Python, from the half-lives. Nine parts, each in a tab of
-its own:
+worked out again in Python, from the half-lives. Eleven parts, each in a tab
+of its own:
 
 - **search**: what is offered as a name is typed, and chosen; `/`; the list
   sorted, or the shown nuclide's name typed again, with every amount left as it
   was; a member found in the element list, open and with the keyboard on it;
   Escape, which does one thing at a time and is kept from the browser, whose
   full screen it would end.
+- **typing**: the keyboard, which stays in the search while the chart comes and
+  goes with the chains that a name passes through (Ag-110 on the way to
+  Ag-110m); a link gone to over a name left there; a number pressed and typed
+  over, in the table and in the amount's dialog, where Safari puts the caret
+  after the click; the theme changed behind the table; and with ENSDF, the list
+  of 4,000 not gone through at every key.
 - **card**: a nuclide's data, in and out of the chain; its parents, from both
   databases; the members left out and counted with it; energies that ENSDF only
-  estimates, gives in part or does not have; the amounts in it at the time
-  shown; the chain moved to show a member beside the card, and moved back; a
-  slow click, which is not a finger's long press and brings no menu; Escape
-  with the help open over the card, which closes the help and leaves the card.
+  estimates, gives in part or does not have; what a fission gives off; a member
+  reached by a share that is not known; the amounts in it at the time shown;
+  the chain moved to show a member beside the card, and moved back; a slow
+  click, which is not a finger's long press and brings no menu; Escape with the
+  help open over the card, which closes the help and leaves the card.
 - **keys**: the chain by the arrow keys, Home and End, the menu and the card
   from there or from the mouse, a member out of view brought into it, the zoom,
   and what a screen reader is told; an arrow bent past a circle, straight once
@@ -801,26 +816,39 @@ its own:
   quantity; its window up when the last amount is cleared.
 - **address**: a nuclide's address, Back and Forward with what each chain was
   left with, a reload, a link that brings its database, settings, amounts and
-  times and leaves the visitor's own as they were, one that names nothing, and
-  an address gone to while the first database is still being read.
+  times and leaves the visitor's own as they were, one that names nothing, one
+  with an amount for a nuclide that is not in the chain, a section of the help,
+  and an address gone to while the first database is still being read.
+- **sources**: another database chosen and then the one in use again; one that
+  comes while an amount is being given; Back with that dialog open, and two
+  steps of Back as a database comes; an amount typed, and a nuclide chosen,
+  while the database of a link is being read; a circle's menu, which goes with
+  its chain; a nuclide chosen as soon as the list has been sorted; the
+  visitor's own database that cannot be had this once; a file of one mass
+  number; and a database that the browser will not let go of.
 - **save**: the pictures' size, colours and names, a chart zoomed in on, the
   workbook read with openpyxl, the table's and the chart's CSV files, a refused
   clipboard, the link.
-- **phone**: 390 by 664 and 360 by 560, and on its side: nothing outside the
-  screen or over the chain, every field in 16 px, the card along the foot, a
-  circle held and then dragged, a tap on the chart that holds the time.
+- **phone**: 390 by 664 and 360 by 560, and on its side, where the chart is the
+  screen too: nothing outside the screen or over the chain, every field in 16
+  px, the card along the foot, a circle held and then dragged, a tap on the
+  chart that holds the time.
 - **small**: a line's colour chosen before there is a chart, the initial
   amount's dialog, the chart's switches, kept for the next visit, the numbers
   on its axes, the circle under the pointer, the help's contents and every (i),
-  and nothing on show that is hidden; and every text on show, in the page, its
-  two dialogs and the help, in both themes: at 4.5:1 or more against what it
-  stands on (3:1 where it is large), and in the page's own typeface.
+  whose line to the help opens it at its section (in Safari too), and nothing
+  on show that is hidden; and every text on show, in the page, its two dialogs
+  and the help, in both themes: at 4.5:1 or more against what it stands on (3:1
+  where it is large), and in the page's own typeface.
 
 The page is given stand-ins for the clipboard and for saving a file, and what
 it hands them is what is read. Nothing is given a length of time to happen in:
 the page is asked until the thing is so, for as long as `SITE_WAIT` says (30
-s). 305 checks. Chrome gives a tab that is not in front less and less of a busy
-machine, until one key takes it a quarter of a minute: started with
+s). 356 checks. All parts but phone, which needs a finger, pass in Safari's
+engine too (`pylab/tests/webkit.py`, each page in a browser context of its own
+instead of its storage cleared), except for the two checks of **sources** that
+hold a file back. Chrome gives a tab that is not in front less and less of a
+busy machine, until one key takes it a quarter of a minute: started with
 `--disable-renderer-backgrounding`, `--disable-backgrounding-occluded-windows`
 and `--disable-background-timer-throttling` it does not.
 

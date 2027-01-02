@@ -25,6 +25,25 @@ function isNarrowScreen() {
     return window.matchMedia('(max-width: 600px)').matches;
 }
 
+/*
+  A field whose number is to be typed over: all of it selected as the field
+  gets the keyboard. Where a press gave it that, Safari puts the caret where
+  the press was once the button is let go and the click is over, and what is
+  typed next would go into the number that is there: unless it is told not to
+  as the button is let go. The next press puts the caret where it is.
+*/
+function selectOnFocus(input) {
+    var pressed = false;
+    input.addEventListener('pointerdown', function () { pressed = document.activeElement !== input; });
+    input.addEventListener('focus', function () { input.select(); });
+    input.addEventListener('mouseup', function (event) {
+        if (!pressed) return;
+        pressed = false;
+        event.preventDefault();
+        if (input.selectionStart === input.selectionEnd) input.select();
+    });
+}
+
 /** A click on a dialog's backdrop, outside its box, closes it. */
 function closeOnBackdrop(dialog, close) {
     dialog.addEventListener('click', function (event) { if (event.target === dialog) close(); });
@@ -94,6 +113,12 @@ function openHelp(id) {
     var heading = id && document.getElementById(id);
     var content = HELP.querySelector('.modal-content');
     content.scrollTop = heading ? heading.offsetTop - 12 : 0;
+    /* The keyboard is at the section too. Left on the ×, which a dialog gives
+       it to, Safari would bring that into view a moment later. */
+    if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+    }
 }
 document.getElementById('myBtn').addEventListener('click', function () { openHelp(); });
 HELP.querySelector('.close').addEventListener('click', function () { HELP.close(); });

@@ -9,6 +9,9 @@
       Electron_energy, Photon_energy, DCC_ing, DCC_ext,
       Progenies: [{name, br, mode}]}
 
+   and Fission_energy, which the file has not: what the fragments and the
+   neutrons of a spontaneous fission carry (fissionPerDecay()).
+
    This module makes the same records from an ENSDF database, so that the
    page draws a chain and works out its decay the same way from either.
 
@@ -181,6 +184,106 @@
   }
 
   /* ---------------------------------------------------------------------
+     What a spontaneous fission gives off
+     --------------------------------------------------------------------- */
+
+  /*
+    ICRP 107's file has, in a nuclide's electron and photon energies, the beta
+    particles and the gamma rays of its fissions, and leaves out what most of
+    a fission's energy goes to: its two fragments, and its neutrons. ENSDF
+    names the fission branch and nothing more. Both are filled in by the
+    formulas ICRP 107's own radiations of fission were made with (EDISTR04:
+    Endo, Yamaguchi and Eckerman, JAERI 1347, 2005, section 3.2; ICRP
+    Publication 107, Tables 2.4 and 2.5), for a nucleus Z, A:
+
+      the fragments     0.1189 Z^2/A^(1/3) + 7.3 MeV a fission, the two
+                        together (Viola)
+      the neutrons      nu of them, of a^2 b/4 + 3a/2 MeV each (Watt)
+      prompt gammas     (2.51 - 1.13e-5 Z^2 A^(1/2)) nu + 4 MeV a fission
+      delayed gammas    0.2102 * 0.9578 c^2 MeV a fission
+      delayed betas     0.2058 c^2 MeV a fission
+
+    with c = 5.98 + 92 A/236 - Z the decays of the fragments on their way to
+    stability. nu, the neutrons of a fission, and a (MeV) and b (1/MeV) of
+    their spectrum are EDISTR04's for the nuclides of its Table 3.6; another
+    takes nu from a straight line in A through that table, and the spectrum
+    of the nearest nuclide there.
+  */
+  const FISSION_NEUTRONS = {
+    'U-238': [2.010, 0.648318, 6.81057], 'Pu-236': [2.130, 0.988270, 3.10386], 'Pu-238': [2.220, 0.847833, 4.16933], 'Pu-240': [2.160, 0.794930, 4.68927],
+    'Pu-242': [2.150, 0.819150, 4.36668], 'Pu-244': [2.300, 0.694716, 6.00370], 'Cm-240': [2.390, 1.07168, 2.69829], 'Cm-242': [2.520, 0.887353, 3.89176],
+    'Cm-244': [2.690, 0.902523, 3.72033], 'Cm-245': [2.870, 0.911919, 3.62393], 'Cm-246': [3.180, 0.878224, 3.88585], 'Cm-248': [3.110, 0.808387, 4.53623],
+    'Cm-250': [3.310, 0.734482, 5.43559], 'Cf-246': [3.120, 1.0263, 2.933], 'Cf-248': [3.340, 1.027720, 2.93228], 'Cf-249': [3.410, 1.0263, 2.933],
+    'Cf-250': [3.530, 1.0263, 2.933], 'Cf-252': [3.765, 1.0250, 2.926], 'Cf-254': [3.890, 1.0263, 2.933], 'Es-253': [3.930, 0.825, 4.65],
+    'Es-254': [3.950, 0.825, 4.65], 'Es-255': [3.970, 0.825, 4.65], 'Fm-252': [3.960, 0.825, 4.65], 'Fm-254': [3.960, 0.825, 4.65],
+    'Fm-255': [3.730, 0.825, 4.65], 'Fm-256': [4.010, 0.825, 4.65], 'Fm-257': [3.850, 0.825, 4.65],
+  };
+  const FISSION_TABLE = Object.entries(FISSION_NEUTRONS).map(([name, [nu, a, b]]) => {
+    const [el, mass] = name.split('-');
+    return { z: C.ELEMENTS.findIndex((e) => e && e[0] === el), a: +mass, nu, mev: a * a * b / 4 + 1.5 * a };
+  });
+  const NU_LINE = (() => {
+    const mean = (of) => FISSION_TABLE.reduce((sum, t) => sum + of(t), 0) / FISSION_TABLE.length;
+    const a = mean((t) => t.a), nu = mean((t) => t.nu);
+    return { a, nu, slope: mean((t) => (t.a - a) * (t.nu - nu)) / mean((t) => (t.a - a) ** 2) };
+  })();
+
+  /**
+   * The energies of one fission of a nucleus, in MeV: heavy, its fragments'
+   * and neutrons'; electron, its delayed beta particles'; photon, its gamma
+   * rays'.
+   */
+  function fissionEnergies(z, a) {
+    const near = FISSION_TABLE.reduce((best, t) => {
+      const far = Math.abs(t.z - z) * 1000 + Math.abs(t.a - a);
+      return far < best.far ? { far, t } : best;
+    }, { far: Infinity }).t;
+    const nu = near.z === z && near.a === a ? near.nu : Math.max(1.5, NU_LINE.nu + NU_LINE.slope * (a - NU_LINE.a));
+    const c = Math.max(0, 5.98 + 92 * a / 236 - z);
+    return {
+      heavy: 0.1189 * z * z / Math.cbrt(a) + 7.3 + nu * near.mev,
+      electron: 0.2058 * c * c,
+      photon: (2.51 - 1.13e-5 * z * z * Math.sqrt(a)) * nu + 4 + 0.2102 * 0.9578 * c * c,
+    };
+  }
+
+  /* A mode that ends in fission, and the charge it takes off the nucleus before that: SF, ECSF, B-SF. */
+  const FISSION_MODE = /^(B-|EC|B\+|EC\+B\+)?SF$/;
+  const chargeBefore = (mode) => (mode === 'SF' ? 0 : mode.startsWith('B-') ? -1 : 1);
+
+  /*
+    A state's own fissions: the energies they give off per decay of it, the
+    share of its decays they are, and whether that share is known, or is no
+    more than a limit, which then counts as it does in the decay.
+  */
+  function ownFission(z, a, st) {
+    const out = { heavy: 0, electron: 0, photon: 0, share: 0, known: true, limit: false };
+    for (const [mode, pct, , , op] of (st && !st.st && st.br) || []) {
+      const how = String(mode).toUpperCase();
+      if (!FISSION_MODE.test(how)) continue;
+      const stated = pct !== null && !C.isLimit(op);
+      if (pct === null) out.known = false;
+      else if (!stated) out.limit = true;
+      const share = stated ? Math.min(1, pct / 100) : (C.countedAs(st).find((b) => b.mode === mode) || { counts: 0 }).counts / 100;
+      if (!(share > 0)) continue;
+      const e = fissionEnergies(z - chargeBefore(how), a);
+      out.share += share;
+      out.heavy += share * e.heavy;
+      out.electron += share * e.electron;
+      out.photon += share * e.photon;
+    }
+    return out;
+  }
+
+  /**
+   * What the fragments and the neutrons of its fissions carry, in MeV per
+   * decay of an ICRP 107 record; the file's own energies have the rest.
+   */
+  function fissionPerDecay(rec) {
+    return (rec.Progenies || []).reduce((sum, p) => (p.name === 'SF' && p.br > 0 ? sum + p.br * fissionEnergies(rec.Z, rec.A).heavy : sum), 0);
+  }
+
+  /* ---------------------------------------------------------------------
      A database
      --------------------------------------------------------------------- */
 
@@ -286,7 +389,7 @@
       byZ.get(z).push(d.name);
       dcc.set(`${z},${a},${k}`, { ing: +d.DCC_ing || 0, ext: +d.DCC_ext || 0, name: d.name });
     }
-    return { idx: C.index({ nuclides: [...nuclides.values()] }), states, byZ, release: {}, dcc, label: 'ICRP Publication 107' };
+    return { idx: C.index({ nuclides: [...nuclides.values()] }), states, byZ, release: {}, dcc, label: 'ICRP Publication 107', fissionIncluded: true };
   }
 
   /**
@@ -382,6 +485,34 @@
     return out;
   }
 
+  /*
+    The energy of a member's fissions, and of those of the members it carries,
+    put to a record that has the energies of their other decays. ICRP 107's
+    energies hold a fission's beta particles and gamma rays; ENSDF's do not,
+    and with them a member's energies are estimated where they are more than
+    a hundredth of its electrons' and photons'. A state that does nothing but split has no other energies
+    to know of: a data set missing for it is none.
+  */
+  function addFission(db, nd, r) {
+    const add = (z, a, st, f) => {
+      const own = ownFission(z, a, st);
+      r.Fission_energy += f * own.heavy;
+      if (!own.known) r.fissionKnown = false;
+      if (db.fissionIncluded) return 0;
+      r.Electron_energy += f * own.electron;
+      r.Photon_energy += f * own.photon;
+      return f * (own.electron + own.photon);
+    };
+    let put = add(nd.z, nd.a, nd.st, 1);
+    for (const c of nd.carried || []) {
+      const nuc = db.idx.get(c.z, c.a);
+      put += add(c.z, c.a, nuc && nuc.s[c.k], c.f);
+    }
+    if (put > 1e-2 * (r.Electron_energy + r.Photon_energy)) r.energyEstimated = true;
+    const own = ownFission(nd.z, nd.a, nd.st);
+    if (!r.energyKnown && !nd.st.emit && !(nd.carried || []).length && own.known && !own.limit && own.share > 0.99) r.energyKnown = true;
+  }
+
   function record(db, nd) {
     const st = nd.st;
     const r = {
@@ -390,8 +521,8 @@
       k: nd.k, key: nd.key, missing: nd.kind === 'missing',
       Halflife: nd.kind === 'missing' ? '?' : halfLifeLabel(st),
       Halflife_y: decays(st) ? st.ts / YEAR : NaN,
-      Alpha_energy: 0, Electron_energy: 0, Photon_energy: 0, DCC_ing: 0, DCC_ext: 0,
-      energyKnown: true, energyEstimated: false, carried: [], Progenies: [],
+      Alpha_energy: 0, Electron_energy: 0, Photon_energy: 0, Fission_energy: 0, DCC_ing: 0, DCC_ext: 0,
+      energyKnown: true, energyEstimated: false, fissionKnown: true, carried: [], Progenies: [],
     };
     if (nd.kind !== 'state' || !st || st.st) return r;
     const em = C.chainEmission(db.idx, nd);
@@ -400,6 +531,7 @@
     r.Photon_energy = em.v[2];
     r.energyKnown = em.known;
     r.energyEstimated = em.estimated;
+    addFission(db, nd, r);
     const d = db.dcc.get(nd.key);
     if (d) { r.DCC_ing = d.ing; r.DCC_ext = d.ext; r.icrp = d.name; }
     /* The members left out below it decay as fast as they are made. */
@@ -525,5 +657,5 @@
     return { root: records.get(nameOf(ch.root.z, ch.root.a, ch.root.k, ch.root.nuc)), records, chain: ch, truncated: ch.truncated, settings: set };
   }
 
-  return { YEAR, SERIES, ICRP_TAGS, nameOf, tagsOf, halfLifeLabel, modeLabel, coefficients, database, icrpDatabase, elementTree, lifeOf, parents, settings, layOut, chain };
+  return { YEAR, SERIES, ICRP_TAGS, fissionEnergies, fissionPerDecay, nameOf, tagsOf, halfLifeLabel, modeLabel, coefficients, database, icrpDatabase, elementTree, lifeOf, parents, settings, layOut, chain };
 });

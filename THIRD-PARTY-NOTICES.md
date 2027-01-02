@@ -126,7 +126,10 @@ redistributed here.
   `kompartment/src/domain/icrp107.js`) are from ICRP
   Publication 107, *Nuclear Decay Data for Dosimetric Calculations*, Annals of
   the ICRP 38(3), 2008, © ICRP. Dose coefficients are from ICRP Publications
-  72 and 119 as cited on the page.
+  72 and 119 as cited on the page, and those for external exposure in
+  `rndecaydata.js` from the US Environmental Protection Agency's Federal
+  Guidance Report No. 15, revised July 2025 (EPA 402-R-25-001), a work of the
+  US Government, put there by `rdc/scripts/fgr15.py`.
 - **Dose coefficient data** (`dose_coefficients/data/`, used by
   `dose_coefficients.html`):
   - `icrp60/` is built by `dose_coefficients/scripts/gen-dose-icrp60.mjs` from the data files of

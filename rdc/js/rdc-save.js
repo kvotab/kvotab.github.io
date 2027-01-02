@@ -96,7 +96,13 @@ function pngOf(picture) {
 }
 
 // ── The workbook ─────────────────────────────────────────────────────────────
-async function loadWorkbookWriter() {
+/* Once, though the workbook is asked for again while they are on their way. */
+var workbookWriter = null;
+function loadWorkbookWriter() {
+    if (!workbookWriter) workbookWriter = loadWorkbookScripts().catch(function (error) { workbookWriter = null; throw error; });
+    return workbookWriter;
+}
+async function loadWorkbookScripts() {
     for (var i = 0; i < WORKBOOK_SCRIPTS.length; i++) {
         var one = WORKBOOK_SCRIPTS[i];
         if (one.there()) continue;
@@ -116,7 +122,8 @@ function aboutTheWorkbook(start, table) {
     var rows = [['Decay chain of', start], ['Data source', DB.label]];
     if (chainMade) rows.push(['Branches drawn', chainMade.settings.branch.text], ['Members drawn', chainMade.settings.life.text]);
     if (table) rows.push(['Quantity of the sheets Table and Over time', table.quantity]);
-    rows.push(['Dose coefficients', 'Ingestion by adults: ICRP Publication 72. External exposure from soil contaminated to an infinite depth: EPA, Federal Guidance Report 15.'],
+    rows.push(['Dose coefficients', 'Ingestion by adults: ICRP Publication 72. External exposure from soil contaminated to an infinite depth: EPA, Federal Guidance Report 15, revised July 2025 (EPA 402-R-25-001).'],
+        ['Energies', (DB.ensdf ? 'ENSDF\u2019s decay data sets; what a spontaneous fission gives off' : 'ICRP Publication 107; what the fragments and the neutrons of a spontaneous fission carry') + ', by the formulas of JAERI 1347, which ICRP Publication 107 used.'],
         ['Decay', 'The Bateman equations, by the matrix exponential (CRAM, order 16). A year is ' + YEAR_DAYS + ' days.'],
         ['Made', new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC, by https://kvotab.se/rdc.html']);
     return rows;

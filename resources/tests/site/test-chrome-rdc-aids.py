@@ -9,8 +9,8 @@ that what is pressed reaches the rule, and that what the rule answers is what
 the page then shows. What a chain decays to is worked out here again, from the
 half-lives, for strontium-90, yttrium-90 and stable zirconium-90.
 
-Nine parts, each in a tab of its own: search, card, keys, time, table,
-address, save, phone, small. All of them, or those named:
+Eleven parts, each in a tab of its own: search, typing, card, keys, time,
+table, address, sources, save, phone, small. All of them, or those named:
 
     python3 resources/tests/site/test-chrome-rdc-aids.py
     python3 resources/tests/site/test-chrome-rdc-aids.py card phone
@@ -488,6 +488,100 @@ async def search(p):
     await p.end()
 
 
+# ── Typing while the chart comes and goes ────────────────────────────────────
+# Every field as Safari's are: the caret is put where the press was after the click, unless the page has told it not to when the button is let go.
+CARET = "window.addEventListener('mouseup', (e) => { const at = e.target; if (at.matches('input[type=text], input:not([type])') && !e.defaultPrevented) setTimeout(() => at.setSelectionRange(1, 1)); }); 1"
+
+
+async def typing(p):
+    # The chart is up because there is something to show; a chain with nothing closes it again, and the keyboard stays where it is.
+    something = "CY.nodes().first().data('IC', 1); inventoryChanged(); 1"
+    await p.open('#Co-60')
+    for text, name, before in (('Th-232', 'Th-232', 'T'), ('Ag-110m', 'Ag-110m', 'Ag-110')):
+        await p.ev(something)
+        await p.need('chartIsOpen() && chartChoice === null', 'the chart, up by itself')
+        was = await p.start()
+        await p.press('#search-input')
+        await p.type(before)
+        if before == 'T':
+            await p.settle(OFFERED, lambda v: bool(v))
+            check('T typed, the chart up: the chain stays, for Tc and Th begin with it too', [await p.start(), await p.active()], [was, 'search-input'])
+        else:
+            await p.need(f"CY.nodes().first().id() === '{before}'", f'the chain of {before}')
+            check(f'{before} on the way to {name}: its chain, the chart closed, and the keyboard still in the search', [await p.settle('chartIsOpen()', False), await p.active()], [False, 'search-input'])
+        await p.type(text[len(before):])
+        check(f'{text} typed to its end is {name}', [await p.settle('CY.nodes().first().id()', name), await p.ev('SEARCH_FIELD.value'), await p.active()], [name, text, 'search-input'])
+        await p.key('Enter')
+        await p.settle('SEARCH_FIELD.value', '')
+    await p.fill('#search-input', 'T')
+    await p.key('Enter')
+    check('T and Enter is tritium', await p.settle('CY.nodes().first().id()', 'H-3'), 'H-3')
+
+    # A name still in the field is not taken again when an address brings another chain, and the chart with it.
+    await p.fill('#search-input', 'pu-240')
+    await p.need("CY.nodes().first().id() === 'Pu-240'", 'the chain of Pu-240')
+    await p.ev("location.hash = '#Sr-90;start=Sr-90:5'; 1")
+    await p.settle("chartIsOpen() && CY.nodes().first().id() === 'Sr-90'", True)
+    await p.ev('document.activeElement.blur(); 1')
+    await p.still()
+    check('a link gone to over a name left in the search: its chain and its amount stay, and the field is empty', [await p.start(), await p.ev("CY.getElementById('Sr-90').data('IC')"), await p.ev('SEARCH_FIELD.value')], ['Sr-90', 5, ''])
+
+    # A number pressed is typed over, whatever the browser does to the selection when the button is let go.
+    await p.go('#Sr-90;start=Sr-90:5')
+    await p.need('chartIsOpen()', 'the chart')
+    await p.press('#chartTabTable')
+    field = '.table-start input'
+    await p.need(f"!!document.querySelector('{field}')", 'the table')
+    await p.ev(CARET)
+    await p.press(field)
+    await p.ev('new Promise((r) => setTimeout(r, 50))')
+    await p.type('7')
+    await p.key('Enter')
+    check('a start pressed in the table and typed over is the number typed', await p.settle("CY.getElementById('Sr-90').data('IC')", 7), 7)
+    await give(p, 'Sr-90', '12345')
+    selected = "(() => { const e = document.querySelector('.table-start input'); return [document.activeElement === e, e.selectionEnd - e.selectionStart]; })()"
+    await p.ev('document.activeElement.blur(); 1')
+    await p.press(field)
+    await p.ev('new Promise((r) => setTimeout(r, 50))')
+    once = await p.js(selected)
+    await p.ev('new Promise((r) => setTimeout(r, 700))')
+    await p.press(field)
+    await p.ev('new Promise((r) => setTimeout(r, 50))')
+    check('  a second press puts the caret into it', [once, await p.js(selected)], [[True, 5], [True, 0]])
+    await p.key('Escape')
+    await p.ev("updateIC(CY.getElementById('Sr-90')); 1")
+    await p.need('icDialog.open', 'the dialog of the initial amount')
+    await p.press('#ic-gram')
+    await p.ev('new Promise((r) => setTimeout(r, 50))')
+    await p.type('2')
+    check('  and so in the dialog of an amount', await p.ev('icGramInput.value'), '2')
+    await p.press('#ic-cancel')
+
+    # The theme changed behind the table, when the chart last drawn is of another chain.
+    await p.go('#Sr-90;start=Sr-90:5')
+    await p.need('!!chartRun', 'the chart')
+    await p.press('#chartTabTable')
+    await p.ev("location.hash = '#Co-60;start=Co-60:1'; 1")
+    await p.need("CY.nodes().first().id() === 'Co-60' && !!document.querySelector('.table-start input[data-name=\\'Co-60\\']')", 'the table of Co-60')
+    await p.ev('document.querySelector("footer .theme-toggle").click(); 1')
+    await p.need("document.documentElement.dataset.theme === 'dark'", 'the dark theme')
+    await p.frames(3)
+    await p.press('#chartTabChart')
+    lines = await p.settle("[chartRun && chartRun.start, CHARTDIALOG[0].data.map((d) => d.name), CHARTDIALOG[0].layout.paper_bgcolor === themeColour('paper', true)]", lambda v: v[0] == 'Co-60')
+    check('the theme changed while the table is on show: the chart is the new chain\'s, in the new theme, when its tab is pressed', lines, ['Co-60', ['Co-60'], True])
+
+    # With ENSDF, whose list has over four thousand rows: a key does not go through all of them.
+    await p.go('#U-238;db=ensdf-261207')
+    await p.ev("window.__asked = 0; (() => { const t = elementTree(), real = t.get_json; t.get_json = function () { window.__asked++; return real.apply(this, arguments); }; })(); 1")
+    await p.fill('#search-input', 'pu-242')
+    await p.need("CY.nodes().first().id() === 'Pu-242'", 'the chain of Pu-242')
+    check('six keys typed ask for the whole list once at most', await p.ev('window.__asked <= 1'))
+    await p.ev("document.getElementById('sortToggle').click(); 1")
+    await p.fill('#search-input', 'pu-239')
+    check('  and names are found in the list made again', await p.settle('CY.nodes().first().id()', 'Pu-239'), 'Pu-239')
+    await p.end()
+
+
 # ── A nuclide's card ─────────────────────────────────────────────────────────
 # The card's link to the Chart of Nuclides: beside this page here, on kvotab.se in the tool's own repository, which does not hold it.
 ELSEWHERE = "document.querySelector('#cardActions a').getAttribute('href')"
@@ -514,7 +608,7 @@ async def card(p):
     check('  what it decays to', c['sections']['Decays to'], [['α', 'Rn-222', '100%', '3.8235 d']])
     check('  what decays to it, in the chain and outside it', c['sections']['Comes from'], [['α', 'Th-230', '100%', '75.38 ky'], ['EC', 'Ac-226', '17%', '29.37 h']])
     check('  the energy of a decay', c['sections']['Energy of a decay'], {'Alpha': '4.86 MeV', 'Electrons, beta too': '0.00391 MeV', 'Photons': '0.00739 MeV', 'Together': '4.872 MeV'})
-    check('  its dose coefficients', c['sections']['Dose coefficients'], {'Ingestion, adult': '2.80×10⁻⁷ Sv/Bq', 'External, soil': '1.72×10⁻¹⁹ (Sv/s)/(Bq/m³)'})
+    check('  its dose coefficients', c['sections']['Dose coefficients'], {'Ingestion, adult': '2.80×10⁻⁷ Sv/Bq', 'External, soil': '1.63×10⁻¹⁹ (Sv/s)/(Bq/m³)'})
     check('  no amount while there is none', c['amounts'], {})
     check('  what can be done from it', c['actions'], ['Initial amount…', 'Start the chain here', 'Find in the list', 'Chart of Nuclides'])
     check('  the Chart of Nuclides at the same nuclide', (await p.ev(ELSEWHERE)).split('/')[-1], 'ensdf.html#Ra-226')
@@ -553,6 +647,12 @@ async def card(p):
     check('  what comes to it', sorted(b[1] for b in c['sections']['Comes from']), ['Bi-206', 'Po-210', 'Tl-206'])
     await p.press('#cardClose')
     check('× closes the card, takes the mark away and gives the graph the keyboard', [await p.settle(CARD, None), await p.js("CY.nodes('.current').map((n) => n.id())"), await p.active()], [None, [], 'cy'])
+    await p.press_circle('Pb-206', 'right')
+    await p.settle(CARD, lambda v: bool(v) and v['title'] == 'Pb-206')
+    # Safari gives a pressed button no keyboard, and takes it from what had it.
+    await p.ev("document.getElementById('cardClose').addEventListener('mousedown', (e) => { e.preventDefault(); document.activeElement.blur(); }, { once: true }); 1")
+    await p.press('#cardClose')
+    check('  in a browser too where a pressed button never has it', [await p.settle(CARD, None), await p.active()], [None, 'cy'])
     await p.press_circle('Pa-234')
     c = await p.settle(CARD, lambda v: bool(v) and v['title'] == 'Pa-234')
     check('one that few of the start\'s decays reach says how many', c['first']['Reached by'], '0.16% of U-238’s decays')
@@ -578,6 +678,29 @@ async def card(p):
     check(f'the member furthest left, {left}, is shown beside its card', [clear, await p.js('CY.pan()') != before], [True, True])
     await p.press('#cardClose')
     check('  and the chain is back when the card is closed', await p.settle('CY.pan()', before), before)
+
+    # What a fission gives off, in both databases: the fragments and the neutrons have a line, and count in the sum.
+    rows = {}
+    for db in ('icrp107', 'ensdf-261207'):
+        await p.go(f'#Cf-252;db={db}')
+        await p.press_circle('Cf-252')
+        c = await p.settle(CARD, lambda v: bool(v) and v['title'] == 'Cf-252')
+        rows[db] = c['sections']['Energy of a decay']
+    check('Cf-252, which splits: its fragments and neutrons have a line, and count in the sum', rows['icrp107'],
+          {'Alpha': '6.018 MeV', 'Electrons, beta too': '0.2516 MeV', 'Photons': '0.4572 MeV', 'Fission fragments, neutrons': '6.084 MeV', 'Together': '12.81 MeV'})
+    check('  with ENSDF too, estimated', [rows['ensdf-261207']['Fission fragments, neutrons'], rows['ensdf-261207']['Together']], ['≈ 6.104 MeV', '≈ 12.8 MeV'])
+    await p.go('#Cf-251;db=ensdf-261207')
+    await p.press_circle('Cf-251')
+    c = await p.settle(CARD, lambda v: bool(v) and v['title'] == 'Cf-251')
+    check('  and Cf-251, of which nobody knows how often it does: not known, and at least the rest', [c['sections']['Energy of a decay']['Fission fragments, neutrons'], c['sections']['Energy of a decay']['Together'][:2]], ['not known', '≥ '])
+
+    # A way with no percentage on it, made here, for a later release may have one: the share that comes that way is not known.
+    await p.go('#He-8;db=ensdf-261207')
+    await p.ev("Object.assign(CHAIN_RECORDS.get('Li-8').Progenies.find((g) => g.name === 'Be-8'), { br: 0, counts: 0, known: false }); 1")
+    await p.press_circle('Be-8')
+    c = await p.settle(CARD, lambda v: bool(v) and v['title'] == 'Be-8')
+    known = await p.js("[sharesReaching(systemShown(), 'He-8')[systemShown().at.get('Be-8')], sharesOpen(systemShown(), 'He-8')[systemShown().at.get('Be-8')]]")
+    check('a member past a branch with no percentage: reached by a share that is not known, and not by none', [c['first']['Reached by'], known], ['a share of He-8’s decays that is not known', [0, True]])
 
     # The members left out of a chain are named where they are counted.
     await p.go('#Ra-226;life=1y')
@@ -846,15 +969,17 @@ async def time_(p):
     check('  the circles', await levels())
     x, y = box[0] + box[2] * 0.4, box[1] + box[3] * 0.4
     await p.move(x, y)
-    # Plotly's own limit for a double press is 0.3 s, which a busy machine does not keep.
-    await p.ev("""CHARTDIALOG[0]._mouseDownTime = 0; CHARTDIALOG[0]._context.doubleClickDelay = 60000; window.__held = [];
+    # Plotly's own limit for a double press is 0.3 s, which a busy machine does not keep; it reads the limit as it makes the plot.
+    await p.ev('CHARTDIALOG[0]._context.doubleClickDelay = 60000; Plotly.redraw(CHARTDIALOG[0]).then(() => 1)')
+    await p.still()
+    await p.ev("""CHARTDIALOG[0]._mouseDownTime = 0; window.__held = [];
       { const own = setShownTime; setShownTime = (time) => { __held.push(time); own(time); }; window.__own = own; } 1""")
     for count in (1, 2):
         for kind, buttons in (('mousePressed', 1), ('mouseReleased', 0)):
             await p.cmd('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': count, 'buttons': buttons, 'pointerType': 'mouse'})
     held = await p.settle('__held', lambda v: len(v) == 2)
     check('  a double press, which zooms out, leaves the time as it was: the first holds, the second lets go', [abs(math.log10(held[0] / under(0.4))) < 0.02, held[1:], await p.ev('shownTime')], [True, [got], got])
-    await p.ev("setShownTime = __own; CHARTDIALOG[0]._mouseDownTime = 0; CHARTDIALOG[0]._context.doubleClickDelay = 300; 1")
+    await p.ev("setShownTime = __own; CHARTDIALOG[0]._mouseDownTime = 0; CHARTDIALOG[0]._context.doubleClickDelay = 300; Plotly.redraw(CHARTDIALOG[0]).then(() => 1)")
     await p.move(5, 5)
 
     # The quantity: a stable member has a share of an amount.
@@ -1161,6 +1286,17 @@ async def address(p):
     await other.go('#Cs-137')
     check('  and the page opened plainly', await other.js('chainMembers()'), ['Cs-137', 'Ba-137m', 'Ba-137'])
 
+    # The settings a link brought for ENSDF do not stay there when the visitor has gone on to ICRP 107.
+    await other.ev("localStorage.setItem('kvot.rdc.chain', JSON.stringify({ minBranch: '0.001', life: '10y' })); 1")
+    await other.go('#U-238;db=ensdf-261207;branches=0;life=1y')
+    brought = await other.js('chainSettings()')
+    await other.ev("location.hash = '#Cs-137'; 1")
+    await other.need("DB.key === 'icrp' && CY.nodes().nonempty()", 'the visitor\'s own database')
+    await other.choose('#dbSelect', 'b:261207')
+    await other.need("DB.key === 'b:261207' && CY.nodes().nonempty()", 'ENSDF')
+    check('the settings of a link to ENSDF, left for ICRP 107: the visitor\'s own when they choose ENSDF', [brought, await other.js('chainSettings()'), await other.ev('location.hash')], [{'minBranch': '0', 'life': '1y'}, {'minBranch': '0.001', 'life': '10y'}, '#Cs-137'])
+    await other.ev('localStorage.clear(); 1')
+
     # A link to a release of ENSDF, and links that cannot be followed.
     await other.go('#Sr-90;db=ensdf-261207')
     check('a link to a release of ENSDF reads it', await other.js("[DB.key, chainMembers(), document.getElementById('dbSelect').value, localStorage.getItem('kvot.rdc.db')]"), ['b:261207', ['Sr-90', 'Y-90', 'Zr-90'], 'b:261207', None])
@@ -1172,11 +1308,17 @@ async def address(p):
     check('a nuclide there is not', await other.js(said), ['U-238', 'There is no “Xx-999” with a half-life in ICRP Publication 107; this is the chain of U-238.'])
     await other.go('#Sr-90;db=ensdf-990101')
     check('a release there is not', await other.js(said), ['Sr-90', 'The link is to a release of ENSDF (990101) that is not on this site; this is ICRP Publication 107.'])
+    await other.go('#Sr-90;db=icrp107;start=Sr-90:3,Cs-137:5,Zr-90:1')
+    check('an amount for a nuclide that is not in the chain, and one that does not decay', [await other.js(said), await other.js('chainKeep().ic')],
+          [['Sr-90', 'The link gives an amount to Cs-137 and Zr-90, which are not among the nuclides that decay in this chain.'], {'Sr-90': 3}])
+    await other.go('#Sr-90;db=icrp107;start=Sr-90:3')
+    check('  and where all are, nothing is said', await other.js(said), ['Sr-90', ''])
     await other.go('#' + '%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E')
     check('markup in an address is text', [(await other.js(said))[0], await other.ev("document.querySelectorAll('#rdc-status *').length")], ['U-238', 0])
     await other.go('#Radium')
     check('an element\'s name opens its box', [await other.start(), await other.ev("document.querySelector('#info .elem-name').textContent")], [None, 'Radium'])
     await other.go('#help-keys')
+    await other.ev('new Promise((r) => setTimeout(r, 200))')
     at = await other.js("(() => { const h = document.getElementById('help-keys').getBoundingClientRect(), b = HELP.querySelector('.modal-content').getBoundingClientRect(); return [HELP.open, h.top >= b.top && h.top < b.top + 40]; })()")
     check('a section of the help', [at, await other.start()], [[True, True], 'U-238'])
     await other.end()
@@ -1204,6 +1346,147 @@ async def address(p):
     # What only this browser has cannot be named.
     await p.ev("DB = Object.assign({}, DB, { key: 'o:mine', label: 'mine.ens' }); 1")
     check('a database only this browser has is not in the link, which says so', [await p.ev('/;db=/.test(placeLink().url)'), await p.ev('placeLink().note.startsWith("It does not name mine.ens")')], [False, True])
+    await p.end()
+
+
+# ── Where the chains come from ───────────────────────────────────────────────
+FIXTURE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'ensdf', 'tests', 'fixture', 'ensdf.003'))
+# The release on this site comes when it is let: window.__let().
+HELD = "(() => { const real = SRC.builtinSource; SRC.builtinSource = function (rel) { const coming = real.call(this, rel); return new Promise((r) => { window.__let = () => { window.__let = null; r(coming); }; }); }; })(); 1"
+MENU_SAYS = "[DB.key, document.getElementById('dbSelect').value, document.getElementById('dbStatus').classList.contains('busy')]"
+
+
+async def sources(p):
+    await p.open('#Sr-90')
+    await p.need('DBS.ready', 'the releases')
+    release = await p.ev("'b:' + DBS.releases[0].id")
+    await p.ev(HELD)
+
+    # Another wanted, and then the one in use after all.
+    await p.choose('#dbSelect', release)
+    await p.need('!!window.__let', 'the release asked for')
+    await p.choose('#dbSelect', 'icrp')
+    check('the database in use chosen again while another is read: that one is not wanted any more', await p.settle(MENU_SAYS, ['icrp', 'icrp', False]), ['icrp', 'icrp', False])
+    await p.ev('window.__let(); 1')
+    await p.ev('new Promise((r) => setTimeout(r, 300))')
+    check('  and does not come', [await p.ev('DB.key'), await p.start(), await p.ev("localStorage.getItem('kvot.rdc.db')")], ['icrp', 'Sr-90', None])
+
+    # A database that comes while an amount is being given.
+    await p.ev('localStorage.clear(); 1')
+    await p.go('#Sr-90')
+    await p.need('DBS.ready', 'the releases')
+    await p.ev(HELD)
+    await p.choose('#dbSelect', release)
+    await p.need('!!window.__let', 'the release asked for')
+    await p.press_circle('Sr-90', 'right')
+    await p.press('[data-node-action=inventory-set]')
+    await p.need('icDialog.open', 'the dialog of the initial amount')
+    await p.ev('window.__let(); 1')
+    await p.ev('new Promise((r) => setTimeout(r, 300))')
+    check('a database that comes while an amount is given waits for it', [await p.ev('icDialog.open'), await p.ev('DB.key')], [True, 'icrp'])
+    await p.type('25')
+    await p.key('Enter')
+    await p.need(f"DB.key === '{release}' && CY.nodes().nonempty()", 'the other database')
+    check('  and the amount goes with the chain', [await p.start(), await p.ev("CY.getElementById('Sr-90').data('IC')")], ['Sr-90', 25])
+
+    # Back while an amount is being given: the amount was for the chain now left.
+    await p.fill('#search-input', 'cs-137')
+    await p.key('Enter')
+    await p.need("CY.nodes().first().id() === 'Cs-137'", 'the chain of Cs-137')
+    await p.ev("updateIC(CY.getElementById('Cs-137')); 1")
+    await p.need('icDialog.open', 'the dialog of the initial amount')
+    await p.ev('history.back(); 1')
+    await p.need("CY.nodes().first().id() === 'Sr-90'", 'the chain gone back to')
+    check('Back while an amount is given closes its dialog', await p.settle('icDialog.open', False), False)
+
+    # A link's database is being read, and the chain on show is still another's: what is done to that one leaves the link's address alone.
+    await p.ev('localStorage.clear(); 1')
+    await p.go('#Sr-90;start=Sr-90:5')
+    await p.need('DBS.ready && chartIsOpen()', 'the releases, and the chart')
+    await p.press('#chartTabTable')
+    await p.ev(HELD)
+    code = 'ensdf-' + release[2:]
+    await p.ev(f"location.hash = '#Cs-137;db={code}'; 1")
+    await p.need('!!window.__let', 'the release asked for')
+    await p.press('.table-start input')
+    await p.type('7')
+    await p.key('Enter')
+    await p.settle("CY.getElementById('Sr-90').data('IC')", 7)
+    check('an amount typed while a link\'s database is read: the address is the link\'s', await p.ev('location.hash'), f'#Cs-137;db={code}')
+    await p.ev('window.__let(); 1')
+    check('  and so is the chain that comes', [await p.settle("CY.nodes().nonempty() && CY.nodes().first().id()", 'Cs-137'), await p.ev('DB.key'), await p.ev('location.hash')], ['Cs-137', release, f'#Cs-137;db={code}'])
+    await p.ev('history.back(); 1')
+    await p.need("DB.key === 'icrp' && CY.nodes().nonempty() && CY.nodes().first().id() === 'Sr-90'", 'the chain gone back to')
+    await p.ev(f"location.hash = '#I-131;db={code}'; 1")
+    await p.need('!!window.__let', 'the release asked for again')
+    await p.fill('#search-input', 'ra-226')
+    await p.key('Enter')
+    await p.need("CY.nodes().first().id() === 'Ra-226'", 'the chain of Ra-226')
+    await p.ev('window.__let(); 1')
+    await p.ev('new Promise((r) => setTimeout(r, 300))')
+    check('a nuclide chosen meanwhile: that chain stays, and the link\'s does not come over it', [await p.start(), await p.ev('DB.key'), await p.ev('location.hash'), await p.ev("document.getElementById('dbStatus').classList.contains('busy')")], ['Ra-226', 'icrp', '#Ra-226', False])
+
+    # A circle's menu goes with its chain.
+    await p.press_circle('Ra-226', 'right')
+    await p.need('!NODE_MENU.hidden', 'the menu')
+    await p.ev("location.hash = '#Pu-239'; 1")
+    await p.need("CY.nodes().nonempty() && CY.nodes().first().id() === 'Pu-239'", 'another chain')
+    check('an address gone to with a circle\'s menu open closes it', [await p.ev('NODE_MENU.hidden'), await p.active()], [True, 'cy'])
+    await p.press_circle('Pu-239', 'right')
+    await p.need('!NODE_MENU.hidden', 'the menu')
+    await p.ev("selectExactTreeNode('Lead', { userInitiated: true }); 1")
+    await p.need('CY.nodes().empty()', 'an element in its place')
+    check('  and so does an element chosen', await p.ev('NODE_MENU.hidden'))
+    await p.ev("localStorage.setItem('kvot.rdc.db', %s); 1" % json.dumps(release))
+    await p.go('#Sr-90')
+    await p.need(f"DB.key === '{release}'", 'the other database')
+
+    # The list is whole again before anything else can be pressed or gone to.
+    await p.ev("document.getElementById('sortToggle').click(); setTimeout(() => { window.__found = selectExactTreeNode('Co-60', { userInitiated: true }); }); 1")
+    check('a nuclide chosen as soon as the list has been sorted is found, and stays', [await p.settle('window.__found', True), await p.settle('CY.nodes().first().id()', 'Co-60'), await p.settle("elementTree().get_selected(true).map((n) => n.text)", ['Co-60'])], [True, 'Co-60', ['Co-60']])
+    await p.go('#Sr-90')
+    await p.need(f"DB.key === '{release}' && CY.nodes().nonempty()", 'the other database')
+    for address, there in (('#Co-60', 'Co-60'), ('#Cs-137;db=icrp107', 'Cs-137')):
+        await p.ev(f"location.hash = '{address}'; 1")
+        await p.need(f"CY.nodes().nonempty() && CY.nodes().first().id() === '{there}'", address)
+        await p.still()
+    await p.ev("(() => { const real = window.useDatabase; window.useDatabase = function () { real.apply(this, arguments); window.useDatabase = real; history.back(); }; })(); history.back(); 1")
+    shown = "[location.hash.slice(1).split(';')[0], CY.nodes().nonempty() && CY.nodes().first().id(), elementTree().get_selected(true).map((n) => n.text).join()]"
+    await p.settle(shown, ['Sr-90'] * 3)
+    await p.ev('new Promise((r) => setTimeout(r, 300))')
+    check('two steps of Back, the second as another database comes: the chain and the list are the address\'s', await p.js(shown), ['Sr-90'] * 3)
+
+    # What the visitor chose is kept, though it could not be had this once.
+    for held_back, word in (('*261207/summary.js*', 'could not be opened'), ('*data/releases.js*', 'did not load')):
+        await p.ev(f"localStorage.setItem('kvot.rdc.db', '{release}'); 1")
+        await p.cmd('Network.setBlockedURLs', {'urls': [held_back.replace('261207', release[2:])]})
+        await p.go('')
+        said = await p.settle("document.querySelector('.failure-banner-text') ? document.querySelector('.failure-banner-text').textContent : ''", lambda v: word in (v or ''))
+        check(f'{held_back.strip("*")} held back: ICRP 107 instead, and said', [await p.ev('DB.key'), await p.start(), word in said], ['icrp', 'U-238', True])
+        await p.cmd('Network.setBlockedURLs', {'urls': []})
+        await p.go('')
+        check('  and the visitor\'s own at the next visit', await p.settle('DB.key', release), release)
+    p.errors = [e for e in p.errors if 'did not arrive' not in e and 'could not load' not in e and 'summary.js' not in e and 'releases.js' not in e]
+
+    # A file of one mass number, which has no U-238; and one the browser will not let go of.
+    with open(FIXTURE, 'rb') as f:
+        text = base64.b64encode(f.read()).decode()
+    await p.go('#U-238')
+    await p.ev(f"openChosen([new File([Uint8Array.from(atob('{text}'), (c) => c.charCodeAt(0))], 'ensdf.003')]); 1")
+    await p.need("DB.key.indexOf('s:') === 0 && CY.nodes().nonempty()", 'the file as a database')
+    check('a file without U-238 shows the first nuclide it has', [await p.start(), await p.ev('DB.ensdf.states.size')], ['H-3', 1])
+    check('  and has 1 radioactive state, not states', [await p.ev("document.getElementById('dbStatus').textContent.endsWith('1 radioactive state')"), await p.settle("/: 1 radioactive state read in/.test(document.querySelector('.failure-banner-text').textContent)", True)], [True, True])
+    await p.go('')
+    await p.need("DB.key.indexOf('s:') === 0", 'the file read again')
+    check('  so too at the next visit', await p.start(), 'H-3')
+    await p.ev("(() => { const real = SRC.IDB.remove; window.__free = () => { SRC.IDB.remove = real; }; SRC.IDB.remove = () => Promise.reject(new Error('the disk is full')); })(); 1")
+    await p.press('#dbForget')
+    said = await p.settle("document.querySelector('.failure-banner-text').textContent", lambda v: 'still kept' in v)
+    check('a database the browser will not let go of stays, and is said to', ['still kept' in said, await p.ev("DB.key.indexOf('s:')"), await p.ev("document.getElementById('dbForget').hidden")], [True, 0, False])
+    p.errors = [e for e in p.errors if 'the disk is full' not in e]
+    await p.ev('window.__free(); 1')
+    await p.press('#dbForget')
+    check('  and one it does is gone', [await p.settle('DB.key', release), await p.js("SRC.IDB.list().then((l) => 0) && DBS.stored.length")], [release, 0])
     await p.end()
 
 
@@ -1266,6 +1549,10 @@ async def save(p):
     await chain('copy')
     check('  a picture refused: said, and what to do', await p.settle("document.querySelector('.failure-banner-text').textContent", lambda v: 'PNG' in v), 'The browser did not let the page copy. Save it as a PNG file instead.')
     await p.ev('window.__clip.refuse = false')
+
+    # The workbook asked for again while its scripts are on their way: each is loaded once.
+    both = json.loads(await p.ev("Promise.all([chainWorkbook(), chainWorkbook()]).then((books) => JSON.stringify(books.map((book) => book.size > 1000)), (error) => JSON.stringify(String(error)))"))
+    check('the workbook asked for twice at once: made twice, by scripts loaded once', [both, await p.ev("document.querySelectorAll('script[src*=\"xlsxwrite\"]').length"), p.errors], [[True, True], 1, []])
 
     # The workbook, first with nothing to decay.
     name, kind, data = await chain('xlsx', 5)
@@ -1437,6 +1724,16 @@ async def phone(p):
     await p.size(664, 390, True)
     await p.go('#Ra-226')
     check('on its side: nothing outside the screen', [await p.js(OUTSIDE), await p.ev('document.documentElement.scrollWidth <= innerWidth')], [[], True])
+    for width, height in ((664, 340), (844, 390), (932, 430)):
+        await p.size(width, height, True)
+        await p.go('#Ra-226;start=Ra-226:1')
+        await p.need('chartIsOpen() && !!chartRun', 'the chart')
+        await p.still()
+        got = await p.js("""(() => { const d = document.querySelector('.rdc-chart-window').getBoundingClientRect(), plot = CHARTDIALOG[0].querySelector('.nsewdrag').getBoundingClientRect();
+          return [Math.round(d.left), Math.round(d.top), Math.round(d.width) === innerWidth, Math.round(d.height) === innerHeight, plot.height > innerHeight * 0.35, document.body.classList.contains('chart-fullscreen')]; })()""")
+        check(f'  {width}×{height}: the chart is the screen there too, with room for its plot', got, [0, 0, True, True, True, True])
+        await p.press('.ui-dialog-titlebar-close')
+        check('    and its × gives the chain back', [await p.settle('chartIsOpen()', False), await p.ev("document.body.classList.contains('chart-fullscreen')")], [False, False])
     await p.end()
 
 
@@ -1580,6 +1877,17 @@ async def small(p):
     check('  a line of them goes to its section, and leaves the address alone', [await p.settle(top, True), await p.ev('location.hash')], [True, '#Sr-90'])
     await p.key('Escape')
     await p.settle('HELP.open', False)
+    # From an (i): the help opens at the section, and is still there when the browser has shown what has the keyboard.
+    await p.ev("KvotInfo.open('set:chain'); 1")
+    await p.need("!!document.querySelector('.info-panel .info-panel-more')", 'the (i)\'s line to the help')
+    await p.still()
+    await p.press('.info-panel .info-panel-more')
+    await p.need('HELP.open', 'the help')
+    await p.frames(4)
+    await p.ev('new Promise((r) => setTimeout(r, 200))')
+    check('an (i)\'s line to the help opens it at its section, and the keyboard is there', [await p.ev(top.replace('help-method', 'help-settings')), await p.active()], [True, 'help-settings'])
+    await p.key('Escape')
+    await p.settle('HELP.open', False)
     audit = await p.js('KvotInfo.audit()')
     check('every (i) has a topic, and every topic a section of the help', [audit['noTopic'], audit['brokenMore'], audit['inSummary'], audit['slots'], audit['buttons']], [[], [], [], 5, 5])
     # Nothing that is put away is on show for want of a rule of its own.
@@ -1619,7 +1927,7 @@ async def small(p):
     await p.end()
 
 
-PARTS = {'search': search, 'card': card, 'keys': keys, 'time': time_, 'table': table, 'address': address, 'save': save, 'phone': phone, 'small': small}
+PARTS = {'search': search, 'typing': typing, 'card': card, 'keys': keys, 'time': time_, 'table': table, 'address': address, 'sources': sources, 'save': save, 'phone': phone, 'small': small}
 
 
 async def main(names):

@@ -529,6 +529,28 @@ function sharesReaching(system, name) {
     return share;
 }
 
+/* Whether a branch's share is not known, or may be more than is known: what it
+   counts for in the decay then says less than all of it. */
+function shareOpen(progeny) {
+    return !!progeny.more || (progeny.known === false && !(progeny.counts > 0));
+}
+
+/* The members some way from the start leads to through such a branch: what
+   sharesReaching() says of them is the least it can be. */
+function sharesOpen(system, name) {
+    var open = system.names.map(function () { return false; }), reached = system.names.map(function (member) { return member === name; });
+    system.records.forEach(function (rec, j) {
+        if (!reached[j] || !(system.lambda[j] > 0)) return;
+        (rec.Progenies || []).forEach(function (progeny) {
+            var i = system.at.get(progeny.name), unsure = shareOpen(progeny);
+            if (!(i > j) || !(unsure || progeny.br > 0)) return;
+            reached[i] = true;
+            if (unsure || open[j]) open[i] = true;
+        });
+    });
+    return open;
+}
+
 // ── What is shown ────────────────────────────────────────────────────────────
 var JOULES_PER_MEV = 1.602176634e-13;
 
@@ -547,6 +569,18 @@ function molarMass(rec) {
     return known && known.Mass > 0 ? known.Mass : rec.A;
 }
 
+/* What the fragments and the neutrons of its fissions carry, in MeV per decay:
+   a record of ICRP 107's file has it from its fission branch (rdc-ensdf.js). */
+function fissionEnergy(rec) {
+    if (rec.Fission_energy === undefined && (rec.Progenies || []).some(function (progeny) { return progeny.name === 'SF'; })) rec.Fission_energy = RE.fissionPerDecay(rec);
+    return rec.Fission_energy || 0;
+}
+
+/* All that a decay gives off and that can be taken up: not its neutrinos. */
+function energyPerDecay(rec) {
+    return rec.Alpha_energy + rec.Electron_energy + rec.Photon_energy + fissionEnergy(rec);
+}
+
 /*
   What one becquerel of a member is in the quantity the chart shows: moles,
   grams, sieverts, MeV/s, watts, or a becquerel. The chart, the table and
@@ -557,8 +591,7 @@ function quantityFactor(rec, unit) {
     if (unit === 'Mole') return molesPerBq(rec);
     if (unit === 'Mass') return molesPerBq(rec) * molarMass(rec);
     if (unit === 'Total_energy' || unit === 'Heat') {
-        var perDecay = rec['Alpha_energy'] + rec['Electron_energy'] + rec['Photon_energy'];
-        return unit === 'Heat' ? perDecay * JOULES_PER_MEV : perDecay;
+        return energyPerDecay(rec) * (unit === 'Heat' ? JOULES_PER_MEV : 1);
     }
     return rec[unit];
 }
@@ -666,19 +699,20 @@ function tableCsv(table) {
   the data leave empty is empty, not nought.
 */
 var MEMBER_HEADINGS = ['Nuclide', 'Z', 'A', 'Half-life', 'Half-life (s)', 'Decay constant (1/s)', 'Specific activity (Bq/g)', 'Atomic mass (g/mol)',
-    'Alpha energy (MeV per decay)', 'Electron energy, beta too (MeV per decay)', 'Photon energy (MeV per decay)', 'Energies known as',
+    'Alpha energy (MeV per decay)', 'Electron energy, beta too (MeV per decay)', 'Photon energy (MeV per decay)',
+    'Fission fragments and neutrons (MeV per decay)', 'Energies known as',
     'Ingestion, adult (Sv/Bq)', 'External, soil ((Sv/s)/(Bq/m\u00B3))', 'Share of the start\u2019s decays that reach it', 'At the start (Bq)'];
 function memberRows(system, start, activities) {
-    var shares = sharesReaching(system, start);
+    var shares = sharesReaching(system, start), open = sharesOpen(system, start);
     return [MEMBER_HEADINGS].concat(system.names.map(function (name, i) {
         var rec = system.records[i], life = decays(rec) ? rec.Halflife_y * perYear('second') : null;
-        var whole = rec.energyKnown !== false, given = whole || quantityFactor(rec, 'Total_energy') > 0;
+        var whole = rec.energyKnown !== false && rec.fissionKnown !== false, given = whole || energyPerDecay(rec) > 0;
         var energy = function (v) { return life && given ? v : null; };
         var known = !life ? null : !given ? 'not known' : !whole ? 'at least these' : rec.energyEstimated ? 'estimated in part' : null;
         var dose = function (v) { return life && v > 0 ? v : null; };
         return [name, rec.Z, rec.A, plainLife(rec.Halflife), life, life && Math.LN2 / life, life && 1 / quantityFactor(rec, 'Mass'), molarMass(rec),
-            energy(rec.Alpha_energy), energy(rec.Electron_energy), energy(rec.Photon_energy), known, dose(rec.DCC_ing), dose(rec.DCC_ext),
-            Math.min(1, shares[i]), life ? activities[i] : null];
+            energy(rec.Alpha_energy), energy(rec.Electron_energy), energy(rec.Photon_energy), energy(fissionEnergy(rec)), known, dose(rec.DCC_ing), dose(rec.DCC_ext),
+            shares[i] > 0 || !open[i] ? Math.min(1, shares[i]) : null, life ? activities[i] : null];
     }));
 }
 

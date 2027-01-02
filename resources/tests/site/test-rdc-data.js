@@ -29,7 +29,8 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
-const page = vm.createContext({ console });
+const RE = require(path.join(ROOT, 'rdc/js/rdc-ensdf.js'));
+const page = vm.createContext({ console, RE });
 page.ENSDF_CORE = require(path.join(ROOT, 'ensdf/js/ensdf-core.js'));
 for (const file of ['resources/js/rndecaydata.js', 'resources/js/rndatatree.js', 'rdc/js/rdc.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), page, { filename: path.basename(file) });
@@ -76,6 +77,39 @@ const source = P('searchSource(datatree)');
 check('the search offers every radionuclide under its element, then the elements',
   [source.length, source[0], source[source.length - 1]],
   [names.length + 118, { label: 'H-3', category: 'Hydrogen' }, { label: 'Oganesson', category: 'Element' }]);
+
+/* The external coefficients are Federal Guidance Report 15's as EPA revised it
+   in July 2025: the adult's of its Table 4-5, here for a few that the first
+   edition had otherwise, some of them a hundred thousand times as great. */
+const FGR15 = { 'H-3': 2.49e-28, 'C-14': 5.04e-23, 'Ni-63': null, 'Tc-99': 5.33e-22, 'Sr-90': 3.22e-21, 'Y-90': 2.09e-19, 'K-40': 5.15e-18, 'Co-60': 7.96e-17,
+  'Cs-137': 4.39e-21, 'Ba-137m': 1.73e-17, 'U-238': 8.22e-22, 'Fm-257': 3.2e-18 };
+check('the external dose coefficients are those of Federal Guidance Report 15 as revised in July 2025',
+  Object.keys(FGR15).filter((n) => FGR15[n] !== null && P(`icrpRn('${n}').DCC_ext`) !== FGR15[n]).map((n) => [n, P(`icrpRn('${n}').DCC_ext`)]), []);
+check('... 1,228 nuclides have one, the 24 others none: nothing they give off gets out of the soil', names.filter((n) => !(P(`icrpRn(${JSON.stringify(n)}).DCC_ext`) > 0)).sort(),
+  ['Ar-37', 'At-219', 'Ca-41', 'Dy-154', 'Gd-148', 'Gd-150', 'Gd-152', 'Hf-174', 'Ho-163', 'Mn-53', 'Nd-144', 'Os-186', 'Po-212', 'Pr-142m', 'Pt-190', 'Re-187',
+    'Rn-215', 'Rn-216', 'Rn-217', 'Sm-146', 'Sm-147', 'Sm-148', 'U-235m', 'V-49']);
+
+// ── Spontaneous fission ──────────────────────────────────────────────────────
+{
+  /* ICRP 107's own radiations of each nuclide (dose_coefficients/data), energy
+     and yield: ff the fission fragments', n the neutrons'. */
+  const dir = path.join(ROOT, 'dose_coefficients/data/icrp103/decay');
+  const split = names.filter((n) => (P(`icrpRn(${JSON.stringify(n)}).Progenies`) || []).some((p) => p.name === 'SF'));
+  check('28 nuclides of ICRP 107 split by themselves', split.length, 28);
+  if (fs.existsSync(dir)) {
+    const off = split.filter((n) => {
+      const r = JSON.parse(fs.readFileSync(path.join(dir, `${n.split('-')[0]}.json`), 'utf8'))[n].r;
+      const want = [...r.ff, ...r.n].reduce((sum, [mev, yes]) => sum + mev * yes, 0);
+      return Math.abs(P(`fissionEnergy(icrpRn('${n}'))`) / want - 1) > 2e-3;
+    });
+    check('... and what their fragments and neutrons carry is ICRP 107\'s own, to two in a thousand', off, []);
+  } else console.log('skip  ... against ICRP 107\'s own radiations: dose_coefficients/data is not here');
+  check('the decay heat counts it: 40 W from a gram of Cf-252, and eight times the rest from Cf-254',
+    P(`['Cf-252', 'Cf-254'].map((n) => icrpRn(n)).map((r) => [quantityFactor(r, 'Heat') / quantityFactor(r, 'Mass'), energyPerDecay(r) / (r.Alpha_energy + r.Electron_energy + r.Photon_energy)])`),
+    ([a, b]) => Math.abs(a[0] - 40.7) < 0.1 && Math.abs(a[1] - 1.905) < 0.005 && Math.abs(b[1] - 8.288) < 0.01);
+  check('... and is as it was where nothing splits', P(`[energyPerDecay(icrpRn('Ra-226')), fissionEnergy(icrpRn('Ra-226'))]`),
+    ([e, f]) => f === 0 && e === P(`(({ Alpha_energy: a, Electron_energy: b, Photon_energy: c }) => a + b + c)(icrpRn('Ra-226'))`));
+}
 
 // ── The decay ────────────────────────────────────────────────────────────────
 const LN2 = Math.log(2);
@@ -261,16 +295,28 @@ check('moles in a becquerel of a nuclide with a half-life of a year: a year of s
     return { names: s.names, members: memberRows(s, 'Cs-137', s.names.map((n) => n === 'Cs-137' ? 5 : 0)), branches: branchRows(s),
       chart: chartRows({ timeunit: 'year', times: [0, 1], rows: [{ name: 'Cs-137', values: [5, 4.9] }, { name: 'Ba-137m', values: [0, 4.6] }], total: [5, 9.5] }) }; })()`);
   const cs = sheets.members[1], stable = sheets.members[3];
-  check('the workbook\'s nuclides: a column under each heading', sheets.members.map((r) => r.length), Array(4).fill(16));
-  check('... Cs-137: its half-life in seconds, 3.2 TBq to the gram, all of the start\'s decays, 5 Bq at the start', [cs[0], cs[1], cs[2], cs[4], cs[6], cs[14], cs[15]],
+  check('the workbook\'s nuclides: a column under each heading', sheets.members.map((r) => r.length), Array(4).fill(17));
+  check('... Cs-137: its half-life in seconds, 3.2 TBq to the gram, all of the start\'s decays, 5 Bq at the start', [cs[0], cs[1], cs[2], cs[4], cs[6], cs[15], cs[16]],
     ([n, z, a, s, b, share, at]) => n === 'Cs-137' && z === 55 && a === 137 && Math.abs(s / (30.1671 * 86400 * Y) - 1) < 1e-3 && Math.abs(b / 3.2e12 - 1) < 0.01 && share === 1 && at === 5);
-  check('... and Ba-137, which is stable: no half-life, energy, dose or activity, and all of the decays end there', [stable.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0), stable[14]],
-    ([empty, share]) => empty.join() === '4,5,6,8,9,10,11,12,13,15' && near(1, 1e-5)(share));
+  check('... and Ba-137, which is stable: no half-life, energy, dose or activity, and all of the decays end there', [stable.map((v, i) => (v === null ? i : -1)).filter((i) => i >= 0), stable[15]],
+    ([empty, share]) => empty.join() === '4,5,6,8,9,10,11,12,13,14,16' && near(1, 1e-5)(share));
   /* What a member's energies are known as: all of them, a part, in part estimated, or none given. */
   const energies = P(`(() => { const start = icrpRn('Cs-137'); return [{}, { energyKnown: false }, { energyEstimated: true }, { energyKnown: false, energyEstimated: true }, { energyKnown: false, Alpha_energy: 0, Electron_energy: 0, Photon_energy: 0 }]
-    .map((o) => memberRows(decaySystem(['Cs-137'], () => Object.assign({}, start, o)), 'Cs-137', [0])[1].slice(8, 12)); })()`);
+    .map((o) => memberRows(decaySystem(['Cs-137'], () => Object.assign({}, start, o)), 'Cs-137', [0])[1].slice(8, 13)); })()`);
   check('... energies of which the data sets give only a part are there as at least so much, those estimated in part as that, and none where there is none',
-    energies.map((r) => [r[1] > 0, r[3]]), [[true, null], [true, 'at least these'], [true, 'estimated in part'], [true, 'at least these'], [false, 'not known']]);
+    energies.map((r) => [r[1] > 0, r[4]]), [[true, null], [true, 'at least these'], [true, 'estimated in part'], [true, 'at least these'], [false, 'not known']]);
+  check('... and the energy of fission beside them: 6.1 MeV a decay of Cf-252, whose share of fissions is not known for another', P(`[{}, { Fission_energy: 0, fissionKnown: false }]
+      .map((o) => memberRows(decaySystem(['Cf-252'], () => Object.assign({}, icrpRn('Cf-252'), o)), 'Cf-252', [0])).map((rows) => [rows[0][11], rows[1][11], rows[1][12]])`),
+    ([a, b]) => a[0] === 'Fission fragments and neutrons (MeV per decay)' && Math.abs(a[1] - 6.084) < 1e-3 && a[2] === null && b[1] === 0 && b[2] === 'at least these');
+  /* A branch with no percentage carries nothing, and what is past it is reached by a share nobody knows. */
+  const ways = P(`(() => { const life = { Halflife: '1 y', Halflife_y: 1, Alpha_energy: 1, Electron_energy: 0, Photon_energy: 0, Element: 'X', A: 1 };
+    const by = { P: { name: 'P', Progenies: [{ name: 'Q', br: 0, counts: 0, known: false }, { name: 'R', br: 0.4, counts: 0.4, known: true }, { name: 'T', br: 0, counts: 0, known: true }] },
+      Q: { name: 'Q', Progenies: [{ name: 'U', br: 1, counts: 1, known: true }] }, R: { name: 'R', Progenies: [{ name: 'U', br: 1, counts: 1, known: true }] }, T: { name: 'T', Progenies: [] }, U: { name: 'U', Progenies: [] } };
+    for (const r of Object.values(by)) Object.assign(r, life);
+    const s = decaySystem(['P', 'Q', 'R', 'T', 'U'], (n) => by[n]), open = sharesOpen(s, 'P'), rows = memberRows(s, 'P', s.names.map(() => 0));
+    return ['P', 'Q', 'R', 'T', 'U'].map((n) => [n, open[s.at.get(n)], rows[1 + s.at.get(n)][15]]); })()`);
+  check('the share of the start\'s decays that reach a member: none given past a branch with no percentage, at least what another way brings, and 0 where it is 0', ways,
+    [['P', false, 1], ['Q', true, null], ['R', false, 0.4], ['T', false, 0], ['U', true, 0.4]]);
   check('the workbook\'s branches: from, how, to and how much', sheets.branches, (r) => r.length === 4 && r[0].length === 6
     && r.slice(1).map((x) => x.slice(0, 3).join(' ')).sort().join('; ') === 'Ba-137m IT Ba-137; Cs-137 \u03b2- Ba-137; Cs-137 \u03b2- Ba-137m'
     && Math.abs(r.slice(1).filter((x) => x[0] === 'Cs-137').reduce((t, x) => t + x[3], 0) - 1) < 1e-5);

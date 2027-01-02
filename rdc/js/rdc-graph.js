@@ -233,6 +233,13 @@ function fitDecayGraph() {
             y: GRAPH_FIT_PADDING + roomH / 2 - zoom * (box.y1 + box.y2) / 2,
         },
     });
+    graphFitted = Object.assign({ zoom: CY.zoom() }, CY.pan());
+}
+/* The view it was fitted to last: still on show until it is moved or zoomed. */
+var graphFitted = null;
+function isGraphFitted() {
+    var pan = CY.pan();
+    return !!graphFitted && CY.zoom() === graphFitted.zoom && pan.x === graphFitted.x && pan.y === graphFitted.y;
 }
 
 /* Closer or further, about the middle of the box. */
@@ -741,7 +748,7 @@ function updateIC(node) {
     });
     /* Left as no number, a field is marked, and OK keeps the dialog open over it. */
     input.addEventListener('change', function () { if (Number.isNaN(icValue(input))) icMark(input, true); });
-    input.addEventListener('focus', function () { input.select(); });
+    selectOnFocus(input);
     input.addEventListener('keydown', function (event) {
         if (event.key !== 'Enter') return;
         event.preventDefault();
@@ -756,6 +763,11 @@ function takeInventory() {
     activeInventoryNode.data('IC', icValue(icBqInput));
     icDialog.close();
     inventoryChanged();
+}
+/* A promise of the amount given, or not, while the dialog asks for it: what
+   would take the chain away waits for it. */
+function amountSettled() {
+    return icDialog.open ? new Promise(function (resolve) { icDialog.addEventListener('close', resolve, { once: true }); }) : Promise.resolve();
 }
 document.getElementById('ic-ok').addEventListener('click', takeInventory);
 document.getElementById('ic-cancel').addEventListener('click', function () { icDialog.close(); });
@@ -867,6 +879,19 @@ function applyChartPointer() {
 }
 
 // ── The chain ────────────────────────────────────────────────────────────────
+/* The chain on show is gone: its card, the menu of a circle, the amount being
+   asked for, what was worked out of it and what the chart had of it go with it. */
+function clearChain() {
+    hideCard();
+    if (NODE_MENU.contains(document.activeElement)) closeNodeMenu();
+    NODE_MENU.hidden = true;
+    if (icDialog.open) icDialog.close();
+    markMember(null);
+    CY.elements().remove();
+    chainDecay = null;
+    chartRun = null;
+}
+
 /*
   Draw the chain that starts from a nuclide of the element list. Where its
   records are to be made -- from ENSDF, or from ICRP 107 with members left
@@ -877,10 +902,7 @@ function applyChartPointer() {
   the time horizon is a power of ten past ten half-lives of the start.
 */
 function drawChain(name, keep) {
-    hideCard();
-    markMember(null);
-    CY.elements().remove();
-    chainDecay = null;
+    clearChain();
     if (!makeChain(name)) return;
     var start = getRn(name);
     if (!start) return;

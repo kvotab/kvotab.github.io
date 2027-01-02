@@ -37,7 +37,7 @@
 
   /* The stamp of the worker is ensdf-sources.js's, and of ICRP 107 rdc.html's. */
   const WORKER_URL = './ensdf/js/ensdf-worker.js?v=20261226a';
-  const ICRP_URL = './resources/js/rndecaydata.js?v=20260911';
+  const ICRP_URL = './resources/js/rndecaydata.js?v=20270102';
   const ICRP = { key: 'icrp', label: 'ICRP Publication 107', short: 'ICRP 107' };
   /* How many rows a list shows before it asks. */
   const PAGE = 200;

@@ -36,8 +36,8 @@ KvotInfo.setup({
                     ['External radiotoxicity (Sv\u00b7m\u00b3/s)', 'The activity times the coefficient for standing on soil contaminated to an infinite depth, (Sv/s)/(Bq/m\u00b3). Divided by the volume of the soil it is spread in, it is a dose rate.'],
                 ] },
                 { heading: 'What it gives off', choices: [
-                    ['Energy emission rates (MeV/s)', 'By alpha particles, electrons (beta particles, conversion and Auger electrons), photons, or all three.'],
-                    ['Decay heat (W)', 'All three as a power, as if all of it stayed in the material.'],
+                    ['Energy emission rates (MeV/s)', 'By alpha particles, electrons (beta particles, conversion and Auger electrons), photons, or all of it: these three, and what the fragments and the neutrons of spontaneous fission carry.'],
+                    ['Decay heat (W)', 'All of it as a power, as if all of it stayed in the material.'],
                 ] },
             ],
             more: { label: 'Dose coefficients and energies', id: 'help-coefficients' },
@@ -94,7 +94,7 @@ KvotInfo.setup({
             sections: [
                 { choices: [
                     ['Ingestion', 'The dose committed over fifty years by a becquerel swallowed, from ICRP Publication 72. It holds what the daughters that grow in inside the body give.'],
-                    ['External, soil', 'The dose rate from soil contaminated evenly to an infinite depth with a becquerel in every cubic metre, from Federal Guidance Report 15.'],
+                    ['External, soil', 'The dose rate from soil contaminated evenly to an infinite depth with a becquerel in every cubic metre, from Federal Guidance Report 15 (revised July 2025).'],
                 ] },
                 { text: 'The same coefficients are used whatever the database. A state that ENSDF has and ICRP 107 does not has none. Where the chain settings leave a member out, its coefficients are counted with the one that decays to it.' },
             ],

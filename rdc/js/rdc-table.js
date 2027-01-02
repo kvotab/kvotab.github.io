@@ -113,7 +113,7 @@ function buildTable(table) {
             input.setAttribute('autocapitalize', 'off');
             input.setAttribute('aria-label', row.name + ' at the start, ' + table.startUnit);
             input.dataset.name = row.name;
-            input.addEventListener('focus', function () { input.select(); });
+            selectOnFocus(input);
             input.addEventListener('change', function () { takeStart(input); });
             start.append(input);
             cells.inputs.set(row.name, input);

@@ -65,6 +65,7 @@ function togglesort() {
     Asort = !Asort;
     renderSortState();
     listSorting = true;
+    treeNames = null;
     elementTree().refresh();
 }
 function listSorted() {
@@ -134,19 +135,31 @@ var treeSelectionIsTyped = false;
    written another way (nuclideName). Not by jstree's get_node(), which takes
    a text it does not know as an id for a selector: I, A and LI, on their way
    to iodine, astatine and lithium, are elements of HTML, and gave the first
-   row of the list. */
-function findExactTreeNode(tree, value) {
+   row of the list. A name still being typed (typed) is a nuclide written
+   another way only from its first digit on: T is tritium, but also where Tc
+   and Th begin. */
+function findExactTreeNode(tree, value, typed) {
     var query = String(value || '').trim();
     if (!query) return null;
-    var flatNodes = tree.get_json('#', { flat: true });
+    if (!treeNames) treeNames = namesOfTree(tree);
     var byText = function (text) {
-        var normalized = String(text).toLocaleLowerCase();
-        var exactMatch = flatNodes.find(function (candidate) {
-            return candidate.id !== '#' && String(candidate.text || '').trim().toLocaleLowerCase() === normalized;
-        });
-        return exactMatch ? tree.get_node(exactMatch.id) : null;
+        var id = treeNames.get(text.toLocaleLowerCase());
+        return id ? tree.get_node(id) || null : null;
     };
-    return byText(query) || byText(nuclideName(query) || '') || null;
+    return byText(query) || (typed && !/\d/.test(query) ? null : byText(nuclideName(query) || ''));
+}
+
+/* The list's rows by their texts, in small letters: text -> jstree's id. Made
+   when first asked for after the list has been, for asking jstree for all of
+   its rows at every key takes a third of a second with ENSDF. */
+var treeNames = null;
+function namesOfTree(tree) {
+    var names = new Map();
+    tree.get_json('#', { flat: true }).forEach(function (row) {
+        var text = String(row.text || '').trim().toLocaleLowerCase();
+        if (text && !names.has(text)) names.set(text, row.id);
+    });
+    return names;
 }
 
 /*
@@ -176,9 +189,12 @@ function nuclideName(text) {
 function selectExactTreeNode(value, options) {
     var tree = elementTree();
     if (!tree) return false;
-    var target = findExactTreeNode(tree, value);
-    if (!target) return false;
     options = options || {};
+    var target = findExactTreeNode(tree, value, options.preserveInput === true);
+    if (!target) return false;
+    /* A name left in the field is not wanted any more, and must not be taken
+       for one when the field loses the keyboard to the chart coming up. */
+    if (options.preserveInput !== true) SEARCH_FIELD.value = '';
     tree.search(''); tree.show_all(); tree.deselect_all(true);
     if (options.closeOtherBranches !== false) tree.close_all(null, 0);
     openRow(tree, target);
@@ -186,10 +202,7 @@ function selectExactTreeNode(value, options) {
     treeSelectionIsTyped = options.preserveInput === true;
     tree.select_node(target.id);
     showRow(tree, target.id);
-    if (options.preserveInput !== true) {
-        SEARCH_FIELD.value = '';
-        searchFieldSet();
-    }
+    if (options.preserveInput !== true) searchFieldSet();
     return true;
 }
 
@@ -514,6 +527,7 @@ Object.keys(ELEMENT_COLOURS).forEach(function (type) {
    half-life, which the style sheet writes at the end of its row. */
 function listData() {
     searchTable = null;
+    treeNames = null;
     searchHits.text = null;
     return activeTree().map(function (element) {
         return {
@@ -526,6 +540,9 @@ function listData() {
 $('#tree').jstree({
     'core': {
         'multiple': false,
+        /* The list is made at once, not by a worker that answers later: what is
+           chosen, or gone back to, always finds it whole. */
+        'worker': false,
         'animation': REDUCED_MOTION && REDUCED_MOTION.matches ? 0 : 200,
         'data': listData()
     },
@@ -577,8 +594,7 @@ $('#tree').jstree({
         drawChain(node.text, keep);
         if (chosenByUser) settlePlace();
     } else {
-        hideCard();
-        CY.elements().remove();
+        clearChain();
         CHAIN_RECORDS = DB.ensdf ? new Map() : null;
         if (node) {
             renderElementInformation(infodiv, node, node.a_attr);
@@ -598,12 +614,17 @@ $('#tree').jstree({
        last one, and raises this rather than search.jstree. */
     elementTree().show_all();
 }).on('ready.jstree', function () {
-    /* While another database is read the list is empty, and what it is to
-       show is chosen once it is not. Not at loaded.jstree: what is selected
-       then is announced once more when the list is ready. */
-    if (!dbLoading) showPlace(bootPlace, placeKept());
-    startDatabases();
+    /* The list can be ready before the page is: the chart window and the
+       suggestions are set up when that is. */
+    $(function () {
+        /* While another database is read the list is empty, and what it is to
+           show is chosen once it is not. Not at loaded.jstree: what is selected
+           then is announced once more when the list is ready. */
+        if (!dbLoading) showPlace(bootPlace, placeKept());
+        startDatabases();
+    });
 }).on('refresh.jstree', function () {
+    treeNames = null;
     listSorted();
     afterTreeRefresh();
 });

@@ -17,9 +17,10 @@
 /* What the page shows of itself. */
 var START_PLACE = { name: 'U-238' };
 
-/* The database and the chain settings in use are a link's, not the visitor's. */
+/* The database in use is a link's, not the visitor's; and which kind's chain
+   settings are. */
 var linkedDatabase = !!(bootPlace && placeDatabase(bootPlace)) && dbWanted !== storedDatabase();
-var linkedSettings = false;
+var linkedSettings = '';
 
 /*
   The entries of the history that are this page's, each with a number, and
@@ -36,6 +37,9 @@ if (!placeId) {
     placeId = nextPlaceId();
     history.replaceState({ rdc: placeId }, '');
 }
+/* The entry whose chain is on show: the one gone to has to wait for its chain
+   while the database it names is being read. */
+var placeShown = placeId;
 /* The nuclide the entry on show is of, and whether it was made by a name typed
    or walked to in the search field. */
 var placeName = null;
@@ -66,7 +70,7 @@ window.addEventListener('pagehide', function () {
 function addressOf(name) {
     var place = { name: name };
     if (linkedDatabase) place.db = databaseCode();
-    if (linkedSettings) Object.assign(place, { branches: chainSettings().minBranch, life: chainSettings().life });
+    if (linkedSettings === dbKind()) Object.assign(place, { branches: chainSettings().minBranch, life: chainSettings().life });
     return '#' + RdcLink.format(place);
 }
 
@@ -76,6 +80,8 @@ function addressOf(name) {
   to the one wanted would be a step of Back otherwise.
 */
 function choosePlace(name, typed) {
+    /* A database still being read for the entry now left is not wanted any more. */
+    if (placeShown !== placeId) dropDatabaseAsked();
     var address = addressOf(name);
     if (typed && placeTyped) {
         history.replaceState({ rdc: placeId }, '', address);
@@ -83,15 +89,17 @@ function choosePlace(name, typed) {
         placeId = nextPlaceId();
         history.pushState({ rdc: placeId }, '', address);
     }
+    placeShown = placeId;
     delete placesLeft[placeId];
     placeTyped = !!typed;
 }
 
 /* The address on show said something that is so no longer -- an inventory since
-   changed, a database since chosen: from here it names the nuclide. */
+   changed, a database since chosen: from here it names the nuclide. Not while
+   it is that of a chain still to come. */
 function settlePlace() {
     var start = CY.nodes().first();
-    if (!location.hash || start.empty() || location.hash === addressOf(start.id())) return;
+    if (placeShown !== placeId || !location.hash || start.empty() || location.hash === addressOf(start.id())) return;
     history.replaceState(history.state, '', addressOf(start.id()));
 }
 function placeChanged() {
@@ -126,24 +134,22 @@ function showPlace(place, keep) {
         return;
     }
     /* A database still being read for another place is not wanted any more. */
-    dbAsked++;
-    renderDbMenu();
-    renderDbStatus();
+    dropDatabaseAsked();
     showInList(place, keep);
 }
 
 /* The settings that come with a place, in use without being kept. A link that
    names its database and no settings means that database's own. */
 function takePlaceSettings(place) {
-    var key = placeDatabase(place);
+    var key = placeDatabase(place), linked = linkedSettings;
+    if (linked) CHAIN_OPTS[linked] = storedChainSettings(linked);
+    linkedSettings = '';
     if (place.branches || place.life || (key && key === DB.key)) {
         var given = { minBranch: place.branches || defaultChainSettings(dbKind()).minBranch, life: place.life || defaultChainSettings(dbKind()).life };
         CHAIN_OPTS[dbKind()] = chainSettingsFrom(dbKind(), given);
-        linkedSettings = JSON.stringify(chainSettings()) !== JSON.stringify(storedChainSettings(dbKind()));
+        if (JSON.stringify(chainSettings()) !== JSON.stringify(storedChainSettings(dbKind()))) linkedSettings = dbKind();
         renderChainSettings();
-    } else if (linkedSettings) {
-        CHAIN_OPTS[dbKind()] = storedChainSettings(dbKind());
-        linkedSettings = false;
+    } else if (linked) {
         renderChainSettings();
     }
     var quantity = document.getElementById('chartunit');
@@ -159,10 +165,11 @@ function takePlaceSettings(place) {
 /* The place in the element list on show, and what an address cannot be taken
    by its word for, said: it may have been written by hand. */
 function showInList(place, keep) {
+    placeShown = placeId;
     var target = findExactTreeNode(elementTree(), place.name);
     var key = placeDatabase(place), wrong = [];
     if (key && key !== DB.key) wrong.push('The link is to ' + (key === ICRP_KEY ? ICRP_LABEL : 'a release of ENSDF (' + place.db.slice('ensdf-'.length) + ') that is not on this site') + '; this is ' + DB.label + '.');
-    if (!target) wrong.push('There is no \u201C' + place.name.slice(0, 30) + '\u201D with a half-life in ' + DB.label + '; this is the chain of ' + START_PLACE.name + '.');
+    if (!target) wrong.push('There is no \u201C' + place.name.slice(0, 30) + '\u201D with a half-life in ' + DB.label + '; this is the chain of ' + startName() + '.');
     takePlaceSettings(place);
     if (target && isNuclideNode(target)) {
         if (keep && keep.name === target.text) redrawKeep = keep;
@@ -170,12 +177,20 @@ function showInList(place, keep) {
             redrawKeep = { name: target.text, ic: place.start || {}, at: place.at, time: place.until ? [shortNumber(place.until.value), place.until.unit] : null };
         }
     }
-    if (!selectExactTreeNode(target ? target.text : START_PLACE.name)) wrong = ['The default radionuclide U-238 could not be found in the element list.'];
+    if (!selectExactTreeNode(target ? target.text : startName())) wrong = [noNuclides()];
+    /* An amount for a nuclide that is no member of the chain, or does not decay in this database. */
+    var left = keep ? [] : Object.keys(place.start || {}).filter(function (name) { return !decayingMembers().includes(name); });
+    if (left.length && target && isNuclideNode(target)) {
+        wrong.push('The link gives an amount to ' + (left.length > 3 ? left.slice(0, 3).join(', ') + ' and ' + (left.length - 3) + ' more' : left.join(' and ')) + ', which '
+            + (left.length > 1 ? 'are' : 'is') + ' not among the nuclides that decay in this chain.');
+    }
     if (wrong.length) showUserError(wrong.join(' '));
 }
 
 /* Back, Forward, a link of the page's own or an address typed over the one there. */
 window.addEventListener('popstate', function (event) {
+    /* An amount being given is to the chain now left. */
+    if (icDialog.open) icDialog.close();
     leavePlace();
     placeTyped = false;
     placeId = event.state && event.state.rdc;

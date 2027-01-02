@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1"/>
     <link rel="stylesheet" href="https://code.jquery.com/ui/1.13.2/themes/base/jquery-ui.css" integrity="sha384-vIQIPaHJRqkO8xhnLxSZ0rHF6LyiWXbLF3grsa9pv9yDFyOPGrE1teHOuRNMJoZs" crossorigin="anonymous">
     <link href="./vendors/css/jstree/style.min.css?v=20260911" rel="stylesheet" />
-    <link href="./rdc/css/rdc.css?v=20261222" rel="stylesheet" />
+    <link href="./rdc/css/rdc.css?v=20270102" rel="stylesheet" />
   <script>
     // Set the theme before first paint so dark-mode visitors get no white flash.
     (function () {
@@ -32,7 +32,7 @@
     <script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha384-vtXRMe3mGCbOeY7l30aIg8H9p3GdeSe4IFlP6G8JMa7o7lXvnz3GFKzPxzJdPfGK" crossorigin="anonymous"></script>
     <script src="https://code.jquery.com/ui/1.13.2/jquery-ui.min.js" integrity="sha384-4D3G3GikQs6hLlLZGdz5wLFzuqE9v4yVGAcOH86y23JqBDPzj9viv0EqyfIa6YUL" crossorigin="anonymous"></script>
     <script src="./vendors/js/jstree.min.js?v=20260911"></script>
-    <script src="./resources/js/rndecaydata.js?v=20260911"></script>
+    <script src="./resources/js/rndecaydata.js?v=20270102"></script>
     <script src="./resources/js/rndatatree.js?v=20261222"></script>
     <!-- ENSDF, the other database: the reader and the chains of the Chart of
          Nuclides (ensdf.html), where its releases come from, and the records
@@ -41,7 +41,7 @@
     <script src="./ensdf/js/ensdf-core.js?v=20261226a"></script>
     <script src="./ensdf/js/ensdf-sources.js?v=20261226a"></script>
     <script src="./ensdf/js/ensdf-menu.js?v=20261226a"></script>
-    <script src="./rdc/js/rdc-ensdf.js?v=20261226a"></script>
+    <script src="./rdc/js/rdc-ensdf.js?v=20270102"></script>
     <script src="./vendors/js/cytoscape.umd.js?v=20260911"></script>
     <script src="./vendors/js/plotly-2.27.0.min.js?v=20260911"></script>
     <script src="./vendors/js/FileSaver.min.js?v=20260911"></script>
@@ -156,7 +156,7 @@
 
             <h3 id="help-decay">Decay over time</h3>
             <p>Give a member of the chain an initial amount, in becquerels, moles or grams, from its menu, its card or the table, and the chart shows how the chain decays from there. <b>Chart</b>, at the foot of the drawing, opens and closes the window; empty, it offers a becquerel of the nuclide the chain starts from, alone or with the daughters it is in equilibrium with. Numbers can be written 6.21E12, 6,21e12 or 6 210 000.</p>
-            <p>The quantity shown is the activity (Bq), the amount (mol) or the mass (g); the radiotoxicity on ingestion (Sv) or by external exposure (Sv&middot;m&sup3;/s); or the energy given off by alpha particles, electrons (beta particles too), photons or all three (MeV/s), and all three as a power, the decay heat (W). The stable members have lines where the nuclides themselves are counted, in moles and grams.</p>
+            <p>The quantity shown is the activity (Bq), the amount (mol) or the mass (g); the radiotoxicity on ingestion (Sv) or by external exposure (Sv&middot;m&sup3;/s); or the energy given off by alpha particles, electrons (beta particles too), photons or everything together (MeV/s), and all of it as a power, the decay heat (W). The stable members have lines where the nuclides themselves are counted, in moles and grams.</p>
             <p>The time horizon is where the chart ends. The time axis and the quantity can each be linear or by powers of ten, and the members' sum can have a line of its own. A box dragged on the chart zooms in, a double-click zooms out; a click on a name in the legend puts its line away. While the pointer is on the chart the circles are filled to the members' shares at the time under it, and a click, or a tap on a touch screen, holds them there.</p>
 
             <h3 id="help-table">The table</h3>
@@ -195,9 +195,11 @@
             <p>A member that is left out for its half-life decays as fast as it is made: the arrows go straight on to where it decays, an arrow that jumps over one says <i>via</i> it, and what it gives off and its dose coefficients are counted with the member that feeds it. A branch that is left out for its size is not counted at all, nor is what only it leads to.</p>
 
             <h3 id="help-coefficients">Dose coefficients and energies</h3>
-            <p>The radiotoxicity on ingestion is the activity times the committed effective dose to an adult per becquerel swallowed (Sv/Bq), from <a href="https://www.icrp.org/publication.asp?id=icrp%20publication%2072" target="_blank" rel="noopener noreferrer" title="ICRP, 1995.">ICRP Publication 72</a>. The external radiotoxicity is the activity times the effective dose rate on soil contaminated evenly to an infinite depth, (Sv/s)/(Bq/m&sup3;), from the <a href="https://www.epa.gov/radiation/federal-guidance-report-no-15-external-exposure-radionuclides-air-water-and-soil" target="_blank" rel="noopener noreferrer" title="EPA, 2019.">EPA's Federal Guidance Report 15</a>: its unit is Sv&middot;m&sup3;/s, and divided by the volume of soil the activity is spread in it is a dose rate.</p>
+            <p>The radiotoxicity on ingestion is the activity times the committed effective dose to an adult per becquerel swallowed (Sv/Bq), from <a href="https://www.icrp.org/publication.asp?id=icrp%20publication%2072" target="_blank" rel="noopener noreferrer" title="ICRP, 1995.">ICRP Publication 72</a>. The external radiotoxicity is the activity times the effective dose rate on soil contaminated evenly to an infinite depth, (Sv/s)/(Bq/m&sup3;), from the <a href="https://www.epa.gov/radiation/federal-guidance-report-no-15-external-exposure-radionuclides-air-water-and-soil" target="_blank" rel="noopener noreferrer" title="EPA, 2025.">EPA's Federal Guidance Report 15</a> as revised in July 2025: its unit is Sv&middot;m&sup3;/s, and divided by the volume of soil the activity is spread in it is a dose rate.</p>
             <p>The coefficients are the same whatever the database. A state of ENSDF takes those of the same nuclide in ICRP Publication 107, an isomer those of the ICRP 107 isomer with its half-life; a member with none counts as zero.</p>
-            <p>The energies are those given off in one decay by alpha particles, by electrons (beta particles, conversion and Auger electrons) and by photons. With ENSDF they come from the decay data sets, as the Chart of Nuclides works them out; the X-rays and Auger electrons after electron capture, which ENSDF does not list, are estimated from the K-shell binding energy, and marked &asymp;. Where the data sets account for only a part of the decays, the energies are those of that part, and marked &ge;. The decay heat is all of them as a power.</p>
+            <p>The energies are those given off in one decay by alpha particles, by electrons (beta particles, conversion and Auger electrons) and by photons. With ENSDF they come from the decay data sets, as the Chart of Nuclides works them out; the X-rays and Auger electrons after electron capture, which ENSDF does not list, are estimated from the K-shell binding energy, and marked &asymp;. Where the data sets account for only a part of the decays, the energies are those of that part, and marked &ge;.</p>
+            <p>A nuclide that splits by itself gives off much more: the two fragments and the neutrons of a fission carry some 170 to 220 MeV. They have a line of their own on the nuclide's card, and the total energy and the decay heat count them: of the 40 W from a gram of Cf-252, half comes from the one decay in 32 that is a fission. The beta particles and gamma rays of a fission are in the energies of the electrons and the photons. The energy of a fission is worked out from the nuclide's atomic and mass numbers, by the formulas behind ICRP Publication 107 (<a href="#help-references">Endo et al., 2005</a>); with ENSDF, which gives the share of the decays that are fissions and no more, all of it is, and marked &asymp;.</p>
+            <p>The decay heat is all of this as a power: what alpha particles, electrons, photons, fission fragments and neutrons would leave in the material if none of it got out. Neutrinos are not counted.</p>
 
             <h3 id="help-method">How the decay is worked out</h3>
             <p>The activities are the solution of the Bateman equations for the whole chain, branches and all, by a rational approximation of the matrix exponential (CRAM, order 16), right to about ten digits however far apart the half-lives are. A year is the tropical year of 365.242196 days, as in ICRP Publication 107. A stable nuclide collects what decays to it. What spontaneous fission leaves is not followed.</p>
@@ -245,8 +247,9 @@
             <h3 id="help-references">References</h3>
             <a href="https://www.icrp.org/publication.asp?id=ICRP%20Publication%20107" target="_blank" rel="noopener noreferrer" title="ICRP, 2008.">ICRP, 2008</a>. <i>Nuclear Decay Data for Dosimetric Calculations</i>. ICRP Publication 107. Ann. ICRP 38 (3). <a href="https://journals.sagepub.com/doi/pdf/10.1177/ANIB_38_3" target="_blank" rel="noopener noreferrer" title="ICRP, 2008.">PDF</a><br>
             <a href="https://www.icrp.org/publication.asp?id=ICRP%20Publication%2072" target="_blank" rel="noopener noreferrer" title="ICRP, 1995.">ICRP, 1995</a>. <i>Age-dependent Doses to the Members of the Public from Intake of Radionuclides - Part 5 Compilation of Ingestion and Inhalation Coefficients</i>. ICRP Publication 72. Ann. ICRP 26 (1). <a href="https://journals.sagepub.com/doi/pdf/10.1177/ANIB_26_1" target="_blank" rel="noopener noreferrer" title="ICRP, 1995.">PDF</a><br>
-            <a href="https://www.epa.gov/radiation/federal-guidance-report-no-15-external-exposure-radionuclides-air-water-and-soil" target="_blank" rel="noopener noreferrer" title="EPA, 2019.">EPA, 2019</a>. <i>External Exposure to Radionuclides in Air, Water and Soil</i>. Federal Guidance Report No. 15. EPA-402-R-19-002, U.S. Environmental Protection Agency, Washington DC. <a href="https://www.epa.gov/sites/default/files/2019-08/documents/fgr_15_final_508_2019aug02.pdf" target="_blank" rel="noopener noreferrer" title="EPA, 2019.">PDF</a><br>
-            <a href="https://pubchem.ncbi.nlm.nih.gov/periodic-table/" target="_blank" rel="noopener noreferrer" title="EPA, 2019.">National Center for Biotechnology Information, 2023</a>. <i>Periodic Table of Elements</i>. Retrieved September 20, 2023 from https://pubchem.ncbi.nlm.nih.gov/periodic-table/ <br>
+            <a href="https://www.epa.gov/radiation/federal-guidance-report-no-15-external-exposure-radionuclides-air-water-and-soil" target="_blank" rel="noopener noreferrer" title="EPA, 2025.">EPA, 2025</a>. <i>External Exposure to Radionuclides in Air, Water and Soil</i>. Federal Guidance Report No. 15, revised July 2025. EPA 402-R-25-001, U.S. Environmental Protection Agency, Washington DC. <a href="https://www.epa.gov/system/files/documents/2025-07/fgr15_rev2025july_final_508.pdf" target="_blank" rel="noopener noreferrer" title="EPA, 2025.">PDF</a><br>
+            <a href="https://doi.org/10.11484/jaeri-1347" target="_blank" rel="noopener noreferrer" title="Endo et al., 2005.">Endo, A., Yamaguchi, Y. and Eckerman, K.F., 2005</a>. <i>Nuclear Decay Data for Dosimetry Calculation: Revised Data of ICRP Publication 38</i>. JAERI 1347, Japan Atomic Energy Research Institute. <br>
+            <a href="https://pubchem.ncbi.nlm.nih.gov/periodic-table/" target="_blank" rel="noopener noreferrer" title="PubChem, 2023.">National Center for Biotechnology Information, 2023</a>. <i>Periodic Table of Elements</i>. Retrieved September 20, 2023 from https://pubchem.ncbi.nlm.nih.gov/periodic-table/ <br>
             <a href="https://www.nndc.bnl.gov/ensdf/" target="_blank" rel="noopener noreferrer" title="NNDC.">National Nuclear Data Center</a>. <i>Evaluated Nuclear Structure Data File</i> (ENSDF). Brookhaven National Laboratory, on behalf of the Nuclear Structure and Decay Data network. The release in use is named in the Database menu. <br>
         </div>
     </dialog>
@@ -497,17 +500,17 @@ KVOT.initMap('kvotmap');
 <script src="./rdc/js/rdc-find.js?v=20261222"></script>
 <script src="./rdc/js/rdc-link.js?v=20261222"></script>
 <script src="./rdc/js/rdc-picture.js?v=20261222"></script>
-<script src="./rdc/js/rdc.js?v=20261226a"></script>
-<script src="./rdc/js/rdc-page.js?v=20261222"></script>
-<script src="./rdc/js/rdc-graph.js?v=20261222"></script>
-<script src="./rdc/js/rdc-card.js?v=20261225b"></script>
-<script src="./rdc/js/rdc-chart.js?v=20261222"></script>
-<script src="./rdc/js/rdc-table.js?v=20261222"></script>
+<script src="./rdc/js/rdc.js?v=20270102"></script>
+<script src="./rdc/js/rdc-page.js?v=20270102"></script>
+<script src="./rdc/js/rdc-graph.js?v=20270102"></script>
+<script src="./rdc/js/rdc-card.js?v=20270102"></script>
+<script src="./rdc/js/rdc-chart.js?v=20270102"></script>
+<script src="./rdc/js/rdc-table.js?v=20270102"></script>
 <script src="./rdc/js/rdc-time.js?v=20261222"></script>
-<script src="./rdc/js/rdc-save.js?v=20261222"></script>
-<script src="./rdc/js/rdc-db.js?v=20261227a"></script>
-<script src="./rdc/js/rdc-address.js?v=20261222"></script>
-<script src="./rdc/js/rdc-topics.js?v=20261222"></script>
-<script src="./rdc/js/rdc-tree.js?v=20261222"></script>
+<script src="./rdc/js/rdc-save.js?v=20270102"></script>
+<script src="./rdc/js/rdc-db.js?v=20270102"></script>
+<script src="./rdc/js/rdc-address.js?v=20270102"></script>
+<script src="./rdc/js/rdc-topics.js?v=20270102"></script>
+<script src="./rdc/js/rdc-tree.js?v=20270102"></script>
 </body>
 </html>

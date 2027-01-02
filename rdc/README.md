@@ -55,6 +55,7 @@ Serve it as above. The other pages come along, but each needs its own folder.
 | `js/rdc-topics.js` | what the (i) beside a setting says |
 | `js/rdc-tree.js` | the list of elements and their radionuclides (jsTree), the search, and an element's box |
 | `css/rdc.css`, `css/radioisotope.svg` | the page's style |
+| `scripts/fgr15.py` | puts the external dose coefficients of the EPA's Federal Guidance Report 15 into the decay data, from the archive that the EPA publishes |
 
 The page also uses the shared decay data and element data in `../resources/js/`
 (`rndecaydata.js`, `rndatatree.js`), its writer of Excel files
