@@ -113,7 +113,8 @@
       lead: 'How close an item must come before it is linked to a reference without asking you, and how far off its year may be for it to be offered.',
       sections: [
         { heading: 'How a reference is scored', list: [
-          '**Name** — the cited authors against the item’s creators, by Jaro–Winkler similarity of the names with accents folded: “Öhman” and “Ohman” are one name. A second cited author is compared with the second creator, and the number of names counts: “Smith & Jones” fits a two-author item better than a one- or five-author one, and “Smith et al.” does not fit a single author. An initial written with the name is compared with the given name.',
+          '**Name** — the cited authors against the item’s creators, by Jaro–Winkler similarity of the names with accents folded: “Öhman” and “Ohman” are one name. A second cited author is compared with the second creator. An initial written with the name is compared with the given name.',
+          '**What a link asks for** — the same names, or a slip of one letter, “Petterson” for “Pettersson”; and as many of them as the item has, or three at least for “et al.” An item by Berg is not linked to “Berglund 2009”, nor one by Jones and Marsh to “Jones et al. 2018”: these are offered among the possible matches. The title in the reference list can settle it.',
           '**Year** — the cited year against the item’s.',
         ] },
         { heading: 'The title in the reference list', text: [
@@ -139,12 +140,12 @@
         facts: [...LEVEL_NAMES.map(row), ['Default', 'balanced']],
         sections: [
           { choices: [
-            ['Lenient', 'Links more on its own and asks less. It takes a name written another way, “Smyth” for “Smith”, when no other item comes near.', at === 'lenient'],
-            ['Balanced', 'Right for most documents. Such a name is offered among the possible matches instead.', at === 'balanced'],
+            ['Lenient', 'Links more on its own and asks less. It takes a name written another way, “Smyth” for “Smith”, and a work with more or fewer authors than are named, when no other item comes near.', at === 'lenient'],
+            ['Balanced', 'Right for most documents. Such works are offered among the possible matches instead.', at === 'balanced'],
             ['Strict', 'Asks whenever two items are near: for a library with many similar names, when you would rather decide yourself.', at === 'strict'],
           ] },
           { heading: 'What the numbers mean', text: [
-            'One cited name against an item with one creator: “Smith” and “Smyth” come to 0.89, “Andersson” and “Andersen” to 0.93, “Nilsson” and “Nilson” to 0.97.',
+            'One cited name against an item with one creator: “Smith” and “Smyth” come to 0.89, “Nilsson” and “Nilson” to 0.97. A name that is not the same counts as a fit only when it is a slip: a letter more, less or another, or two that changed places. Two letters apart, “Andersson” and “Andersen”, they are two names, however alike; and so they are when the library has somebody called what is cited.',
             'An item that fits and has the cited year is linked when it is the only one, when it is ahead of the next by the margin, or when its title is in the reference-list entry and the other’s is not; otherwise the items that fit nearly as well are offered for you to choose. With no such item, one within the year tolerance is offered to confirm, and failing that, items up to 0.06 short of a fit, whatever their year, as possible matches. A title in the reference list that is not the item’s comes before all of it: such an item is not linked.',
           ] },
         ],
@@ -471,7 +472,7 @@
         { heading: 'The groups', list: [
           '**Choose the item** — more than one item fits equally well: the same authors twice in a year, say, or one work that the library has twice.',
           '**The year differs** — the authors fit an item of another year, within the tolerance set under Matching.',
-          '**Possible matches** — only looser fits, of any year; or an item with the title the reference list gives, under another name or year.',
+          '**Possible matches** — only looser fits, of any year: a name nearly the same, or more or fewer authors than are named. Or an item with the title the reference list gives, under another name or year.',
           '**Not found** — nothing near, or you turned down what was offered or unlinked a match.',
         ] },
         { heading: 'The buttons over the list', text: 'Each group alone, with how many there are. Two more are shown only when pressed: **Left as text**, by you, and **Not citations**: what has the form of a citation and was not read as one — “(Windows 2019)”, “He (2019)”, a year still to come, a number no entry of the list is near — or that you said is not one. **It is a citation** puts it among the others.' },

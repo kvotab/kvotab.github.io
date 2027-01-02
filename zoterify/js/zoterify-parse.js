@@ -34,6 +34,23 @@
    front of it -- "Smith (2020)", "Smith et al. (2014, 20; cf. ...)" -- and
    that author is marked to stay in the text.
 
+   Slashes round a year ("/Smith 2002/", as SKB's older reports have them)
+   and square brackets are read as a parenthesis is, when a citation is all
+   there is in them. In running text without any of these a citation is
+   found when it has "et al." ("as Smith et al. 2020 show"), and one of two
+   names when the reference list has the work.
+
+   Where the names begin is not always plain: "In southern Sweden, Smith and
+   Jones (2020)" is by two, "Berg, Smith and Jones (2020)" by three, and
+   "Ministry of the Environment (2010)" is one name. Such a reference has
+   several readings (readings), and the first of them that the reference
+   list has is taken; failing that, one that the rest of the text has, or the
+   user's library (options.library, which a matcher of zoterify-match.js is).
+
+   Characters that take no room, such as a soft hyphen, are left out before
+   the text is read, and counted in again in every place that is given
+   (withoutUnseen).
+
    Nothing inside a parenthesis is dropped. Words that are not part of a
    reference -- "see", "cf.", "e.g.", or a whole clause -- become the prefix
    of the reference after them or the suffix of the one before, so that a
@@ -86,6 +103,10 @@
   // Lower-case name particles: "van der Berg", "de la Cruz", "af Klercker".
   const PARTICLES = new Set(['af', 'al', 'da', 'das', 'de', 'del', 'della', 'den', 'der', 'des', 'di', 'do', 'dos',
     'du', 'el', 'la', 'le', 'lo', 'ten', 'ter', 'van', 'von', 'vom', 'zu', 'zur']);
+
+  // Words that begin sentences, and in capitals before a name are part of it:
+  // "La Pointe", "De Geer", "Los Alamos".
+  const LEADING = new Set([...PARTICLES, 'los', 'las', 'les']);
 
   // Lower-case words allowed inside an organisation's name, between two
   // capitalised words: "Panel on Climate Change", "Ministry of the Environment".
@@ -176,10 +197,21 @@
     p: 'page', pp: 'page', page: 'page', pages: 'page', s: 'page', ss: 'page', sid: 'page', sidan: 'page', sidor: 'page',
     S: 'page', Seite: 'page', ch: 'chapter', chap: 'chapter', chapter: 'chapter', kap: 'chapter', kapitel: 'chapter',
     sec: 'section', sect: 'section', section: 'section', avsnitt: 'section', avsn: 'section', '§': 'section',
-    fig: 'figure', figs: 'figure', figure: 'figure', figur: 'figure', tab: 'table', table: 'table', tabell: 'table',
-    app: 'appendix', appendix: 'appendix', bilaga: 'appendix', para: 'paragraph', vol: 'volume', eq: 'equation',
+    fig: 'figure', figure: 'figure', figur: 'figure', tab: 'table', table: 'table', tabell: 'table',
+    app: 'appendix', appendix: 'appendix', bilaga: 'appendix', para: 'paragraph', vol: 'volume',
+    eq: 'equation', eqn: 'equation', equation: 'equation', ekv: 'equation', ekvation: 'equation',
     n: 'note', note: 'note', fn: 'note', not: 'note', l: 'line', line: 'line',
   }));
+  // Those of several places, "Figures 3 and 4".
+  const PLURAL_LABELS = new Map(Object.entries({
+    chs: 'chapter', chaps: 'chapter', chapters: 'chapter', secs: 'section', sects: 'section', sections: 'section', '§§': 'section',
+    figs: 'figure', figures: 'figure', figurer: 'figure', tabs: 'table', tables: 'table', tabeller: 'table',
+    apps: 'appendix', appendices: 'appendix', bilagor: 'appendix', vols: 'volume',
+    eqs: 'equation', eqns: 'equation', equations: 'equation', ekvationer: 'equation',
+  }));
+  // What is numbered within its chapter, "Table 4-1": a hyphen there is part
+  // of the number, where elsewhere it stands between two, "pp. 3-4".
+  const BY_CHAPTER = new Set(['figure', 'table', 'equation', 'appendix']);
 
   // What alone, between two references, introduces the second one.
   const LEAD_INS = /^(?:see(?: also)?|cf\.?|compare|e\.\s?g\.,?|i\.\s?e\.,?|also|but see|contra|se(?: även| också)?|jfr\.?|jämför|t\.\s?ex\.|bl\.\s?a\.|vgl\.?|siehe|voir)[,:]?$/iu;
@@ -211,22 +243,41 @@
   const UPPER = /^\p{Lu}/u;
   const QUOTES_CLOSE = { '”': '“', '"': '"', '»': '«', '’': '‘' };
   const EDITOR_MARK = /^(?:eds?|red|hrsg|comp|coord)$/iu;
-  const INITIALS = /^\p{Lu}(?:[-‐]\p{Lu})*$/u;
+  const INITIALS = /^\p{Lu}(?:[-‐‑]\p{Lu})*$/u;
   // Initials after a surname, as SKB writes them when two authors share
   // one: "Vallery C (2001)", "Höglund L O", "Johannesson L-E".
-  const TRAILING_INITIAL = /^\p{Lu}(?:[-‐]\p{Lu})?$/u;
+  const TRAILING_INITIAL = /^\p{Lu}(?:[-‐‑]\p{Lu})?$/u;
   const DASH = /^[-‐‑‒–—−]$/u;
 
   /** A name for comparing: letters only, lower case, accents and ligatures
       unfolded, particles in front dropped. "Öhman" and "Ohman" agree. */
   const FOLD_MAP = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', þ: 'th', ı: 'i', ð: 'd' };
-  function fold(name) {
-    let s = String(name || '').toLowerCase().replace(/[ßæœøłđþıð]/g, (c) => FOLD_MAP[c]);
-    s = s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // What takes no room in a text: soft hyphens, spaces and joiners of no width.
+  const UNSEEN = /[\u00ad\u200b-\u200d\u2060\ufeff]/gu;
+  /** `read`, a function of a string, remembering what short ones gave: a
+      document has the same names and words again and again. */
+  function remembered(read) {
+    const known = new Map();
+    return (s) => {
+      if (typeof s !== 'string' || s.length > 60) return read(s);
+      let out = known.get(s);
+      if (out === undefined) {
+        if (known.size >= 50000) known.clear();
+        out = read(s);
+        known.set(s, out);
+      }
+      return out;
+    };
+  }
+  // An apostrophe, and what is typed for one: "O´Hara", "Smith`s", "D‘Angelo".
+  const APOSTROPHES = /['’‘´`′ʼʻ]/gu;
+  const fold = remembered((name) => {
+    let s = String(name || '').replace(UNSEEN, '').replace(/^\s*['’‘]t\s+/u, '').toLowerCase().replace(/[ßæœøłđþıð]/g, (c) => FOLD_MAP[c]);
+    s = s.replace(APOSTROPHES, '').normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const words = s.split(' ').filter(Boolean);
     while (words.length > 1 && PARTICLES.has(words[0])) words.shift();
     return words.join(' ');
-  }
+  });
 
   /* ---------------------------------------------------------------------
      How alike two names are
@@ -280,17 +331,42 @@
     return jaroWinkler(a, b);
   }
 
+  /** The parts of a name such as "OECD/NEA", folded; null for one without a slash. */
+  const partsOf = (name) => (/[^\s/]\/[^\s/]/u.test(name) ? name.split('/').map(fold).filter(Boolean) : null);
+
+  /** Whether two names are the same, written in any of their forms. */
+  const sameName = (a, b) => forms(a).some((x) => forms(b).includes(x));
+
+  /** Two names as they are written: how alike, 0–1. "OECD/NEA" is not OECD,
+      though it begins with it, nor is NEA: one of its parts is at the most
+      PART_OF alike. */
+  const PART_OF = 0.84;
+  function alike(a, b) {
+    if (sameName(a, b)) return 1;
+    const most = Math.max(...forms(a).flatMap((x) => forms(b).map((y) => nameSimilarity(x, y))));
+    return !partsOf(a) === !partsOf(b) ? most : Math.min(most, PART_OF);
+  }
+
   /* ---------------------------------------------------------------------
      Lexemes
      --------------------------------------------------------------------- */
 
-  const RAW_RE = /([\p{L}\p{M}]+(?:['’\-‐][\p{L}\p{M}]+)*)|(\d+)|(\s+)|([\s\S])/gu;
+  const RAW_RE = /([\p{L}\p{M}]+(?:['’‘´`′\-‐‑][\p{L}\p{M}]+)*)|(\d+)|(\s+)|([\s\S])/gu;
+  // "n.d.-a", "in press-a": the letter is none of the word before it.
+  const LETTERED = /^(d|nd|å|press|prep|tryck|tryckning|Druck|forthcoming|unpublished)([-‐‑])([a-h])$/u;
 
   function rawTokens(text) {
     const out = [];
+    const accents = /[‘´`′]/u.test(text); // for an apostrophe, in a word or straight after one
     for (const m of text.matchAll(RAW_RE)) {
       const type = m[1] ? 'w' : m[2] ? 'n' : m[3] ? 's' : 'p';
-      out.push({ type, s: m[0], a: m.index, b: m.index + m[0].length });
+      const lettered = type === 'w' && LETTERED.exec(m[0]);
+      const said = accents && (type === 'w' || (type === 'p' && out.length && out[out.length - 1].type === 'w')) ? m[0].replace(/[‘´`′]/gu, '’') : m[0];
+      let a = m.index;
+      for (const [s, kind] of lettered ? [[lettered[1], 'w'], [lettered[2], 'p'], [lettered[3], 'w']] : [[said, type]]) {
+        out.push({ type: kind, s, a, b: a + s.length });
+        a += s.length;
+      }
     }
     return out;
   }
@@ -299,6 +375,8 @@
   const ET_AL = [
     ['et', '.?', 's', 'al', '.?'], ['et', '.', 'al', '.?'], ['m', '.?', 's?', 'fl', '.?'], ['mfl', '.?'],
     ['u', '.', 's?', 'a', '.'], ['and', 's', 'others'], ['med', 's', 'flera'],
+    ...['co-workers', 'coworkers', 'colleagues', 'collaborators', 'associates'].map((w) => ['and', 's', w]),
+    ...['medarbetare', 'kollegor'].map((w) => ['och', 's', w]),
   ];
   const YEAR_WORDS = [
     [['n', '.?', 's?', 'd', '.?'], 'nd'], [['nd', '.'], 'nd'], [['u', '.?', 's?', 'å', '.?'], 'nd'],
@@ -306,6 +384,16 @@
     [['in', 's', 'prep', '.?'], 'inpress'], [['i', 's', 'tryck'], 'inpress'], [['under', 's', 'tryckning'], 'inpress'],
     [['im', 's', 'Druck'], 'inpress'], [['unpublished'], 'unpublished'], [['opubl', '.?'], 'unpublished'],
   ];
+
+  /** A word as the patterns have it: in small letters, with one kind of hyphen, without "’s". */
+  const plainWord = (s) => s.toLowerCase().replace(/['’]s$/u, '').replace(/[‐‑]/gu, '-');
+
+  // The patterns by the word that each begins with.
+  const PHRASES = new Map();
+  for (const [type, pat, key] of [...ET_AL.map((pat) => ['etal', pat, '']), ...YEAR_WORDS.map(([pat, key]) => ['year', pat, key])]) {
+    const first = pat[0].toLowerCase();
+    PHRASES.set(first, [...(PHRASES.get(first) || []), { type, pat, key }]);
+  }
 
   /** The index after a pattern of raw tokens starting at i, or -1. */
   function matchSeq(tokens, i, pattern) {
@@ -318,12 +406,37 @@
       if (t) {
         if (want === 's') ok = t.type === 's' && t.s.length <= 2;
         else if (want === '.') ok = t.type === 'p' && t.s === '.';
-        else ok = t.type === 'w' && t.s.toLowerCase() === want.toLowerCase();
+        else ok = t.type === 'w' && plainWord(t.s) === want.toLowerCase();
       }
       if (ok) k++;
       else if (!optional) return -1;
     }
     return k;
+  }
+
+  /** The letter after the words for a year at raw token k, "n.d.-a", "n.d.a"
+      or "n.d. a", as { letter, k } with the index after it, or null. */
+  function letterAfter(t, k) {
+    const at = t[k] && ((t[k].type === 'p' && DASH.test(t[k].s)) || t[k].s === ' ') ? k + 1 : k;
+    const [lx, next] = [t[at], t[at + 1]];
+    if (!lx || lx.type !== 'w' || !/^[a-h]$/u.test(lx.s) || (next && (next.type === 'w' || next.type === 'n'))) return null;
+    return at > k && t[k].type === 's' && next && !',;)]'.includes(next.s) ? null : { letter: lx.s, k: at + 1 };
+  }
+
+  /** The letters after the year at raw token i: "2020a", "2020B" and "2020
+      a", and "2020a–c", as { letter, upTo, k } with the index after them. */
+  function yearLetters(t, i) {
+    const nxt = t[i + 1];
+    const ends = (k) => !t[k] || t[k].type === 's' || (t[k].type === 'p' && !DASH.test(t[k].s) && t[k].s !== '_');
+    if (nxt && nxt.type === 'w') {
+      const range = /^([a-h])[-‐‑]([a-h])$/u.exec(nxt.s);
+      if (range && range[2] > range[1] && ends(i + 2)) return { letter: range[1], upTo: range[2], k: i + 2 };
+      const [dash, to] = [t[i + 2], t[i + 3]];
+      if (/^[a-h]$/u.test(nxt.s) && dash && dash.type === 'p' && DASH.test(dash.s) && to && /^[a-h]$/u.test(to.s) && to.s > nxt.s && ends(i + 4)) return { letter: nxt.s, upTo: to.s, k: i + 4 };
+      if (/^\p{Ll}$/u.test(nxt.s) || (/^[A-H]$/u.test(nxt.s) && ends(i + 2))) return { letter: nxt.s.toLowerCase(), upTo: '', k: i + 2 };
+    }
+    const [lx, after] = [t[i + 2], t[i + 3]];
+    return nxt && nxt.s === ' ' && lx && /^[a-h]$/u.test(lx.s) && (!after || ',;)]'.includes(after.s)) ? { letter: lx.s, upTo: '', k: i + 3 } : null;
   }
 
   function isYearNumber(s) {
@@ -502,9 +615,11 @@
           i = date;
           continue;
         }
-        if (!glued && nxt && nxt.type === 'w' && /^\p{Ll}$/u.test(nxt.s)) {
-          out.push({ type: 'year', s: tok.s + nxt.s, a: tok.a, b: nxt.b, year: tok.s, letter: nxt.s, key: tok.s, doubt: doubtOf(t, i) });
-          i += 2;
+        const letters = glued ? null : yearLetters(t, i);
+        if (letters) {
+          const end = t[letters.k - 1].b;
+          out.push({ type: 'year', s: text.slice(tok.a, end), a: tok.a, b: end, year: tok.s, letter: letters.letter, upTo: letters.upTo, key: tok.s, doubt: doubtOf(t, i) });
+          i = letters.k;
           continue;
         }
         if (!glued && !(nxt && nxt.type === 'w')) {
@@ -515,18 +630,19 @@
       }
       if (tok.type === 'w') {
         let hit = null;
-        for (const pat of ET_AL) {
+        for (const { type, pat, key } of PHRASES.get(plainWord(tok.s)) || []) {
           const k = matchSeq(t, i, pat);
-          if (k > 0) { hit = { type: 'etal', k }; break; }
-        }
-        for (const [pat, key] of hit ? [] : YEAR_WORDS) {
-          const k = matchSeq(t, i, pat);
-          if (k > 0) { hit = { type: 'year', k, key }; break; }
+          if (k > 0) { hit = { type, k, key }; break; }
         }
         if (hit) {
+          const said = text.slice(tok.a, t[hit.k - 1].b);
+          const lettered = hit.type === 'year' ? letterAfter(t, hit.k) : null;
+          if (lettered) hit.k = lettered.k;
+          // "Smith et al.’s (2020)"
+          if (hit.type === 'etal' && t[hit.k] && /^['’]$/u.test(t[hit.k].s) && t[hit.k + 1] && t[hit.k + 1].s === 's') hit.k += 2;
           const last = t[hit.k - 1];
           const lx = { type: hit.type, s: text.slice(tok.a, last.b), a: tok.a, b: last.b };
-          if (hit.type === 'year') Object.assign(lx, { year: '', letter: '', key: hit.key });
+          if (hit.type === 'year') Object.assign(lx, { year: '', said, letter: lettered ? lettered.letter : '', key: hit.key });
           out.push(lx);
           i = hit.k;
           continue;
@@ -549,10 +665,34 @@
   const stripPossessive = (s) => s.replace(/['’]s$/u, '');
   const isInitial = (lx) => !!lx && lx.type === 'w' && INITIALS.test(lx.s) && !NOT_NAMES.has(lx.s);
 
+  // Names with a particle in lower case in one word with them, "al-Harbi",
+  // "d’Angelo", and by a slip "vanEijk", which is "van Eijk".
+  const GLUED = /^(?:(?:al|el|ad|ar|as|ash|at|az|an|ul|bin|ibn)[-‐‑]|(?:d|l|t|all|dell)['’])\p{Lu}\p{L}/u;
+  const RUN_ON = /^([Vv]an|[Vv]on|[Dd]e|[Dd]er|[Dd]en|[Ll]a|[Ll]e|[Dd]i|[Dd]u|[Dd]a|[Tt]er|[Tt]en)(?=\p{Lu}\p{Ll})/u;
+  const apart = (s) => (UPPER.test(s) ? s : s.replace(RUN_ON, '$1 '));
+  const isCapital = (s) => UPPER.test(s) || GLUED.test(s) || RUN_ON.test(s);
+
+  /** The forms a name is compared in, folded: as it is; with a particle that
+      it has in one word set apart, "LaPointe" being "pointe" as "La Pointe"
+      is; and, of a state's office, "us geological survey" for "U.S. ...",
+      "US ...", "United States ..." and "... (U.S.)". */
+  const STATE = /^(?:u ?s|united states(?: of america)?) (?=\S)|^u ?k (?=\S)|^united kingdom (?=\S)/u;
+  const forms = remembered((name) => {
+    const raw = String(name || '');
+    const out = [fold(raw)];
+    const add = (s) => { if (s && !out.includes(s)) out.push(s); };
+    if (RUN_ON.test(raw)) add(fold(raw.replace(RUN_ON, '$1 ')));
+    const before = STATE.exec(out[0]);
+    if (before) add(`${/k/u.test(before[0]) ? 'uk' : 'us'} ${out[0].slice(before[0].length)}`);
+    const after = /^(.+\S)\s*\((U\.?\s?[SK])\.?\)\s*$/u.exec(raw); // as libraries enter it
+    if (after) add(`${fold(after[2]).replace(' ', '')} ${fold(after[1])}`);
+    return Object.freeze(out); // (it is remembered)
+  });
+
   function isNameWord(lx) {
     if (!lx || lx.type !== 'w') return false;
     const s = stripPossessive(lx.s);
-    return s.length > 1 && UPPER.test(s) && (!!lx.isName || !NOT_NAMES.has(s));
+    return s.length > 1 && isCapital(s) && (!!lx.isName || !NOT_NAMES.has(s));
   }
 
   /** From the word at lexeme i to the year it would be cited with, with
@@ -580,7 +720,8 @@
    *   - where a reference list has an author of that name with that year,
    *     the first one where no other is cited (`context.isAuthor`): "(March
    *     1991)";
-   *   - beside a co-author: "Anderson & May (1991)", "(He and Zhang 2019)";
+   *   - beside a co-author: "Anderson & May (1991)", "(He and Zhang 2019)",
+   *     and any of them as the second of two, "(Thomas and Till 1984)";
    *   - before its year, or initials and its year, for those of NAMES_TOO:
    *     "(Das 2015)", "(He Y 2019)". In "He (2019) shows", which may be
    *     somebody named before, and in "(Page 2005)" the year is in doubt,
@@ -607,6 +748,7 @@
       const to = yearAfter(L, i);
       if (!to) continue;
       const second = joined(prev) && (plain(back(L, prev - 1)) || isPunct(L[back(L, prev - 1)], ','));
+      if (alone && second && !PARTS.has(s) && plain(back(L, prev - 1))) { lx.isName = true; continue; }
       if (context && context.isAuthor && context.isAuthor(s, L[to.y].year || L[to.y].key, alone && !second)) { lx.isName = true; continue; }
       if ((month || too) && ((joined(next) && plain(ahead(L, next + 1))) || (alone && second))) { lx.isName = true; continue; }
       if (!too) continue;
@@ -624,15 +766,145 @@
     return L;
   }
 
+  /* ---- Organisations, whose names may have words in lower case or an "and" in them ---- */
+
+  // What the names of Swedish authorities end in; all but their first word are in lower case.
+  const AUTHORITY = '(?:myndighet(?:en)?|byrån?|verk(?:et)?|institut(?:et)?|inspektion(?:en)?|undersökning(?:en)?|styrelsen?|nämnd(?:en)?|råd(?:et)?'
+    + '|universitet(?:et)?|högskolan?|akademien?|departement(?:et)?|kommission(?:en)?|kommittén?|förbund(?:et)?|förening(?:en)?|sällskap(?:et)?|kraftnät|vern|undersøkelse)';
+  const LOWER = '\\p{Ll}[\\p{Ll}-]*';
+  const AUTHORITIES = [
+    `(?:Statens|Sveriges|Statistiska|Svenska|Svenskt|Kungliga|Kungl\\.?|Nationella|Nationellt|Europeiska|Nordiska|Norges) (?:${LOWER} ){0,4}\\p{Ll}*${AUTHORITY}(?: för(?: ${LOWER}){1,4})?`,
+    `\\p{Lu}\\p{Ll}+- (?:och|&) \\p{Ll}*${AUTHORITY}`, // "Havs- och vattenmyndigheten"
+    `(?:Myndigheten|Institutet|Rådet|Centrum|Stiftelsen|Nämnden|Delegationen|Institutionen) för(?: ${LOWER}){1,5}`,
+  ];
+  // Those of a place are so common in running text that only a parenthesis or a list tells that they are authors.
+  const OF_A_PLACE = ['Länsstyrelsen i \\p{Lu}\\p{L}+(?: \\p{Lu}\\p{L}+| och \\p{Lu}\\p{L}+)? län',
+    '\\p{Lu}[\\p{L}-]+ (?:universitet|tekniska högskola|högskola|kommun|stad|landsting)'];
+  const [AUTHORITY_END, AUTHORITY_OR_PLACE_END] = [AUTHORITIES, [...AUTHORITIES, ...OF_A_PLACE]]
+    .map((some) => new RegExp(`(?<![\\p{L}\\p{N}-])(?:${some.join('|')})$`, 'u'));
+  // The words that such a name begins with, and those that one of a place ends in.
+  const BEGINS_AUTHORITY = new Set(['Statens', 'Sveriges', 'Statistiska', 'Svenska', 'Svenskt', 'Kungliga', 'Kungl', 'Nationella', 'Nationellt', 'Europeiska',
+    'Nordiska', 'Norges', 'Myndigheten', 'Institutet', 'Rådet', 'Centrum', 'Stiftelsen', 'Nämnden', 'Delegationen', 'Institutionen']);
+  const ENDS_PLACE = new Set(['län', 'universitet', 'högskola', 'kommun', 'stad', 'landsting']);
+  /** Whether the name of an authority may end at lexeme j, in lower case: by the nearest capital before it. */
+  function mayBeAuthority(L, j, lo) {
+    for (let k = j - 1; k > lo && k > j - 24; k--) {
+      const { type, s } = L[k];
+      if (type === 'w' && UPPER.test(s)) return BEGINS_AUTHORITY.has(s) || ENDS_PLACE.has(L[j].s) || isPunct(L[k + 1], '-');
+      if (type !== 'w' && type !== 's' && !(type === 'p' && '-&.'.includes(s))) return false;
+    }
+    return false;
+  }
+
+  // What an organisation is, in the names that English and German write with an "and": "Department of Energy and Climate Change".
+  const KINDS = '(?:Bundes(?:amt|anstalt|ministerium)|Gesellschaft|Ministerium|Academy|Administration|Agency|Association|Authority|Board|Bureau|Cent(?:er|re)s?|Commission|Committee|Council|Department|Directorate|Division|Executive'
+    + '|Faculty|Federation|Foundation|Inspectorate|Institut(?:e|es|ion)|Laborator(?:y|ies)|Ministry|Office|Organi[sz]ation|Panel|Programme|Service|School|Society|Survey|Union|University)';
+  const [KIND, KIND_OF, KIND_LAST] = [`(?:^|\\s)${KINDS}(?:\\s|$)`, `(?:^|\\s)${KINDS}\\s(?:of|for|on|für)\\s`, `\\s${KINDS}$`].map((s) => new RegExp(s, 'u'));
+  // Before "and", what an organisation is for and nobody is called: "Food and Agriculture Organization".
+  const FIELDS = /^(?:Agriculture|Air|Climate|Earth|Economic|Education|Energy|Environment(?:al)?|Fisheries|Food|Forestry|Health|Housing|Industry|Land|Marine|Mines|Nuclear|Oceanic|Radiation|Research|Safety|Science|Social|Soil|Space|Trade|Transport|Waste|Water)$/u;
+  const isAcronym = (s) => /\p{Lu}{2}/u.test(s) && !/\p{Ll}/u.test(s);
+
+  /** Names with an "and" between the last two that are one organisation's,
+      as its name, or '' for several authors. `joints`: what stands between
+      each two of them, as written. */
+  function oneOrganisation(names, joints) {
+    const n = names.length;
+    if (n < 2 || joints[n - 2] === ',' || joints.slice(0, -1).some((s) => s !== ',') || !UPPER.test(names[0])) return '';
+    const whole = names[0] + joints.map((s, k) => `${s === ',' ? ',' : ` ${s}`} ${names[k + 1]}`).join('');
+    if (KIND_OF.test(names[0])) return names.slice(1).some((s) => KIND.test(s) || isAcronym(s)) ? '' : whole;
+    return n === 2 && KIND_LAST.test(names[1]) && !KIND.test(names[0]) && !isAcronym(names[0]) && (names[0].includes(' ') || FIELDS.test(names[0])) ? whole : '';
+  }
+
+  /** The names in `names` that are of two words or more, for organisationAt:
+      a Map from the last word of each to the words of those that end in it. */
+  function organisationIndex(names) {
+    const out = new Map();
+    const seen = new Set();
+    for (const name of names) {
+      const words = wordsOf(name);
+      const key = words.join(' ');
+      // "Smith and Jones", two authors put in the field of one organisation, is none.
+      const people = /[,&]|\s(?:and|och|und)\s/u.test(name) && name.split(/\s*(?:,|&|\s(?:and|och|und)\s)\s*/u).every((s) => !/\s/u.test(s.trim()));
+      if (words.length < 2 || seen.has(key) || people) continue;
+      seen.add(key);
+      const last = words[words.length - 1];
+      if (!out.has(last)) out.set(last, []);
+      out.get(last).push(words);
+    }
+    for (const some of out.values()) some.sort((a, b) => b.length - a.length);
+    return out;
+  }
+  const wordsOf = (name) => fold(name).split(' ').filter((w) => w && !CONNECTORS.has(w));
+
+  /** The organisation whose name ends at lexeme j, not reaching lo, as
+      { name, start }, or null: one that `known` (organisationIndex) has, or
+      one named as Swedish authorities are. */
+  function organisationAt(L, j, lo, known, narrative) {
+    if (!(j > lo) || L[j].type !== 'w') return null;
+    const some = known && known.get(wordsOf(L[j].s).pop());
+    const text = (from) => L.slice(from, j + 1).map((lx) => (lx.type === 's' ? ' ' : lx.s)).join('');
+    if (some) {
+      const words = [];
+      const from = []; // the lexeme each word is of
+      for (let k = j; k > lo && k > j - 40; k--) {
+        const { type, s } = L[k];
+        if (type === 'w') for (const w of wordsOf(s).reverse()) { words.unshift(w); from.unshift(k); }
+        else if (type !== 's' && !(type === 'p' && (',&.\'’'.includes(s) || DASH.test(s)))) break;
+      }
+      for (const name of some) {
+        const at = words.length - name.length;
+        if (at < 0 || name.some((w, k) => w !== words[at + k]) || (at > 0 && from[at - 1] === from[at])) continue;
+        const start = from[at];
+        // (not the end of a longer name, "Nuclear Energy Agency")
+        if (UPPER.test(L[start].s) && !(isSpace(L[start - 1]) && start - 2 > lo && isNameWord(L[start - 2]))) return { name: text(start), start };
+      }
+    }
+    if (UPPER.test(L[j].s) || !mayBeAuthority(L, j, lo)) return null;
+    const first = Math.max(lo + 1, j - 24);
+    const m = (narrative ? AUTHORITY_END : AUTHORITY_OR_PLACE_END).exec(text(first));
+    if (!m) return null;
+    let [start, at] = [first, 0];
+    while (at < m.index) at += L[start].type === 's' ? 1 : L[start].s.length, start++;
+    return { name: m[0], start };
+  }
+
+  /* ---- One name ---- */
+
+  // "U.S. Congress": not a person with those initials, as one word in lower case else would be.
+  const OF_A_STATE = new Set(['Congress', 'Government', 'Senate', 'House', 'Navy', 'Army', 'Treasury', 'Nirex', 'Parliament']);
+
+  /** The initials after a surname that have stops, or a comma before them --
+      "Smith, J. A.", "Smith J.A.", "Tang, D. H" -- ending at lexeme j, as
+      { initials, j }, the surname's last word, or null. */
+  function initialsAfter(L, j, lo) {
+    const initials = [];
+    let k = j;
+    let stops = false;
+    while (k > lo && initials.length < 4) {
+      const i = isPunct(L[k], '.') ? k - 1 : k;
+      if (!(i > lo && L[i].type === 'w' && TRAILING_INITIAL.test(L[i].s))) break;
+      if (i < k) stops = true;
+      initials.unshift(L[i].s);
+      k = i - 1;
+      if (isSpace(L[k]) && L[k].s.length <= 2) k--;
+      else if (L[k] && L[k].type === 'p' && DASH.test(L[k].s) && isPunct(L[k - 1], '.')) k--; // "J.-E."
+      else if (!isPunct(L[k], '.')) break; // "J.E."
+    }
+    const comma = isPunct(L[k], ',');
+    if (comma) k = back(L, k - 1);
+    return initials.length && (stops || comma) && k > lo && isNameWord(L[k]) && /\p{Ll}/u.test(L[k].s) ? { initials, j: k } : null;
+  }
+
   /**
    * One name ending at lexeme j, not reaching lo: its words, where it
    * starts, an acronym given after it ("... Climate Change (IPCC)"), the
-   * initials after it ("Vallery C") and those in front of it ("J. Smith"),
-   * which tell namesakes apart. In a parenthesis a word in front of the
-   * initials is a given name, "Ray D. Lloyd"; in running text it may be any
-   * word that begins a sentence.
+   * initials after it ("Vallery C", "Smith, J. A.") and those in front of it
+   * ("J. Smith"), which tell namesakes apart. In a parenthesis a word in
+   * front of the initials is a given name, "Ray D. Lloyd"; in running text
+   * it may be any word that begins a sentence. `known` are organisations
+   * (organisationIndex).
    */
-  function atomBackward(L, j, lo, narrative) {
+  function atomBackward(L, j, lo, narrative, known) {
     let alias = '';
     if (isPunct(L[j], ')')) {
       const inner = back(L, j - 1);
@@ -641,22 +913,38 @@
       alias = L[inner].s;
       j = back(L, open - 1);
     }
-    const initials = [];
-    while (initials.length < 3 && j - 2 > lo && L[j].type === 'w' && TRAILING_INITIAL.test(L[j].s) && isSpace(L[j - 1])
+    const whole = organisationAt(L, j, lo, known, narrative);
+    if (whole) return { name: whole.name, alias, initials: '', given: '', start: whole.start };
+    // "SR-Site SKB 2010": nothing in front of it is part of SKB's name ("Posiva/SKB" is a name too)
+    if (j > lo && L[j].type === 'w' && stripPossessive(L[j].s) === 'SKB' && !isPunct(L[j - 1], '/')) return { name: 'SKB', alias, initials: '', given: '', start: j };
+    const stopped = j > lo ? initialsAfter(L, j, lo) : null;
+    const initials = stopped ? stopped.initials : [];
+    if (stopped) j = stopped.j;
+    while (!stopped && initials.length < 3 && j - 2 > lo && L[j].type === 'w' && TRAILING_INITIAL.test(L[j].s) && isSpace(L[j - 1])
       && L[j - 1].s.length <= 2 && (isNameWord(L[j - 2]) || (L[j - 2].type === 'w' && TRAILING_INITIAL.test(L[j - 2].s)))) {
       initials.unshift(L[j].s);
       j -= 2;
     }
     if (j <= lo || !isNameWord(L[j])) return null;
-    const parts = [stripPossessive(L[j].s)];
+    const parts = [apart(stripPossessive(L[j].s))];
     let given = [];
     let start = j;
     let k = j - 1;
     for (;;) {
+      // "OECD/NEA" is one name, for what is in capitals in it; "Smith/Jones" are two (namesBackward)
+      if (isPunct(L[k], '/') && k - 1 > lo && !given.length && isNameWord(L[k - 1]) && (isAcronym(L[k - 1].s) || isAcronym(L[start].s))) {
+        parts[0] = `${L[k - 1].s}/${parts[0]}`;
+        start = k - 1;
+        k -= 2;
+        continue;
+      }
       if (isPunct(L[k], '.') && k - 1 > lo && isInitial(L[k - 1])) { given.unshift(L[k - 1].s); start = k - 1; k -= 2; continue; } // "J.Smith"
       if (!(isSpace(L[k]) && L[k].s.length <= 2) || k - 1 <= lo) break;
       const w = L[k - 1];
-      if (isPunct(w, '.') && k - 2 > lo && isInitial(L[k - 2])) { given.unshift(L[k - 2].s); start = k - 2; k -= 3; continue; } // "J. Smith"
+      const [before, mark] = [L[k - 2], k - 2 > lo];
+      if (mark && isPunct(w, '.') && /^Ste?$/u.test(before.s)) { parts.unshift(`${before.s}.`); start = k - 2; k -= 3; continue; } // "St. John"
+      if (mark && w.s === 't' && /^['’‘]$/u.test(before.s)) { parts.unshift(`${before.s}t`); start = k - 2; k -= 3; continue; } // "’t Hooft"
+      if (mark && isPunct(w, '.') && isInitial(before)) { given.unshift(before.s); start = k - 2; k -= 3; continue; } // "J. Smith"
       if (!w || w.type !== 'w') break;
       if (isNameWord(w)) {
         if (given.length) {
@@ -664,69 +952,106 @@
           else { given.unshift(w.s); start = k - 1; }
           break;
         }
-        parts.unshift(w.s);
+        parts.unshift(apart(w.s));
         start = k - 1;
         k -= 2;
         continue;
       }
-      if (PARTICLES.has(w.s)) { parts.unshift(w.s); start = k - 1; k -= 2; continue; }
+      if (PARTICLES.has(w.s) || (!given.length && UPPER.test(w.s) && LEADING.has(w.s.toLowerCase()))) { parts.unshift(w.s); start = k - 1; k -= 2; continue; }
       if (isInitial(w)) { given.unshift(w.s); start = k - 1; k -= 2; continue; } // "M Nilsson"
-      if (NAME_JOINERS.has(w.s) && isSpace(L[k - 2]) && k - 3 > lo && isNameWord(L[k - 3])) {
-        parts.unshift(L[k - 3].s, w.s);
-        start = k - 3;
-        k -= 4;
+      // "Panel on Climate Change", "Ministry of the Environment"
+      const joiner = w.s === 'the' && isSpace(before) && k - 3 > lo && L[k - 3].type === 'w' && L[k - 3].s !== 'the' && NAME_JOINERS.has(L[k - 3].s) ? k - 3 : k - 1;
+      if (NAME_JOINERS.has(w.s) && isSpace(L[joiner - 1]) && joiner - 2 > lo && isNameWord(L[joiner - 2])) {
+        parts.unshift(...L.slice(joiner - 2, k).filter((lx) => lx.type === 'w').map((lx) => lx.s));
+        start = joiner - 2;
+        k = joiner - 3;
         continue;
       }
       break;
     }
-    return { name: parts.join(' '), alias, initials: initials.join(' '), given: given.join(' '), start };
+    let name = parts.join(' ');
+    // "U.S. Geological Survey", "U.S. EPA"
+    if (/^U[SKN]$/u.test(given.join('')) && (parts.length > 1 || isAcronym(name) || OF_A_STATE.has(name))) { name = `${given.join('.')}. ${name}`; given = []; }
+    return { name, alias, initials: initials.join(' '), given: given.join(' '), start, stopped: !!stopped };
   }
+
+  /* ---- Several names ---- */
+
+  // Words that begin a sentence with a place: "In Sweden, Smith and Jones (2020)".
+  const BEFORE_A_PLACE = new Set(['In', 'At', 'On', 'From', 'For', 'Near', 'Outside', 'Within', 'Under', 'Over', 'Across', 'Throughout', 'Since', 'During', 'Around',
+    'I', 'Vid', 'På', 'Från', 'För', 'Inom', 'Utanför', 'Nära', 'Hos', 'Under', 'Sedan', 'Runt']);
+  const CUTS = /^[,/]$/u; // what may also stand between an author and a word that is none: "Forsmark, Smith 2020", "the SI / SKB 2010b convention"
+  const MOST_NAMES = 8; // that commas may join in running text, where a list of places may stand before them
 
   /**
    * The authors ending at lexeme j: names joined by "and", "&" or commas,
-   * with "et al." after them. In running text a comma joins names only in a
-   * list that ends in "and" or "&" ("A, B and C") or where both names have
-   * their initials after them ("Kruseman G, de Ridder N (1994)"), so "In
-   * Sweden, Smith (2020)" is Smith's alone.
+   * with "et al." after them. In running text a comma joins names for
+   * certain only in a list that ends in "and" or "&" ("A, B and C") or in
+   * ", et al.", or where both names have their initials after them
+   * ("Kruseman G, de Ridder N (1994)"): "In Sweden, Smith (2020)" is
+   * Smith's alone. What else commas and slashes join is given too, in
+   * `chain`, all the names there are, `cut` of them being left out here, and
+   * what stands between each two: which of them it is by, the reference list
+   * and the library may tell (see readings).
    */
-  function namesBackward(L, j, lo, narrative) {
+  function namesBackward(L, j, lo, narrative, known) {
     j = back(L, j);
     let etAl = false;
+    let sure = true; // that the next comma joins names
     if (j > lo && L[j].type === 'etal') {
       etAl = true;
       j = back(L, j - 1);
       if (isPunct(L[j], ',')) j = back(L, j - 1);
-    }
-    const atoms = [];
-    let seenAnd = false;
-    for (;;) {
-      const atom = atomBackward(L, j, lo, narrative);
-      if (!atom) break;
+      else if (narrative) sure = false;
+    } else if (narrative) sure = false;
+    let atoms = [];
+    let joints = [];
+    let kept = 0;
+    let atom = atomBackward(L, j, lo, narrative, known);
+    for (let certain = true; atom;) {
       atoms.unshift(atom);
+      if (certain) kept = atoms.length;
       let k = back(L, atom.start - 1);
-      if (k <= lo) break;
-      let joined = false;
-      if (isPunct(L[k], '&') || (L[k].type === 'w' && CONNECTORS.has(L[k].s))) {
-        joined = true;
-        seenAnd = true;
+      if (k <= lo || (!certain && atoms.length >= MOST_NAMES)) break;
+      let joint = '';
+      const comma = isPunct(L[k], ',');
+      if (isPunct(L[k], '&') || (L[k].type === 'w' && CONNECTORS.has(L[k].s)) || (isPunct(L[k], '/') && (k === atom.start - 1 || !narrative))) {
+        joint = L[k].s;
+        if (joint !== '/') sure = true;
         k = back(L, k - 1);
         if (isPunct(L[k], ',')) k = back(L, k - 1);
-      } else if (isPunct(L[k], ',')) {
-        const before = atomBackward(L, back(L, k - 1), lo, narrative);
-        if (!narrative || seenAnd || (atom.initials && before && before.initials)) {
-          joined = true;
-          k = back(L, k - 1);
-        }
+      } else if (comma) {
+        joint = ',';
+        k = back(L, k - 1);
       }
-      if (!joined || !atomBackward(L, k, lo, narrative)) break;
-      j = k;
+      const before = joint ? atomBackward(L, k, lo, narrative, known) : null;
+      if (!before) break;
+      if (comma && !sure && !(atom.initials && before.initials)) certain = false;
+      joints.unshift(joint);
+      atom = before;
     }
     if (!atoms.length) return null;
-    return {
-      names: atoms.map((a) => a.name), aliases: atoms.map((a) => a.alias), initials: atoms.map((a) => a.initials),
-      given: atoms[0].given, etAl, start: atoms[0].start,
-    };
+    const whole = kept === atoms.length && !etAl && atoms.every((a) => !a.initials && !a.given) && oneOrganisation(atoms.map((a) => a.name), joints);
+    if (whole) {
+      atoms = [Object.assign({}, atoms[0], { name: whole, alias: atoms[atoms.length - 1].alias })];
+      joints = [];
+      kept = 1;
+    }
+    let cut = atoms.length - kept;
+    // "In Sweden, Smith and Jones (2020)"
+    const lead = L[back(L, atoms[0].start - 1)];
+    if (narrative && !cut && joints[0] === ',' && atoms.length > (etAl ? 1 : 2) && lead && lead.type === 'w' && BEFORE_A_PLACE.has(lead.s)) cut = 1;
+    return Object.assign(namesFrom(atoms, cut), {
+      etAl, start: atoms[cut].start, stopped: atoms[cut].stopped,
+      chain: joints.some((s) => CUTS.test(s)) ? { atoms: atoms.map((a) => Object.assign({ at: L[a.start].a }, a)), joints, cut } : null,
+    });
   }
+
+  /** The fields of a reference that say who it is by, of a chain of names without its first `cut`. */
+  const namesFrom = (atoms, cut) => {
+    const some = atoms.slice(cut);
+    return { names: some.map((a) => a.name), aliases: some.map((a) => a.alias), initials: some.map((a) => a.initials), given: some[0].given };
+  };
 
   /* ---------------------------------------------------------------------
      Locators
@@ -754,50 +1079,164 @@
     return isMonth(L[k]);
   }
 
-  /** A locator after lexeme i: ", p. 12", ": 45–47", ", kap. 3", ", 141 f.", ", 5 §" */
-  function locatorAfter(L, i, hi) {
+  /*
+   * The pieces a place is made of. A number may have more numbers after
+   * points and hyphens and a letter at either end: "3.2.1", "7-11a", "A2-1",
+   * "C.12", "e12".
+   */
+  const AND = '(?:and|och|og|und|et|samt)';
+  const PLACE_NUMBER = /(?:\p{Lu}{1,2}[.‐‑-]?|(?!p)\p{Ll})?\d+(?:[.‐‑-]\d+)*(?:\p{L}(?![\p{L}\p{N}]))?/uy;
+  const PLACE_ROMAN = /(?:[ivxlc]+|[IVXLC]+)(?![\p{L}\p{N}])/uy;
+  const PLACE_LETTER = /\p{L}(?![\p{L}\p{N}])/uy;
+  const THOUSANDS = /\d{1,3}(?:,\d{3})+(?![\d,])/uy;
+  const PLACE_DASH = /\s*[-‐‑‒–—−]\s*|\s+(?:to|till|bis)\s+/uy;
+  const PLACE_JOINER = new RegExp(`\\s*,\\s*(?:${AND}\\s+|&\\s*)?|\\s*&\\s*|\\s+${AND}\\s+`, 'uy');
+  const PAGE_AGAIN = /(?:pp?|ss?)\.?\s?(?=\d)/uy; // "p. 3–p. 5"
+  const AND_FOLLOWING = /\s*(ff?)(\.?)(?![\p{L}\p{N}])/uy; // "12 f.", "12ff"
+  const HYPHENS = /[‐‑-]/gu;
+  // After a number that says nothing of what it is, when it is a page. An
+  // amount has its unit there ("10 mg", "5 MPa", "12 %"), a law its chapter
+  // ("2 kap. 3 §") and an edition its ending ("2nd ed.").
+  const AFTER_PAGE = new RegExp(`^(?:$|[\\s]*[\\])},;.:§–—-]|\\s*["”’»]|\\s+(?:(?!\\p{L}{0,2}(?:Pa|Bq|Sv|Gy|W|Wh|V|Hz|J|N|A|K|C|M)(?!\\p{L}))\\p{Lu}|[(\\["“‘&]|(?:${AND}|in|i|hos|see|se|cf|jfr|cited|quoted|citerad|emphasis|my|n|note|fn|not)(?!\\p{L})))`, 'u');
+  const AMOUNTS = new RegExp(`^\\s*(?:,|&|${AND}\\s)\\s*(?!(?:1[6-9]|20)\\d\\d)\\d+\\s*[\\p{Ll}%‰°]`, 'u'); // "10, 20 and 30 m"
+  /** What a sticky pattern finds at offset k of s, or ''. */
+  const readAt = (re, s, k) => { re.lastIndex = k; const m = re.exec(s); return m ? m[0] : ''; };
+
+  /** Whether `b` comes after `a`: "3.4" after "3.2", "A9" after "A7"; of pages also "50" after "147", which is 150. */
+  function comesAfter(a, b, pages) {
+    const [x, y] = [a, b].map((s) => (s.match(/\d+/gu) || []).map(Number));
+    for (let k = 0; k < Math.max(x.length, y.length); k++) if ((x[k] || 0) !== (y[k] || 0)) { if ((y[k] || 0) > (x[k] || 0)) return true; break; }
+    return !!pages && /^\d+$/u.test(a + b) && b.length < a.length && Number(a.slice(0, -b.length) + b) > Number(a);
+  }
+
+  /** One number of a place at offset k of s, or two with a dash between
+      them, { a, b, end }, b being '' without one; null when none is there.
+      `letter`: a letter alone will do, "3a, b". */
+  function placeAt(s, k, label, letter) {
+    const one = (from, alone) => {
+      const t = readAt(PLACE_NUMBER, s, from);
+      if (t) return /^\p{L}/u.test(t) && (!label || (label !== 'page' && /^\p{Ll}/u.test(t))) ? '' : t;
+      return (label && readAt(PLACE_ROMAN, s, from)) || (alone ? readAt(PLACE_LETTER, s, from) : '');
+    };
+    const capital = (BY_CHAPTER.has(label) || label === 'section' || label === 'chapter') && /\p{Lu}/u.test(s[k] || ''); // "Appendix A"
+    let a = (label === 'page' && readAt(THOUSANDS, s, k)) || one(k, letter || capital);
+    if (!a) return null;
+    let end = k + a.length;
+    const thousands = /^\d{1,3}(?:,\d{3})+$/u.test(a);
+    const following = (!label || !BY_CHAPTER.has(label)) && !/^\p{L}+$/u.test(a) && /\d(?:f)?$/u.test(a);
+    if (following) { // the f of "12f" is none of its number
+      const bare = a.replace(/f$/u, '');
+      const f = readAt(AND_FOLLOWING, s, k + bare.length);
+      if (f) { const [, ff, stop] = /(ff?)(\.?)$/u.exec(f); return { a: `${bare} ${ff}${stop}`, b: '', end: k + bare.length + f.length }; }
+    }
+    if (/[\p{L}\p{N}]/u.test(s[end] || '')) return null; // "2nd", "3D-model"
+    a = a.replace(/,/gu, '');
+    const dash = readAt(PLACE_DASH, s, end);
+    if (!dash) return { a, b: '', end };
+    const at = end + dash.length + (label === 'page' ? readAt(PAGE_AGAIN, s, end + dash.length).length : 0);
+    const b = (thousands && readAt(THOUSANDS, s, at)) || one(at, /\p{L}$/u.test(a));
+    if (!b || /[\p{L}\p{N}]/u.test(s[at + b.length] || '')) return { a, b: '', end };
+    end = at + b.length;
+    return { a, b: b.replace(/,/gu, ''), end, dash: dash.trim() };
+  }
+
+  /**
+   * The numbers of a place as the field is to have them: an en dash between
+   * two that it spans, "pp. 3–4", and a hyphen where it is part of one,
+   * "Table 4-1". Which a hyphen is, its label tells: figures, tables,
+   * equations and appendices are numbered so, and it spans two of them only
+   * in "Figures 3-5", where the numbers go upwards; elsewhere it spans two
+   * unless the second is the lower, "p. 4-1".
+   */
+  function spanned(items, label, many) {
+    const halves = (it) => { const h = it.b ? [it.a, it.b] : it.a.split(HYPHENS); return h.length === 2 && h[0] && h[1] ? h : null; };
+    const pages = !BY_CHAPTER.has(label) && label !== 'section' && label !== 'chapter';
+    let last = '';
+    const upwards = many && items.every((it) => {
+      const h = halves(it);
+      const fits = (!last || comesAfter(last, h ? h[0] : it.a)) && (!h || comesAfter(h[0], h[1]));
+      last = h ? h[1] : it.a;
+      return fits;
+    });
+    return items.map((it) => {
+      const plain = (s) => s.replace(HYPHENS, '-');
+      const h = halves(it);
+      if (it.b) {
+        // "Table 4–1", written with the longer dash
+        const number = BY_CHAPTER.has(label) && /^\d+$/u.test(it.a) && /^\d+\p{L}?$/u.test(it.b) && !comesAfter(it.a, it.b);
+        return `${plain(it.a)}${number ? '-' : '–'}${plain(it.b)}`;
+      }
+      const spans = h && /^\d/u.test(h[1]) && /^(?:\p{L}{0,2}\d|\d)/u.test(h[0]) && (BY_CHAPTER.has(label) ? upwards : comesAfter(h[0], h[1], pages));
+      return spans ? `${h[0]}–${h[1]}` : plain(it.a);
+    });
+  }
+
+  /**
+   * A locator after lexeme i, { label, value, end }: ", p. 12", ": 45–47",
+   * ", kap. 3", ", 141 f.", ", 5 §"; and several of one label, ", pp. 12,
+   * 15–18", ", Figures 3-64 and 3-65". In its value a hyphen is part of a
+   * number and an en dash spans two (see spanned). What is not read here
+   * stays in the words after the reference, as it is written.
+   */
+  function locatorAfter(text, L, i, hi) {
     let k = ahead(L, i + 1, hi);
-    if (!(isPunct(L[k], ',') || isPunct(L[k], ':'))) return null;
+    if (k >= hi || !(isPunct(L[k], ',') || isPunct(L[k], ':'))) return null;
     const colon = isPunct(L[k], ':');
     k = ahead(L, k + 1, hi);
-    let label = null;
-    if (L[k] && (L[k].type === 'w' || isPunct(L[k], '§'))) {
-      label = LOCATOR_LABELS.get(L[k].s) || LOCATOR_LABELS.get(L[k].s.toLowerCase()) || null;
-      if (!label) return null;
-      k++;
+    let [label, many] = [null, false];
+    if (k < hi && (L[k].type === 'w' || isPunct(L[k], '§'))) {
+      const s = isPunct(L[k], '§') && isPunct(L[k + 1], '§') ? '§§' : L[k].s;
+      const named = (map) => map.get(s) || map.get(s.toLowerCase()) || null;
+      many = !!named(PLURAL_LABELS);
+      label = named(LOCATOR_LABELS) || named(PLURAL_LABELS);
+      k += s === '§§' ? 2 : 1;
+      if (!label || (s === 'S' && L[k] && L[k].type === 'n')) return null; // "S3" is the number of something
       if (isPunct(L[k], '.')) k++;
       k = ahead(L, k, hi);
     }
     const first = L[k];
-    if (label && first && first.type === 'w' && /^[ivxlc]+$/iu.test(first.s)) return { label, value: first.s, end: k };
-    const numeric = first && (first.type === 'n' || (first.type === 'year' && first.year && (label || colon)));
-    if (!numeric || (!label && !colon && first.type === 'n' && (first.s.length > 4 || isDay(L, k)))) return null;
-    let value = first.type === 'year' ? first.year : first.s;
-    let end = k;
-    // "Section 3.2.1"
-    while (isPunct(L[end + 1], '.') && L[end + 2] && L[end + 2].type === 'n' && L[end + 1].a === L[end].b && L[end + 2].a === L[end + 1].b) {
-      value += `.${L[end + 2].s}`;
-      end += 2;
-    }
-    const m = ahead(L, end + 1, hi);
-    const dash = L[m] && L[m].type === 'p' && /[-–—‐]/u.test(L[m].s);
-    if (dash) {
-      const n = ahead(L, m + 1, hi);
-      if (L[n] && (L[n].type === 'n' || (L[n].type === 'year' && L[n].year))) {
-        value += `–${L[n].type === 'year' ? L[n].year : L[n].s}`;
-        end = n;
+    if (k >= hi || first.type === 'report') return null;
+    if (!label && !(first.type === 'n' && (colon || (first.s.length <= 4 && !isDay(L, k)))) && !(first.type === 'year' && first.year && colon)) return null;
+
+    const from = first.a;
+    const s = text.slice(from, Math.min(hi < L.length ? L[hi].a : text.length, from + 240));
+    const starts = (at) => L.find((lx, n) => n >= k && lx.a === from + at);
+    const items = [];
+    const joiners = [];
+    let end = 0;
+    for (let at = 0; ;) {
+      const last = items[items.length - 1];
+      const it = placeAt(s, at, label, !!last && /\d-?\p{L}$/u.test(last.b || last.a));
+      if (!it) break;
+      if (last) {
+        // A further one: not the next year, "Smith 2019, p. 4, 2020", nor another
+        // report, and with nothing after it that makes it an amount.
+        const lx = starts(at);
+        const parts = (x) => x.a.split(/[.‐‑-]/u).length;
+        if (!lx || lx.type === 'report' || lx.type === 'year' || !/^\s*(?:$|[,;:.)\]§&]|(?:and|och|og|und|et|samt)\s)/u.test(s.slice(it.end))) break;
+        if (BY_CHAPTER.has(label) && /\d/u.test(it.a) && parts(it) !== parts(items[0])) break; // "Figure 3-61, 97"
       }
-    } else if (L[m] && L[m].type === 'w' && /^ff?$/u.test(L[m].s)) {
-      value += ` ${L[m].s}${isPunct(L[m + 1], '.') ? '.' : ''}`;
-      end = isPunct(L[m + 1], '.') ? m + 1 : m;
+      items.push(it);
+      end = it.end;
+      const joiner = readAt(PLACE_JOINER, s, end);
+      if (!joiner) break;
+      joiners.push(joiner.replace(/\s+/gu, ' '));
+      at = end + joiner.length;
     }
-    // "SSMFS 2008:37, 5 §", "5–7 §§", as Swedish writes the sections of a regulation
-    let s = ahead(L, end + 1, hi);
-    if (!label && isPunct(L[s], '§')) {
-      while (isPunct(L[s + 1], '§')) s++;
-      [label, end] = ['section', s];
+    if (!items.length) return null;
+    if (!label) {
+      const sign = /^\s*§+/u.exec(s.slice(end)); // "SSMFS 2008:37, 5 §", "5–7 §§", as Swedish writes the sections of a regulation
+      if (sign) { label = 'section'; end += sign[0].length; }
+      else if (items.some((it) => /[.]\d|^0/u.test(it.a)) || !AFTER_PAGE.test(s.slice(end)) || AMOUNTS.test(s.slice(end))) return null;
     }
-    return { label: label || 'page', value, end };
+    const values = spanned(items, label || 'page', many);
+    // Several under a label of several: only numbers that Zotero counts, or it
+    // would print "Section 4.10 and 5.4".
+    if (many && !(values.length > 1 || /–/u.test(values[0]))) return null;
+    if (many && !values.every((v) => v.split('–').every((n) => /^(?:\d+(?:-\d+)*\p{L}?|\p{Ll})$/u.test(n)))) return null;
+    const last = L.findIndex((lx, n) => n >= k && lx.b === from + end);
+    if (last < 0) return null;
+    return { label: label || 'page', value: values.map((v, n) => v + (n + 1 < values.length ? joiners[n] : '')).join(''), end: last };
   }
 
   /* ---------------------------------------------------------------------
@@ -816,12 +1255,16 @@
      `entries` those it may point to when several fit it equally well.
      `span` is where it stands in the paragraph, [start, end): from its
      first author, or from its year when the author is outside the
-     parenthesis, to the end of its locator. */
+     parenthesis, to the end of its locator. `chain` are the names it may be
+     by, where commas or slashes join them (see namesBackward), and `also` the earlier
+     year of "Freud 1900/1953". `dated` says of a report number that its
+     authors are named too, with a year: "(Jones et al. 2010, R-09-20)". */
   function makeRef(fields) {
     return Object.assign({
       authors: [], aliases: [], initials: [], given: '', etAl: false, year: '', letter: '', yearKey: '', num: null,
       report: '', designation: '', abbrev: '', target: null, at: null, bold: null,
       locator: '', locatorLabel: '', prefix: '', suffix: '', suppressAuthor: false, follows: false, doubt: '', entry: null, entries: null, span: null,
+      chain: null, also: '', dated: false,
     }, fields);
   }
 
@@ -837,12 +1280,73 @@
     return !!by;
   }
 
+  /** Whether the report number `report` after a cited year, with `between`
+      between them, is that of the work just cited: "(Jones et al. 2010,
+      R-09-20)", "(SKB 2010 #TR-10-54)". A report comes out a year before
+      its number at the earliest, and seldom more than six after. */
+  function isNumberOf(year, report, between) {
+    const late = year.year ? Number(year.year) - Number(report.year) : 0;
+    return /^\s*[,;]?\s*#?$/u.test(between) && !(late < -1 || late > 6);
+  }
+
   const SKB_NAMES = (start) => ({ names: ['SKB'], aliases: [''], initials: [''], etAl: false, start });
   const NO_NAMES = { names: [], aliases: [], initials: [], etAl: false, start: 0 };
 
-  const yearFields = (lx) => ({ year: lx.year || lx.s, letter: lx.letter || '', yearKey: lx.year ? lx.year : lx.key });
+  const yearFields = (lx) => ({ year: lx.year || lx.said, letter: lx.letter || '', yearKey: lx.year ? lx.year : lx.key });
   const tidy = (s) => s.replace(/\s+/g, ' ').trim();
   const trimSeparators = (s) => s.replace(/^[\s,;]+|[\s,;]+$/gu, '');
+
+  /* The words around a reference as Zotero's citation is to have them: with
+     the comma or the colon that parts them from it, and with a space where
+     the text has one and Zotero does not put it there by itself. It does
+     beside a letter, before a bracket and after a comma or a stop, but not
+     before "2nd ed.", which would come out as "Smith 20192nd ed.". */
+  const LETTERS = 'a-zA-Z\\u00c0-\\u017f\\u0370-\\u052f';
+  const SPACED_BEFORE = new RegExp(`^[&[(${LETTERS}]`, 'u');
+  const SPACED_AFTER = new RegExp(`[.;:&,!?)\\]\\d${LETTERS}]["'”’»]*$`, 'u');
+  function asSuffix(raw) {
+    const [, parts, words] = /^([\s,;]*)([\s\S]*?)[\s,;]*$/u.exec(raw);
+    const mark = /[,;]/u.exec(parts);
+    return `${mark ? `${mark[0]} ` : parts && !SPACED_BEFORE.test(words) ? ' ' : ''}${tidy(words)}`;
+  }
+  function asPrefix(raw) {
+    const words = tidy(raw.replace(/^[\s,;]+/u, ''));
+    return /\s$/u.test(raw) && !SPACED_AFTER.test(words) ? `${words} ` : words;
+  }
+
+  // What stands alone between two references, and is left to the style's own delimiter.
+  const JOINS = `(?:and|och|og|und|&|/|\\+)`;
+  // A slash there is a bracket of its own: "(see /Smith 2002/)", "/Smith 2002/, /Berg 2003/".
+  const unslashed = (raw) => raw.replace(/(?<![\p{L}\p{N}])\/(?=\s*$)|^\s*\/(?![\p{L}\p{N}])/gu, '');
+  // Words that lead to the reference after them, as all there is of a phrase: "see, for example,".
+  const LEADS = /^(?:(?:but|see|also|cf|compare|contra|e|g|i|for|example|instance|and|se|även|också|jfr|jämför|t|ex|till|exempel|bl|a|vgl|siehe|voir)(?:[.,:\s]+|$))+$/iu;
+
+  /**
+   * The words between two references: those that go with the one before and
+   * those that lead to the one after, as [after, before]. A semicolon parts
+   * them. Without one, what runs on into the next reference leads to it --
+   * "Table 3 in", "cited in", "and, for the rock," -- and what a comma or an
+   * "and" ends goes with the one before: ", emphasis added,", " Section 4 and".
+   * An "and" between two references is dropped: the style puts its own
+   * delimiter there.
+   */
+  function partedWords(raw) {
+    const semi = raw.indexOf(';');
+    if (semi >= 0) return [raw.slice(0, semi), raw.slice(semi + 1).replace(new RegExp(`^[\\s,;]*${JOINS}[\\s,;]*$`, 'iu'), '')];
+    const words = trimSeparators(raw).trim();
+    if (!words || new RegExp(`^${JOINS}$`, 'iu').test(words)) return ['', ''];
+    if (LEADS.test(words)) return ['', raw.replace(new RegExp(`^[\\s,]*(?:and|och|og|und|&)[\\s,]+`, 'iu'), '')];
+    const ends = new RegExp(`[\\s,]+${JOINS}[\\s,]*$`, 'iu').exec(raw);
+    if (ends) return [raw.slice(0, ends.index), ''];
+    const begins = new RegExp(`^[\\s,]*(?:and|och|og|und|&)([\\s,]+)`, 'iu').exec(raw);
+    const comma = /,\s*$/u.test(raw);
+    if (begins) return comma && !begins[1].includes(',') ? [raw, ''] : ['', raw.slice(begins[0].length)];
+    // The last comma or "and" within it parts "emphasis added, see" and "Section 4 and Table 3 in".
+    const within = [...raw.matchAll(/(?<=[^\s,])(?:,\s+|,?\s+(?:and|och|og|und|&)\s+)(?=\p{L})/giu)].pop();
+    const last = within && raw.slice(within.index + within[0].length);
+    if (comma) return last && LEADS.test(last) ? [raw.slice(0, within.index), last] : [raw, ''];
+    return last ? [raw.slice(0, within.index), last] : ['', raw];
+  }
 
   /** Every matched pair of parentheses, [open, close] lexeme indexes,
       outer before inner. An unclosed "(" is ignored, not its insides. */
@@ -854,6 +1358,36 @@
       else if (isPunct(lx, ')') && stack.length) out.push([stack.pop(), i]);
     });
     return out.sort((x, y) => x[0] - y[0]);
+  }
+
+  /** What else citations are put between, as [open, close] lexeme indexes:
+      slashes, "/Smith 2002/", as older reports of SKB's have them, and square
+      brackets, "[Smith et al., 2020]". Only those with a letter and a number
+      in them; whether what is there is a citation, isCitation tells. */
+  function otherBrackets(L) {
+    const out = [];
+    const told = (from, to) => L.slice(from, to).some((lx) => lx.type === 'year' || lx.type === 'report') && L[to].b - L[from].a <= 300;
+    let slash = -1;
+    let square = -1;
+    L.forEach((lx, i) => {
+      if (lx.type !== 'p') return;
+      const [prev, next] = [L[i - 1], L[i + 1]];
+      if (lx.s === '[') square = i;
+      if (lx.s === ']' && square >= 0) { if (told(square, i)) out.push([square, i]); square = -1; }
+      if (lx.s !== '/') return;
+      const opens = (!prev || prev.type === 's' || '([“"‘\'–—'.includes(prev.s)) && !!next && next.type !== 's' && next.s !== '/';
+      const closes = !!prev && prev.type !== 's' && prev.s !== '/' && (!next || next.type === 's' || (next.type === 'p' && '.,;:)]”"’\'–—-!?'.includes(next.s)));
+      if (closes && slash >= 0) { if (told(slash, i)) out.push([slash, i]); slash = -1; } else slash = opens ? i : slash;
+    });
+    return out;
+  }
+
+  /** Whether what stands between slashes, or square brackets, is a citation
+      and nothing else: every reference in it has its author or its number,
+      and no other words are there than "see" and the like, or after one. */
+  function isCitation(g, slashes) {
+    return !!g && !g.problem && g.refs.every((r) => (r.authors.length || r.report || r.abbrev || r.designation)
+      && (!r.prefix || LEADS.test(r.prefix)) && (!r.suffix || (slashes && r.suffix.length <= 120)));
   }
 
   /** "(ed)", "(eds.)": an editor's mark, part of the name before it. */
@@ -881,25 +1415,34 @@
     const L = nameWords(lexemes(text), context);
     const groups = [];
     const pairs = parentheses(L);
-    let coveredTo = -1;
-    for (const [open, close] of pairs) {
-      if (open < coveredTo) continue;
+    const taken = []; // those that are citations
+    for (const [open, close] of [...pairs, ...otherBrackets(L)].sort((x, y) => x[0] - y[0])) {
+      if (taken.some(([, c]) => open < c)) continue;
       let lastClose = -1;
-      for (const [o, c] of pairs) if (c < open && c > lastClose && !isEditorMark(L, o, c)) lastClose = c;
-      const g = readParenthesis(text, L, open, close, lastClose, para, story, context);
-      if (g) { groups.push(g); coveredTo = close; }
+      for (const [o, c] of [...pairs, ...taken]) if (c < open && c > lastClose && !isEditorMark(L, o, c)) lastClose = c;
+      const round = isPunct(L[open], '(');
+      const own = round || !context ? context : Object.assign({}, context, { aside: [] });
+      const g = readParenthesis(text, L, open, close, lastClose, para, story, own);
+      if (!g || !(round || isCitation(g, isPunct(L[open], '/')))) continue;
+      if (own !== context) context.aside.push(...own.aside);
+      groups.push(g);
+      taken.push([open, close]);
     }
-    if (!pairs.length) {
+    if (!pairs.length && !taken.length) {
       const bare = readBare(text, para, story, context);
       if (bare) groups.push(bare);
     }
-    const stands = (g) => !isAside(context, g.refs[0], { para, story, start: g.start, end: g.end }, text, g.refs, g.doubt);
-    if (!groups.some((g) => g.kind === 'bare')) groups.push(...readRunningReports(text, L, pairs, para, story).filter(stands));
-    const numbered = context && context.numbered ? context.numbered(text, L, para, story) : readNumbered(text, L, para, story);
-    groups.push(...numbered.filter((g) => g.style === 'square' || !groups.some((o) => o.start < g.end && g.start < o.end)).filter(stands));
     const f = { bold: [], fixed: [], heading: false, ...(format || {}) };
+    const stands = (g, start = g.start) => !isAside(context, g.refs[0], { para, story, start, end: g.end }, text, g.refs, g.doubt);
+    if (!groups.some((g) => g.kind === 'bare')) {
+      const inside = [...pairs, ...taken];
+      groups.push(...readRunningReports(text, L, inside, para, story).filter((g) => stands(g)));
+      if (!f.heading) groups.push(...readRunningNames(text, L, inside, para, story, context, f).filter((g) => stands(g, g.authorStart)));
+    }
+    const numbered = context && context.numbered ? context.numbered(text, L, para, story) : readNumbered(text, L, para, story);
+    groups.push(...numbered.filter((g) => g.style === 'square' || !groups.some((o) => o.start < g.end && g.start < o.end)).filter((g) => stands(g)));
     for (const g of groups) for (const r of g.refs) if (r.at) r.bold = isCovered(f.bold, text, r.at[0], r.at[1]);
-    groups.push(...readListedNames(text, groups, para, story, context, f).filter(stands));
+    groups.push(...readListedNames(text, groups, para, story, context, f).filter((g) => stands(g)));
     return groups.sort((x, y) => x.start - y.start);
   }
 
@@ -1031,7 +1574,10 @@
    * a page, and read as "SSMFS 2008" it would fit every SSMFS of that year.
    */
   function readParenthesis(text, L, open, close, lastClose, para, story, context) {
-    if (L[close].b - L[open].a > 600) return null;
+    // A long one is prose, unless it is full of years.
+    const length = L[close].b - L[open].a;
+    if (length > 600 && L.slice(open, close).filter((lx) => lx.type === 'year' || lx.type === 'report').length < length / 120) return null;
+    const known = context && context.organisations;
     const depth = new Map();
     let d = 0;
     for (let i = open + 1; i < close; i++) {
@@ -1077,24 +1623,27 @@
         if (isPunct(L[j], ',')) j = back(L, j - 1);
         // A report number's author is the "SKB" in front of it, whatever
         // precedes that: "(SDM, SKB R-11-04)", "SAFE SKB R-98-43".
-        const names = lx.type === 'report' && j > lo && L[j].type === 'w' && L[j].s === 'SKB' ? SKB_NAMES(j) : namesBackward(L, j, lo, false);
+        if (isGenitive(L, j, lo)) j--; // "Jones’ 2020"
+        const names = lx.type === 'report' && j > lo && L[j].type === 'w' && L[j].s === 'SKB' ? SKB_NAMES(j) : namesBackward(L, j, lo, false, known);
         let before = null;
         if (names) unit = { names, startIdx: names.start, y };
-        else if (prev && onlySeparators(prev.endIdx, y)) {
-          if (lx.type === 'report' && !prev.report && !prev.abbrev && !prev.designation && prev.y !== null) {
+        else if (prev && onlySeparators(prev.endIdx, lx.type === 'report' && isPunct(L[y - 1], '#') ? y - 1 : y)) {
+          const aYear = lx.type === 'report' && !prev.report && !prev.abbrev && !prev.designation && prev.y !== null;
+          if (aYear && isNumberOf(L[prev.y], lx, text.slice(L[prev.endIdx].b, lx.a))) {
             // "(SKB 2011, TR-11-01)": the number of the report just cited
             prev.report = lx;
             prev.endIdx = y;
             if (!prev.locator) {
-              prev.locator = locatorAfter(L, y, close);
+              prev.locator = locatorAfter(text, L, y, close);
               if (prev.locator) prev.endIdx = prev.locator.end;
             }
             first = false;
             continue;
           }
-          unit = { names: prev.names, startIdx: y, y, followOn: true };
-        } else if (first && onlySeparators(open, y) && (before = beforeParenthesis(L, open, lastClose))) {
-          unit = { names: before, startIdx: y, y, external: true };
+          unit = aYear && prev.names.names.join() !== 'SKB' ? { names: SKB_NAMES(y), startIdx: y, y } // "(Smith 2002 and TR-04-11)"
+            : { names: prev.names, startIdx: y, y, followOn: true, inText: prev.inText };
+        } else if (first && onlySeparators(open, y) && (before = beforeParenthesis(L, open, lastClose, known))) {
+          unit = { names: before, startIdx: y, y, external: true, inText: true };
         } else if (lx.type === 'report') {
           unit = { names: SKB_NAMES(y), startIdx: y, y }; // "(TR-10-66)": the series are SKB's
         } else if (lx.doubt !== 'date' && !lx.standard && !endsDate(L, y)) {
@@ -1112,17 +1661,29 @@
           }
         }
         if (unit) unit.doubt = lx.doubt || (unit.followOn && prev.doubt) || '';
+        // "Freud, 1900/1953": the year of the work and that of the edition at hand
+        const later = L[y + 2];
+        if (unit && !unit.followOn && !unit.external && !unit.designation && lx.year && !lx.letter && isPunct(L[y + 1], '/') && later && later.type === 'year' && later.year > lx.year
+          && !unit.names.aliases.some((s) => /^(?:E[CGU]|EEC|EEG)$/u.test(s))) Object.assign(unit, { y: y + 2, endIdx: y + 2, also: lx.year });
       }
       first = false;
       if (!unit) continue;
       if (unit.endIdx === undefined) unit.endIdx = y;
-      const loc = locatorAfter(L, unit.endIdx, close);
+      const loc = locatorAfter(text, L, unit.endIdx, close);
       if (loc) unit.endIdx = loc.end;
       unit.locator = loc;
       units.push(unit);
       // "2020a, b": further letters of the same year
       const yl = unit.y !== null ? L[unit.y] : null;
       let k = unit.endIdx + 1;
+      const further = (at, letter) => units.push({ names: unit.names, abbrev: unit.abbrev, target: unit.target, startIdx: at, y: at, endIdx: at, followOn: true, inText: unit.inText, letterOf: yl, letter });
+      if (yl && yl.upTo) { // "2020a–c": a place said after them is the last one's
+        const place = unit.locator;
+        const end = unit.endIdx;
+        if (place) Object.assign(unit, { locator: null, endIdx: unit.y });
+        for (let c = yl.letter.codePointAt(0) + 1; c <= yl.upTo.codePointAt(0); c++) further(unit.y, String.fromCodePoint(c));
+        Object.assign(units[units.length - 1], { locator: place, endIdx: end });
+      }
       while (yl && yl.type === 'year' && yl.letter) {
         let m = ahead(L, k, close);
         if (!isPunct(L[m], ',')) break;
@@ -1131,23 +1692,29 @@
         const after = L[m + 1];
         if (!(w && w.type === 'w' && /^\p{Ll}$/u.test(w.s))) break;
         if (after && !(isSpace(after) || isPunct(after, ',') || isPunct(after, ';') || isPunct(after, ')'))) break;
-        units.push({ names: unit.names, abbrev: unit.abbrev, target: unit.target, startIdx: m, y: m, endIdx: m, followOn: true, letterOf: yl, letter: w.s });
+        further(m, w.s);
         k = m + 1;
+      }
+      const end = units[units.length - 1];
+      if (end !== unit && !end.locator) { // "2020a, b, p. 5"
+        end.locator = locatorAfter(text, L, end.endIdx, close);
+        if (end.locator) end.endIdx = end.locator.end;
       }
     }
     if (!units.length) return null;
 
     const made = units.map((u) => {
       let yf = { year: '', letter: '', yearKey: '' };
-      if (u.letterOf) yf = { year: u.letterOf.year, letter: u.letter, yearKey: u.letterOf.year };
+      if (u.letterOf) yf = Object.assign(yearFields(u.letterOf), { letter: u.letter });
       else if (u.y !== null && L[u.y].type === 'year') yf = yearFields(L[u.y]);
       else if (u.report) yf = { year: u.report.year, letter: '', yearKey: u.report.year };
       return makeRef(Object.assign(yf, {
         authors: u.names.names, aliases: u.names.aliases, initials: u.names.initials || [], given: u.names.given || '', etAl: u.names.etAl,
         report: u.report ? u.report.key : '', designation: u.designation || '', abbrev: u.abbrev || '',
+        dated: !!u.report && !u.letterOf && u.y !== null && L[u.y].type === 'year',
         target: u.target || null, at: u.at || null,
         locator: u.locator ? u.locator.value : '', locatorLabel: u.locator ? u.locator.label : '',
-        suppressAuthor: !!u.external, follows: !!u.followOn, doubt: u.doubt || '',
+        suppressAuthor: !!u.inText, follows: !!u.followOn, doubt: u.doubt || '', chain: u.names.chain || null, also: u.also || '',
         span: [L[u.external ? u.y : u.startIdx].a, L[u.endIdx].b],
       }));
     });
@@ -1167,25 +1734,14 @@
     if (!units.length) return null;
 
     // The words between references, kept: before the first, its prefix;
-    // after the last, its suffix; between two, up to a semicolon the suffix
-    // of the first, after it the prefix of the second (or, with no
-    // semicolon, a prefix only if it is a lead-in such as "see").
-    // A bare "and" between two is dropped: Zotero puts its own delimiter there.
+    // after the last, its suffix; between two, parted among them.
     const between = (from, to) => (to > from + 1 ? text.slice(L[from + 1].a, L[to - 1].b) : '');
     for (let n = 0; n <= units.length; n++) {
       if (n > 0 && n < units.length && units[n].followOn) continue;
-      const raw = between(n === 0 ? open : units[n - 1].endIdx, n === units.length ? close : units[n].startIdx);
-      if (!trimSeparators(raw)) continue;
-      if (n > 0 && n < units.length && JOINS_ONLY.test(trimSeparators(raw).trim())) continue;
-      if (n === 0) { refs[0].prefix = tidy(trimSeparators(raw)); continue; }
-      if (n === units.length) { refs[n - 1].suffix = tidy(trimSeparators(raw)); continue; }
-      const semi = raw.indexOf(';');
-      const head = semi >= 0 ? tidy(trimSeparators(raw.slice(0, semi))) : '';
-      const tail = tidy(trimSeparators(semi >= 0 ? raw.slice(semi + 1) : raw));
-      if (head) refs[n - 1].suffix = head;
-      if (!tail) continue;
-      if (semi >= 0 || LEAD_INS.test(tail)) refs[n].prefix = tail;
-      else refs[n - 1].suffix = tidy(`${refs[n - 1].suffix} ${tail}`);
+      const raw = unslashed(between(n === 0 ? open : units[n - 1].endIdx, n === units.length ? close : units[n].startIdx));
+      const [after, before] = n === 0 ? ['', raw] : n === units.length ? [raw, ''] : partedWords(raw);
+      if (trimSeparators(after)) refs[n - 1].suffix = asSuffix(after);
+      if (trimSeparators(before)) refs[n].prefix = asPrefix(before);
     }
     const external = !!units[0].external;
     const start = L[open].a;
@@ -1197,8 +1753,26 @@
     };
   }
 
-  /** The authors of "Smith (2020)", read in front of the parenthesis. */
-  function beforeParenthesis(L, open, lastClose) {
+  /** Whether lexeme j is the apostrophe of a name in the genitive, "Jones’
+      (2020)", and not the end of a quotation: none begins before it. */
+  function isGenitive(L, j, lo) {
+    if (!(j - 1 > lo && /^['’]$/u.test(L[j].s) && isNameWord(L[j - 1]) && /[sxz]$/iu.test(L[j - 1].s))) return false;
+    for (let k = j - 1; k > lo; k--) if (L[k].s === '‘' || (L[k].s === L[j].s && (k === 0 || L[k - 1].type !== 'w') && L[k + 1].type !== 's')) return false;
+    return true;
+  }
+
+  /** Whether the words before lexeme i are those of a sentence. */
+  const inSentence = (L, i) => L.slice(0, i).some((lx) => lx.type === 'w' && /^\p{Ll}{2}/u.test(lx.s) && !CONNECTORS.has(lx.s) && !PARTICLES.has(lx.s) && !EDITOR_MARK.test(lx.s));
+
+  /** The authors of "Smith (2020)", read in front of the parenthesis. Initials
+      with stops, "as Smith, J. (2020) shows", only within a sentence: what
+      begins with them is an entry of a list. */
+  function beforeParenthesis(L, open, lastClose, known) {
+    const names = namesBefore(L, open, lastClose, known);
+    return names && names.stopped && !inSentence(L, names.start) ? null : names;
+  }
+
+  function namesBefore(L, open, lastClose, known) {
     let j = back(L, open - 1);
     if (isPunct(L[j], ')')) { // "Aquilonius (ed) (2010)"
       let o = j - 1;
@@ -1206,6 +1780,7 @@
       if (o > lastClose && isEditorMark(L, o, j)) j = back(L, o - 1);
     }
     if (isPunct(L[j], ',')) j = back(L, j - 1); // "Gunia & Gunia, (2022)"
+    if (isGenitive(L, j, lastClose)) j--;
     // "Lane argues that “quoted words” (2014)": step over the quotation, and
     // then over up to three lower-case words, to the name.
     if (L[j] && L[j].type === 'p' && QUOTES_CLOSE[L[j].s]) {
@@ -1216,12 +1791,63 @@
       j = back(L, k - 1);
       if (isPunct(L[j], ':') || isPunct(L[j], ',')) j = back(L, j - 1);
       for (let words = 0; words < 3 && j > lastClose && L[j].type === 'w' && L[j].s === L[j].s.toLowerCase(); words++) {
-        const names = namesBackward(L, j, lastClose, true);
+        const names = namesBackward(L, j, lastClose, true, known);
         if (names) return names;
         j = back(L, j - 1);
       }
     }
-    return namesBackward(L, j, lastClose, true);
+    return namesBackward(L, j, lastClose, true, known);
+  }
+
+  /**
+   * "as Smith et al. 2020 show" in running text, with no parenthesis: the
+   * names stay in the text and the year becomes the citation, "Smith et al.
+   * (2020)". Two names, "Smith and Jones 2020", only when the reference list
+   * has them (context.isListed), one alone never: "Sweden 2020". Nor what
+   * begins a paragraph, unless a sentence goes on after it: that is an entry
+   * of a list, "Smith et al. 2020. Title".
+   */
+  function readRunningNames(text, L, pairs, para, story, context, format) {
+    const out = [];
+    for (let y = 1; y < L.length; y++) {
+      const lx = L[y];
+      if (lx.type !== 'year' || !lx.year || lx.doubt || lx.standard || pairs.some(([o, c]) => o < y && y < c)) continue;
+      let j = back(L, y - 1);
+      if (isPunct(L[j], ',')) j = back(L, j - 1);
+      const lo = Math.max(-1, ...pairs.filter(([, c]) => c < y).map(([, c]) => c));
+      if (j <= lo || (L[j].type !== 'etal' && L[j].type !== 'w')) continue;
+      const names = namesBackward(L, j, lo, true, context && context.organisations);
+      if (!names || names.stopped || !(names.etAl || names.names.length === 2)) continue;
+      const next = L[ahead(L, y + 1)];
+      const goesOn = !!next && ((next.type === 'w' && /^\p{Ll}/u.test(next.s)) || (isPunct(next, ',') && !UPPER.test((L[ahead(L, ahead(L, y + 1) + 1)] || { s: 'A' }).s)) || isPunct(next, '('));
+      if (!inSentence(L, names.start) && !goesOn) continue;
+      const ref = (at, more) => makeRef(Object.assign(yearFields(L[at]), {
+        authors: names.names, aliases: names.aliases, initials: names.initials, given: names.given, etAl: names.etAl, chain: names.chain, suppressAuthor: true, span: [L[at].a, L[at].b],
+      }, more));
+      const refs = [ref(y)];
+      if (!names.etAl && !(context && context.isListed && context.isListed(refs[0], para))) continue;
+      let end = y;
+      // "Smith et al. 2019, 2020 and 2021"
+      for (;;) {
+        let k = ahead(L, end + 1);
+        if (!isPunct(L[k], ',') && !(L[k] && JOINS_ONLY.test(L[k].s))) break;
+        k = ahead(L, k + 1);
+        if (L[k] && JOINS_ONLY.test(L[k].s)) k = ahead(L, k + 1);
+        const further = L[k];
+        if (!further || further.type !== 'year' || !further.year || further.doubt || (L[k + 1] && !isSpace(L[k + 1]) && !(L[k + 1].type === 'p' && '.,;:)'.includes(L[k + 1].s)))) break;
+        refs.push(ref(k, { follows: true }));
+        end = k;
+      }
+      // "Smith et al. 2020, p. 5", said to be a page
+      const place = L[ahead(L, ahead(L, end + 1) + 1)];
+      const loc = place && place.type === 'w' && /^(?:pp?|s|sid|sidan|sidorna)$/u.test(place.s) ? locatorAfter(text, L, end, L.length) : null;
+      if (loc) { const r = refs[refs.length - 1]; Object.assign(r, { locator: loc.value, locatorLabel: loc.label, span: [r.span[0], L[loc.end].b] }); end = loc.end; }
+      const [a, b] = [lx.a, L[end].b];
+      if (format.fixed.some(([x, z]) => a < z && b > x)) continue;
+      out.push({ para, story, kind: 'narrative', start: a, end: b, text: text.slice(a, b), authorStart: L[names.start].a, refs, problem: null });
+      y = end;
+    }
+    return out;
   }
 
   /**
@@ -1272,7 +1898,7 @@
         } else {
           // Only a locator that says what it is: "[3, 12]" is two works.
           const said = isPunct(L[k], ',') || isPunct(L[k], ':') ? L[ahead(L, k + 1)] : null;
-          const loc = said && (said.type === 'w' || isPunct(said, '§')) ? locatorAfter(L, at, L.length) : null;
+          const loc = said && (said.type === 'w' || isPunct(said, '§')) ? locatorAfter(text, L, at, L.length) : null;
           if (loc) k = ahead(L, loc.end + 1);
           nums.push(Object.assign({ num: a, span: [t.a, loc ? L[loc.end].b : t.b] }, loc ? { locator: loc.value, locatorLabel: loc.label } : null));
         }
@@ -1281,7 +1907,15 @@
         k++;
       }
       if (!ok || !nums.length || nums.some(({ num }) => num < 1)) continue;
-      out.push(numberedGroup(text, para, story, style, L[i].a, L[k].b, nums));
+      const last = out[out.length - 1];
+      // "[1]–[3]" is "[1–3]"
+      const from = last && /^\s?[-‐‑–—]\s?$/u.test(text.slice(last.end, L[i].a)) ? last.refs[last.refs.length - 1] : null;
+      if (from && !from.locator && nums[0].num > from.num && nums[0].num - from.num <= 300) {
+        const span = [from.span[0], nums[0].span[1]];
+        const among = Array.from({ length: nums[0].num - from.num - 1 }, (_, n) => ({ num: from.num + n + 1, span }));
+        const before = last.refs.map((r) => ({ num: r.num, span: r.span, locator: r.locator, locatorLabel: r.locatorLabel }));
+        out[out.length - 1] = numberedGroup(text, para, story, style, last.start, L[k].b, [...before, ...among, ...nums]);
+      } else out.push(numberedGroup(text, para, story, style, L[i].a, L[k].b, nums));
       i = k;
     }
     return out;
@@ -1328,9 +1962,9 @@
    * names, initials, particles and joining words only: that is what tells
    * "Smith J, 2020. Title." from "The results (Smith, 2020) show".
    * `number` is the one Word gives the paragraph, for an entry that has
-   * none in its text.
+   * none in its text, and `known` are organisations (organisationIndex).
    */
-  function readEntry(text, number = null) {
+  function readEntry(text, number = null, known = null) {
     const own = entryNumber(text);
     const [num, body] = [own.num === null && Number.isInteger(number) ? number : own.num, own.body];
     if (body.trim().length < 12 || body.length > 3000) return null;
@@ -1352,7 +1986,7 @@
     const L = lexemes(body.slice(0, 2000)); // "Gosling S, Müller Schmied H, ..." can have forty authors
     let yi = L.findIndex((lx) => lx.type === 'year');
     if (yi < 0) return numberedOnly;
-    let authors = authorsUpTo(L, yi);
+    let authors = authorsUpTo(L, yi, known);
     const etal = L.findIndex((lx) => lx.type === 'etal');
     if (num !== null) {
       const first = givenFirst(body);
@@ -1363,14 +1997,15 @@
       const stop = L.findIndex((lx, i) => (i > 0 && isPunct(lx, '.') && isSpace(L[i + 1]) && L[i - 1].type === 'w' && /^\p{Lu}{1,3}$/u.test(L[i - 1].s)) || (etal >= 0 && i === etal + 1));
       const ofTitle = (lx) => lx.type === 'w' && !UPPER.test(lx.s) && !CONNECTORS.has(lx.s) && !PARTICLES.has(lx.s);
       if (!authors || (stop > 0 && L.slice(stop + 1, yi).some(ofTitle))) {
-        authors = (stop > 0 && authorsUpTo(L, stop)) || authors;
+        authors = (stop > 0 && authorsUpTo(L, stop, known)) || authors;
         yi = yearOfWork(L);
       }
     }
     if (!authors || (!authors.length && num === null)) return numberedOnly;
     // What stands between the first surname and the next comma, or the one
     // after it: "Lloyd, Ray D.," and "Höglund L O,".
-    const at = authors.length ? body.indexOf(authors[0]) + authors[0].length : body.length;
+    const whose = authors.length ? body.indexOf(authors[0]) : -1;
+    const at = whose < 0 ? body.length : whose + authors[0].length;
     const given = /^\s*,?\s+([\p{L}.\s‐-]{1,30}?)\s*[,;&(]/u.exec(body.slice(at, at + 60));
     const entry = Object.assign(base, { authors, etAl: etal >= 0 && etal < yi, given: given ? tidy(given[1]) : '' }, yearFields(L[yi]));
     // "SSMFS 2008:21. Title."
@@ -1384,7 +2019,7 @@
    * front, as the numbered lists of Science, the IEEE and Elsevier begin.
    * What has a full stop after it is no name: "J. Chem. Phys."
    */
-  const GIVEN_FIRST = new RegExp(`((?:\\p{Lu}\\p{Ll}?\\.[\\s\\-‐]*){1,4})((?:(?:${[...PARTICLES].join('|')})\\s+)*\\p{Lu}[\\p{L}\\p{M}'’\\-‐]+)(?=\\s*(?:[,;:(“"]|and\\s|&|och\\s|und\\s|et\\s+al))`, 'uy');
+  const GIVEN_FIRST = new RegExp(`((?:\\p{Lu}\\p{Ll}?\\.[\\s\\-‐]*){1,4})((?:(?:${[...PARTICLES].join('|')})\\s+)*\\p{Lu}[\\p{L}\\p{M}'’\\-‐‑]+)(?=\\s*(?:[,;:(“"]|and\\s|&|och\\s|und\\s|et\\s+al))`, 'uy');
   const NEXT_NAME = /,?\s*(?:and|&|och|und)\s+|,\s*/uy;
   function givenFirst(body) {
     const authors = [];
@@ -1422,7 +2057,7 @@
    * "Post-closure safety report", "Data report". Both are written "<name>,
    * <year>.", and only this tells them apart.
    */
-  const AUTHOR_LIST_END = /\p{L}{2,}\s+\p{Lu}(?:[-‐]\p{Lu})?(?:\s+\p{Lu}(?:[-‐]\p{Lu})?){0,3}$/u;
+  const AUTHOR_LIST_END = /\p{L}{2,}\s+\p{Lu}(?:[-‐‑]\p{Lu})?(?:\s+\p{Lu}(?:[-‐‑]\p{Lu})?){0,3}$/u;
 
   /** "Data report, 2010. Data report for the safety assessment SR-Site.
       SKB TR-10-52, ..." under "References with abbreviated names". */
@@ -1455,37 +2090,68 @@
 
   /** The names in lexemes [0, end) of an entry, or null if anything but
       names, initials, particles and joining words is there. */
-  function authorsUpTo(L, end) {
+  function authorsUpTo(L, end, known) {
     const authors = [];
+    let joints = []; // what stands before each but the first
     let current = [];
     let words = 0;
-    const flush = () => { if (current.length) authors.push(current.join(' ')); current = []; };
+    let initials = 0;
+    let joint = ',';
+    const flush = () => {
+      if (current.length) { if (authors.length) joints.push(joint); authors.push(current.join(' ')); joint = ','; }
+      current = [];
+    };
+    const organisations = new Map(); // first lexeme -> { end, name }
+    for (let j = end - 1; j >= 0; j--) {
+      const org = L[j].type === 'w' ? organisationAt(L, j, -1, known, false) : null;
+      if (org) { organisations.set(org.start, { end: j, name: org.name }); j = org.start; }
+    }
     for (let i = 0; i < end; i++) {
       const lx = L[i];
+      const org = organisations.get(i);
+      if (org && !current.length) {
+        current = [org.name];
+        i = org.end;
+        const k = ahead(L, i + 1);
+        if (isPunct(L[k], '(') && L[k + 1] && isAcronym(L[k + 1].s) && isPunct(L[k + 2], ')')) i = k + 2; // "... (SSI)"
+        continue;
+      }
       if (lx.type === 's') continue;
       if (lx.type === 'etal') { flush(); continue; }
       if (lx.type === 'report') return null;
       if (lx.type === 'p') {
-        if (',;&.'.includes(lx.s)) flush();
-        else if (DASH.test(lx.s) && isPunct(L[i - 1], '.') && L[i + 1] && INITIALS.test(L[i + 1].s)) continue; // "L.-G."
+        const next = L[i + 1];
+        if (',;&.'.includes(lx.s)) { flush(); if (lx.s === '&') joint = '&'; }
+        else if (DASH.test(lx.s) && isPunct(L[i - 1], '.') && next && INITIALS.test(next.s)) continue; // "L.-G."
+        else if (lx.s === '/' && current.length && isNameWord(next)) { // "OECD/NEA" is one name, "Smith/Jones" two
+          if (isAcronym(L[i - 1].s) || isAcronym(next.s)) { current.push(`${current.pop()}/${next.s}`); i++; } else flush();
+        } else if (/^['’‘]$/u.test(lx.s) && next && next.s === 't' && isSpace(L[i + 2])) { current.push(`${lx.s}t`); i++; } // "’t Hooft G"
         else if (!'()[]:'.includes(lx.s)) return null;
         continue;
       }
       if (lx.type === 'n' || ++words > 300) return null;
       const s = lx.s;
-      if (CONNECTORS.has(s)) { flush(); continue; }
+      if (CONNECTORS.has(s)) { flush(); joint = s; continue; }
       if (EDITOR_MARK.test(s)) continue;
-      if (INITIALS.test(s) || (/^\p{Lu}{2,3}$/u.test(s) && current.length)) continue;
+      // "U.S. Geological Survey", "St. John W"
+      if (s === 'U' && !current.length && isPunct(L[i + 1], '.') && L[i + 2] && /^[SKN]$/u.test(L[i + 2].s) && isPunct(L[i + 3], '.') && isNameWord(L[ahead(L, i + 4)])) {
+        current.push(`U.${L[i + 2].s}.`, L[ahead(L, i + 4)].s);
+        i = ahead(L, i + 4);
+        continue;
+      }
+      if (/^Ste?$/u.test(s) && isPunct(L[i + 1], '.')) { current.push(`${s}.`); i++; continue; }
+      if (INITIALS.test(s) || (/^\p{Lu}{2,3}$/u.test(s) && current.length)) { initials++; continue; }
       if (PARTICLES.has(s)) { current.push(s); continue; }
       if (NAME_JOINERS.has(s) && current.length) { current.push(s); continue; }
       if (!authors.length && !current.length && NOT_NAMES.has(s) && beginsEntry(L, i)) { current.push(s); continue; }
       // "La Pointe P R": a word that begins sentences, but a particle here
       const particle = PARTICLES.has(s.toLowerCase()) && isSpace(L[i + 1]) && L[i + 2] && L[i + 2].type === 'w' && UPPER.test(L[i + 2].s) && !INITIALS.test(L[i + 2].s);
-      if (UPPER.test(s) && (particle || !(authors.length === 0 && current.length === 0 && NOT_NAMES.has(s)))) { current.push(s); continue; }
+      if (isCapital(s) && (particle || !(authors.length === 0 && current.length === 0 && NOT_NAMES.has(s)))) { current.push(apart(s)); continue; }
       return null;
     }
     flush();
-    return authors;
+    const whole = initials ? '' : oneOrganisation(authors, joints);
+    return whole ? [whole] : authors;
   }
 
   function normaliseHeading(text) {
@@ -1528,7 +2194,7 @@
    * shorter list is taken where it is all there is under its heading. With
    * no heading at all, the longest dense run of entries is the list.
    */
-  function findReferenceLists(texts, levels = [], numbers = []) {
+  function findReferenceLists(texts, levels = [], numbers = [], known = null) {
     const n = texts.length;
     let abbreviated = false;
     const inPart = texts.map((t) => {
@@ -1538,7 +2204,7 @@
     });
     /** Paragraph i as an entry; with the number Word gives it, in a list. */
     const read = (i, number) => (inPart[i] === null || !texts[i].trim() ? null
-      : (inPart[i] && readAbbreviatedEntry(texts[i])) || readEntry(texts[i], number));
+      : (inPart[i] && readAbbreviatedEntry(texts[i])) || readEntry(texts[i], number, known));
     const typed = texts.map((t, i) => read(i));
     const entryAt = (i) => ((typed[i] && typed[i].num !== null) || !Number.isInteger(numbers[i]) || Number.isInteger(levels[i]) ? typed[i] : read(i, numbers[i]));
     const nonEmpty = (i) => texts[i].trim().length > 0;
@@ -1624,7 +2290,7 @@
         const heads = inPart[i] === null || Number.isInteger(levels[i]) || isListHeading(texts[i]);
         if (last && open === i - 1 && !heads && carriesOn(last, texts[i], isEntry(e))) {
           const text = tidy(`${last.text} ${texts[i]}`);
-          const whole = (last.abbrev && readAbbreviatedEntry(text)) || readEntry(text, last.num);
+          const whole = (last.abbrev && readAbbreviatedEntry(text)) || readEntry(text, last.num, known);
           if (whole) { Object.assign(last, whole, { index: last.index }); open = i; continue; }
         }
         if (isEntry(e)) { entries.push(Object.assign({ index: i }, e)); open = i; }
@@ -1739,12 +2405,17 @@
      --------------------------------------------------------------------- */
 
   /** Entries are found by the first word of the first author and the year. */
-  const entryKey = (name, yearKey) => `${fold(name).split(' ')[0]}|${yearKey}`;
+  const entryKeys = (name, yearKey) => forms(name).map((s) => `${s.split(' ')[0]}|${yearKey}`);
+  /** ... of a reference that gives two years, by either: the later first. */
+  const yearsOf = (ref) => [ref.yearKey, ref.also].filter(Boolean);
 
   /** One decision covers every citation with the same key: first three
-      authors, the first one's initials where they are given, et al., year
-      and letter -- or the number, or a listed name, whatever year is given
-      with it. Where a second reference list makes another work of it
+      authors -- all of them where that is not enough (ref.allNames) --, the
+      first one's initials where they are given, et al., year and letter --
+      or the number, or a listed name, whatever year is given with it. An
+      author named beside an SKB report's number is part of it, "~sandell":
+      of a number that is a slip, another work is meant than by the number
+      alone. Where a second reference list makes another work of it
       (ref.list), "@2" is put after it. */
   function refKey(ref) {
     return `${workKey(ref)}${ref.list ? `@${ref.list + 1}` : ''}`;
@@ -1754,9 +2425,9 @@
     if (ref.target) return `n|${fold(ref.abbrev)}`;
     if (ref.abbrev) return `a|${fold(ref.abbrev)}|${ref.yearKey}${ref.letter}`;
     if (ref.designation) return `d|${designationKey(ref.designation)}`;
-    if (ref.report) return `r|${ref.report}`;
+    if (ref.report) return `r|${ref.report}${ref.dated && ref.authors[0] !== 'SKB' ? `~${fold(ref.authors[0])}` : ''}`;
     const given = squashGiven(ref.given || (ref.initials && ref.initials[0]));
-    return `${ref.authors.slice(0, 3).map(fold).join('+')}${given ? `~${given}` : ''}${ref.etAl ? '+etal' : ''}|${ref.yearKey}${ref.letter}`;
+    return `${(ref.allNames ? ref.authors : ref.authors.slice(0, 3)).map(fold).join('+')}${given ? `~${given}` : ''}${ref.etAl ? '+etal' : ''}|${ref.yearKey}${ref.letter}`;
   }
 
   /** "Smith & Jones 2020", "Smith et al. 2020a", "Smith, Jones et al. 2020",
@@ -1773,8 +2444,9 @@
     if (ref.etAl) who = `${a.join(', ')} et al.`;
     else if (a.length === 2) who = `${a[0]} & ${a[1]}`;
     else if (a.length > 2) who = `${a.slice(0, -1).join(', ')} & ${a[a.length - 1]}`;
-    const when = ref.year ? `${ref.year}${ref.letter}` : ref.yearKey;
-    return `${who} ${when}`;
+    const year = ref.also ? `${ref.also}/${ref.year}` : ref.year || ref.yearKey;
+    return `${who} ${year}${ref.letter && !/\d$/u.test(year) ? '-' : ''}${ref.letter}`; // "2020a", "n.d.-a"
+
   }
 
   /** A pattern finding an abbreviated name in text, as a whole phrase,
@@ -1796,7 +2468,7 @@
       if (e.designation) first(byDesignation, designationKey(e.designation), e);
       if (e.abbrev) first(byAbbrev, fold(e.abbrev), e);
       if (!e.authors.length || !e.yearKey) continue;
-      for (const key of new Set([entryKey(e.authors[0], e.yearKey + e.letter), entryKey(e.authors[0], e.yearKey)])) byKey.set(key, [...(byKey.get(key) || []), e]);
+      for (const key of new Set([...entryKeys(e.authors[0], e.yearKey + e.letter), ...entryKeys(e.authors[0], e.yearKey)])) byKey.set(key, [...(byKey.get(key) || []), e]);
     }
     return {
       start: bodyIdx[found.start], end: found.end < bodyIdx.length ? bodyIdx[found.end] : null,
@@ -1816,10 +2488,10 @@
    * several, but one of that author's alone is the better.
    */
   function authorsAgree(ref, entry) {
-    const near = (a, b) => nameSimilarity(fold(a), fold(b));
+    const near = (a, b) => alike(a, b);
     if (near(ref.authors[0], entry.authors[0]) < 0.85) return -1;
     const count = entry.authors.length;
-    let agree = fold(ref.authors[0]) === fold(entry.authors[0]) ? 1 : 0;
+    let agree = sameName(ref.authors[0], entry.authors[0]) ? 1 : 0;
     const given = squashGiven(ref.given || ref.initials[0]);
     if (given && entry.given) {
       const own = squashGiven(entry.given);
@@ -1856,7 +2528,7 @@
     if (ref.designation) return one(l.byDesignation.get(designationKey(ref.designation)));
     if (ref.report) return one(l.byReport.get(ref.report));
     if (!ref.authors.length) return [];
-    for (const key of new Set([entryKey(ref.authors[0], ref.yearKey + ref.letter), entryKey(ref.authors[0], ref.yearKey)])) {
+    for (const key of new Set(yearsOf(ref).flatMap((y) => [...entryKeys(ref.authors[0], y + ref.letter), ...entryKeys(ref.authors[0], y)]))) {
       const rated = (l.byKey.get(key) || []).map((e) => [e, authorsAgree(ref, e)]).filter(([, agree]) => agree >= 0);
       const best = Math.max(...rated.map(([, agree]) => agree));
       const out = [];
@@ -1902,8 +2574,46 @@
    * 'round' "(3)" or 'none'; or 'auto', and it is found out. A document
    * whose Zotero citations are left as they are (options.coded) cites in
    * them, and what is left of it is a poor witness.
+   *
+   * options.library: what the library can tell of whose names stand in the
+   * text, for what the reference list does not say: { organisations, knows },
+   * the names of its organisations and whether it has a work by the authors
+   * and of the year of a reference (see createMatcher).
    */
   function parseDocument(paras, options = {}) {
+    const seen = paras.map(withoutUnseen);
+    if (seen.every((p, i) => p === paras[i])) return parseSeen(paras, options);
+    const parsed = parseSeen(seen, options);
+    // The offsets are to be those of the texts that were given.
+    const back = (i) => (seen[i].offsets ? (k) => seen[i].offsets[k] : (k) => k);
+    const span = (r, at) => r && r.map(at);
+    for (const g of parsed.groups) {
+      const at = back(g.para);
+      for (const r of g.refs) Object.assign(r, { span: span(r.span, at), at: span(r.at, at) });
+      Object.assign(g, { start: at(g.start), end: at(g.end), authorStart: at(g.authorStart) });
+      g.text = paras[g.para].text.slice(g.start, g.end);
+    }
+    for (const a of parsed.aside) Object.assign(a, { start: back(a.para)(a.start), end: back(a.para)(a.end) });
+    return parsed;
+  }
+
+  /** A paragraph without the characters in it that take no room, which a word
+      may have within it; with `offsets`, where each of the others stood. */
+  function withoutUnseen(p) {
+    if (p.text.search(UNSEEN) < 0) return p;
+    const offsets = [];
+    const now = []; // the offset that each had, as it is now
+    for (let k = 0, n = 0; k <= p.text.length; k++) {
+      now.push(n);
+      if (k < p.text.length && p.text[k].search(UNSEEN) >= 0) continue;
+      offsets.push(k);
+      n++;
+    }
+    const moved = (ranges) => ranges && ranges.map(([a, b]) => [now[a], now[b]]);
+    return Object.assign({}, p, { text: p.text.replace(UNSEEN, ''), bold: moved(p.bold), raised: moved(p.raised), fixed: moved(p.fixed), offsets });
+  }
+
+  function parseSeen(paras, options) {
     const read = (numbers) => parseWith(paras, Object.assign({}, options, { numbers }));
     if (options.numbers !== 'auto') return read(options.numbers || 'square');
     const square = read('square');
@@ -1933,8 +2643,12 @@
     const bodyIdx = [];
     paras.forEach((p, i) => { if (p.story === 'body') bodyIdx.push(i); });
     const whole = (v) => (Number.isInteger(v) ? v : null);
-    const lists = findReferenceLists(textsOfLists(bodyIdx.map((i) => paras[i])), bodyIdx.map((i) => whole(paras[i].level)), bodyIdx.map((i) => whole(paras[i].number)))
+    const library = options.library || null;
+    const ofLibrary = library ? library.organisations : [];
+    const lists = findReferenceLists(textsOfLists(bodyIdx.map((i) => paras[i])), bodyIdx.map((i) => whole(paras[i].level)), bodyIdx.map((i) => whole(paras[i].number)), organisationIndex(ofLibrary))
       .map((f) => indexedList(f, bodyIdx));
+    // An entry of one author without initials may be an organisation's.
+    const ofLists = lists.flatMap((l) => l.entries).filter((e) => e.authors.length === 1 && !e.given).map((e) => e.authors[0]);
     const list = lists.reduce((best, l) => (best && best.entries.length >= l.entries.length ? best : l), null);
     const skip = new Set();
     for (const l of lists) for (const i of bodyIdx) if (i >= l.start && (l.end === null || i < l.end)) skip.add(i);
@@ -1982,13 +2696,15 @@
     const said = (which) => new Set([...(options[which] || [])].map((key) => (key.startsWith('#') ? key : key.replace(/@\d+$/u, ''))));
     const [asideKeys, citedKeys] = [said('aside'), said('cited')];
     // Who wrote what is in the lists and when, and who as its first author.
-    const wrote = lists.flatMap((l) => l.entries).map((e) => e.authors.map((a) => entryKey(a, e.yearKey)));
+    const wrote = lists.flatMap((l) => l.entries).map((e) => e.authors.map((a) => entryKeys(a, e.yearKey)[0]));
     const [authorYears, firstYears] = [new Set(wrote.flat()), new Set(wrote.map((keys) => keys[0]))];
     const last = (para) => { const l = nextOf(numbered, para); return l ? l.lastNumber : Infinity; };
     const context = {
       abbrevs, listed, aside: [],
       numbered: options.numbers === 'square' ? null : citingNumbers(options.numbers, paras, skip, last),
-      isAuthor: (name, yearKey, first) => (first ? firstYears : authorYears).has(entryKey(name, yearKey)),
+      organisations: organisationIndex([...ofLibrary, ...ofLists]),
+      isListed: (ref, para) => entriesOf(ref, para).length > 0,
+      isAuthor: (name, yearKey, first) => entryKeys(name, yearKey).some((key) => (first ? firstYears : authorYears).has(key)),
       putAside(ref, para, bracket = [ref], doubt = '') {
         if (ref.num !== null) for (const r of bracket) r.list = Math.max(0, numbered.indexOf(nextOf(numbered, para)));
         const named = bracket.find((r) => asideKeys.has(refKey(r)));
@@ -2013,23 +2729,34 @@
       for (const k of reportsIn(p.text)) { const e = inAny((l) => l.byReport.get(k)); if (e) mentioned.add(e); }
     });
     const refs = [];
+    const families = []; // each reference with the further years of its authors
     groups.forEach((g, gi) => g.refs.forEach((r, ri) => {
       r.group = gi;
       r.index = ri;
       if (r.target) r.entry = (given.get(fold(r.abbrev)) || {}).entry || null;
       else tie(r, g.para);
-      if (!r.target && !r.entry && !r.entries && lists.length) {
-        const known = (short) => entriesOf(short, g.para).some((e) => e.authors.length && fold(e.authors[0]) === fold(short.authors[0]));
-        if (shortenName(r, g, paras[g.para].text, known)) tie(r, g.para);
-      }
+      if (r.follows && ri) families[families.length - 1].push(r); else families.push([r]);
       refs.push(r);
     }));
-    // "Consult Petrone et al. (2020)", where the text cites "Petrone et al. 2020" too
-    const keys = new Set(refs.map(refKey));
-    for (const r of refs) {
-      if (r.entry || r.entries) continue;
-      if (shortenName(r, groups[r.group], paras[groups[r.group].para].text, (short) => keys.has(refKey(short)))) tie(r, groups[r.group].para);
+    const isTied = (family) => family.some((r) => r.entry || r.entries);
+    const readBy = (family, known) => {
+      const g = groups[family[0].group];
+      if (!family[0].target && readAnew(family, g, paras[g.para].text, (r, how) => known(r, g.para, how))) for (const r of family) tie(r, g.para);
+    };
+    // Whose names they are, the lists tell; then the rest of the text --
+    // "Consult Petrone et al. (2020)", where it cites "Petrone et al. 2020"
+    // too -- and then the library.
+    if (lists.length) {
+      for (const family of families) {
+        if (isTied(family) && !(family[0].chain && family[0].chain.cut)) continue;
+        readBy(family, (r, para, { own }) => entriesOf(r, para).some((e) => own || (e.authors.length && sameName(e.authors[0], r.authors[0]))));
+      }
     }
+    // (a reading that is a guess itself says nothing of another)
+    const keys = new Set(refs.filter((r) => !(r.chain && r.chain.cut)).map(refKey));
+    for (const family of families) if (!isTied(family)) readBy(family, (r, para, { own, less }) => !own && !less && keys.has(refKey(r)));
+    // (but "US DOE 2002" is nothing by a Doe)
+    if (library) for (const family of families) if (!isTied(family)) readBy(family, (r, para, { short, less }) => !less && !(short && isAcronym(r.authors[0])) && library.knows(r));
     // "SKB 2011" in an appendix with a list of its own may be another work
     // than in the report: two references, then.
     const works = new Map(); // key -> [{ entry, refs }]
@@ -2043,6 +2770,10 @@
     for (const some of works.values()) {
       if (some.length > 1) for (const w of some) for (const r of w.refs) r.list = lists.findIndex((l) => l.entries.includes(w.entry));
     }
+    // Two works by more than three authors may have the first three in common.
+    const firsts = new Map();
+    for (const r of refs) if (r.authors.length > 3 && r.num === null) { const key = refKey(r); firsts.set(key, [...(firsts.get(key) || []), r]); }
+    for (const some of firsts.values()) if (new Set(some.map((r) => r.authors.map(fold).join('+'))).size > 1) for (const r of some) r.allNames = true;
     // Two references of one label -- two authors of one surname, one number
     // in two lists -- are told apart by what tells them apart.
     const labels = new Map();
@@ -2075,31 +2806,67 @@
   }
 
   /**
-   * Words in front of a name that begin like one and are none of it -- "in
-   * the PSAR in Hedin (2020)", "Consult Petrone et al. (2020)" -- are given
-   * back to the text when `known` says that what is left is a reference
-   * the document has. Returns whether they were.
+   * The readings of who a reference is by, the longest first: the names that
+   * commas and slashes join before it, all of them and then without the first
+   * -- in "cf. Berg, Smith et al. (2020)" Berg may be another's -- and each also
+   * without words that begin like a name and are none of it, "the PSAR in
+   * Hedin (2020)", "Consult Petrone et al. (2020)". `who` are the fields of
+   * the reference, `cut` how many names are left out, `at` where the first
+   * begins. `own` marks the reading that it has, `short` one without such
+   * words, and `less` one that leaves out a co-author for all that is known:
+   * "(Berg, Smith et al. 2020)" is Smith's only if the reference list says so.
+   * What slashes join may be one name too, "(OECD / NEA 2012)".
+   * In running text a place may stand there, "in southern Sweden, Smith and
+   * Jones (2020)", and the two names that are left are evidence enough.
    */
-  function shortenName(ref, group, text, known) {
-    if (!ref.authors.length || ref.num !== null || ref.abbrev || ref.report || ref.designation) return false;
-    const words = ref.authors[0].split(' ');
-    for (let k = 1; k < words.length; k++) {
-      if (!UPPER.test(words[k])) continue;
-      const short = Object.assign({}, ref, { authors: [words.slice(k).join(' '), ...ref.authors.slice(1)] });
-      if (fold(short.authors[0]) === fold(ref.authors[0]) || !known(short)) continue; // "van Loon" is Loon's own name
-      ref.authors = short.authors;
-      if (ref.follows) return true; // the words stand before the reference it follows
-      if (ref.suppressAuthor) {
-        let at = group.authorStart;
-        for (const w of words.slice(0, k)) at = Math.max(at, text.indexOf(w, at) + w.length);
-        while (/\s/u.test(text[at])) at++;
-        group.authorStart = at;
-      } else {
-        ref.prefix = tidy(`${ref.prefix} ${words.slice(0, k).join(' ')}`);
+  function readings(ref, text, from) {
+    const { atoms, joints } = ref.chain || { atoms: ref.authors.map((name, k) => ({ name, alias: ref.aliases[k] || '', initials: ref.initials[k] || '', given: k ? '' : ref.given, at: from })), joints: [] };
+    const own = ref.chain ? ref.chain.cut : 0;
+    const joined = ref.etAl || joints.some((s) => s !== ',');
+    const out = [];
+    atoms.forEach((atom, cut) => {
+      if (cut && !CUTS.test(joints[cut - 1])) return;
+      const some = namesFrom(atoms, cut);
+      const less = joined && cut > own && !(ref.suppressAuthor && some.names.length > 1);
+      const who = (first, at, more, { names, aliases, initials, given } = some) => ({ who: { authors: [first, ...names.slice(1)], aliases, initials, given }, cut, at, less, ...more });
+      out.push(who(atom.name, atom.at, { own: cut === own }));
+      let last = cut;
+      while (joints[last] === '/') last++;
+      if (last > cut) out.push(who(atoms.slice(cut, last + 1).map((a) => a.name).join('/'), atom.at, {}, namesFrom(atoms, last)));
+      const words = atom.name.split(' ');
+      let at = atom.at;
+      for (let k = 1; k < words.length; k++) {
+        at = Math.max(at, text.indexOf(words[k - 1], at) + words[k - 1].length);
+        while (/\s/u.test(text[at] || '')) at++;
+        const short = words.slice(k).join(' ');
+        if (UPPER.test(words[k]) && fold(short) !== fold(atom.name)) out.push(who(short, at, { short: true })); // ("van Loon" is Loon's own name)
       }
-      return true;
+    });
+    return out;
+  }
+
+  /**
+   * Gives a reference, and the further years of the same authors after it,
+   * the first of its readings that `known` says there is. Returns whether it
+   * is another than it had. The words that are none of its names then are
+   * given back to the text, or are its prefix in a parenthesis.
+   */
+  function readAnew(family, group, text, known) {
+    const [ref] = family;
+    if (!ref.authors.length || ref.num !== null || ref.abbrev || ref.report || ref.designation) return false;
+    const from = ref.suppressAuthor ? group.authorStart : ref.span[0];
+    const found = readings(ref, text, from).find((how) => family.some((r) => known(how.own ? r : Object.assign({}, r, how.who, { chain: null }), how)));
+    if (!found || found.own) return false;
+    for (const r of family) {
+      Object.assign(r, found.who);
+      if (r.chain) r.chain = Object.assign({}, r.chain, { cut: found.cut });
     }
-    return false;
+    if (ref.suppressAuthor) group.authorStart = found.at;
+    else {
+      ref.prefix = asPrefix(`${ref.prefix}${ref.prefix && !/\s$/u.test(ref.prefix) ? ' ' : ''}${text.slice(from, found.at)}`);
+      ref.span = [found.at, ref.span[1]];
+    }
+    return true;
   }
 
   /**
@@ -2113,12 +2880,12 @@
     const near = [];
     for (const e of parsed.lists.flatMap((l) => l.entries)) {
       if (!e.authors.length) continue;
-      const alike = nameSimilarity(fold(ref.authors[0]), fold(e.authors[0]));
-      const apart = year !== null && /^\d{4}$/u.test(e.yearKey) ? Math.abs(year - Number(e.yearKey)) : null;
-      if (alike < 0.85 || (alike < 0.97 && apart !== 0) || apart === null) continue;
+      const similar = alike(ref.authors[0], e.authors[0]);
+      const years = year !== null && /^\d{4}$/u.test(e.yearKey) ? Math.abs(year - Number(e.yearKey)) : null;
+      if (similar < 0.85 || (similar < 0.97 && years !== 0) || years === null) continue;
       // What the co-authors say comes before a year or two.
       const agree = authorsAgree(ref, e);
-      near.push([e, apart + (agree < 0 ? 5 : 0) + (1 - alike), agree]);
+      near.push([e, years + (agree < 0 ? 5 : 0) + (1 - similar), agree]);
     }
     return near.sort((a, b) => (a[1] - b[1]) || (b[2] - a[2])).slice(0, limit).map(([e]) => e);
   }
@@ -2128,13 +2895,13 @@
   function uncitedEntries(parsed, alsoCited = []) {
     const cited = new Set(parsed.refs.flatMap((r) => r.entries || [r.entry]).filter(Boolean));
     for (const e of parsed.mentioned || []) cited.add(e);
-    const keys = new Set(alsoCited.map(([s, y]) => entryKey(s, String(y).slice(0, 4))));
-    return parsed.lists.flatMap((l) => l.entries).filter((e) => !cited.has(e) && !(e.authors.length && keys.has(entryKey(e.authors[0], e.yearKey))));
+    const keys = new Set(alsoCited.flatMap(([s, y]) => entryKeys(s, String(y).slice(0, 4))));
+    return parsed.lists.flatMap((l) => l.entries).filter((e) => !cited.has(e) && !(e.authors.length && entryKeys(e.authors[0], e.yearKey).some((k) => keys.has(k))));
   }
 
   return {
     parseDocument, findInParagraph, readEntry, readAbbreviatedEntry, isListHeading, uncitedEntries, nearestEntries,
     readNameList, nameLine,
-    fold, jaroWinkler, nameSimilarity, refKey, refLabel, reportsIn, designationsIn, designationKey,
+    fold, forms, partsOf, alike, isAcronym, yearsOf, jaroWinkler, nameSimilarity, refKey, refLabel, reportsIn, designationsIn, designationKey,
   };
 }));

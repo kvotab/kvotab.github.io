@@ -106,6 +106,15 @@ function check(label, got, want) {
     keys(Z.readItems(lib.sqldb, lib.info, { collectionId: 1 })), ['JONES20B', 'JONES20A', 'SMITH020']);
   check('one library', keys(Z.readItems(lib.sqldb, lib.info, { libraryID: 2 })), ['LANE0014', 'OHMAN014']);
 
+  // A date is kept as "2020-03-00 March 2020", and as "0000-00-00 in press" when Zotero finds none in it.
+  const dated13 = (value) => {
+    lib.sqldb.run("UPDATE itemDataValues SET value = ? WHERE valueID = (SELECT valueID FROM itemData JOIN fields USING (fieldID) WHERE itemID = 13 AND fieldName = 'date')", [value]);
+    const it = Z.readItems(lib.sqldb, lib.info).find((i) => i.key === 'BROWN019');
+    return [it.year, it.csl.issued];
+  };
+  check('a date without a year gives none, and one in its words is taken', [dated13('0000-00-00 in press'), dated13('0000-00-00 1862/1863'), dated13('2019-00-00 2019')],
+    [['', { raw: 'in press' }], ['1862', { raw: '1862/1863' }], ['2019', { 'date-parts': [['2019']] }]]);
+
   /* ---- opening a database, and the box and list under it, as both pages do */
   const both = Z.openDatabase(SQL, db, wal);
   check('openDatabase: in WAL mode, the -wal file replayed, the libraries and collections read',

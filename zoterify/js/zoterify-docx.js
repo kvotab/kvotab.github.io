@@ -25,9 +25,10 @@
        is visible only in the result part of every open field, never in an
        instruction;
      - the result of an existing Zotero citation is replaced by spaces of the
-       same length, so it is not found again; Endnote and Mendeley citations
-       are left readable when they are to be converted, so the parser finds
-       them and the writer replaces the whole field;
+       same length, so it is not found again, and so is the text of one that
+       Zotero keeps as a bookmark; Endnote and Mendeley citations are left
+       readable when they are to be converted, so the parser finds them and
+       the writer replaces the whole field;
      - tabs are "\t", line breaks "\n", non-breaking hyphens "-" to the
        parser; model.shown, the text as Word shows it and what a new field
        displays, keeps the non-breaking hyphen as U+2011;
@@ -43,8 +44,14 @@
    A replacement is refused, with the reason, when it would have to cut
    through something Word would not survive or the author would not want
    lost: a footnote or comment reference, a picture, another field such as a
-   hyperlink or cross-reference, a content control, moved text, or an
-   existing Zotero citation.
+   cross-reference, a content control, moved text, or an existing Zotero
+   citation. A link around a citation is no hindrance: it goes with the old
+   text, and Zotero's citation stands without one.
+
+   What a citation is to print is told Zotero by its items: the place cited,
+   in the form its engine reads (locatorParts), and the words around each
+   with their commas; and where words lead from one work to the next, or the
+   first has its author in the text, that it is not to sort them.
 
    A citation by abbreviated name keeps its text, run by run, and tells
    Zotero to keep it ("dontUpdate"), since no citation style prints the
@@ -159,11 +166,19 @@
     if (pkg.parts.has(path)) return pkg.parts.get(path).doc;
     const file = pkg.zip.file(path);
     if (!file) return null;
-    const text = await file.async('string');
+    const text = await partText(file);
     const decl = /^\s*<\?xml[^>]*\?>/.exec(text);
     const doc = parseXml(text, path);
-    pkg.parts.set(path, { doc, decl: decl ? decl[0].trim() : XML_DECL, dirty: false });
+    // (an edited part is written in UTF-8, whatever it was read in)
+    pkg.parts.set(path, { doc, decl: decl ? decl[0].trim().replace(/(encoding\s*=\s*)(["'])utf-16\2/iu, '$1$2UTF-8$2') : XML_DECL, dirty: false });
     return doc;
+  }
+
+  /** The text of a part: in UTF-8, or in UTF-16, which its first two bytes say. */
+  async function partText(file) {
+    const bytes = await file.async('uint8array');
+    const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : '';
+    return new TextDecoder(utf16 || 'utf-8').decode(bytes);
   }
 
   function markDirty(pkg, path) { pkg.parts.get(path).dirty = true; }
@@ -397,12 +412,24 @@
       }
     }
 
+    // A citation that Zotero keeps as a bookmark, as a document may be set to:
+    // its text stands between the two marks, and is to be left as a field's is.
+    const bookmarked = (start) => /^ZOTERO_BREF_/u.test(start.getAttributeNS(W, 'name') || '')
+      && Array.from(p.getElementsByTagNameNS(W, 'bookmarkEnd')).some((end) => end.getAttributeNS(W, 'id') === start.getAttributeNS(W, 'id'));
+
     (function walk(node, containers) {
       for (const ch of kids(node)) {
         if (ch.namespaceURI !== W) continue;
         const local = ch.localName;
         if (local === 'r') processRun(ch, containers);
-        else if (local === 'del' || local === 'moveFrom') continue;
+        else if (local === 'bookmarkStart' && bookmarked(ch)) {
+          const field = { serial: fieldSerial.next++, instr: '', kind: 'zotero', protect: true, recode: false, parent: null, bookmark: ch.getAttributeNS(W, 'id'), beginModel: model, sepModel: model, endModel: null, resultStart: model.text.length, resultEnd: null };
+          stack.push({ field, phase: 'result' });
+          model.fields.push(field);
+        } else if (local === 'bookmarkEnd') {
+          const at = stack.findIndex((e) => e.field.bookmark && e.field.bookmark === ch.getAttributeNS(W, 'id'));
+          if (at >= 0) Object.assign(stack.splice(at, 1)[0].field, { endModel: model, resultEnd: model.text.length });
+        } else if (local === 'del' || local === 'moveFrom') continue;
         else if (SPLITTABLE.has(local) || local === 'moveTo' || local === 'fldSimple' || local === 'sdt' || local === 'sdtContent') walk(ch, [...containers, ch]);
       }
     }(p, []));
@@ -522,7 +549,9 @@
    * The number Word gives a paragraph, in the first level of a list
    * numbered 1, 2, 3, or null: a function to ask of the body's paragraphs
    * in order. Lists made from one definition (w:abstractNum) count on from
-   * one another, unless a list says where it starts.
+   * one another, unless a list says where it starts. The definition of a
+   * list in a list style is another: that which the style is made of
+   * (w:numStyleLink names the style, and w:styleLink says whose it is).
    */
   function readNumbering(pkg, styles) {
     const part = pkg.numberingPath && pkg.parts.get(pkg.numberingPath);
@@ -530,6 +559,8 @@
     const first = (el, local) => kids(el).find((c) => isW(c, local) && c.getAttributeNS(W, 'ilvl') === '0');
     const starts = new Map(); // definition -> the first number, where it is numbered 1, 2, 3
     const lists = new Map();
+    const ofStyle = new Map(all('abstractNum').map((a) => [wVal(childW(a, 'styleLink')), a.getAttributeNS(W, 'abstractNumId')]));
+    const meant = new Map(all('abstractNum').map((a) => { const [id, style] = [a.getAttributeNS(W, 'abstractNumId'), wVal(childW(a, 'numStyleLink'))]; return [id, (style && ofStyle.get(style)) || id]; }));
     for (const a of all('abstractNum')) {
       const lvl = first(a, 'lvl');
       const shown = lvl && (wVal(childW(lvl, 'numFmt')) || 'decimal') === 'decimal' && (wVal(childW(lvl, 'lvlText')) || '').includes('%1');
@@ -537,7 +568,8 @@
     }
     for (const n of all('num')) {
       const from = wVal(childW(first(n, 'lvlOverride'), 'startOverride'));
-      lists.set(n.getAttributeNS(W, 'numId'), { definition: wVal(childW(n, 'abstractNumId')), from: from === null ? null : Number(from), begun: false });
+      const definition = wVal(childW(n, 'abstractNumId'));
+      lists.set(n.getAttributeNS(W, 'numId'), { definition: meant.get(definition) || definition, from: from === null ? null : Number(from), begun: false });
     }
     const last = new Map(); // definition -> the last number given
     return (p) => {
@@ -911,33 +943,75 @@
     return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => abc[b % abc.length]).join('');
   }
 
+  // What joins the numbers of a locator.
+  const JOINED = /\s*[–&]\s*|[,;]\s+(?:(?:and|och|og|und|et|samt)\s+)?|\s+(?:and|och|og|und|et|samt)\s+/gu;
+
+  /**
+   * A locator as Zotero reads it, and what of it has to go into the suffix.
+   * Zotero takes a hyphen for one between two pages unless it is written
+   * "\-": "3\-64" comes out as "fig. 3-64", "3-64" as "figs. 3–64". And in
+   * a locator with such a hyphen its engine knows only the first of the
+   * signs and words that join the numbers: of "3\-64, 3\-65, 3\-66 and
+   * 3\-67" it prints "3-64, 3-65, 3-66 3-67". Two of them are right.
+   */
+  function locatorParts(locator) {
+    if (!locator.includes('-')) return [locator, ''];
+    const second = [...locator.matchAll(JOINED)][1];
+    const end = second ? second.index : locator.length;
+    return [locator.slice(0, end).replace(/-/gu, '\\-'), locator.slice(end)];
+  }
+
   /**
    * The Zotero field instruction for one group of references. A citation
    * whose text is kept gets "dontUpdate", which is what Zotero records when
    * you edit a citation's text in Word and keep the change: Refresh leaves
    * its text alone, and still puts its items in the bibliography.
-   * @param {Array<{ref: Object, item: Object}>} members
+   *
+   * A work that the group has twice is one item of the citation, unless
+   * something else is said of it the second time: "(Smith 2020, p. 4; Smith
+   * 2020, p. 10)" is two. But of "(Smith 2020, p. 4; cf. Smith 2020)" a style
+   * that prints an author's years together would print "cf." and no more: the
+   * second is then words after the first, as it was typed.
+   *
+   * A style may sort the works of a citation. It is told not to ("unsorted",
+   * as Zotero's own box has it) where their order says something: where words
+   * stand with one of them, "(Smith 2019, cited in Jones 2018)", and where
+   * one is named in the text and others are not, "Smith (2019; Jones 2018)",
+   * whose lone year must not come after Jones.
+   *
+   * @param {Object} group  a citation as the parser gives it, and the item of each of its refs in `items`
    * @param {string} text   the text the field will show
    * @param {boolean} keep  whether Zotero is to keep that text
    * @param {boolean} raised  whether it is shown raised, "text³"
    */
-  function citationInstruction(members, text, keep, raised) {
-    const seen = new Set();
+  function citationInstruction(group, text, keep, raised) {
+    const said = new Map(); // item -> what has been said of it
     const citationItems = [];
-    for (const { ref, item } of members) {
-      if (seen.has(item.itemId)) continue;
-      seen.add(item.itemId);
+    // (a suffix that begins with a letter has its space from Zotero, but not after more words of our own)
+    const then = (words, suffix) => words + (words && /^[\p{L}&[(]/u.test(suffix || '') ? ' ' : '') + (suffix || '');
+    for (const [k, ref] of group.refs.entries()) {
+      const item = group.items[k];
+      const last = citationItems[citationItems.length - 1];
+      const of = [ref.locator ? `${ref.locatorLabel} ${ref.locator}` : '', ref.prefix || '', ref.suffix || ''].join('\n').trim();
+      if (said.has(item.itemId) && (!of || said.get(item.itemId).has(of))) continue;
+      said.set(item.itemId, (said.get(item.itemId) || new Set()).add(of));
+      if (of && !ref.locator && last && last.id === item.itemId) {
+        const typed = group.text.slice(ref.span[0] - group.start, ref.span[1] - group.start);
+        last.suffix = then(`${last.suffix || ''}; ${ref.prefix}${ref.prefix && !/\s$/u.test(ref.prefix) ? ' ' : ''}${typed}`, ref.suffix);
+        continue;
+      }
       const ci = { id: item.itemId, uris: [item.uri], itemData: item.csl };
-      if (ref.locator) { ci.locator = ref.locator; ci.label = ref.locatorLabel || 'page'; }
+      const [locator, rest] = locatorParts(ref.locator || '');
+      if (locator) { ci.locator = locator; ci.label = ref.locatorLabel || 'page'; }
       if (ref.prefix) ci.prefix = ref.prefix;
-      if (ref.suffix) ci.suffix = ref.suffix;
+      if (rest || ref.suffix) ci.suffix = then(rest, ref.suffix);
       if (ref.suppressAuthor) ci['suppress-author'] = true;
       citationItems.push(ci);
     }
+    const named = citationItems.filter((ci) => ci['suppress-author']).length;
+    const ordered = citationItems.length > 1 && (citationItems.some((ci) => ci.prefix || ci.suffix) || (named > 0 && named < citationItems.length));
     const formatted = raised ? `\\super ${text}\\nosupersub{}` : text; // Zotero keeps it as RTF
-    const properties = keep
-      ? { formattedCitation: formatted, plainCitation: text, dontUpdate: true, noteIndex: 0 }
-      : { formattedCitation: formatted, plainCitation: text, noteIndex: 0 };
+    const properties = Object.assign(ordered ? { unsorted: true } : {}, { formattedCitation: formatted, plainCitation: text }, keep ? { dontUpdate: true } : {}, { noteIndex: 0 });
     const json = { citationID: randomId(), properties, citationItems, schema: CSL_SCHEMA };
     return ` ADDIN ZOTERO_ITEM CSL_CITATION ${JSON.stringify(json)} `;
   }
@@ -950,7 +1024,7 @@
    *
    * @returns {{ok: true, deleted: string, inserted: string} | {ok: false, reason: string}}
    */
-  function replaceSpan(pkg, model, start, end, members, rev, options, how = {}) {
+  function replaceSpan(pkg, model, start, end, group, rev, options, how = {}) {
     let pl = plan(model, start, end);
     if (pl.error) return { ok: false, reason: pl.error };
 
@@ -1011,7 +1085,7 @@
     const ir = wEl(doc, 'r');
     const it = wEl(doc, 'instrText');
     preserve(it);
-    it.textContent = citationInstruction(members, display, !!how.keep, !!how.raised);
+    it.textContent = xmlText(citationInstruction(group, display, !!how.keep, !!how.raised));
     ir.appendChild(it);
     runs.push(ir);
     runs.push(fld('separate'));
@@ -1155,6 +1229,9 @@
     return readPart(pkg, pkg.commentsPath);
   }
 
+  /** `s` without what no XML file may hold, such as half of a character of two: one such, and Word opens no part of the document. */
+  const xmlText = (s) => s.replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '');
+
   /** The comment itself, one paragraph per line; its id. */
   async function newComment(pkg, lines, who) {
     const doc = await commentsPart(pkg);
@@ -1171,7 +1248,7 @@
       const r = wEl(doc, 'r');
       const t = wEl(doc, 't');
       preserve(t);
-      t.textContent = line;
+      t.textContent = xmlText(line);
       r.appendChild(t);
       p.appendChild(r);
       c.appendChild(p);
@@ -1269,7 +1346,8 @@
      Writing the citations
      --------------------------------------------------------------------- */
 
-  const xmlDate = (d) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  /** A time as Word writes it: that of the clock on the wall, and a Z after it all the same. */
+  const wordDate = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
   /**
    * Write Zotero fields for resolved citations into an opened package.
@@ -1295,7 +1373,7 @@
    * With boldNames the names in it are made bold.
    */
   async function writeCitations(pkg, analysed, groups, options) {
-    const who = { author: options.author || 'Zoterify', date: xmlDate(options.date || new Date()) };
+    const who = { author: xmlText(options.author || '') || 'Zoterify', date: wordDate(options.date || new Date()) };
     const rev = options.track ? who : null;
     const jobs = groups.map((g) => ({
       group: g, model: g.para, start: g.start, end: g.end,
@@ -1310,10 +1388,9 @@
     for (const job of jobs) {
       let reason = job.reason;
       if (!reason) {
-        const members = job.group.refs.map((ref, i) => ({ ref, item: job.group.items[i] }));
         const names = job.group.refs.filter((ref) => ref.abbrev);
         const how = { keep: names.length > 0, bold: options.boldNames ? names.filter((ref) => ref.at).map((ref) => ref.at) : [], raised: job.group.style === 'raised' };
-        const res = replaceSpan(pkg, rebuild(analysed.models[job.model], opts), job.start, job.end, members, rev, opts, how);
+        const res = replaceSpan(pkg, rebuild(analysed.models[job.model], opts), job.start, job.end, job.group, rev, opts, how);
         if (res.ok) { written.push({ group: job.group, deleted: res.deleted, inserted: res.inserted }); continue; }
         reason = res.reason;
       }
@@ -1355,5 +1432,5 @@
     return pkg.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }
 
-  return { open, analyse, elsewhere, inventory, writeCitations, edits, save };
+  return { open, analyse, elsewhere, inventory, writeCitations, edits, save, partText, citationInstruction };
 }));

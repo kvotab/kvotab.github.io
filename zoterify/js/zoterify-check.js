@@ -9,7 +9,8 @@
        and other people's changes as they were;
      - with them accepted it reads as the original does, word for word;
      - the citations meant are there, each a Zotero field that can be read,
-       with its items and its text; those that were there before still are;
+       with its items, the places and the words that stand with them, and its
+       text; those that were there before still are;
      - every comment has its place and every change an id of its own;
      - the parts of the file the page has no business with are the same,
        byte for byte.
@@ -161,7 +162,7 @@
     const docOf = async (pkg, path) => {
       if (pkg.parts.has(path)) return pkg.parts.get(path).doc;
       const f = pkg.zip.file(path);
-      return f ? parse(await f.async('string')) : null;
+      return f ? parse(await ZFDocx.partText(f)) : null;
     };
     const both = (path) => Promise.all([before, after].map((pkg) => docOf(pkg, path)));
     const read = [before, after].map((pkg) => ZFDocx.analyse(pkg, { recode: {} }));
@@ -218,6 +219,25 @@
     return true;
   }
 
+  const says = (...parts) => parts.filter(Boolean).join(' ').replace(/\s+/gu, '');
+  /** What a citation is to cite and say: each work of the group, and one that is in it twice only where something else is said of it -- after itself, and with words alone, in the words after it. */
+  function meantItems({ items, refs, text, start }) {
+    const out = [];
+    const had = new Set();
+    items.forEach(({ uri }, k) => {
+      const { locator, locatorLabel, prefix, suffix, span } = refs[k];
+      const said = says(prefix, locator && locatorLabel, locator, suffix);
+      if (had.has(said ? `${uri} ${said}` : uri)) return;
+      had.add(uri).add(`${uri} ${said}`);
+      const last = out[out.length - 1];
+      if (said && !locator && last && last.uri === uri) last.said += says(';', prefix, text.slice(span[0] - start, span[1] - start), suffix);
+      else out.push({ uri, said });
+    });
+    return out;
+  }
+  /** What one of a field's items says, in the same form; a hyphen that is part of a number is written "\-" there. */
+  const saidIn = (ci) => says(ci.prefix, ci.label, (ci.locator || '').replace(/\\-/gu, '-'), ci.suffix);
+
   /** It reads as it did, and the citations meant are where they were meant. */
   function sameText(job, [old, now], fault, facts) {
     facts.paragraphs = now.models.length;
@@ -235,10 +255,11 @@
       const model = f.beginModel;
       const read = ZFZotero.readCitationField(f.instr);
       if (!read) { fault('a citation in it cannot be read'); return; }
-      const uris = [...new Map(group.items.map((it) => [it.itemId, it.uri])).values()];
+      const toCite = meantItems(group);
       if (model.index !== group.para) fault('a citation is in another paragraph than was meant');
       else if (f.resultStart === null || f.resultEnd === null || model.shown.slice(f.resultStart, f.resultEnd) !== inserted) fault('a citation does not show the text it is to show');
-      if (read.items.map((i) => i.uri).join(' ') !== uris.join(' ')) fault('a citation does not cite the items it was meant to');
+      if (read.items.map((i) => i.uri).join(' ') !== toCite.map((i) => i.uri).join(' ')) fault('a citation does not cite the items it was meant to');
+      else if (read.data.citationItems.some((ci, i) => saidIn(ci) !== toCite[i].said)) fault('a citation does not say where in a work, or the words, that stand in it');
       if ((read.data.properties || {}).plainCitation !== inserted) fault('a citation does not know the text it shows');
     });
   }

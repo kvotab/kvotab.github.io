@@ -2,7 +2,7 @@
 """zoterify.html in a real browser: the copy it saves, and what else it gives
 out and takes back. The page itself is tried in test-ui.py.
 
-Sixteen parts, each in a page and a browser storage of its own, several at a
+Seventeen parts, each in a page and a browser storage of its own, several at a
 time (driver.py): all of them, or those named.
 
     check      the page's own check of a copy, given copies with a fault put
@@ -13,6 +13,8 @@ time (driver.py): all of them, or those named.
     numbers    raised numbers and numbers in round brackets, found, written and
                chosen by hand
     apart      citations in text boxes and headers, which are told of
+    told       what a citation tells Zotero, whole in the copy; and documents
+               as other programs and settings write them
     looked     the links looked over, sorted, and marked together
     again      Undo and Redo, several at once, and the keys that work everywhere
     kept       what the browser keeps: seen, forgotten and put back; refused;
@@ -136,6 +138,8 @@ FAULTS = [
     ('a word changed in a note', NOTES, "(s) => s.replace(' as well.', ' as ill.')", [READS, REJECTED]),
     ('a citation of another work', DOC, "(s) => s.replace('items/SMITH020', 'items/GARCI021')", ['a citation does not cite the items it was meant to']),
     ('a citation that shows other words', DOC, "(s) => s.replace('<w:t xml:space=\"preserve\">(2020, p. 4)</w:t>', '<w:t xml:space=\"preserve\">(2020, p. 5)</w:t>')", [READS, 'a citation does not show the text it is to show']),
+    ('a citation of another page', DOC, "(s) => s.replace('\"locator\":\"4\"', '\"locator\":\"5\"')", ['a citation does not say where in a work, or the words, that stand in it']),
+    ('one without the words before it', DOC, "(s) => s.replace(',\"prefix\":\"see\"', '')", ['a citation does not say where in a work, or the words, that stand in it']),
     ('one that does not know its words', DOC, "(s) => s.replace('\"plainCitation\":\"(2020, p. 4)\"', '\"plainCitation\":\"(2020, p. 5)\"')", ['a citation does not know the text it shows']),
     ('one that cannot be read', DOC, "(s) => s.replace('{\"citationID\":\"', '{\"citationID\":')", ['a citation in it cannot be read']),
     ('one that is none', DOC, "(s) => s.replace('ADDIN ZOTERO_ITEM CSL_CITATION {\"citationID\":\"', 'ADDIN SOMETHING CSL_CITATION {\"citationID\":\"')", ['it has 16 new citations, not 17']),
@@ -321,7 +325,7 @@ async def part_saved(p):
 
     # --- each reason there is for leaving a place as text ------------------------------
     texts = ['Erosion was measured (Smith 2020), and something else (Zzyzx 1999, p. 3; Zzyzx 1999, p. 9).', 'Water flows (Brown 2019), as was seen (Smith 2020, updated in 2021).',
-             'Nothing is known (Zzyzx 1999; Yttre 2012).', 'References', 'Smith J, 2020. Buffer erosion of clay in fresh water. Applied Clay Science 185, 105–117.', 'Brown P, 2019. Something else altogether. A Journal 3, 1–2.']
+             'Nothing is known (Zzyzx 1999; Yttre 2012).', 'References', 'Smith J, 2020. Buffer erosion of clay. Applied Clay Science 185, 105–117.', 'Brown P, 2019. Something else altogether. A Journal 3, 1–2.']
     await p.give(('why.docx', make_docx(texts, headings=(3,))))
     await analyse(p)
     await p.press(card('Yttre 2012', act('leave')))
@@ -518,6 +522,92 @@ async def part_apart(p):
     await analyse(p)
     p.check('a document with a citation nowhere else is said to have it there', [re.sub(r' \(\d+\.\d s\)', '', await p.ev(STATUS)), 'this page reads those, and does not change them' in await p.ev("document.getElementById('zfReview').textContent")],
             ['No plain-text citation was found in the document. In its text boxes, headers and footers there is one, which this page does not convert.', True])
+
+
+# ---------------------------------------------------------------------------
+# What a citation tells Zotero, and documents written in other ways
+# ---------------------------------------------------------------------------
+
+def told(data):
+    """What each new citation of a copy says: its text, and of each work the key and what is said of it."""
+    out = []
+    for f in zotero_fields(part(opened(data))):
+        if not f['deleted']:
+            works = [[c['uris'][0].rsplit('/', 1)[1]] + [f'{k}: {c[k]}' for k in ('prefix', 'label', 'locator', 'suffix') if k in c] for c in f['json']['citationItems']]
+            out.append([f['text'], works, f['json']['properties'].get('unsorted', False)])
+    return out
+
+
+def in_document(data, old, new):
+    """A document with a piece of its XML replaced; it must be there once."""
+    def how(xml):
+        assert xml.count(old.encode()) == 1, old
+        return xml.replace(old.encode(), new.encode())
+    return changed(data, 'word/document.xml', how)
+
+
+async def part_told(p):
+    good = 'ZFPage.getState().saved.faults'
+    texts = ['It is shown (see Smith 2020, Figure 3-64; Smith 2020, p. 12).', 'It is so (Garcia and Lopez 2021, pp. 4, 7–9), as was seen (Brown 2019, cited in Jones 2020).', 'References', SMITH, JONES, BROWN,
+             'Garcia A, Lopez B, 2021. Radionuclide sorption on bentonite. Journal 2.']
+    await open_fixture(p, 'told.docx', make_docx(texts, headings=(2,)))
+    await analyse(p)
+    before = await p.ev('Date.now()')
+    _, data = await save(p)
+    p.check('a citation tells Zotero the places, a work twice where it is cited twice, and where the order is not to be changed', told(data), [
+        ['(see Smith 2020, Figure 3-64; Smith 2020, p. 12)', [['SMITH020', 'prefix: see', 'label: figure', 'locator: 3\\-64'], ['SMITH020', 'label: page', 'locator: 12']], True],
+        ['(Garcia and Lopez 2021, pp. 4, 7–9)', [['GARCI021', 'label: page', 'locator: 4, 7–9']], False],
+        ['(Brown 2019, cited in Jones 2020)', [['BROWN019'], ['JONES20B', 'prefix: cited in']], True]])
+    p.check('... and the copy is as it should be', await p.ev(good), [])
+    when = part(opened(data)).getElementsByTagNameNS(W, 'ins')[0].getAttributeNS(W, 'date')
+    p.check('a change has the time of the clock on the wall, which is how Word writes it', [when.endswith('Z'), await p.ev(f"(() => {{ const [, y, mo, d, h, m, s] = /^(\\d+)-(\\d+)-(\\d+)T(\\d+):(\\d+):(\\d+)Z$/.exec('{when}').map(Number); const t = new Date(y, mo - 1, d, h, m, s).getTime(); return t >= {before} - 1000 && t <= Date.now(); }})()")], [True, True])
+
+    # --- a citation that Zotero keeps as a bookmark ------------------------------------------
+    run = '<w:r><w:t xml:space="preserve">It was said (Smith 2020), and then (Brown 2019).</w:t></w:r>'
+    marks = '<w:bookmarkStart w:id="{0}" w:name="{1}"/><w:r><w:t>{2}</w:t></w:r><w:bookmarkEnd w:id="{0}"/>'
+    kept = marks.format(5, 'ZOTERO_BREF_abcDEF123456', '(Smith 2020)')
+    other = marks.format(6, 'Mine', '(Brown 2019)')
+    text = '<w:r><w:t xml:space="preserve">{}</w:t></w:r>'.format
+    await p.give(('marks.docx', in_document(make_docx(['It was said (Smith 2020), and then (Brown 2019).']), run, text('It was said ') + kept + text(', and then ') + other + text('.'))))
+    await analyse(p)
+    p.check('a citation kept as a bookmark is Zotero\'s already, and one in a bookmark of another kind is not', await p.ev(STANDS), {'Brown 2019': 'matched'})
+    _, data = await save(p)
+    xml = opened(data).read('word/document.xml').decode()
+    p.check('... and is left as it is', [kept in xml, [t for t, *_ in told(data)], await p.ev(good)], [True, ['(Brown 2019)'], []])
+    await p.give(('open.docx', in_document(make_docx(['It was said (Smith 2020), and then (Brown 2019).']), run, text('It was said ') + kept.replace('<w:bookmarkEnd w:id="5"/>', '') + text(', and then ') + other + text('.'))))
+    await analyse(p)
+    p.check('... but a bookmark that does not end in the paragraph hides nothing of it', await p.ev(STANDS), {'Smith 2020': 'matched', 'Brown 2019': 'matched'})
+
+    # --- a document in UTF-16 --------------------------------------------------------------------
+    plain = make_docx(['Lera sväller (Smith 2020) i vatten 𝛼.'])
+    for how in ('utf-16-le', 'utf-16-be'):
+        await p.give((f'{how}.docx', changed(plain, 'word/document.xml', lambda b, how=how: ('\ufeff' + b.decode().replace('encoding="UTF-8"', 'encoding="UTF-16"')).encode(how))))
+        await analyse(p)
+        _, data = await save(p)
+        xml = opened(data).read('word/document.xml')
+        p.check(f'a document in {how.upper()} is read, and the copy is in UTF-8 and says so', [xml.decode().split('?>')[0].split('encoding=')[1].split('"')[1], visible_text(paragraphs(part(opened(data)))[0]), [t for t, *_ in told(data)], await p.ev(good)],
+                ['UTF-8', 'Lera sväller (Smith 2020) i vatten 𝛼.', ['(Smith 2020)'], []])
+
+    # --- a list numbered by a list style ---------------------------------------------------------
+    level = '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="[%1]"/></w:lvl>'
+    numbering = (f'<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="3"><w:multiLevelType w:val="multilevel"/><w:numStyleLink w:val="RefList"/></w:abstractNum>'
+                 f'<w:abstractNum w:abstractNumId="4"><w:multiLevelType w:val="multilevel"/><w:styleLink w:val="RefList"/>{level}</w:abstractNum>'
+                 '<w:num w:numId="7"><w:abstractNumId w:val="3"/></w:num><w:num w:numId="8"><w:abstractNumId w:val="4"/></w:num></w:numbering>')
+    style = b'<w:style w:type="numbering" w:styleId="RefList"><w:name w:val="RefList"/><w:pPr><w:numPr><w:numId w:val="8"/></w:numPr></w:pPr></w:style></w:styles>'
+    styled = changed(make_docx(['It swells [1], and water flows [3].', *LIST], headings=(1,), numbered=(2, 3, 4)), 'word/numbering.xml', lambda _: numbering.encode())
+    await p.give(('style.docx', changed(styled, 'word/styles.xml', lambda b: b.replace(b'</w:styles>', style))))
+    await analyse(p)
+    p.check('the numbers of a list that has them from a list style are its entries\'', await p.ev(LINKS), {'[1]': 'SMITH020', '[3]': 'BROWN019'})
+
+    # --- characters that take two units ----------------------------------------------------------------
+    # (whichever way a text is cut short, one of these two would be cut in the middle of one)
+    for lead in ('', 'x'):
+        long = lead + '𝛼' * 400
+        await p.give((f'long{lead}.docx', make_docx([f'It is so (Zzyzx 1999, {long}) here (Smith 2020).', 'References', f'Uncited U, 2001. {long}', SMITH], headings=(1,))))
+        await analyse(p)
+        _, data = await save(p)
+        xml = opened(data).read('word/comments.xml').decode()
+        p.check(f'a text cut short in a comment ends with a whole character{" here too" if lead else ""}', [await p.ev(good), '𝛼…' in xml, '\ufffd' in xml], [[], True, False])
 
 
 # ---------------------------------------------------------------------------
@@ -1536,7 +1626,7 @@ async def part_later(p):
     p.took()
 
 
-PARTS = {'check': part_check, 'held': part_held, 'saved': part_saved, 'place': part_place, 'numbers': part_numbers, 'apart': part_apart, 'looked': part_looked,
+PARTS = {'check': part_check, 'held': part_held, 'saved': part_saved, 'place': part_place, 'numbers': part_numbers, 'apart': part_apart, 'told': part_told, 'looked': part_looked,
          'again': part_again, 'kept': part_kept, 'storage': part_storage, 'decisions': part_decisions, 'prefer': part_prefer, 'given': part_given, 'paper': part_paper, 'parts': part_parts,
          'later': part_later}
 

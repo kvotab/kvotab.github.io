@@ -59,7 +59,7 @@ check('an exact name and year', result(balanced, ref(['Smith'], '2020')), ['matc
 check('accents do not matter', result(balanced, ref(['Ohman'], '2014', { etAl: true })), ['matched', 'OHMAN14', ['OHMAN14']]);
 check('particles do not matter', result(balanced, ref(['Berg'], '2019')), ['matched', 'BERG19', ['BERG19']]);
 check('two authors', result(balanced, ref(['Brown', 'Green'], '2019')), ['matched', 'BROWN19', ['BROWN19']]);
-check('one of two authors cited', result(balanced, ref(['Brown'], '2019')), ['matched', 'BROWN19', ['BROWN19']]);
+check('one of two authors cited, or "et al." for two: offered, for it may be another work of the year', [result(balanced, ref(['Brown'], '2019')), result(balanced, ref(['Brown'], '2019', { etAl: true }))], Array(2).fill(['possible', null, ['BROWN19']]));
 check('an editor stands in for authors', result(balanced, ref(['Eriksson'], '2005')), ['matched', 'EDIT05', ['EDIT05']]);
 check('an acronym for an organisation', result(balanced, ref(['IPCC'], '2022')), ['matched', 'IPCC22', ['IPCC22']]);
 check('an organisation with its acronym given', result(balanced, ref(['Intergovernmental Panel on Climate Change'], '2022', { aliases: ['IPCC'] })), ['matched', 'IPCC22', ['IPCC22']]);
@@ -217,7 +217,7 @@ const LIB2 = [
   const seen = (m, text, entries) => refsIn(text, entries).map((r) => m.match(r)).map((x) => [x.status, x.item ? x.item.key : null, x.candidates.map((c) => c.item.key)]);
   const says = (text) => refsIn(text).map((r) => wide.match(r).note || '');
   check('without the option an item of another title is linked, by its name and year', seen(plain, 'Uranium (Hursh et al. 1969).'), [['matched', 'HURST69', ['HURST69']]]);
-  check('with it, it is only offered', seen(wide, 'Uranium (Hursh et al. 1969; Chen et al. 2011).'), [['possible', null, ['HURST69']], ['possible', null, ['CHEN11']]]);
+  check('with it, it is only offered; and not even that if it has two authors where the citation has "et al."', seen(wide, 'Uranium (Hursh et al. 1969; Chen et al. 2011).'), [['possible', null, ['HURST69']], ['none', null, []]]);
   check('... with a note that says why', says('Uranium (Hursh et al. 1969).'), ['The authors and the year fit an item, but the title in the reference list is another.']);
   check('... and linked where there is no entry to go by', seen(wide, 'Uranium (Hursh et al. 1969).', []), [['matched', 'HURST69', ['HURST69']]]);
   check('the right title of two still links', seen(wide, 'Corrosion (Nilsson 2015).'), [['matched', 'NILS15B', ['NILS15B', 'NILS15']]]);
@@ -310,6 +310,130 @@ const LIB2 = [
   check('... of another year it is only offered', of('World Health Organization. Guidelines for drinking-water quality. Geneva: WHO; 1996.')[0], 'possible');
   check('... of a title within another\'s the longer is meant', of('Bergs förlag. Berg and Lind on copper as a metal of canisters. Uppsala; 2019.'), ['matched', 'CHAP']);
   check('... and without the option none is linked', of('World Health Organization. Guidelines for drinking-water quality. Geneva: WHO; 2017.', { byTitle: false })[0], 'none');
+}
+
+/* ---- names written in more than one way ------------------------------------------ */
+{
+  const people = (...names) => ({ csl: { author: names.map(([family, given]) => ({ family, given })) } });
+  const offices = (...names) => ({ csl: { author: names.map((literal) => ({ literal })) } });
+  const lib = [
+    item('NEA12', ['OECD', 'NEA'], '2012', 'Thermochemistry of uranium in groundwater', offices('OECD', 'NEA')),
+    item('OECD12', ['OECD'], '2012', 'Economic outlook of the member states', offices('OECD')),
+    item('BOTH08', ['SKI/SSI'], '2008', 'Review of the research programme for disposal', offices('SKI/SSI')),
+    item('USGS10', ['U.S. Geological Survey'], '2010', 'Mineral commodity summaries', offices('U.S. Geological Survey')),
+    item('EPA05', ['Environmental Protection Agency (U.S.)'], '2005', 'Guidelines for risk assessment', offices('Environmental Protection Agency (U.S.)')),
+    item('DOE11', ['Department of Energy'], '2011', 'Waste form degradation', offices('Department of Energy')),
+    item('TDOE02', ['Doe'], '2002', 'Generalized radial flow in fractures of rock', people(['Doe', 'Thomas'])),
+    item('FREUD53', ['Freud'], '1953', 'The title of a work', people(['Freud', 'S'])),
+    item('POINT95', ['La Pointe', 'Berg', 'Lund'], '1995', 'Discrete fractures in a model', people(['La Pointe', 'P'], ['Berg', 'A'], ['Lund', 'B'])),
+    item('EIJK10', ['van Eijk'], '2010', 'Scaling of a model', people(['van Eijk', 'C'])),
+    item('SGU10', ['Sveriges geologiska undersökning'], '2010', 'Regolith of the area', { csl: { author: [{ family: 'Sveriges geologiska undersökning' }] } }),
+    item('OHARA05', ['O´Hara'], '2005', 'Sulphide in a borehole', people(['O´Hara', 'J'])),
+    item('TWO10', ['Smith', 'Jones'], '2010', 'A work of two', people(['Smith', 'J'], ['Jones', 'A'])),
+  ];
+  const m = M.createMatcher(lib, { level: 'balanced', yearTolerance: 1, all: true, byTitle: true });
+  const look = (text, entry) => P.parseDocument([text, ...(entry ? ['References', entry, 'Holm L, 2016. A title.', 'Lind M, 2015. A title.'] : [])].map((t) => ({ text: t, story: 'body' })), { library: m })
+    .refs.map((r) => m.match(r)).map((x) => [x.status, x.item ? x.item.key : null, x.candidates.map((c) => c.item.key).join()])[0];
+  const keys = (...texts) => texts.map((t) => look(t)[1]);
+  check('a name with a slash is an item by both of its parts, in either order', keys('(OECD/NEA 2012)', '(NEA/OECD 2012)', '(SKI/SSI 2008)', '(SSI/SKI 2008)'), ['NEA12', 'NEA12', 'BOTH08', 'BOTH08']);
+  check('an apostrophe is one whatever was typed for it, here or in the library', keys("(O'Hara 2005)", '(O´Hara 2005)', '(O’Hara 2005)', '(O`Hara 2005)', '(Ohara 2005)'), Array(5).fill('OHARA05'));
+  check('... and one of them alone, or with another, is only offered it', [look('(SKI 2008)'), look('(OECD/IEA 2012)')], [['possible', null, 'BOTH08'], ['possible', null, 'OECD12']]);
+  check('... unless the reference list has its title', look('(SKI 2008)', 'SKI, 2008. Review of the research programme for disposal. Report.'), ['matched', 'BOTH08', 'BOTH08']);
+  check('a state\'s office by any of its names', keys('(USGS 2010)', '(U.S. Geological Survey 2010)', '(US Geological Survey 2010)', '(United States Geological Survey 2010)', '(EPA 2005)', '(U.S. EPA 2005)', '(US EPA 2005)', '(USEPA 2005)',
+    '(U.S. Environmental Protection Agency 2005)', '(U.S. Environmental Protection Agency (EPA) 2005)', '(DOE 2011)', '(US DOE 2011)'),
+  [...Array(4).fill('USGS10'), ...Array(6).fill('EPA05'), 'DOE11', 'DOE11']);
+  check('an acronym is not linked to a person whose name has its letters, only offered the work', [look('(DOE 2002)'), look('(Doe 2002)')], [['possible', null, 'DOE11,TDOE02'], ['matched', 'TDOE02', 'TDOE02']]);
+  check('... unless the reference list has its title', look('(DOE 2002)', 'DOE, 2002. Generalized radial flow in fractures of rock. Report.')[1], 'TDOE02');
+  check('... nor by the acronym that is written after an organisation\'s name', look('(Directorate of Education (DOE) 2002)')[1], null);
+  check('of two years in one reference, either may be the item\'s', [look('(Freud 1900/1953)')[1], look('(Freud 1900/1954)')[0]], ['FREUD53', 'year']);
+  check('a particle in one word with the name, in capitals, or left out', keys('(La Pointe et al. 1995)', '(LaPointe et al. 1995)', '(Pointe et al. 1995)', '(vanEijk 2010)', '(Eijk 2010)'), ['POINT95', 'POINT95', 'POINT95', 'EIJK10', 'EIJK10']);
+  check('the organisations of a library, which the finder is given, are those of two words or more', m.organisations,
+    ['U.S. Geological Survey', 'Environmental Protection Agency (U.S.)', 'Department of Energy', 'Sveriges geologiska undersökning']);
+  check('... and it is asked whether it has a work by just these authors and of this year', ['(Smith & Jones 2010)', '(Smith 2010)', '(Smith et al. 2010)', '(La Pointe et al. 1995)', '(USGS 2010)', '(Doe 2002)', '(Freud 1900/1953)',
+    '(Smith & Jones 2011)', '(Smith & Berg 2010)', '(Smith, Jones & Berg 2010)', '(DOE 2002)', '(SKB TR-11-01)'].map((t) => m.knows(P.findInParagraph(t)[0].refs[0])), [...Array(7).fill(true), ...Array(5).fill(false)]);
+}
+
+/* ---- what is linked without asking: whose names are like the cited ones', and how many --------- */
+{
+  const by = (key, year, title, ...names) => item(key, names, year, title, { csl: { author: names.map((family) => ({ family, given: 'X' })) } });
+  const lib = [
+    by('BERG19', '2019', 'Monitoring of water in boreholes', 'Berg', 'Lind', 'Dahl'), by('BERGLUND17', '2017', 'Peat in the county', 'Berglund', 'Dahl', 'Ek'), by('HOLMEN11', '2011', 'Flow in the rock', 'Holmén'),
+    by('PETERSSON12', '2012', 'Stress in the rock', 'Petersson'), by('PERSSON08', '2008', 'Soil in the county', 'Persson'), by('PAIR09', '2009', 'Water in the rock', 'Andersson', 'Persson'),
+    by('THREE10', '2010', 'Heat in the rock', 'Öhman', 'Follin', 'Odén'), by('TWO18', '2018', 'Sealing of the tunnels', 'Jones', 'Marsh'), by('NOREN13', '2013', 'Salt in the rock', 'Norén'), by('NORIN05', '2005', 'Safety of the whole', 'Norin'),
+    by('LARGE', '2014', 'Chemistry of the water', 'Gustafsson', 'Kyziol-Komosinska'), by('SECOND15', '2015', 'Clay in the rock', 'Lind', 'Petersson', 'Ek'),
+  ];
+  const [balance, free, tight] = ['balanced', 'lenient', 'strict'].map((level) => M.createMatcher(lib, { level, yearTolerance: 1, all: true, byTitle: true }));
+  const look = (m, ...texts) => texts.map((text) => { const x = m.match(P.findInParagraph(text)[0].refs[0]); return x.item ? `${x.status} ${x.item.key}` : `${x.status} ${x.candidates.map((c) => c.item.key).join()}`.trim(); });
+  check('a name that begins with another is somebody else\'s, as is one of two letters more; offered is first what is by one of that name',
+    look(balance, '(Berglund et al. 2019)', '(Holm 2011)', '(Persson 2012)'), ['possible BERGLUND17,BERG19', 'possible HOLMEN11', 'possible PERSSON08,PETERSSON12']);
+  check('a slip of the pen is not: a letter more, less or another, or two that changed places', look(balance, '(Peterson 2012)', '(Peterssson 2012)', '(Pettersson 2012)', '(Petresson 2012)', '(Holmèn 2011)', '(Holmén 2011)', '(Andersson & Person 2009)'),
+    ['matched PETERSSON12', 'matched PETERSSON12', 'matched PETERSSON12', 'matched PETERSSON12', 'matched HOLMEN11', 'matched HOLMEN11', 'matched PAIR09']);
+  check('... unless the library has somebody called so', look(balance, '(Norin 2013)', '(Norén 2013)'), ['possible NORIN05,NOREN13', 'matched NOREN13']);
+  check('a co-author of another name makes it another work, however common the first', look(balance, '(Andersson & Nilsson 2009)', '(Andersson & Persson 2009)', '(Öhman, Follin & Odén 2010)', '(Öhman, Follin & Vidstrand 2010)', '(Öhman, Berg, et al. 2010)', '(Öhman, Follin, et al. 2010)'),
+    ['possible PAIR09', 'matched PAIR09', 'matched THREE10', 'possible THREE10', 'none', 'matched THREE10']);
+  check('... before "et al." as well, and one that is nearly of the name', look(balance, '(Lind, Petersson, et al. 2015)', '(Lind, Peterson, et al. 2015)', '(Lind, Persson, et al. 2015)'), ['matched SECOND15', 'matched SECOND15', 'possible SECOND15']);
+  check('so does another number of them', look(balance, '(Jones et al. 2018)', '(Jones 2018)', '(Jones & Marsh 2018)', '(Öhman & Follin 2010)', '(Öhman 2010)', '(Öhman et al. 2010)', '(Jones X 2018)'),
+    ['possible TWO18', 'possible TWO18', 'matched TWO18', 'possible THREE10', 'possible THREE10', 'matched THREE10', 'possible TWO18']);
+  check('lenient links these too, but not one name for a longer one', look(free, '(Norin 2013)', '(Jones et al. 2018)', '(Öhman 2010)', '(Berglund et al. 2019)', '(Holm 2011)'), ['matched NOREN13', 'matched TWO18', 'matched THREE10', 'possible BERGLUND17,BERG19', 'possible HOLMEN11']);
+  check('strict is no laxer than balanced', look(tight, '(Peterson 2012)', '(Jones et al. 2018)', '(Jones 2018)', '(Persson 2012)', '(Jones & Marsh 2018)'), ['matched PETERSSON12', 'possible TWO18', 'possible TWO18', 'possible PERSSON08,PETERSSON12', 'matched TWO18']);
+  const listed = (text, entry) => { const [r] = P.parseDocument([text, 'References', entry, 'Lund M, 2001. Something else. Report.', 'Ek N, 2002. Another thing. Report.'].map((t) => ({ text: t, story: 'body' })), { library: balance }).refs; const x = balance.match(r); return `${x.status} ${x.item ? x.item.key : x.candidates.map((c) => c.item.key).join()}`.trim(); };
+  check('the title in the reference list settles all of it', [listed('(Jones et al. 2018)', 'Jones S, Marsh N, 2018. Sealing of the tunnels. Report.'), listed('(Öhman 2010)', 'Öhman J, 2010. Heat in the rock. Report.'), listed('(Holm 2011)', 'Holm A, 2011. Flow in the rock. Report.')],
+    ['matched TWO18', 'matched THREE10', 'matched HOLMEN11']);
+}
+
+/* ---- what the entry says of the title ------------------------------------------- */
+{
+  const lib = [
+    item('ACT12', ['SKB'], '2013', 'Activities 2012'),
+    item('LAB01', ['Malm', 'Holm', 'Dahl'], '2007', 'Characterization of iron in cooling water systems, used filters and sludge', { csl: { number: 'Report 01/07' } }),
+    item('SHORT', ['Kvist', 'Ek'], '2008', 'Growth of trees, moss and lichen on the island, with the bays and the inlets around it'),
+    item('EDITION', ['Golub', 'Loan'], '1996', 'Matrix computations. 3rd edition'),
+    item('WORD', ['Norén'], '2010', 'Geology'),
+    item('WORDS', ['Norén'], '2010', 'Geology of the rock'),
+    item('MAIN', ['SKB'], '2016', 'Final storage. Main report of the safety analysis'),
+    item('NUMBER', ['Borgman', 'Ek', 'Dahl'], '1977', 'Värme och flöde i lera, sand och grus, buffer', { csl: { number: 'KBS TR 99' } }),
+    item('BOOK', [], '2006', 'Weather and climate of the coast. A first description', { csl: Object.assign({ number: 'R-06-91' }, SKB_) }),
+  ];
+  const m = M.createMatcher(lib, { level: 'balanced', yearTolerance: 1, all: true, byTitle: true });
+  const look = (text, entry) => { const [r] = P.parseDocument([text, 'References', entry, 'Lund M, 2001. Something else. Report.', 'Ek N, 2002. Another thing. Report.'].map((t) => ({ text: t, story: 'body' }))).refs; const x = m.match(r); return `${x.status} ${x.candidates.map((c) => c.item.key).join()}`.trim(); };
+  check('a title of one word is looked for in the entry too', [look('(SKB 2013b)', 'SKB, 2013b. Svar till myndigheten om ventilation och brandskydd i tunnlar.'), look('(SKB 2013)', 'SKB, 2013. Activities 2012.')], ['possible ACT12', 'matched ACT12']);
+  check('... and that it is there says nothing: it may begin a longer one', look('(Norén 2010)', 'Norén J, 2010. Geology of the rock. Report.'), 'matched WORDS,WORD');
+  check('a title half of whose words are in the entry is another where the entry\'s own is, unless the number is there',
+    [look('(Malm et al. 2007)', 'Malm Å, Holm K, Dahl P, 2007. Measurement of iron in cooling water from the plant and estimation of the amount in used sand trap filters. Report 02/07.'),
+      look('(Malm et al. 2007)', 'Malm Å, Holm K, Dahl P, 2007. Measurement of iron in cooling water from the plant and estimation of the amount in used sand trap filters. Report 01/07.')],
+    ['possible LAB01', 'matched LAB01']);
+  check('... and the same where it is cut short, or has a series or an edition after it', [look('(Kvist & Ek 2008)', 'Kvist L, Ek C, 2008. Growth of trees, moss and lichen'), look('(Golub & Loan 1996)', 'Golub G, Loan C, 1996. Matrix Computations (Studies in the Mathematical Sciences of the Press), 694 pp.')], ['matched SHORT', 'matched EDITION']);
+  check('... but no more than three words are taken for a whole title', look('(SKB 2016)', 'SKB, 2016. Yearly programme summary. Main report. Final storage.'), 'matched MAIN');
+  check('a number in the entry tells a work whose title it has in another language', look('(Borgman et al. 1977)', 'Borgman R, Ek U, Dahl S, 1977. Heat and flow in a buffer of clay. KBS TR 99.'), 'matched NUMBER');
+  check('a chapter is not the book it is in, though the entry has the title and the number of that', look('(Ekholm 2006)', 'Ekholm A, 2006. Winds over the bay. Chapter 3.5. In: Lind T (ed). Weather and climate of the coast. A first description. SKB R-06-91, Svensk Kärnbränslehantering AB.'), 'possible BOOK');
+}
+
+/* ---- a report number, and the authors named beside it ---------------------------- */
+{
+  const report = (key, number, year, title, ...people) => item(key, people.map(([family]) => family), year, title, { csl: Object.assign({ number, author: people.map(([family, given]) => (given ? { family, given } : { literal: family })) }, SKB_) });
+  const lib = [
+    report('EDB14', 'R-13-36', '2014', 'Decommissioning of a plant', ['Edberg', 'N'], ['Anttila', 'Å'], ['Oliver', 'L']),
+    report('SANDELL13', 'R-13-46', '2013', 'Radionuclides in a lake', ['Sandell', 'P'], ['Nordén', 'S'], ['Keller', 'S']),
+    report('CRAWL16', 'P-16-09', '2016', 'Sorption in the rock', ['Crawley', 'J']),
+    report('PROC10', 'TR-10-48', '2010', 'Processes in the rock', ['SKB']),
+    report('NOBODY10', 'TR-10-05', '2010', 'The landscape'),
+    item('SMITHJ', ['Smith'], '2010', 'Water in clay', { csl: { author: [{ family: 'Smith', given: 'John Alan' }] } }),
+    item('SMITHK', ['Smith'], '2010', 'Gas in clay', { csl: { author: [{ family: 'Smith', given: 'Karen' }] } }),
+    item('FORSM10', ['Forsmark'], '2010', 'Tests in a tunnel', { csl: { author: [{ family: 'Forsmark', given: 'T' }] } }),
+    item('CHAPIN02', ['Chapin'], '2002', 'The ecology of soils', { csl: { author: [{ family: 'Chapin', given: 'F. S.' }] } }),
+    item('GEO10', ['Geosigma'], '2010', 'Drilling of a borehole', { csl: { author: [{ literal: 'Geosigma' }] } }),
+  ];
+  const m = M.createMatcher(lib, { level: 'balanced', yearTolerance: 1, all: true, byTitle: true });
+  const all = (text) => P.parseDocument([{ text, story: 'body' }], { library: m }).refs.map((r) => m.match(r));
+  const look = (text) => { const [x] = all(text); return [x.status, x.item ? x.item.key : null, x.candidates.map((c) => c.item.key).join()]; };
+  check('of an author and a number that is another\'s report, one is a slip: both are offered, first what fits the name and the year', look('(Sandell et al. 2013, R-13-36)'), ['ambiguous', 'SANDELL13', 'SANDELL13,EDB14']);
+  check('... with a note that says why', all('(Sandell et al. 2013 #R-13-36)')[0].note, 'The item with the number R-13-36 is by other authors than the citation names.');
+  check('... and first the number\'s where nothing fits both', [look('(Crawley in prep. #R-13-36)'), look('(Berg 2010, TR-10-48)')], [['possible', null, 'EDB14,CRAWL16'], ['possible', null, 'PROC10']]);
+  check('the number decides where the author is one of the item\'s, SKB, whose reports they are, or nobody in the library',
+    ['(Edberg et al. 2014, R-13-36)', '(Anttila et al. 2014, R-13-36)', '(SKB 2014, R-13-36)', '(Svensk Kärnbränslehantering AB 2014, R-13-36)', '(Berg 2010, TR-10-05)'].map((t) => look(t).slice(0, 2).join()), [...Array(4).fill('matched,EDB14'), 'matched,NOBODY10']);
+  check('... and where what stands before it has no year, and may be any name', [look('as in SR-Site (TR-10-48) here'), look('(SR-Site, TR-10-48)')].map(([s, k]) => `${s},${k}`), Array(2).fill('matched,PROC10'));
+  check('initials in capitals after a name tell namesakes apart', ['(Smith JA 2010)', '(Smith KB 2010)', '(Smith 2010)'].map((t) => look(t).slice(0, 2)), [['matched', 'SMITHJ'], ['matched', 'SMITHK'], ['ambiguous', 'SMITHJ']]);
+  check('... and an authority from a person of the place\'s name, but nobody by the number after it, nor a company', ['in Forsmark SSM (2010) said', '(Chapin III 2002)', '(Geosigma AB 2010)'].map((t) => look(t)[1]), [null, 'CHAPIN02', 'GEO10']);
 }
 
 /* ---- one work in several libraries --------------------------------------------- */

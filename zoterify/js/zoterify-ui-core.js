@@ -74,7 +74,7 @@ const ZFUi = {};
     busy: false,      // while a file is opened, an analysis made or a document saved (inTurn)
     tab: 'review',    // the tab in view: a visit starts at the first, where its steps are
     group: '',        // the group shown under To review; '' for all there is to go through
-    filters: { linked: { text: '', state: '' }, all: { text: '', state: '' } },
+    filters: { linked: { text: '', state: '' }, all: { text: '', state: '', work: '' } }, // work: the key of the one whose places alone are shown
     sort: { linked: { by: '', down: false }, all: { by: '', down: false } }, // the tables' order: '' is the document's
     drawn: new Set(), // the tabs that show things as they are now
     settings: {
@@ -95,8 +95,8 @@ const ZFUi = {};
      --------------------------------------------------------------------- */
   const CHECK = { prop: 'checked', read: (v) => v, valid: (v) => typeof v === 'boolean' };
   const STEP = { prop: 'value', read: Number, valid: (v) => [0, 1, 2].includes(v) }; // a slider of three steps
-  const AUTHOR = { prop: 'value', read: (v) => v.trim().slice(0, 80) || 'Zoterify', valid: (v) => typeof v === 'string' && !!v.trim() };
-  const NAMES = { prop: 'value', read: (v) => v.slice(0, NAMES_MAX), valid: (v) => typeof v === 'string' };
+  const AUTHOR = { prop: 'value', read: (v) => cut(v.trim(), 80) || 'Zoterify', valid: (v) => typeof v === 'string' && !!v.trim() };
+  const NAMES = { prop: 'value', read: (v) => cut(v, NAMES_MAX), valid: (v) => typeof v === 'string' };
   const NUMBERS = { prop: 'value', read: (v) => v, valid: (v) => ['auto', 'square', 'raised', 'round', 'none'].includes(v) };
   // The comment options were off by default before version 2 of these
   // settings: an "off" stored then was the old default, not a choice.
@@ -325,7 +325,9 @@ const ZFUi = {};
   }
 
   const plural = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : (many || `${one}s`)}`;
-  const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  /** The first n characters of a text, without half of one that takes two, as 𝛼 does. */
+  function cut(s, n) { return s.slice(0, s.length > n && /[\ud800-\udbff]/u.test(s[n - 1]) ? n - 1 : n); }
+  const clip = (s, n) => (s.length > n ? `${cut(s, n - 1)}…` : s);
 
   /** A citation as it stands in the document: numbers that are raised there, raised. In plain text by the raised figures there are. */
   const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
@@ -401,7 +403,7 @@ const ZFUi = {};
   Object.assign(ui, {
     $, esc, TABS, LEVEL_NAMES, NAMES_MAX, UNFOLDED, state, saveSettings, storageRefused, keepAsSaved, loadSettings, writeControls, readControls,
     renderFolded, settingChanged, recodeOptions,
-    TARGET, renderNamesToAdd, appendNames, setStatus, setProgress, tick, whenLetGo, handOn, inTurn, plural, clip, pct, citeHtml, citeText, version, fileStem, updateButtons,
+    TARGET, renderNamesToAdd, appendNames, setStatus, setProgress, tick, whenLetGo, handOn, inTurn, plural, cut, clip, pct, citeHtml, citeText, version, fileStem, updateButtons,
     STATUS, NUMBER_STYLES, RESOLVED, TO_DECIDE, stand, workOf, worksInOrder, counts,
   });
 }(ZFUi));

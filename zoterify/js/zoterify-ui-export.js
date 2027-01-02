@@ -15,7 +15,7 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, esc, state, setStatus, plural, clip, citeText, fileStem, version, STATUS, NUMBER_STYLES, RESOLVED, stand, workOf, worksInOrder,
+    $, esc, state, setStatus, plural, cut, clip, citeText, fileStem, version, STATUS, NUMBER_STYLES, RESOLVED, stand, workOf, worksInOrder,
     // zoterify-ui-out.js
     download, copy,
     // zoterify-ui-cards.js
@@ -92,7 +92,7 @@
   }
 
   /** A text as a cell takes it: without control characters, which make a workbook unreadable, and no longer than Excel holds. */
-  const cellText = (v) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, '').slice(0, 32767); // eslint-disable-line no-control-regex
+  const cellText = (v) => cut(String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, ''), 32767); // eslint-disable-line no-control-regex
 
   async function exportWorkbook() {
     const { run, doc } = state;

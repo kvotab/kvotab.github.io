@@ -72,6 +72,7 @@ node zoterify/tests/test-match.js
 node zoterify/tests/test-entry.js
 node zoterify/tests/test-choices.js
 node zoterify/tests/test-zotero.js
+node zoterify/tests/test-field.js
 node zoterify/tests/test-ui-files.js # the page script's files against their rules
 python3 zoterify/tests/test-ui.py     # the page: these three need a server
 python3 zoterify/tests/test-copy.py   # the copy: and a headless Chrome

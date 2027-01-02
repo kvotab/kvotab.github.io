@@ -16,7 +16,7 @@
    ========================================================================== */
 'use strict';
 
-const WORD_WRITER_SRC = './zoterify/js/zoterify-docx.js?v=20261226';
+const WORD_WRITER_SRC = './zoterify/js/zoterify-docx.js?v=20270102';
 const COMMENT_CHOICES = Object.freeze({ levels: ['fix', 'judge'], most: 25, author: 'SKB Reference Checker' });
 /* How many findings without a place the comment at the start lists. */
 const LISTED_AT_THE_START = 40;

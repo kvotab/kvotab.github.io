@@ -558,7 +558,7 @@ async def part_review(p):
     await p.says('x: not a citation', "[...ZFPage.getState().run.aside.values()].map((a) => [a.label, a.why, a.at.length])", [['Zzyzx 1999', 'user', 2]])
     p.check('... its words stay with the reference beside it, which can now be written', await p.ev(
         "(() => { const { run } = ZFPage.getState(); const g = run.parsed.groups.find((x) => x.text === '(Smith, 2020; Zzyzx, 1999)'); return [g.refs.map((r) => r.label), g.refs[0].suffix, document.querySelector('.zf-far-note').textContent]; })()"),
-        [['Smith 2020'], 'Zzyzx, 1999', 'Saved now, 19 of the 20 citations in the text become Zotero citations.'])
+        [['Smith 2020'], '; Zzyzx, 1999', 'Saved now, 19 of the 20 citations in the text become Zotero citations.'])
     await p.press('#zfChips [data-group="aside"]')
     await p.says('its chip shows it, with why', "document.querySelector('#zfReview .zf-item').textContent", 'Zzyzx 1999¶ 122 timesyou said that it is not a citationIt is a citationNobody has (Zzyzx, 1999) in a library.')
     await p.press(act('isCitation'))
@@ -974,6 +974,24 @@ async def part_tables(p):
     await tab(p, 'refs')
     p.check('a list with something after it: where it ends, and that the rest is searched', await p.ev(f"[document.querySelector('#zfRefs p').textContent, Object.keys({STANDS})]"),
             ['It begins at ¶ 2: “References”, with 1 entry. It ends before ¶ 4: “Appendix A”; what follows is searched for citations again. Paragraphs inside it are not searched for citations.', ['Smith 2020', 'Brown 2019']])
+    await tab(p, 'review')
+
+    # --- every place of one work, and of no other whose label has its words in it -------------------------
+    texts = ['Clay swells [1] and [2].', 'So [1, 2] it does [1].', 'References', '[1] Smith J, 2020. Buffer erosion in dilute groundwater. Applied Clay Science 185, 105–117.', '[2] Garcia A, Lopez B, 2021. Radionuclide sorption on bentonite. Journal 2.']
+    await p.give(('places.docx', make_docx(texts, headings=(2,))))
+    await analyse(p)
+    await tab(p, 'linked')
+    where = "[...document.querySelectorAll('#zfAll tbody tr')].map((r) => [...r.cells].slice(0, 2).map((c) => c.textContent).join(' '))"
+    for n, want in ((0, ['¶ 1 [1]', '¶ 2 [1]', '¶ 2 [1]']), (1, ['¶ 1 [2]', '¶ 2 [2]'])):
+        await p.press(f"(document.querySelectorAll('#zfLinked [data-on-click=\"zf:allOf\"]')[{n}])")
+        await p.says(f'all the places of [{n + 1}], and of no other number', where, want)
+        await tab(p, 'linked')
+    await tab(p, 'all')
+    await p.press('#zfAllText', count=3)
+    await p.type('[1')
+    await p.says('... until other words are typed, which are looked for everywhere', where, ['¶ 1 [1]', '¶ 2 [1]', '¶ 2 [1]'])
+    await p.ev("(() => { const f = document.getElementById('zfAllText'); f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    p.check('... and none is every place there is', await p.ev(f'{where}.length'), 5)
     await tab(p, 'review')
 
     # --- an analysis that fails -----------------------------------------------------------------------------

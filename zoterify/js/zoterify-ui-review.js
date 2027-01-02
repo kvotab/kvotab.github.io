@@ -18,7 +18,7 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, esc, state, setStatus, plural, updateButtons, handOn, renderNamesToAdd, stand, worksInOrder, counts,
+    $, esc, state, setStatus, plural, cut, updateButtons, handOn, renderNamesToAdd, stand, worksInOrder, counts,
     // zoterify-ui-cards.js
     numberOf, keyOf, workAt, itemText, cardHtml, asideHtml, makeCard,
   } = ui;
@@ -215,10 +215,10 @@
 
   function decide(work, how, item) {
     const entry = { key: work.key, how, label: work.label };
-    if (item) Object.assign(entry, { uri: item.uri, what: itemText(item).slice(0, 200) });
+    if (item) Object.assign(entry, { uri: item.uri, what: cut(itemText(item), 200) });
     if (!item || how === 'unlinked') entry.against = ZFChoices.urisOf(work.result);
     state.book.decide(entry);
-    decided(`${work.label}: ${item && how !== 'unlinked' ? `linked to ${itemText(item).slice(0, 120)}.` : `${DID[how]}.`}`);
+    decided(`${work.label}: ${item && how !== 'unlinked' ? `linked to ${cut(itemText(item), 120)}.` : `${DID[how]}.`}`);
   }
 
   /** Whether something is a citation: the text is read again with that known. */

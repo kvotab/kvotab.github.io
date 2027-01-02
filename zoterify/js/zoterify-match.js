@@ -8,9 +8,14 @@
      name   how well the cited authors fit the item's creators: the first
             name by Jaro–Winkler similarity of the folded names ("Öhman" and
             "Ohman" are one name), a second cited author against the second
-            creator, and the number of names -- "Smith & Jones" fits a
-            two-author item better than a one- or five-author one, and
-            "Smith et al." does not fit a single author;
+            creator, and the number of names. For a link the names must be
+            the same, or a slip of one letter ("Petterson"), and as many as
+            the item has, or "et al." for three and more: "Berglund" is not
+            "Berg", nor "Jones et al." a work by Jones and Marsh. Such items
+            are only offered. An organisation is also known by its acronym,
+            with its state or without ("DOE", "US DOE"), and by either half
+            of a name with a slash ("NEA" in "OECD/NEA"), which is only
+            offered;
      year   the distance between the cited year and the item's, with "n.d."
             fitting an item without a date;
      entry  when the document's own reference list has the entry this
@@ -67,7 +72,7 @@
 }(typeof self !== 'undefined' ? self : this, function (ZFParse) {
   'use strict';
 
-  const { fold, reportsIn, designationsIn, designationKey, jaroWinkler, nameSimilarity } = ZFParse;
+  const { fold, forms, partsOf, isAcronym, yearsOf, reportsIn, designationsIn, designationKey, jaroWinkler, nameSimilarity } = ZFParse;
 
   /* ---------------------------------------------------------------------
      Titles, numbers and designations of an item
@@ -81,11 +86,50 @@
     return new Set(fold(s).split(' ').filter((w) => w.length >= 3 && !TITLE_STOP.has(w) && !/^\d+$/.test(w)));
   }
 
-  /** "Intergovernmental Panel on Climate Change" -> "IPCC" */
-  function acronymOf(name) {
-    const caps = name.split(/\s+/).filter((w) => /^\p{Lu}/u.test(w));
-    return caps.length >= 2 ? caps.map((w) => w[0]).join('').toUpperCase() : '';
+  /** What an entry of the reference list says of a title: the words in it,
+      and those of `own`, its title where that follows the year, "Smith J,
+      2020. The title. Journal". Of a chapter's entry only what is before
+      "In:" counts: the book it is in is another work. */
+  const IN_A_BOOK = /[.,]\s+(?:In|I)\s?:\s/u;
+  const AFTER_THE_YEAR = /(?:1[89]|20)\d\d\p{Ll}?[?)]*\s?[.,:]?\s+(.{8,}?)(?:[.?!](?:\s|$)|[,;:(]|$)/u; // (as far as it is title for certain)
+  function wordsOfEntry(text) {
+    const [chapter] = text.split(IN_A_BOOK);
+    const own = titleWords((AFTER_THE_YEAR.exec(chapter) || ['', ''])[1]);
+    const said = own.size > 1 ? chapter : text;
+    return { all: titleWords(said), own, text: fold(said) };
   }
+
+  /** Whether one name may be the other with a slip of the pen: a letter more,
+      less or another, or two that have changed places. */
+  function isSlip(a, b) {
+    let from = 0;
+    while (from < a.length && a[from] === b[from]) from++;
+    let [x, y] = [a.length, b.length];
+    while (x > from && y > from && a[x - 1] === b[y - 1]) { x--; y--; }
+    const [m, n] = [x - from, y - from];
+    return (m <= 1 && n <= 1) || (m === 2 && n === 2 && a[from] === b[from + 1] && a[from + 1] === b[from]);
+  }
+
+  /** "Intergovernmental Panel on Climate Change" -> "IPCC"; with `of`, the
+      letter of that word too: "Department of Energy" -> "DOE". */
+  function acronymOf(name, of) {
+    const words = name.split(/\s+/u).filter((w) => /^\p{Lu}/u.test(w) || (of && w === 'of'));
+    return words.filter((w) => w !== 'of').length >= 2 ? words.map((w) => w[0]).join('').toUpperCase() : '';
+  }
+
+  /** The acronyms a name may be cited by: its own, when it is one, and of a
+      state's office those with and without the state, "USGS" and "GS" for
+      "U.S. Geological Survey", "USEPA" and "EPA" for "US EPA". */
+  function acronymsOf(full) {
+    const name = full.replace(/^The\s/u, '');
+    const state = (forms(name).find((s) => /^u[sk] /u.test(s)) || '').slice(0, 2).toUpperCase();
+    const bare = state ? name.replace(/^(?:U\.?\s?[SK]\.?|United\s(?:States(?:\sof\sAmerica)?|Kingdom))\s|\s*\(U\.?\s?[SK]\.?\)\s*$/u, '') : name;
+    const some = /^\p{Lu}{2,}$/u.test(bare) ? [bare] : [acronymOf(bare), acronymOf(bare, true)].filter(Boolean);
+    return state ? [...some, ...some.map((s) => state + s)] : some;
+  }
+
+  /** A name as it is compared: its forms, and its parts where a slash joins them, "OECD/NEA". */
+  const asCompared = (name) => ({ raw: name, folded: fold(name), forms: forms(name), parts: partsOf(name) });
 
   /** An item's SKB report numbers: from its number field -- after "SKB"
       unless SKB published it -- and an SKBdoc number from its title. */
@@ -111,6 +155,11 @@
   /** The first word of a name, folded: "Berg" of "van der Berg K". */
   const firstWord = (name) => fold(name).split(' ')[0];
 
+  /** The initials that stand in capitals after a name, "Smith JA". Those of
+      an organisation are none of a person's, "Forsmark SSM", and neither is
+      the number of "Chapin III". */
+  const initialsIn = (name) => (/\p{Ll}\s(?!(?:I{2,3}|IV|VI*)$)(\p{Lu}{2,3})$/u.exec(name) || ['', ''])[1];
+
   /** Whether all of `items` are one work, entered more than once. */
   function oneWork(items) {
     const work = (item) => `${fold(item.title || '')}|${item.year || ''}`;
@@ -121,13 +170,17 @@
      The matcher
      --------------------------------------------------------------------- */
 
-  // Balanced, lenient and strict: the least name similarity for a fit, and
-  // how far ahead the best must be to be taken without asking.
+  // Balanced, lenient and strict: the least name similarity for a fit, how
+  // far ahead the best must be to be taken without asking, and whether that is
+  // `free`: of a work with other authors than are named, more or fewer, and of
+  // a name that may be a slip though the library has somebody called so.
   const LEVELS = {
-    lenient: { name: 0.86, margin: 0.03 },
-    balanced: { name: 0.9, margin: 0.05 },
-    strict: { name: 0.94, margin: 0.08 },
+    lenient: { name: 0.86, margin: 0.03, free: true },
+    balanced: { name: 0.9, margin: 0.05, free: false },
+    strict: { name: 0.94, margin: 0.08, free: false },
   };
+
+  const OTHER_TITLE = 0.34; // of a title's words, no more than chance and a common subject put in an entry
 
   /** No item for the reference; `note` says why when that is not plain. */
   const nothing = (ref, note) => Object.assign({ ref, status: 'none', item: null, confidence: 0, candidates: [] }, note ? { note } : {});
@@ -151,13 +204,14 @@
     });
 
     const prepared = library.map((item) => {
-      const names = (item.authors.length ? item.authors : item.editors).map((n) => ({ raw: n, folded: fold(n) }));
+      const names = (item.authors.length ? item.authors : item.editors).map(asCompared);
       const people = (item.csl && (item.authors.length ? item.csl.author : item.csl.editor)) || [];
       return {
         item,
         names,
+        slash: names.some((n) => n.parts),
         given: people[0] && people[0].given ? Array.from(fold(people[0].given))[0] || '' : '',
-        acronyms: new Set(names.map((n) => acronymOf(n.raw)).concat(names.map((n) => (/^\p{Lu}{2,}$/u.test(n.raw) ? n.raw : ''))).filter(Boolean)),
+        acronyms: new Set(names.flatMap((n) => acronymsOf(n.raw))),
         year: /^\d{4}$/.test(item.year || '') ? Number(item.year) : null,
         title: titleWords(item.title || ''),
         reports: itemReports(item),
@@ -171,47 +225,117 @@
     // Report numbers of any organisation: a name's list entry says whose.
     const byAnyReport = new Map();
     const add = (map, key, p) => { if (!map.has(key)) map.set(key, []); map.get(key).push(p); };
+    const called = new Set(prepared.flatMap((p) => p.names.flatMap((n) => n.forms))); // what the library's authors are called
+    /** What a name may begin with, in each of its forms and parts. */
+    const initialsOf = (name) => new Set([...name.forms, ...(name.parts || [])].filter(Boolean).map((s) => Array.from(s)[0]));
     for (const p of prepared) {
       for (const k of reportsIn((p.item.csl && p.item.csl.number) || '')) add(byAnyReport, k, p);
       for (const k of p.reports) add(byReport, k, p);
       for (const k of p.designations) add(byDesignation, k, p);
       if (!p.names.length || !p.names[0].folded) continue;
-      add(byInitial, Array.from(p.names[0].folded)[0], p);
+      for (const c of initialsOf(p.names[0])) add(byInitial, c, p);
       for (const a of p.acronyms) add(byAcronym, a, p);
     }
 
-    /** How the cited authors fit an item's creators, 0–1. */
-    function nameFit(authors, aliases, etAl, p) {
-      const first = fold(authors[0]);
-      let n1 = nameSimilarity(first, p.names[0].folded);
-      for (const a of [aliases[0], /^\p{Lu}{2,}$/u.test(authors[0]) ? authors[0] : ''].filter(Boolean)) {
-        if (p.acronyms.has(a) || p.names[0].folded === fold(a)) n1 = 1;
+    // A part of a name with a slash is its author perhaps: it is offered, and
+    // linked only where the title in the reference list says so.
+    const PART = level.name - 0.03;
+
+    /** How alike two names are (asCompared), in the forms that are nearest. */
+    function similar(a, b) {
+      if (a.forms.length === 1 && b.forms.length === 1 && !a.parts && !b.parts) return nameSimilarity(a.folded, b.folded);
+      let most = 0;
+      for (const x of a.forms) for (const y of b.forms) most = Math.max(most, nameSimilarity(x, y));
+      if (most === 1 || !a.parts === !b.parts) return most;
+      return [...(a.parts || b.parts)].some((s) => (a.parts ? b : a).forms.includes(s)) ? PART : Math.min(most, PART);
+    }
+
+    /** How alike two names are, for a link: the same name, one with a word
+        more, or a slip of it, "Petterson" for "Pettersson", if the library has
+        nobody called so. "Berglund" is no slip for "Berg", nor "Persson" for
+        "Petersson": their works are not the cited one's, and only offered. */
+    function likeOne(a, b) {
+      const how = similar(a, b);
+      if (how === 1 || how <= PART) return how;
+      const slip = level.free || !a.forms.some((x) => called.has(x));
+      return a.forms.some((x) => b.forms.some((y) => x.startsWith(`${y} `) || y.startsWith(`${x} `) || (slip && isSlip(x, y)))) ? how : PART;
+    }
+
+    /** Whether the names of both are the same but for a slash: "OECD/NEA" and an item by OECD and NEA. */
+    function slashed(cited, p) {
+      if (!p.slash && !cited.some((n) => n.parts)) return false;
+      const [own, its] = [cited, p.names].map((names) => names.flatMap((n) => n.parts || [n.folded]));
+      return own.length === its.length && own.every((s) => its.some((t) => nameSimilarity(s, t) >= 0.9));
+    }
+
+    /** The capitals a cited author may be an acronym in: "SMHI", and both "USEPA" and "EPA" for "U.S. EPA". */
+    const capitalsOf = (name, alias) => {
+      const state = /^(U)\.?\s?([SK])\.?\s(\p{Lu}{2,})$/u.exec(name);
+      return [alias, /^\p{Lu}{2,}$/u.test(name) ? name : '', ...(state ? [state.slice(1).join(''), state[3]] : [])].filter(Boolean);
+    };
+
+    /** Whether an acronym has the letters of a person's name and no more: "DOE 2002" and a work by T. Doe. */
+    const inCapitals = (name, p) => name.length <= 4 && isAcronym(name) && !!p.given && !isAcronym(p.names[0].raw);
+
+    /** How the cited authors (asCompared) fit an item's creators, 0–1. For a
+        link there must be as many: "Jones et al. 2018" is hardly the work of
+        Jones and Marsh, nor "Brown 1999" one by four. */
+    function nameFit(cited, aliases, etAl, p) {
+      const count = p.names.length;
+      const fit = nameLikeness(cited, aliases, etAl, p, likeOne);
+      return level.free || slashed(cited, p) || (etAl ? count > 2 : count === cited.length) ? fit : Math.min(fit, PART);
+    }
+
+    /** ... and by the names alone, `like` saying how alike two are; similar,
+        where the title says that it is the work. */
+    function nameLikeness(cited, aliases, etAl, p, like) {
+      if (slashed(cited, p)) return etAl ? 1 - 0.25 : 1;
+      let n1 = like(cited[0], p.names[0]);
+      if (inCapitals(cited[0].raw, p)) n1 = Math.min(n1, PART);
+      for (const a of capitalsOf(cited[0].raw, aliases[0])) {
+        if (p.acronyms.has(a) || (p.names[0].folded === fold(a) && !inCapitals(a, p))) n1 = 1;
       }
       const count = p.names.length;
       if (etAl) {
         // "Smith, Jones, et al.": Jones is named to tell this work from another of Smith's.
-        const second = authors.length > 1 && count > 1 ? nameSimilarity(fold(authors[1]), p.names[1].folded) : 1;
-        return n1 - (count === 1 ? 0.25 : count === 2 ? 0.08 : 0) - (second < 0.85 ? 0.2 : 0);
+        const second = cited.length > 1 && count > 1 ? like(cited[1], p.names[1]) : 1;
+        const fit = n1 - (count === 1 ? 0.25 : count === 2 ? 0.08 : 0);
+        return second < 0.85 ? fit - 0.2 : second <= PART ? Math.min(fit, PART) : fit;
       }
-      if (authors.length === 1) return n1 - (count === 2 ? 0.06 : count > 2 ? 0.04 : 0);
-      const n2 = count > 1 ? nameSimilarity(fold(authors[1]), p.names[1].folded) : 0;
-      return 0.7 * n1 + 0.3 * n2 - 0.04 * Math.min(2, Math.abs(count - authors.length));
+      if (cited.length === 1) return n1 - (count === 2 ? 0.06 : count > 2 ? 0.04 : 0);
+      const n2 = count > 1 ? like(cited[1], p.names[1]) : 0;
+      const fit = 0.7 * n1 + 0.3 * n2 - 0.04 * Math.min(2, Math.abs(count - cited.length));
+      // "Andersson and Nilsson 2009" is not by Andersson and Persson, however much the whole is alike
+      const theirs = like === similar || cited.slice(1, count).every((n) => p.names.some((its, k) => k > 0 && like(n, its) > PART));
+      return theirs ? fit : Math.min(fit, PART);
     }
 
-    /** Distance in years; 0 when both are undated, null when unknown. */
+    /** Whether the first author may be the item's, by a part of a name or by its letters only. */
+    const byPart = (cited, p) => (!cited[0].parts !== !p.names[0].parts && !slashed(cited, p)) || inCapitals(cited[0].raw, p);
+
+    /** Distance in years; 0 when both are undated, null when unknown. Of two
+        years in one reference, "Freud 1900/1953", the nearer counts. */
     function yearDistance(ref, p) {
       if (!ref.yearKey) return null; // "SKBdoc 1175208" says nothing of its year
-      if (/^\d{4}$/.test(ref.yearKey)) return p.year === null ? null : Math.abs(Number(ref.yearKey) - p.year);
+      if (/^\d{4}$/.test(ref.yearKey)) return p.year === null ? null : Math.min(...yearsOf(ref).map((y) => Math.abs(Number(y) - p.year)));
       if (ref.yearKey === 'nd') return p.year === null ? 0 : null;
       return p.year === null || p.year >= new Date().getFullYear() - 2 ? 0 : null; // in press, unpublished
     }
 
-    /** Share of the item's title words found in the reference-list entry. */
-    function entryFit(entryWords, p) {
-      if (!entryWords || p.title.size < 2) return null;
-      let hit = 0;
-      for (const w of p.title) if (entryWords.has(w)) hit++;
-      return hit / p.title.size;
+    /** Share of the item's title words found in the reference-list entry
+        (wordsOfEntry). A title of one word says nothing when it is there, but
+        something when it is not. With the item's number in the entry, "KBS TR
+        99", the title may be in another language. And where a part of the
+        words is there, the entry's own title decides: with less than half of
+        it in the item's, that is another work on the same thing. */
+    function entryFit(entry, p) {
+      if (p.title.size < 2) return entry.text.includes(fold(p.item.title || '')) ? null : 0;
+      const shared = (some, others) => [...some].filter((w) => others.has(w)).length / some.size;
+      const fit = shared(p.title, entry.all);
+      if (fit >= 0.7) return fit;
+      const number = fold((p.item.csl && p.item.csl.number) || '');
+      if (/\p{L}.*\d/u.test(number) && ` ${entry.text} `.includes(` ${number} `)) return Math.max(fit, OTHER_TITLE);
+      return fit < OTHER_TITLE || entry.own.size < 4 || shared(entry.own, p.title) >= 0.5 ? fit : 0;
     }
 
     /** Items that cannot be the work a number names: any with another SKB
@@ -231,6 +355,28 @@
       return false;
     }
 
+    /** The items whose first creator a cited name may be. */
+    function poolOf(name, alias) {
+      const pool = new Set();
+      for (const c of initialsOf(name)) for (const p of byInitial.get(c) || []) pool.add(p);
+      for (const a of capitalsOf(name.raw, alias)) for (const p of byAcronym.get(a) || []) pool.add(p);
+      return pool;
+    }
+
+    /** Whether the library has a work of the year by just the authors of
+        `ref`. The finder asks it whose names are before a year. */
+    function knows(ref) {
+      if (!ref.authors.length || !ref.yearKey) return false;
+      const cited = ref.authors.map(asCompared);
+      for (const p of poolOf(cited[0], (ref.aliases || [])[0])) {
+        const count = p.names.length;
+        if (yearDistance(ref, p) !== 0 || (ref.etAl ? count < Math.max(2, cited.length) : cited.length > 1 && count !== cited.length)) continue;
+        const first = (similar(cited[0], p.names[0]) === 1 && !inCapitals(cited[0].raw, p)) || capitalsOf(cited[0].raw, (ref.aliases || [])[0]).some((a) => p.acronyms.has(a));
+        if (first && cited.slice(1).every((n, k) => similar(n, p.names[k + 1]) >= 0.9)) return true;
+      }
+      return false;
+    }
+
     /** The entries of the reference list that `ref` is or may be. */
     const entriesOf = (ref) => ref.entries || (ref.entry ? [ref.entry] : []);
 
@@ -245,21 +391,22 @@
         yearRef = ref.entry;
       }
       if (!authors.length) return [];
-      const name1 = fold(authors[0]);
-      if (!name1) return [];
-      const pool = new Set(byInitial.get(Array.from(name1)[0]) || []);
-      for (const a of [aliases[0], authors[0]]) for (const p of byAcronym.get(a) || []) pool.add(p);
-      const entries = entriesOf(ref).map((e) => titleWords(e.text));
-      // "Vallery C", "C. Vallery": the initial written beside the name against the given name
-      const initial = ref.num === null ? Array.from(fold((ref.initials && ref.initials[0]) || ref.given || ''))[0] || '' : '';
+      const cited = authors.map(asCompared);
+      if (!cited[0].folded) return [];
+      const pool = poolOf(cited[0], aliases[0]);
+      const entries = entriesOf(ref).map((e) => wordsOfEntry(e.text));
+      // "Vallery C", "C. Vallery", "Vallery CD": the initial written beside the name against the given name
+      const initial = ref.num === null ? Array.from(fold((ref.initials && ref.initials[0]) || ref.given || initialsIn(authors[0])))[0] || '' : '';
       const out = [];
       for (const p of pool) {
         if (ruledOut(ref, p)) continue;
-        let name = nameFit(authors, aliases, ref.etAl, p);
-        if (initial && p.given) name += p.given === initial ? 0.03 : -0.15;
+        const given = initial && p.given ? (p.given === initial ? 0.03 : -0.15) : 0;
+        const fit = nameFit(cited, aliases, ref.etAl, p);
+        let name = fit + (fit > PART ? given : Math.min(0, given)); // (an initial makes no link of what is only to be offered)
         if (name < level.name - 0.12) continue;
-        const fits = entries.map((words) => entryFit(words, p)).filter((f) => f !== null);
+        const fits = entries.map((entry) => entryFit(entry, p)).filter((f) => f !== null);
         const e = fits.length ? Math.max(...fits) : null;
+        if (e !== null && e >= 0.7) name = Math.max(name, byPart(cited, p) ? level.name : nameLikeness(cited, aliases, ref.etAl, p, similar) + given);
         const bonus = e === null ? 0 : e >= 0.7 ? 0.06 : e < 0.25 ? -0.06 : 0;
         out.push({ item: p.item, name, dy: yearDistance(yearRef, p), entry: e, conf: Math.max(0, Math.min(1, name + bonus)) });
       }
@@ -281,17 +428,43 @@
       if (e.report && e.report !== ref.report) tries.push(['report', e.report, true]);
       if (e.designation && !ref.designation) tries.push(['designation', designationKey(e.designation), true]);
       const fitsEntry = (p) => {
-        if (!e.authors || !e.authors.length || !p.names.length) return true;
-        if (nameFit(e.authors, [], false, p) < level.name - 0.12) return false;
+        if (!e.authors || !e.authors.length) return true;
+        if (!p.names.length) { const fit = entryFit(wordsOfEntry(e.text), p); return fit === null || fit >= OTHER_TITLE; } // (the number of the book a chapter is in)
+        if (nameLikeness(e.authors.map(asCompared), [], false, p, similar) < level.name - 0.12) return false;
         const dy = yearDistance(e, p);
         return dy === null || dy <= tolerance;
       };
       for (const [by, key, fromEntry] of tries) {
         const hits = ((by === 'report' ? byReport : byDesignation).get(key) || [])
           .filter((p) => !fromEntry || fitsEntry(p)).sort((a, b) => a.item.itemId - b.item.itemId);
-        if (hits.length) return carrying(ref, hits.map((p) => p.item), by);
+        const own = by === 'report' && !fromEntry && ref.dated ? hits.filter((p) => isBy(ref, p)) : hits;
+        if (own.length) return carrying(ref, own.map((p) => p.item), by);
+        if (hits.length) return disputed(ref, hits.map((p) => p.item), by);
       }
       return null;
+    }
+
+    /** Whether a report may be by the author named with its number: all are
+        SKB's, whoever wrote them, and one without an author may be anyone's. */
+    const SKB = /^SKB$|k[äa]rnbr[äa]nslehantering|nuclear fuel and waste management/iu;
+    function isBy(ref, p) {
+      const cited = asCompared(ref.authors[0]);
+      const names = [...p.names, ...(p.item.authors.length ? p.item.editors.map(asCompared) : [])];
+      return !names.length || SKB.test(cited.raw) || names.some((n) => similar(cited, n) >= level.name - 0.12) || nameFit([cited], ref.aliases || [], false, p) >= level.name - 0.12;
+    }
+
+    /** "(Sandell et al. 2013, R-13-36)", where others wrote R-13-36: the name
+        or the number is a slip, and which of them only the reader can tell.
+        What each leads to is offered, first what fits the name and the year. */
+    function disputed(ref, numbered, by) {
+      const named = byName(Object.assign({}, ref, { report: '' }));
+      const its = carrying(ref, numbered, by).candidates;
+      const others = first(named.candidates.filter((c) => !numbered.includes(c.item)), 4);
+      const fits = others.length > 0 && (named.status === 'matched' || named.status === 'ambiguous');
+      return {
+        ref, status: fits ? 'ambiguous' : 'possible', item: fits ? others[0].item : null, confidence: 0, candidates: fits ? [...others, ...its] : [...its, ...others],
+        note: `The item with the number ${ref.report} is by other authors than the citation names.`,
+      };
     }
 
     // The items each title word is in, for finding a title in the library.
@@ -334,11 +507,11 @@
       const e = ref.entry;
       if (!e) return nothing(ref);
       if (titleCache.has(e.text)) return Object.assign({}, titleCache.get(e.text), { ref });
-      const words = titleWords(e.text);
+      const entry = wordsOfEntry(e.text);
       const scored = [];
       for (const p of prepared) {
         if (p.title.size < 3) continue;
-        const fit = entryFit(words, p);
+        const fit = entryFit(entry, p);
         if (fit < 0.5) continue;
         const dy = p.year === null || !/^\d{4}$/.test(e.yearKey) ? null : Math.abs(p.year - Number(e.yearKey));
         scored.push({ item: p.item, entry: fit, dy, conf: fit });
@@ -407,7 +580,6 @@
      * best one offered, the entry has: with too little of it that item is
      * another work, whoever wrote it and when.
      */
-    const OTHER_TITLE = 0.34; // no more than chance and a common subject put in an entry
     function judgedByTitle(ref, result) {
       const { entry } = ref;
       if (!entry || titleWords(entry.text).size < 4) return result; // nothing to judge by
@@ -532,7 +704,12 @@
       return { ref, status: 'possible', item: null, confidence: 0, candidates, note };
     }
 
-    return { match };
+    /** The names of two words or more that are not of a person: for the
+        finder, to read them as they are, "Sveriges geologiska undersökning". */
+    const organisations = [...new Set(library.flatMap(({ csl }) => ['author', 'editor'].flatMap((role) => (csl && csl[role]) || []))
+      .map((c) => c.literal || (c.given ? '' : c.family) || '').filter((s) => /\S\s+\S/u.test(s)))];
+
+    return { match, knows, organisations };
   }
 
   /* ---------------------------------------------------------------------

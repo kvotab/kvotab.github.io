@@ -7,17 +7,18 @@ citations, as tracked changes in the document itself.
 | --- | --- | --- |
 | `test-file.js` | what a file is by its first bytes, whatever its name: the two the page wants, Zotero's backups and what SQLite keeps beside a database, and what is said of an older Word file, one with a password, a web page saved under the name of a document, one cut short and a dozen others; the directory of a zip file, also with fields of 64 bits | Node |
 | `test-numbers.js` | raised numbers and numbers in round brackets: which are citations and which a power, a unit, an isotope, a count, an equation or the mark of a note; how a list entry's number may be written; and whole documents, for which the way they cite is found out | Node |
-| `test-parse.js` | the citation finder on 156 paragraphs written out by hand -- parenthetical, narrative, numbered, nested and bare citations, years and locators, the words kept around references, what is not a citation, and SKB's forms: report numbers, designations ("SSMFS 2008:37"), initials after a name -- with what of them is put aside and why: a date in figures, a program with its year, a word of the sentence, a year still to come, a number the list has nothing near; the surnames that are words as well ("He et al. 2019"), and what the user says is a citation or is none; then reference-list entries with their report numbers, abbreviated names, headings, and whole documents with SKB's two-part list; the user's list of abbreviated names -- how each line is read, and a listed name found in running text in bold or written as listed, not in a heading, a field's result or another citation, nor alone on its line; and an entry's number where Word gives it and the text does not have it, the entries nothing cites, and those nearest to a reference that has none | Node |
-| `test-match.js` | Jaro–Winkler against Winkler's published values; the matcher on a small library: folding, co-authors and "et al.", acronyms, year tolerance, the reference list settling a choice, numbered and undated references, the three strictness levels; on a second, SKB library: report numbers and designations in items' numbers and titles, a number no item has, another regulation of the same year, an entry's number settling "SKB 2011", abbreviated names, initials; names from the user's list by report number (SKB's alone when the list says so), designation, item key or URI, author and year, or title words; and, as the page asks for it, the title in the reference list: an item by the right name and year with another title is offered and not linked, the title under another name or year is found, and of several entries that a citation fits each is offered | Node |
+| `test-parse.js` | the citation finder on 286 paragraphs written out by hand -- parenthetical, narrative, numbered, nested and bare citations, those between slashes and in running text, years and locators, the words kept around references, names of every kind, what is not a citation, and SKB's forms: report numbers, designations ("SSMFS 2008:37"), initials after a name -- with what of them is put aside and why: a date in figures, a program with its year, a word of the sentence, a year still to come, a number the list has nothing near; who the authors are where it is not plain, as the reference list, the rest of the text and the library tell; the surnames that are words as well ("He et al. 2019"), and what the user says is a citation or is none; then reference-list entries with their report numbers, abbreviated names, headings, and whole documents with SKB's two-part list; the user's list of abbreviated names -- how each line is read, and a listed name found in running text in bold or written as listed, not in a heading, a field's result or another citation, nor alone on its line; and an entry's number where Word gives it and the text does not have it, the entries nothing cites, and those nearest to a reference that has none | Node |
+| `test-match.js` | Jaro–Winkler against Winkler's published values; the matcher on a small library: folding, co-authors and "et al.", acronyms and names written in more than one way, which names and how many of them a link asks for, year tolerance, the reference list settling a choice, numbered and undated references, the three strictness levels; on a second, SKB library: report numbers and designations in items' numbers and titles, a number no item has, another regulation of the same year, an entry's number settling "SKB 2011", abbreviated names, initials, a report number beside the name of somebody else; names from the user's list by report number (SKB's alone when the list says so), designation, item key or URI, author and year, or title words; and, as the page asks for it, the title in the reference list: an item by the right name and year with another title is offered and not linked, the title under another name or year is found, and of several entries that a citation fits each is offered | Node |
 | `test-entry.js` | an entry of a reference list taken apart -- 27 of them, reports, articles, books, chapters, meeting papers, laws and web pages, in the forms real lists have -- and the CSL-JSON made of them for Zotero to import | Node |
 | `test-choices.js` | a decision: what it means when the library is another one, when it no longer holds, the way back from it one step at a time, and which of those kept are used for a document, offered for it, or neither | Node |
+| `test-field.js` | what a citation in the copy tells Zotero: the places, with the hyphen of "Figure 3-64" told from the dash between two pages; the words around a work; a work cited twice; when a style is told not to sort; and a part of the document in UTF-16 | Node |
 | `test-ui-files.js` | the page script's twelve files against the rules they share (`../../resources/tests/ui-files.js`): what each takes and gives, that every action in the markup is registered, that nothing is left unused | Node |
-| `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes; opening a database as both pages do (`openDatabase`, which closes an SQLite file that is not Zotero's), what the box under it says about the `-wal` (`walStatus`), the citable libraries and the values of the scope list; the items a Zotero citation field names, as both pages read them (`readCitationField`) | Node |
+| `test-zotero.js` | reading `zotero.sqlite`, the `-wal` replay (clean, torn, foreign, empty), URIs, CSL-JSON, collections and scopes; opening a database as both pages do (`openDatabase`, which closes an SQLite file that is not Zotero's), what the box under it says about the `-wal` (`walStatus`), a date without a year, the citable libraries and the values of the scope list; the items a Zotero citation field names, as both pages read them (`readCitationField`) | Node |
 | `test-ui.py` | the page in Chrome, in sixteen parts (below) | Python `websockets`, Chrome |
-| `test-copy.py` | the copy it saves, and what else it gives out and takes back, in sixteen parts (below) | the same |
+| `test-copy.py` | the copy it saves, and what else it gives out and takes back, in seventeen parts (below) | the same |
 | `test-random.py` | the page under a visitor who does things at random (below) | the same |
 
-    for t in file numbers parse match entry choices zotero ui-files; do node zoterify/tests/test-$t.js; done
+    for t in file numbers parse match entry choices zotero field ui-files; do node zoterify/tests/test-$t.js; done
     python3 zoterify/tests/test-ui.py                # all of it, or
     python3 zoterify/tests/test-ui.py review keep    # the parts named
     python3 zoterify/tests/test-copy.py
@@ -73,12 +74,13 @@ the server's.
 
 | part | what it checks |
 | --- | --- |
-| `check` | `zoterify-check.js`, which reads a copy again before it is saved: copies with a fault put into them -- a part gone or changed by one letter, a word or a space changed, a run in bold that was not, another's change accepted, a link that leads elsewhere, a table made wider, a citation of another work or with other words, two changes with one id, a comment without its place -- each found and said for what it is; and files that are unusual and sound, which pass |
+| `check` | `zoterify-check.js`, which reads a copy again before it is saved: copies with a fault put into them -- a part gone or changed by one letter, a word or a space changed, a run in bold that was not, another's change accepted, a link that leads elsewhere, a table made wider, a citation of another work or page or with other words, two changes with one id, a comment without its place -- each found and said for what it is; and files that are unusual and sound, which pass |
 | `held` | a copy that does not pass its check: not saved, said why, nothing left in a place chosen for it, and given when it is asked for all the same; a check that breaks down counts as a fault |
 | `saved` | the tab Saved: what was done, what is to be done in Word now, what stayed text and why; when the copy is no longer what one would get; Save again; a document with macros |
 | `place` | *Save the document as…*: written there, never over the document itself, nor over one with the same in it; a place that cannot be written to; nothing to write |
 | `numbers` | raised numbers and numbers in round brackets found out, shown, written and chosen by hand; two kinds of numbers in one document |
 | `apart` | citations in text boxes, headers and footers: told of everywhere, not converted, and their boxes untouched |
+| `told` | the places and the words of a citation whole in the copy, and the time of a change; documents as others write them: a citation that Zotero keeps as a bookmark, a part in UTF-16, a list whose numbers come from a list style, characters that take two units where a comment is cut short |
 | `looked` | the links looked over, one by one and many at once, sorted and filtered; two references that go to one item |
 | `again` | Undo and Redo, several at once, *Leave all as text*, and the keys that work everywhere, also with the keyboard in a box |
 | `kept` | what the browser keeps: listed, forgotten, put back; the setting taken off here or in another window; a browser that keeps nothing; the question when the page is left with decisions that are nowhere else |
@@ -302,6 +304,55 @@ text boxes, headers and footers:
 - **Speed.** Analysed in 0.5 to 2.4 s. The longest text there was, 99,000
   paragraphs and 937,000 runs in 119 MB of XML, takes 8 to 14 s to open, 10 to
   analyse, and 35 to write, check and save.
+
+On 2027-01-02, when a citation came to be written so that Zotero's Refresh
+prints it as it was typed, and the finder and the matcher had been gone through
+for citations not found and links to the wrong work, on the 127 Word documents
+with citations on one computer and the same library, the page before and after
+side by side:
+
+- **What Refresh prints.** Zotero's own engine, taken out of the program and run
+  in an empty page with SKB's style for reports in English, was given each of
+  the 1,460 citations that have a place or words in them: all 789 places and all
+  955 pieces of text come out as they were typed. Of what the page before wrote,
+  205 places such as "Figure 3-64" came out as a range, "figs 3–64", five
+  "Table 7-11a" as "7–11 a" and nine two places run together, "8.3.29.2.2"; 595
+  lost the comma before words such as "Equation C.12"; and in ten, such as "(A,
+  cited in B)", the style could put the works the other way round.
+- **What is found.** 10,489 references, before that 10,145: most of those new
+  stand between slashes, as SKB's reports once had them. Every work of the
+  library written out as a citation and read back: 14,623 of 14,855 come back
+  with the same names and year, before that 14,589.
+- **Links.** 5,670 references lead to an item without a question, before that
+  5,563, and 42 that were two, "Smith 2013 #R-13-36", are one of them now. 56
+  links, of 29 citations, are not made any more, but the item offered, and in
+  one case another is linked: it has other authors than the citation, or another
+  number of them, or the title in the reference list is another, or the name and
+  the report number are of two works. All were looked at, and each of the 5,670 was held against its item:
+  where names, year or title differ, it is by a slip, a shortened title or a
+  translated one.
+- **Accuracy.** Of the 758 references whose items are known, 744 lead to the
+  right one unasked, 8 have it in a choice and one gets no item; five are the
+  R-19-20 record. The page before that day, scored the same way: 743, 8, one
+  and five, and one not found.
+- **The copy.** 119 documents of up to 11 MB, 7,388 references, 3,460 citations
+  written: each copy passed the page's own check, and `docx_read.py` read each of
+  192,538 paragraphs the same with the page's changes rejected, and but for one
+  with them accepted: there a line break inside a citation is a space in
+  Zotero's. Of 66 copies the document, the notes and the comments were held
+  against the schemas of ISO/IEC 29500, without what only later versions of Word
+  know: nothing that is not in the original.
+- **Safari's engine** finds and links the same in all 127 documents (its `jsc`,
+  which needs no page), and the parts of both browser tests that can run there
+  pass.
+- **Speed.** Finding and matching in the three longest takes 9 % fewer
+  instructions than before.
+
+To hear what Zotero prints: `citeproc.js` and its locales are in
+`Contents/Resources/app/omni.ja` of the program, a zip file, and a style is a
+file in the folder `styles` beside the library. `new CSL.Engine(sys, style)` in
+an empty page, and `processCitationCluster` with what
+`ZFDocx.citationInstruction` gives. Neither is to be put in this repository.
 
 To repeat the comparison of links: serve the page as committed beside the new
 one, give both the same document and library, and compare the place, the label

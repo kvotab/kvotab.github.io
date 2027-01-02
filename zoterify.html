@@ -51,7 +51,7 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./zoterify/css/zoterify.css?v=20261226">
+  <link rel="stylesheet" href="./zoterify/css/zoterify.css?v=20270102">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
 </head>
@@ -366,8 +366,8 @@
                   <li><b>choose</b> — several items fit equally well (the same authors twice in a year, say);
                     pick one;</li>
                   <li><b>year differs</b> — the authors fit an item a year or two off; confirm it or not;</li>
-                  <li><b>possible</b> — only looser fits, of any year, or the title in the reference list under
-                    another name or year;</li>
+                  <li><b>possible</b> — only looser fits, of any year: a name nearly the same, or more or fewer
+                    authors than are named; or the title in the reference list under another name or year;</li>
                   <li><b>not found</b> — search the library and pick an item yourself, or leave it as text.</li>
                 </ul>
                 Work through them under <em>To review</em>, or in the text itself under <em>Document</em>.</li>
@@ -443,7 +443,7 @@
             <h3 id="help-found">What is found</h3>
             <p>Author–year citations in parentheses, with any number of references separated by semicolons or
               commas — “(Smith, 2020; Jones et al. 2019, p. 4)”, “(Andersson 2010, Berglund and Lindborg 2017)”;
-              further years of the same authors — “(Smith 2019, 2020a, b)”; undated and forthcoming works —
+              further years of the same authors — “(Smith 2019, 2020a, b)”, “(Jones 2020a–c)”; undated and forthcoming works —
               “(SKB, n.d.)”, “(Jones, in press)”, “(Nilsson u.å.)”; organisations — “(Svensk
               Kärnbränslehantering AB 2010)”, “(Intergovernmental Panel on Climate Change (IPCC) 2022)”.
               Narrative citations — “Smith (2020)”, “Öhman et al. (2014)”, “Smith &amp; Jones (2020, s. 12)” —
@@ -451,6 +451,13 @@
               A table cell that holds nothing but a citation. Citations inside a parenthesis of prose, as in
               “(see Annex D of Publication 100 (ICRP, 2006))”, are found on their own. And numbers that cite:
               see the next section.</p>
+            <p>Other brackets than round ones do as well: slashes, as SKB’s older reports have them, “/Smith 2002/”,
+              and square ones, “[Smith 2002]”. In running text a citation without any is found when it has “et al.” —
+              “as Smith et al. 2019 show” — and one of two names, “Smith and Jones 2019”, when the reference list has
+              the work. The year then becomes the citation, as in “Smith et al. (2019)”.</p>
+            <p>Where the authors begin is not always plain: in “In southern Sweden, Smith and Jones (2020)” the place is
+              none of them, and “the Ministry of the Environment (2010)” is one name. The reference list tells, and
+              without it the rest of the text and your library.</p>
             <p>The forms of SKB’s reports too. A report number — “(SKB TR-11-01)”, “SKB (R-09-20)”, “(SKB
               TR-10-52, Section 3.2)”, “(SKBdoc 1175208)” — is looked up in the items’ <em>Report Number</em>;
               in running text, “SKB TR-11-01” keeps “SKB” as text and the number becomes the citation. A
@@ -458,13 +465,15 @@
               1936:1999)” — is looked up in the items’ number and title; the number after the colon names the
               regulation, so it is not read as a page. A work cited by a number that no item carries is never
               linked: another SSMFS of 2008 is not SSMFS 2008:37. Offered for it are an item of the same name and
-              year that has no number, and one with the title that its entry gives. A name entered under
+              year that has no number, and one with the title that its entry gives. Where an author is named with
+              the number — “(Jones et al. 2010, R-09-20)” — and the report of that number is by others, one of the
+              two is a slip: the works of both are offered, and none is linked. A name entered under
               “References with abbreviated names” — “(Data report, Section 6.1)” — is found through its entry.
               Initials after a name, “Vallery C (2001)”, choose between two authors of one surname, and
               “Aquilonius (ed) (2010)” is read with its editor’s mark.</p>
 
             <h3 id="help-numbers">Numbers that cite</h3>
-            <p>A document may cite by numbers — in square brackets, “[3]”, “[2–4, 7]”; raised, “shown before³”,
+            <p>A document may cite by numbers — in square brackets, “[3]”, “[2–4, 7]”, “[1]–[3]”; raised, “shown before³”,
               “in both.²,⁵”; or in round brackets, “(3)” — that lead to a numbered reference list, whose numbers may
               be typed or Word’s own. The page finds out which of the three it is, by which of them lead to the
               entries of the list, and says so under <em>Matching</em>. Another can be chosen there, under
@@ -510,7 +519,8 @@
               next one after it, and then in the others.</p>
             <p>Each citation is tied to its entry, and the entry decides what the work is. An item whose title is in
               it is taken over its namesakes. An item with another title is not linked, even if the name and the
-              year fit; the entry’s title is then looked for in the whole library, and what has it is offered. An
+              year fit; the entry’s title is then looked for in the whole library, and what has it is offered. A
+              chapter — “In: …” — is not taken for the book it is in. An
               entry’s own report number (“SKB, 2011. … SKB TR-11-01, Svensk Kärnbränslehantering AB.”) settles
               which item “(SKB 2011)” means. When several entries fit a citation and its co-authors do not tell
               them apart, all of them are shown and nothing is linked.</p>
@@ -537,11 +547,16 @@
               there; elsewhere open or drop the folder anew. The works are matched, and your decisions stay.</p>
 
             <h3 id="help-written">What is written</h3>
-            <p>Each citation becomes one Zotero citation with one item per reference, the page, chapter or section
-              as its locator. Nothing in the parenthesis is lost: words that are not a reference — “see”, “cf.”,
-              or a whole clause — become the prefix or suffix of the reference beside them, so Zotero prints them
-              too. A narrative citation keeps the author’s name as text and only the parenthesis becomes a Zotero
-              citation with the author omitted, as Zotero’s own <em>Omit Author</em> does it.</p>
+            <p>Each citation becomes one Zotero citation with one item per reference, the page, chapter, section, figure,
+              table or equation as its locator. Nothing in the parenthesis is lost: words that are not a reference —
+              “see”, “cf.”, or a whole clause — become the prefix or suffix of the reference beside them, so Zotero
+              prints them too, and a work cited twice with two pages is in it twice. A narrative citation keeps the
+              author’s name as text and only the parenthesis becomes a Zotero citation with the author omitted, as
+              Zotero’s own <em>Omit Author</em> does it.</p>
+            <p>A Refresh prints each as the style has it, with the style’s brackets and its words for a page or a
+              figure: “/Smith 2002, Figure 3-4/” may become “(Smith, 2002, fig. 3-4)”. A style may also sort the works
+              of a citation. Where their order says something, as in “(Smith 2019, cited in Jones 2018)”, Zotero is told
+              to keep it.</p>
             <p id="help-names-kept">A citation by abbreviated name keeps its text. No citation style prints the name, so a Refresh
               would turn “the Data report” into “the (SKB 2010)”. Instead the citation is marked the way Zotero
               marks one whose text you edited in Word and chose to keep: Refresh leaves it as written, and the
@@ -558,10 +573,11 @@
 
             <h3 id="help-refused">When a citation is not written</h3>
             <p>A citation is written only when every reference in it is resolved. A replacement is also refused when
-              the text runs into a footnote reference, a comment, a picture, a hyperlink or another Word field, a
-              content control, moved text, or a citation that is already a Zotero field. Both are listed under
-              <em>Saved</em>, with the reason. Citations in footnotes and endnotes are converted as well. EndNote
-              and Mendeley citations can be converted to Zotero ones.</p>
+              the text runs into a footnote reference, a comment, a picture, a Word field such as a cross-reference, a
+              content control, moved text, or a citation that is already Zotero’s. Both are listed under
+              <em>Saved</em>, with the reason. A link over the typed citation goes with it: Zotero’s stands without
+              one. Citations in footnotes and endnotes are converted as well. EndNote and Mendeley citations can be
+              converted to Zotero ones.</p>
             <p id="help-boxes">What stands in text boxes, headers and footers is read, and not changed. The citations found there are
               counted as cited when the reference list is checked, and are listed under <em>Reference list</em> and
               <em>Saved</em>: put them in with Zotero, in Word.</p>
@@ -572,8 +588,8 @@
               <li>with the page’s changes rejected it is your document again — every paragraph with its formatting,
                 every table and note, and other people’s changes as they were;</li>
               <li>with them accepted it reads as before, word for word;</li>
-              <li>each new citation shows its text and cites the items it is meant to, and each one that was there
-                before is still there;</li>
+              <li>each new citation shows its text and cites the items it is meant to, with their pages and the words
+                around them, and each one that was there before is still there;</li>
               <li>every comment has its place, and the parts that the page has no business with — pictures, styles,
                 headers — are the same to the last byte.</li>
             </ul>
@@ -719,28 +735,28 @@
       zoterify-ui-*     this page (zoterify-ui-core.js says which file is what)
   -->
   <script src="./vendors/js/jszip-3.10.1.min.js"></script>
-  <script src="./zoterify/js/zoterify-file.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-numbers.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-parse.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-match.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-zotero.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-docx.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-check.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-entry.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-choices.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-keep.js?v=20261226"></script>
+  <script src="./zoterify/js/zoterify-file.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-numbers.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-parse.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-match.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-zotero.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-docx.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-check.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-entry.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-choices.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-keep.js?v=20270102"></script>
   <script src="./resources/js/kvot-info.js?v=20261004a"></script>
-  <script src="./zoterify/js/zoterify-ui-core.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-out.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-cards.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-review.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-views.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-files.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-kept.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-run.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-save.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-export.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui-topics.js?v=20261226"></script>
-  <script src="./zoterify/js/zoterify-ui.js?v=20261226"></script>
+  <script src="./zoterify/js/zoterify-ui-core.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-out.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-cards.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-review.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-views.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-files.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-kept.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-run.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-save.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-export.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui-topics.js?v=20270102"></script>
+  <script src="./zoterify/js/zoterify-ui.js?v=20270102"></script>
 </body>
 </html>

@@ -59,7 +59,7 @@
     const parsed = ZFParse.parseDocument(run.paras, {
       names: run.names, aside: new Set(book.keysRead('aside')), cited: new Set(book.keysRead('cited')),
       // What was found out the first time stays: a decision about one citation does not change what the others are.
-      numbers: run.style || run.options.numbers, coded: run.kept.length > 0,
+      numbers: run.style || run.options.numbers, coded: run.kept.length > 0, library: run.matcher,
     });
     run.style = parsed.style;
     const works = new Map();
@@ -92,14 +92,18 @@
   }
 
   /** The citations in text boxes, headers and footers. Of numbers those in square brackets, where the text cites so. */
-  function citedApart({ boxes, names, style }, parsed) {
-    const found = ZFParse.parseDocument(boxes.map((b) => ({ text: b.text })), { names, numbers: 'none' }).groups
+  function citedApart({ boxes, names, style, matcher }, parsed) {
+    const found = ZFParse.parseDocument(boxes.map((b) => ({ text: b.text })), { names, numbers: 'none', library: matcher }).groups
       .map((g) => ({ box: g.para, at: g.start, text: g.text, cites: g.refs.map((ref) => [ref.authors[0], ref.yearKey]) }));
     const numbered = new Map(style === 'square' ? parsed.lists.flatMap((l) => l.entries).filter((e) => Number.isInteger(e.num)).map((e) => [e.num, e]) : []);
     if (numbered.size) {
       boxes.forEach((b, box) => {
         for (const m of b.text.matchAll(/\[(\d{1,3}(?:\s?[,;–-]\s?\d{1,3})*)\]/gu)) {
-          const entries = m[1].split(/\D+/u).map((n) => numbered.get(Number(n)));
+          const nums = m[1].split(/[,;]/u).flatMap((part) => { // "4–6" is three
+            const [from, to] = part.split(/[–-]/u).map(Number);
+            return Array.from({ length: Math.max(1, Math.min(300, (to || from) - from + 1)) }, (_, k) => from + k);
+          });
+          const entries = nums.map((n) => numbered.get(n));
           if (entries.every(Boolean)) found.push({ box, at: m.index, text: m[0], cites: entries.map((e) => [e.authors[0], e.yearKey]) });
         }
       });

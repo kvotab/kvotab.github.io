@@ -476,8 +476,9 @@
      Items
      --------------------------------------------------------------------- */
 
+  /** The year of a Zotero date; "0000-00-00 in press" has none. */
   function extractYear(dateStr) {
-    const m = /(?<![\p{L}\p{N}_])(\d{4})(?![\p{L}\p{N}_])/u.exec(dateStr || '');
+    const m = /(?<![\p{L}\p{N}_])(\d{4})(?![\p{L}\p{N}_])/u.exec((dateStr || '').replace(/^0000-\d\d-\d\d\s*/u, ''));
     return m ? m[1] : '';
   }
 

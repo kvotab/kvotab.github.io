@@ -19,7 +19,7 @@
   // What this file uses of the files before it.
   const {
     // zoterify-ui-core.js
-    $, esc, state, plural, clip, STATUS, NUMBER_STYLES, RESOLVED, TO_DECIDE, stand, workOf, worksInOrder, counts,
+    $, esc, state, plural, cut, clip, STATUS, NUMBER_STYLES, RESOLVED, TO_DECIDE, stand, workOf, worksInOrder, counts,
     // zoterify-ui-cards.js
     numberOf, workAt, itemLine, itemText, textHtml, spanOf, placeButton, nameTag, howFound, restsOn, cardHtml, asideHtml, makeCard,
     // zoterify-ui-review.js
@@ -218,7 +218,11 @@
      Resolved and All citations
      --------------------------------------------------------------------- */
   /** Whether a row's text has all the words of a filter. */
-  const hasWords = (text, filter) => { const t = ZFParse.fold(text); return ZFParse.fold(filter).split(' ').every((w) => t.includes(w)); };
+  const hasWords = (text, filter) => {
+    const t = ZFParse.fold(text);
+    // ("[1]" as it is typed: without its brackets it is in every year of this century)
+    return filter.split(/\s+/u).every((w) => (/[[\]]/u.test(w) ? text.includes(w) : ZFParse.fold(w).split(' ').every((x) => t.includes(x))));
+  };
 
   /** A select's options, with how many rows each leaves: [[value, label, n]]. */
   function setOptions(id, options, value) {
@@ -314,7 +318,7 @@
 
   /** Links marked as looked over, or not. */
   const leftToLook = () => { const n = linkedWorks().filter((l) => !l.looked).length; return n ? `${plural(n, 'link')} left to look over.` : 'Every link has been looked over.'; };
-  const seenEntry = ({ work, s }) => ({ key: work.key, how: 'seen', label: work.label, uri: s.item.uri, what: itemText(s.item).slice(0, 200) });
+  const seenEntry = ({ work, s }) => ({ key: work.key, how: 'seen', label: work.label, uri: s.item.uri, what: cut(itemText(s.item), 200) });
   function look(el) {
     const work = workAt(el);
     if (el.checked) state.book.decide(seenEntry({ work, s: stand(work) })); else state.book.unsee([work.key], work.label);
@@ -345,6 +349,7 @@
     const statuses = run.parsed.refs.map((r) => standing.get(r.key).status);
     setOptions('zfAllKind', [['', 'All states', statuses.length], ...ALL_STATES.map(([id, label, is]) => [id, label, statuses.filter(is).length]).filter(([, , n]) => n)], filter.state);
     const is = (ALL_STATES.find(([id]) => id === $('zfAllKind').value) || [])[2];
+    if (!run.works.has(filter.work)) filter.work = ''; // one of another document
     const rows = [];
     run.parsed.refs.forEach((ref, i) => {
       const work = workOf(i);
@@ -352,7 +357,8 @@
       if (is && !is(s.status)) return;
       const [label, tone] = STATUS[s.status];
       const best = s.item || (s.status === 'left' || STATUS[s.status][1] === 'none' ? null : work.result.candidates[0] && work.result.candidates[0].item);
-      if (filter.text && !hasWords(`${run.labels[run.parsed.groups[ref.group].para]} ${work.label} ${label} ${itemText(best)}`, filter.text)) return;
+      if (filter.work && ref.key !== filter.work) return;
+      if (filter.text && !filter.work && !hasWords(`${run.labels[run.parsed.groups[ref.group].para]} ${work.label} ${label} ${itemText(best)}`, filter.text)) return;
       const plain = ref.at && ref.bold === false ? ' <span class="zf-kind">not in bold</span>' : '';
       rows.push({
         sort: { where: i, ref: work.label, state: label, item: itemText(best) },
@@ -474,6 +480,7 @@
 
   function filterChanged(which, part, value) {
     state.filters[which][part] = value;
+    if (part === 'text') state.filters[which].work = '';
     if (which === 'linked') renderLinked(); else renderAllTab();
   }
 
@@ -488,8 +495,10 @@
       cardKey(ev, stepBy);
     },
     'zf:allOf': (ev, el) => {
-      Object.assign(state.filters.all, { text: workAt(el).label, state: '' });
-      $('zfAllText').value = state.filters.all.text;
+      // Of this work alone: the words "Smith 2020" are in "Smith 2020a" too.
+      const { key, label } = workAt(el);
+      Object.assign(state.filters.all, { text: label, state: '', work: key });
+      $('zfAllText').value = label;
       state.drawn.delete('all');
       ui.showTab('all', true);
     },

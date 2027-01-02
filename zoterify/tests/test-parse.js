@@ -98,21 +98,21 @@ const CASES = [
   ['(se även Nilsson 2019)', [['parenthesis', '(se även Nilsson 2019)', 'Nilsson 2019 <se även>']]],
   ['(see Garcia & Lopez, 2021; Brown 2019)', [['parenthesis', '(see Garcia & Lopez, 2021; Brown 2019)', 'Garcia & Lopez 2021 <see>', 'Brown 2019']]],
   ['(Smith 2020, emphasis added; see also Jones 2021, p. 3)',
-    [['parenthesis', '(Smith 2020, emphasis added; see also Jones 2021, p. 3)', 'Smith 2020 >emphasis added<', 'Jones 2021 @page:3 <see also>']]],
+    [['parenthesis', '(Smith 2020, emphasis added; see also Jones 2021, p. 3)', 'Smith 2020 >, emphasis added<', 'Jones 2021 @page:3 <see also>']]],
   ['(the basis of justification in Boltanski and Thévenot 2006, 141–2)',
     [['parenthesis', '(the basis of justification in Boltanski and Thévenot 2006, 141–2)', 'Boltanski & Thévenot 2006 @page:141–2 <the basis of justification in>']]],
-  ['(Smith 2020, for a review)', [['parenthesis', '(Smith 2020, for a review)', 'Smith 2020 >for a review<']]],
+  ['(Smith 2020, for a review)', [['parenthesis', '(Smith 2020, for a review)', 'Smith 2020 >, for a review<']]],
   ['(Smith 2020-45-12; Jones 2020-09-45)', [['parenthesis', '(Smith 2020-45-12; Jones 2020-09-45)', 'Smith 2020 >-45-12<', 'Jones 2020 >-09-45<']]],
-  ['(Smith 2019, PSAR_2020)', [['parenthesis', '(Smith 2019, PSAR_2020)', 'Smith 2019 >PSAR_2020<']]],
+  ['(Smith 2019, PSAR_2020)', [['parenthesis', '(Smith 2019, PSAR_2020)', 'Smith 2019 >, PSAR_2020<']]],
   // ---- ... a date among them: its day is no page, and its year needs no author
-  ['(Smith 2019, 28 September 2020)', [['parenthesis', '(Smith 2019, 28 September 2020)', 'Smith 2019 >28 September 2020<']]],
-  ['(Smith 2019, 28/9/2020)', [['parenthesis', '(Smith 2019, 28/9/2020)', 'Smith 2019 >28/9/2020<']]],
+  ['(Smith 2019, 28 September 2020)', [['parenthesis', '(Smith 2019, 28 September 2020)', 'Smith 2019 >, 28 September 2020<']]],
+  ['(Smith 2019, 28/9/2020)', [['parenthesis', '(Smith 2019, 28/9/2020)', 'Smith 2019 >, 28/9/2020<']]],
   ['(Smith 2019, 28)', [['parenthesis', '(Smith 2019, 28)', 'Smith 2019 @page:28']]],
   ['(Smith 2019, 141 March 2020)', [['parenthesis', '(Smith 2019, 141 March 2020)', 'Smith 2019 @page:141 >March 2020<']]],
-  ['(SKB 2015, hämtad 28 sept. 2020)', [['parenthesis', '(SKB 2015, hämtad 28 sept. 2020)', 'SKB 2015 >hämtad 28 sept. 2020<']]],
-  ['(SKB 2015, accessed May 28, 2020)', [['parenthesis', '(SKB 2015, accessed May 28, 2020)', 'SKB 2015 >accessed May 28, 2020<']]],
-  ['(Brown et al. 2008, public release: November 2021)', [['parenthesis', '(Brown et al. 2008, public release: November 2021)', 'Brown et al. 2008 >public release: November 2021<']]],
-  ['(Smith 2019, updated in 2021)', [['parenthesis', '(Smith 2019, updated in 2021)', 'Smith 2019 >updated in 2021<', '! a year in it has no author']]],
+  ['(SKB 2015, hämtad 28 sept. 2020)', [['parenthesis', '(SKB 2015, hämtad 28 sept. 2020)', 'SKB 2015 >, hämtad 28 sept. 2020<']]],
+  ['(SKB 2015, accessed May 28, 2020)', [['parenthesis', '(SKB 2015, accessed May 28, 2020)', 'SKB 2015 >, accessed May 28, 2020<']]],
+  ['(Brown et al. 2008, public release: November 2021)', [['parenthesis', '(Brown et al. 2008, public release: November 2021)', 'Brown et al. 2008 >, public release: November 2021<']]],
+  ['(Smith 2019, updated in 2021)', [['parenthesis', '(Smith 2019, updated in 2021)', 'Smith 2019 >, updated in 2021<', '! a year in it has no author']]],
   // ---- narrative
   ['As Smith (2020) showed.', [['narrative', '(2020)', 'Smith 2020 [a]']]],
   ['As Smith (2020, p. 4) showed.', [['narrative', '(2020, p. 4)', 'Smith 2020 @page:4 [a]']]],
@@ -151,12 +151,25 @@ const CASES = [
   ['(SKB TR‑11‑01)', [['parenthesis', '(SKB TR‑11‑01)', 'SKB TR-11-01']]],
   ['(SKB R-09-20, R-09-22)', [['parenthesis', '(SKB R-09-20, R-09-22)', 'SKB R-09-20', 'SKB R-09-22']]],
   ['(SKB 2011, TR-11-01)', [['parenthesis', '(SKB 2011, TR-11-01)', 'SKB TR-11-01']]],
+  ['(SKB n.d., TR-11-01)', [['parenthesis', '(SKB n.d., TR-11-01)', 'SKB TR-11-01']]],
+  ['(Jones et al. 2010; R-09-20, p. 5)', [['parenthesis', '(Jones et al. 2010; R-09-20, p. 5)', 'Jones R-09-20 @page:5']]], // out the year after its number
+  ['(SKB 2010 #TR-10-54; SKB 2014, Table 5-3 #TR-14-10)', [['parenthesis', '(SKB 2010 #TR-10-54; SKB 2014, Table 5-3 #TR-14-10)', 'SKB TR-10-54', 'SKB TR-14-10 @table:5-3']]], // as drafts have it
+  ['SKB(2010#TR-10-48, Section 5.1) and (Smith in prep. #P-16-01)', [['narrative', '(2010#TR-10-48, Section 5.1)', 'SKB TR-10-48 @section:5.1 [a]'], ['parenthesis', '(Smith in prep. #P-16-01)', 'Smith P-16-01']]],
+  ['(Smith 2002 #TR-09-11)', [['parenthesis', '(Smith 2002 #TR-09-11)', 'Smith 2002', 'SKB TR-09-11 <#>']]], // of no year of theirs
+  ['(SKB 2011, TR-12-02)', [['parenthesis', '(SKB 2011, TR-12-02)', 'SKB TR-12-02']]], // or the year before
+  ['(Smith 2002 and TR-04-11)', [['parenthesis', '(Smith 2002 and TR-04-11)', 'Smith 2002', 'SKB TR-04-11']]], // two works
+  ['/Smith 2002 and TR-02-09/', [['parenthesis', '/Smith 2002 and TR-02-09/', 'Smith 2002', 'SKB TR-02-09']]],
+  ['(Smith 2002, p. 5, TR-04-11)', [['parenthesis', '(Smith 2002, p. 5, TR-04-11)', 'Smith 2002 @page:5', 'SKB TR-04-11']]],
+  ['(Hedin 2020; TR-10-66; TR-11-01)', [['parenthesis', '(Hedin 2020; TR-10-66; TR-11-01)', 'Hedin 2020', 'SKB TR-10-66', 'SKB TR-11-01']]],
+  ['(SKB 2011 and R-09-20)', [['parenthesis', '(SKB 2011 and R-09-20)', 'SKB 2011', 'SKB R-09-20']]],
   ['the report (TR-10-66)', [['parenthesis', '(TR-10-66)', 'SKB TR-10-66']]],
   ['(SKBdoc 1175208)', [['parenthesis', '(SKBdoc 1175208)', 'SKBdoc 1175208']]],
   ['(see SKB R-09-20; Smith 2020)', [['parenthesis', '(see SKB R-09-20; Smith 2020)', 'SKB R-09-20 <see>', 'Smith 2020']]],
-  ['(SDM, SKB R-11-04)', [['parenthesis', '(SDM, SKB R-11-04)', 'SKB R-11-04 <SDM>']]],
+  ['(SDM, SKB R-11-04)', [['parenthesis', '(SDM, SKB R-11-04)', 'SKB R-11-04 <SDM,>']]],
+  ['(SR-Site SKB 2010; SR-PSU SKB 2014, TR-14-10), by the PSAR SKB (2022) and Posiva/SKB (2017)', [['parenthesis', '(SR-Site SKB 2010; SR-PSU SKB 2014, TR-14-10)', 'SKB 2010 <SR-Site>', 'SKB TR-14-10 <SR-PSU>'],
+    ['narrative', '(2022)', 'SKB 2022 [a]'], ['narrative', '(2017)', 'Posiva/SKB 2017 [a]']]],
   ['(i.e. SAFE SKB R-98-43 and SAR-08 SKB R-08-130)',
-    [['parenthesis', '(i.e. SAFE SKB R-98-43 and SAR-08 SKB R-08-130)', 'SKB R-98-43 <i.e. SAFE> >and SAR-08<', 'SKB R-08-130']]],
+    [['parenthesis', '(i.e. SAFE SKB R-98-43 and SAR-08 SKB R-08-130)', 'SKB R-98-43 <i.e. SAFE>', 'SKB R-08-130 <SAR-08>']]],
   // ---- designations: the number after the colon is not a page
   ['Limits are set (SSMFS 2008:37).', [['parenthesis', '(SSMFS 2008:37)', 'SSMFS 2008:37']]],
   ['Limits are set in SSMFS (2008:21).', [['narrative', '(2008:21)', 'SSMFS 2008:21 [a]']]],
@@ -187,6 +200,137 @@ const CASES = [
   ['Given Smith (2019), both Lind and Berg (2020) hold.', [['narrative', '(2019)', 'Smith 2019 [a]'], ['narrative', '(2020)', 'Lind & Berg 2020 [a]']]],
   ['(National Audit Office 2019)', [['parenthesis', '(National Audit Office 2019)', 'National Audit Office 2019']]],
   ['(He Y 2019)', [['parenthesis', '(He Y 2019)', 'He 2019']]],
+  // ---- the words between two references: a semicolon parts them, else the last comma or "and" does
+  ['(Smith 2020, emphasis added, Jones 2019)', [['parenthesis', '(Smith 2020, emphasis added, Jones 2019)', 'Smith 2020 >, emphasis added<', 'Jones 2019']]],
+  ['(Smith 2020, emphasis added, see Jones 2019)', [['parenthesis', '(Smith 2020, emphasis added, see Jones 2019)', 'Smith 2020 >, emphasis added<', 'Jones 2019 <see>']]],
+  ['(Smith 2020 in Jones 2018)', [['parenthesis', '(Smith 2020 in Jones 2018)', 'Smith 2020', 'Jones 2018 <in>']]],
+  ['(Smith 2020, as cited in Jones 2018, p. 4)', [['parenthesis', '(Smith 2020, as cited in Jones 2018, p. 4)', 'Smith 2020', 'Jones 2018 @page:4 <as cited in>']]],
+  ['(Smith 2020, Section 4 and Table 3 in Jones 2018)', [['parenthesis', '(Smith 2020, Section 4 and Table 3 in Jones 2018)', 'Smith 2020 @section:4', 'Jones 2018 <Table 3 in>']]],
+  ['(Smith 2020; and, for the rock, Jones 2019)', [['parenthesis', '(Smith 2020; and, for the rock, Jones 2019)', 'Smith 2020', 'Jones 2019 <and, for the rock,>']]],
+  ['(Smith 2020 and, for the rock, Jones 2019)', [['parenthesis', '(Smith 2020 and, for the rock, Jones 2019)', 'Smith 2020', 'Jones 2019 <for the rock,>']]],
+  ['(Smith 2020, and see also Jones 2019)', [['parenthesis', '(Smith 2020, and see also Jones 2019)', 'Smith 2020', 'Jones 2019 <see also>']]],
+  ['(Smith 2020; see, for example, Jones 2019)', [['parenthesis', '(Smith 2020; see, for example, Jones 2019)', 'Smith 2020', 'Jones 2019 <see, for example,>']]],
+  ['(Smith 2020 for the rock and Jones 2019 for the clay)', [['parenthesis', '(Smith 2020 for the rock and Jones 2019 for the clay)', 'Smith 2020 >for the rock<', 'Jones 2019 >for the clay<']]],
+  ['(Smith 2020 (in Swedish), Jones 2019)', [['parenthesis', '(Smith 2020 (in Swedish), Jones 2019)', 'Smith 2020 >(in Swedish)<', 'Jones 2019']]],
+  ['(see Smith 2020, and references therein)', [['parenthesis', '(see Smith 2020, and references therein)', 'Smith 2020 <see> >, and references therein<']]],
+  ['(modified from Smith 2020, Figure 3-4, and Jones 2019)', [['parenthesis', '(modified from Smith 2020, Figure 3-4, and Jones 2019)', 'Smith 2020 @figure:3-4 <modified from>', 'Jones 2019']]],
+  // ---- further years of an author whose name stays in the text
+  ['As Smith (2019, 2020) shows.', [['parenthesis', '(2019, 2020)', 'Smith 2019 [a]', 'Smith 2020 [a]']]],
+  ['As Smith (2019, 2020a, b) shows.', [['parenthesis', '(2019, 2020a, b)', 'Smith 2019 [a]', 'Smith 2020a [a]', 'Smith 2020b [a]']]],
+  ['As Smith et al. (2019; 2020, p. 4) show.', [['parenthesis', '(2019; 2020, p. 4)', 'Smith et al. 2019 [a]', 'Smith et al. 2020 @page:4 [a]']]],
+  ['As Smith (2019, 2020; cf. Jones 2018) shows.', [['parenthesis', '(2019, 2020; cf. Jones 2018)', 'Smith 2019 [a]', 'Smith 2020 [a]', 'Jones 2018 <cf.>']]],
+  // ---- "et al." after a comma, and in other words
+  ['as shown by Lund, Berg, et al. (2017), the', [['narrative', '(2017)', 'Lund, Berg et al. 2017 [a]']]],
+  ['In Sweden, Smith, et al. (2020) found', [['narrative', '(2020)', 'Smith et al. 2020 [a]']]],
+  ['However, Smith et al. (2011) found', [['narrative', '(2011)', 'Smith et al. 2011 [a]']]],
+  ['In Sweden, Smith and Jones (2020) found', [['narrative', '(2020)', 'Smith & Jones 2020 [a]']]],
+  ['In Sweden, Smith, Jones and Berg (2020) found', [['narrative', '(2020)', 'Smith, Jones & Berg 2020 [a]']]],
+  ['(Lund, Berg, et al. 2017)', [['parenthesis', '(Lund, Berg, et al. 2017)', 'Lund, Berg et al. 2017']]],
+  ['Smith and co-workers (2020) say', [['narrative', '(2020)', 'Smith et al. 2020 [a]']]],
+  ['(Smith and colleagues 2020)', [['parenthesis', '(Smith and colleagues 2020)', 'Smith et al. 2020']]],
+  ['Hedin och medarbetare (2002) säger', [['narrative', '(2002)', 'Hedin et al. 2002 [a]']]],
+  ['(Thomas and Till 1984)', [['parenthesis', '(Thomas and Till 1984)', 'Thomas & Till 1984']]],
+  // ---- slashes in names: one organisation's where capitals are in them, else two authors
+  ['(OECD/NEA 2012)', [['parenthesis', '(OECD/NEA 2012)', 'OECD/NEA 2012']]],
+  ['OECD/NEA (2012) says', [['narrative', '(2012)', 'OECD/NEA 2012 [a]']]],
+  ['(IAEA/WHO/FAO 2010)', [['parenthesis', '(IAEA/WHO/FAO 2010)', 'IAEA/WHO/FAO 2010']]],
+  ['(OECD/NEA Data Bank 2010)', [['parenthesis', '(OECD/NEA Data Bank 2010)', 'OECD/NEA Data Bank 2010']]],
+  ['(Smith/Jones 2020)', [['parenthesis', '(Smith/Jones 2020)', 'Smith & Jones 2020']]],
+  ['(Smith / Jones 2020)', [['parenthesis', '(Smith / Jones 2020)', 'Smith & Jones 2020']]],
+  ['(Smith 2019/Jones 2020)', [['parenthesis', '(Smith 2019/Jones 2020)', 'Smith 2019', 'Jones 2020']]],
+  // ---- letters after what stands for a year, in capitals, in a range and apart from the year
+  ['(SKB, n.d.-a; SKB, n.d.-b)', [['parenthesis', '(SKB, n.d.-a; SKB, n.d.-b)', 'SKB n.d.-a', 'SKB n.d.-b']]],
+  ['(SKB n.d.a)', [['parenthesis', '(SKB n.d.a)', 'SKB n.d.-a']]],
+  ['(SKB, n.d. a)', [['parenthesis', '(SKB, n.d. a)', 'SKB n.d.-a']]],
+  ['(Nilsson, u.å.-a)', [['parenthesis', '(Nilsson, u.å.-a)', 'Nilsson u.å.-a']]],
+  ['(Jones, in press-a)', [['parenthesis', '(Jones, in press-a)', 'Jones in press-a']]],
+  ['(SKB 2007B)', [['parenthesis', '(SKB 2007B)', 'SKB 2007b']]],
+  ['(Smith 2019a-c)', [['parenthesis', '(Smith 2019a-c)', 'Smith 2019a', 'Smith 2019b', 'Smith 2019c']]],
+  ['(Smith 2019a–c, p. 5)', [['parenthesis', '(Smith 2019a–c, p. 5)', 'Smith 2019a', 'Smith 2019b', 'Smith 2019c @page:5']]],
+  ['(Smith 2019 a, b)', [['parenthesis', '(Smith 2019 a, b)', 'Smith 2019a', 'Smith 2019b']]],
+  ['(Smith 2020a, b, p. 5)', [['parenthesis', '(Smith 2020a, b, p. 5)', 'Smith 2020a', 'Smith 2020b @page:5']]],
+  ['Smith et al. (2019a–c) show', [['parenthesis', '(2019a–c)', 'Smith et al. 2019a [a]', 'Smith et al. 2019b [a]', 'Smith et al. 2019c [a]']]],
+  ['(Model 2007A-3)', []],
+  // ---- the genitive
+  ['Smith et al.’s (2020) model', [['narrative', '(2020)', 'Smith et al. 2020 [a]']]],
+  ['Smith et al\'s (2020) model', [['narrative', '(2020)', 'Smith et al. 2020 [a]']]],
+  ['Jones’ (2020) model', [['narrative', '(2020)', 'Jones 2020 [a]']]],
+  ['(D´Angelo and O`Brien 2011; O‘Hara 2010)', [['parenthesis', '(D´Angelo and O`Brien 2011; O‘Hara 2010)', 'D’Angelo & O’Brien 2011', 'O’Hara 2010']]], // what is typed for an apostrophe
+  ['Smith´s (2020) model and Jones´ (2019)', [['narrative', '(2020)', 'Smith 2020 [a]'], ['narrative', '(2019)', 'Jones 2019 [a]']]],
+  ['Andrews\' (2019) model', [['narrative', '(2019)', 'Andrews 2019 [a]']]],
+  ['Jones\'s (2020) model', [['narrative', '(2020)', 'Jones 2020 [a]']]],
+  ['the ‘Green Deals’ (2019) say', []],
+  ['Lane argues that ‘quoted words’ (2014)', [['narrative', '(2014)', 'Lane 2014 [a]']]],
+  // ---- initials with stops, or after a comma
+  ['(Smith, J., 2020)', [['parenthesis', '(Smith, J., 2020)', 'Smith 2020']]],
+  ['(Smith, J. A., & Jones, B. 2020)', [['parenthesis', '(Smith, J. A., & Jones, B. 2020)', 'Smith & Jones 2020']]],
+  ['(Smith, J., Jones, B. and Berg, C. 2020; Lund, J.-E. 2010)', [['parenthesis', '(Smith, J., Jones, B. and Berg, C. 2020; Lund, J.-E. 2010)', 'Smith, Jones & Berg 2020', 'Lund 2010']]],
+  ['(Smith J.A. 2020)', [['parenthesis', '(Smith J.A. 2020)', 'Smith 2020']]],
+  ['as Smith, J. (2020) shows', [['narrative', '(2020)', 'Smith 2020 [a]']]],
+  ['Smith, J. (2020). Title of a work.', []],
+  // ---- particles in one word with the name, and in capitals
+  ['(al-Harbi 2015)', [['parenthesis', '(al-Harbi 2015)', 'al-Harbi 2015']]],
+  ['d’Angelo and el-Sayed (2012) say', [['narrative', '(2012)', 'd’Angelo & el-Sayed 2012 [a]']]],
+  ['(’t Hooft 1971)', [['parenthesis', '(’t Hooft 1971)', '’t Hooft 1971']]],
+  ['(vanEijk 2010)', [['parenthesis', '(vanEijk 2010)', 'van Eijk 2010']]],
+  ['(LaPointe et al. 1995)', [['parenthesis', '(LaPointe et al. 1995)', 'LaPointe et al. 1995']]],
+  ['(La Pointe et al. 1995)', [['parenthesis', '(La Pointe et al. 1995)', 'La Pointe et al. 1995']]],
+  ['(Smith & La Pointe 2000)', [['parenthesis', '(Smith & La Pointe 2000)', 'Smith & La Pointe 2000']]],
+  ['(Los Alamos National Laboratory 2003)', [['parenthesis', '(Los Alamos National Laboratory 2003)', 'Los Alamos National Laboratory 2003']]],
+  ['As De Geer (1912) shows.', [['narrative', '(1912)', 'De Geer 1912 [a]']]],
+  ['(St. John 2010)', [['parenthesis', '(St. John 2010)', 'St. John 2010']]],
+  // ---- organisations with small words, or an "and", in their names
+  ['(Statens strålskyddsinstitut 2005)', [['parenthesis', '(Statens strålskyddsinstitut 2005)', 'Statens strålskyddsinstitut 2005']]],
+  ['Enligt Statens strålskyddsinstitut (2005) är', [['narrative', '(2005)', 'Statens strålskyddsinstitut 2005 [a]']]],
+  ['(Sveriges geologiska undersökning (SGU) 2010)', [['parenthesis', '(Sveriges geologiska undersökning (SGU) 2010)', 'Sveriges geologiska undersökning 2010']]],
+  ['(Sveriges meteorologiska och hydrologiska institut 2009)', [['parenthesis', '(Sveriges meteorologiska och hydrologiska institut 2009)', 'Sveriges meteorologiska och hydrologiska institut 2009']]],
+  ['(Havs- och vattenmyndigheten 2015)', [['parenthesis', '(Havs- och vattenmyndigheten 2015)', 'Havs- och vattenmyndigheten 2015']]],
+  ['(Myndigheten för samhällsskydd och beredskap 2013)', [['parenthesis', '(Myndigheten för samhällsskydd och beredskap 2013)', 'Myndigheten för samhällsskydd och beredskap 2013']]],
+  ['(Statens råd för byggnadsforskning 1980)', [['parenthesis', '(Statens råd för byggnadsforskning 1980)', 'Statens råd för byggnadsforskning 1980']]],
+  ['(Uppsala universitet 2010)', [['parenthesis', '(Uppsala universitet 2010)', 'Uppsala universitet 2010']]],
+  ['(Östhammars kommun 2012; Länsstyrelsen i Uppsala län 2013)', [['parenthesis', '(Östhammars kommun 2012; Länsstyrelsen i Uppsala län 2013)', 'Östhammars kommun 2012', 'Länsstyrelsen i Uppsala län 2013']]],
+  ['i Uppsala kommun (2010) bor', []],
+  ['(Department of Energy and Climate Change 2011)', [['parenthesis', '(Department of Energy and Climate Change 2011)', 'Department of Energy and Climate Change 2011']]],
+  ['(Ministry of Enterprise, Energy and Communications 2010)', [['parenthesis', '(Ministry of Enterprise, Energy and Communications 2010)', 'Ministry of Enterprise, Energy and Communications 2010']]],
+  ['(Food and Agriculture Organization 2010)', [['parenthesis', '(Food and Agriculture Organization 2010)', 'Food and Agriculture Organization 2010']]],
+  ['(Radiation and Nuclear Safety Authority (STUK) 2013)', [['parenthesis', '(Radiation and Nuclear Safety Authority (STUK) 2013)', 'Radiation and Nuclear Safety Authority 2013']]],
+  ['(Ministry of the Environment 2010)', [['parenthesis', '(Ministry of the Environment 2010)', 'Ministry of the Environment 2010']]],
+  ['Ministry of the Environment (2010) says', [['narrative', '(2010)', 'Ministry of the Environment 2010 [a]']]],
+  ['(Ministry of the Environment and SKB 2010)', [['parenthesis', '(Ministry of the Environment and SKB 2010)', 'Ministry of the Environment & SKB 2010']]],
+  ['(Department of Energy and National Research Council 2011)', [['parenthesis', '(Department of Energy and National Research Council 2011)', 'Department of Energy & National Research Council 2011']]],
+  ['(Smith and Nuclear Energy Agency 2011)', [['parenthesis', '(Smith and Nuclear Energy Agency 2011)', 'Smith & Nuclear Energy Agency 2011']]],
+  ['(Bundesanstalt für Geowissenschaften und Rohstoffe 2010)', [['parenthesis', '(Bundesanstalt für Geowissenschaften und Rohstoffe 2010)', 'Bundesanstalt für Geowissenschaften und Rohstoffe 2010']]],
+  ['(U.S. EPA 2005)', [['parenthesis', '(U.S. EPA 2005)', 'U.S. EPA 2005']]],
+  ['(U.S. Geological Survey 2010)', [['parenthesis', '(U.S. Geological Survey 2010)', 'U.S. Geological Survey 2010']]],
+  ['the U.S. Nuclear Regulatory Commission (1999) says', [['narrative', '(1999)', 'U.S. Nuclear Regulatory Commission 1999 [a]']]],
+  ['(U. S. Smith 2010)', [['parenthesis', '(U. S. Smith 2010)', 'Smith 2010']]],
+  // ---- two years of one work
+  ['(Freud, 1900/1953)', [['parenthesis', '(Freud, 1900/1953)', 'Freud 1900/1953']]],
+  ['(Freud 1900/1953, p. 5; Smith 2020)', [['parenthesis', '(Freud 1900/1953, p. 5; Smith 2020)', 'Freud 1900/1953 @page:5', 'Smith 2020']]],
+  ['(EG nr 1907/2006)', []],
+  // ---- numbers with a dash between their brackets
+  ['as shown [1]–[3] and [5]', [['numbered', '[1]–[3]', '[1]', '[2]', '[3]'], ['numbered', '[5]', '[5]']]],
+  ['as shown [1], [3]–[5]', [['numbered', '[1]', '[1]'], ['numbered', '[3]–[5]', '[3]', '[4]', '[5]']]],
+  ['as shown [1]-[3, 7]', [['numbered', '[1]-[3, 7]', '[1]', '[2]', '[3]', '[7]']]],
+  // ---- slashes and square brackets around a citation and nothing else
+  ['as shown /Smith 2002/. The', [['parenthesis', '/Smith 2002/', 'Smith 2002']]],
+  ['in /Smith 2002, Lind et al. 2014/, the', [['parenthesis', '/Smith 2002, Lind et al. 2014/', 'Smith 2002', 'Lind et al. 2014']]],
+  ['Lind et al. /2010/ say', [['narrative', '/2010/', 'Lind et al. 2010 [a]']]],
+  ['(see /Smith 2002/)', [['parenthesis', '(see /Smith 2002/)', 'Smith 2002 <see>']]],
+  ['/see e.g. Smith 2002/ and', [['parenthesis', '/see e.g. Smith 2002/', 'Smith 2002 <see e.g.>']]],
+  ['/Berg (ed.) 2010/ and /SKB 2008, Lind et al. 2007/', [['parenthesis', '/Berg (ed.) 2010/', 'Berg 2010'], ['parenthesis', '/SKB 2008, Lind et al. 2007/', 'SKB 2008', 'Lind et al. 2007']]],
+  ['see and/or 2002/2003 in /usr/2002/bin', []],
+  ['as shown [Smith et al., 2020] here', [['parenthesis', '[Smith et al., 2020]', 'Smith et al. 2020']]],
+  ['as shown [translated from Smith 2020] here', []],
+  ['on [8 October 2026] and [Model_2026.xlsm]', []],
+  // ---- in running text, with no brackets at all
+  ['as shown by Smith et al. 2020 in the', [['narrative', '2020', 'Smith et al. 2020 [a]']]],
+  ['as shown by Smith et al. 2019, 2020 and 2021 in the', [['narrative', '2019, 2020 and 2021', 'Smith et al. 2019 [a]', 'Smith et al. 2020 [a]', 'Smith et al. 2021 [a]']]],
+  ['as shown by Smith et al., 2020, p. 5, in the', [['narrative', '2020, p. 5', 'Smith et al. 2020 @page:5 [a]']]],
+  ['Smith et al. 2020 show that', [['narrative', '2020', 'Smith et al. 2020 [a]']]],
+  ['Smith et al. 2020. Title of a work', []],
+  ['as shown by Smith and Jones 2020 in the', []],
+  ['in Sweden 2020 it was', []],
   // ---- not citations
   ['(12 March 2020)', []],
   ['(May 2019)', []],
@@ -221,6 +365,40 @@ const CASES = [
 
 for (const [text, want] of CASES) check(`found in ${JSON.stringify(text)}`, found(text), want);
 
+/* ---- the place in a work ----------------------------------------------------
+   What is written after "(Smith 2020": its label, its numbers and the words
+   that stay after them. In the numbers a hyphen is part of one ("Figure
+   3-64") and a dash spans two, as zoterify-docx.js is to tell Zotero. */
+const PLACES = [
+  // numbers of a chapter's, an appendix's, with letters, in Roman figures, with thousands
+  [', Figure 3-64', 'figure', '3-64'], [', Table 4–1', 'table', '4-1'], [', Table 3–5', 'table', '3–5'], [', Table 7-11a', 'table', '7-11a'],
+  [', Table A2-1', 'table', 'A2-1'], [', Table A2‑1', 'table', 'A2-1'], [', Table S3', 'table', 'S3'], [', Figure 5.3.3-5', 'figure', '5.3.3-5'],
+  [', Fig. 3a', 'figure', '3a'], [', Fig. 3b-d', 'figure', '3b–d'], [', Fig. 3a and b', 'figure', '3a and b'], [', Figure 1-6a–c', 'figure', '1-6a–c'],
+  [', Equation C.12', 'equation', 'C.12'], [', Appendix A', 'appendix', 'A'], [', Appendix A and B', 'appendix', 'A and B'], [', Appendix C.2', 'appendix', 'C.2'],
+  [', Section A7-9', 'section', 'A7–9'], [', avsnitt 4-1', 'section', '4-1'], [', p. 4-1', 'page', '4-1'], [', p. 123a', 'page', '123a'],
+  [', pp. e12–e15', 'page', 'e12–e15'], [', pp. iv–vi', 'page', 'iv–vi'], [', pp. 1,234–1,240', 'page', '1234–1240'], [', pp. 147-50', 'page', '147–50'],
+  [', p10-p90', 'page', '10–90'], [', p. 3–p. 5', 'page', '3–5'], [', s. 12-s. 14', 'page', '12–14'], [', p. 12ff', 'page', '12 ff'], [', p. 12f.', 'page', '12 f.'],
+  // several
+  [', pp. 12, 15–18', 'page', '12, 15–18'], [', 28, 30 and 32', 'page', '28, 30 and 32'], [': 12, 15', 'page', '12, 15'], [', Figures 3 and 4', 'figure', '3 and 4'],
+  [', Figures 3-5, 7-9', 'figure', '3–5, 7–9'], [', Figures 3-64 and 3-65', 'figure', '3-64 and 3-65'], [', Figure 6-63, 6-64', 'figure', '6-63, 6-64'],
+  [', Tables 4-1 to 4-3', 'table', '4-1–4-3'], [', kapitel 3 och 4', 'chapter', '3 och 4'], [', Section 3.2 and 3.4', 'section', '3.2 and 3.4'], [', Section 3.2-3.4', 'section', '3.2–3.4'],
+  [', Sections 5 and 7', 'section', '5 and 7'], [', §§ 5–7', 'section', '5–7'], [', 5 och 7 §§', 'section', '5 och 7'],
+  // of a label for several that Zotero would print as if it were one: left as words
+  [', Sections 3.2–3.4', '', '', ', Sections 3.2–3.4'], [', Appendices A and B', '', '', ', Appendices A and B'],
+  // with more after them
+  [', Figure 3-61, 97', 'figure', '3-61', ', 97'], [', Table 3-1, p. 18', 'table', '3-1', ', p. 18'], [', Section 3 and Table 4', 'section', '3', 'and Table 4'], [', vol. 2, p. 12', 'volume', '2', ', p. 12'],
+  [', p. 12 [my emphasis]', 'page', '12', '[my emphasis]'], [', p. 12, 3 samples', 'page', '12', ', 3 samples'], [', p. 12; 15', 'page', '12', '; 15'],
+  // no place at all: an edition, an amount, a law's chapter, a number of something
+  [', 2nd ed.', '', '', ', 2nd ed.'], [', 10 mg', '', '', ', 10 mg'], [', 12 %', '', '', ', 12 %'], [', 10, 20 and 30 m', '', '', ', 10, 20 and 30 m'], [', 2 kap. 3 §', '', '', ', 2 kap. 3 §'],
+  [', 3.2', '', '', ', 3.2'], [', 1/3 of it', '', '', ', 1/3 of it'], [', S3', '', '', ', S3'], [': 12 samples', '', '', ': 12 samples'], [', p. A', '', '', ', p. A'],
+];
+for (const [written, label, value, after = ''] of PLACES) {
+  const refs = P.findInParagraph(`It is so (Smith 2020${written}).`).flatMap((g) => g.refs);
+  check(`the place in ${JSON.stringify(`Smith 2020${written}`)}`, [refs.length, refs[0].locatorLabel, refs[0].locator, refs[0].suffix], [1, label, value, after]);
+}
+check('a year after a place is none of its numbers, nor is a report', found('(Smith 2019, p. 4, 2020; SKB R-09-20, p. 5, R-09-22)'),
+  [['parenthesis', '(Smith 2019, p. 4, 2020; SKB R-09-20, p. 5, R-09-22)', 'Smith 2019 @page:4', 'Smith 2020', 'SKB R-09-20 @page:5', 'SKB R-09-22']]);
+
 /* A year with no author beside other references is flagged; it is not written. */
 check('an unattributed year is a problem', P.findInParagraph('(The value in 2020 and Smith 2019)').map((g) => g.problem), ['a year in it has no author']);
 
@@ -236,7 +414,11 @@ check('an unattributed year is a problem', P.findInParagraph('(The value in 2020
   check('two designations of one year are two decisions', P.refKey(ref('(SSMFS 2008:37)')) === P.refKey(ref('(SSMFS 2008:21)')), false);
   check('... and the author-year reading is not one of them', P.refKey(ref('(SSMFS 2008:37)')) === P.refKey(ref('(SSMFS 2008)')), false);
   check('a report number cited two ways is one decision', P.refKey(ref('(SKB TR-11-01)')), P.refKey(ref('(SKB 2011, TR-11-01)')));
+  const dated = ['(Jones et al. 2010, R-09-20)', '(Jones 2010 #R-09-20)', 'Jones et al. (2010, R-09-20) say', '(SKB 2010, R-09-20)', '(SKB R-09-20)', 'as in SR-Site (R-09-20)'].map(ref);
+  check('... but with an author named, and a year, it is another than by the number alone: one of them may be a slip', dated.map((r) => [r.dated, P.refKey(r)]),
+    [...Array(3).fill([true, 'r|R-09-20~jones']), [true, 'r|R-09-20'], ...Array(2).fill([false, 'r|R-09-20'])]);
 }
+check('an apostrophe says nothing of a name, whatever is typed for it', ["O'Hara", 'O’Hara', 'O‘Hara', 'O´Hara', 'O`Hara', 'O′Hara', 'OʼHara'].map(P.fold), Array(7).fill('ohara'));
 check('report numbers in a text', P.reportsIn('SKB TR 99-01, SKBF/KBS TR 83-01, NWMO TR-2010-01 and SKBdoc 1175208'), ['TR-99-01', 'TR-83-01', 'SKBdoc 1175208']);
 check('... only SKB\'s when asked', P.reportsIn('Posiva TR-12-01 and SKB R-12-05', true), ['R-12-05']);
 check('designations as compared', ['SKI Report 2008:12', 'SS-EN 1936:1999', 'SSI FS 2000:10', 'Ds 2007:30'].map(P.designationKey),
@@ -268,6 +450,11 @@ check('designations found in a text', P.designationsIn('Svensk författningssaml
 /* ---- names for comparing ---------------------------------------------------- */
 check('fold unfolds accents and drops particles', ['Öhman', 'Bååth', 'van der Berg', 'Straße', 'Łukasiewicz', 'O’Gorman'].map(P.fold),
   ['ohman', 'baath', 'berg', 'strasse', 'lukasiewicz', 'ogorman']);
+check('... spaces and hyphens of every kind, and an article in front', [P.fold('Ander\u00adsson'), P.fold('Vargas\u2011Sánchez'), P.fold('’t Hooft')], ['andersson', 'vargas sanchez', 'hooft']);
+check('a name in its forms: a particle in one word with it, and a state\'s office', ['LaPointe', 'Lane', 'U.S. Geological Survey', 'Geological Survey (U.S.)', 'United States Geological Survey'].map((s) => P.forms(s).slice(-1)[0]),
+  ['pointe', 'lane', 'us geological survey', 'us geological survey', 'us geological survey']);
+check('the parts of a name with a slash are only nearly it', [P.partsOf('OECD/NEA'), P.partsOf('Smith'), P.alike('OECD/NEA', 'OECD') < 0.85, P.alike('OECD/NEA', 'NEA') < 0.85, P.alike('OECD/NEA', 'Oecd / NEA'), P.alike('LaPointe', 'La Pointe')],
+  [['oecd', 'nea'], null, true, true, 1, 1]);
 
 /* ---- reference list entries ------------------------------------------------ */
 const entry = (t) => { const e = P.readEntry(t); return e && [e.num, e.authors, e.yearKey + e.letter]; };
@@ -277,6 +464,12 @@ check('APA style', entry('Smith, J. A., & Jones, B. (2020a). A title. Journal, 1
 check('particles', entry('van der Berg, K. (2019). Title.'), [null, ['van der Berg'], '2019']);
 check('an organisation', entry('SKB, 2010. Long-term safety for the repository.'), [null, ['SKB'], '2010']);
 check('an editor', entry('Andersson E (red.), 2010. The limnic ecosystems.'), [null, ['Andersson'], '2010']);
+check('an organisation\'s name is one author, with small words, an "and", a slash or an acronym in it', ['Statens strålskyddsinstitut, 2005. A title.', 'Sveriges geologiska undersökning (SGU), 2010. A title.', 'Länsstyrelsen i Uppsala län, 2013. A title.',
+  'Department of Energy and Climate Change, 2011. A title.', 'Ministry of the Environment, 2010. A title.', 'OECD/NEA, 2012. A title.', 'U.S. Geological Survey, 2010. A title.'].map((t) => entry(t)[1]),
+[['Statens strålskyddsinstitut'], ['Sveriges geologiska undersökning'], ['Länsstyrelsen i Uppsala län'], ['Department of Energy and Climate Change'], ['Ministry of the Environment'], ['OECD/NEA'], ['U.S. Geological Survey']]);
+check('names with a particle, an article or a saint in them', ['St. John W, Berg A, 2010. A title.', '’t Hooft G, 1971. A title.', 'al-Harbi A, d’Angelo B, 2015. A title.', 'vanEijk C, 2010. A title.', 'Berg A, La Pointe P, De Geer G, 1995. A title.'].map((t) => entry(t)[1]),
+  [['St. John', 'Berg'], ['’t Hooft'], ['al-Harbi', 'd’Angelo'], ['van Eijk'], ['Berg', 'La Pointe', 'De Geer']]);
+check('a letter after "n.d.", and one in capitals', ['SKB, n.d.-a. A page on the web.', 'SKB, 2007B. A title of it.'].map((t) => entry(t)), [[null, ['SKB'], 'nda'], [null, ['SKB'], '2007b']]);
 check('numbered', entry('12. Smith J, Jones A. A title. Journal. 2020;12:3-4.'), [12, ['Smith', 'Jones'], '2020']);
 check('bracketed number, no year', entry('[3] Smith J. A title without a year.'), [3, [], '']);
 check('a sentence is not an entry', entry('The results (Smith, 2020) show a trend.'), null);
@@ -374,8 +567,8 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
     'The updated description (UHSD2025; Lindmark and Öhman, 2025) is used.', 'Its files (AHn 2020-09-28, Smith 2020) are kept.',
     'The model times [2500, 2750, 3000] of the figure (Plan 2085).', 'The model UHSD2025 alone (UHSD2025).', ...list));
   check('a model\'s name, a date, a year to come and a list of numbers are no citations; the words stay with the citation beside them',
-    seen(doubtful), [['parenthesis', '(UHSD2025; Lindmark and Öhman, 2025)', 'Lindmark & Öhman 2025 <UHSD2025>'],
-      ['parenthesis', '(AHn 2020-09-28, Smith 2020)', 'Smith 2020 <AHn 2020-09-28>']]);
+    seen(doubtful), [['parenthesis', '(UHSD2025; Lindmark and Öhman, 2025)', 'Lindmark & Öhman 2025 <UHSD2025;>'],
+      ['parenthesis', '(AHn 2020-09-28, Smith 2020)', 'Smith 2020 <AHn 2020-09-28,>']]);
   check('... but are put aside, each with why', aside(doubtful),
     [['name', 'UHSD2025'], ['date', 'AHn 2020-09-28'], ['future', 'Plan 2085'], ['number', '[2500, 2750, 3000]'], ['number', '[2500, 2750, 3000]'],
       ['number', '[2500, 2750, 3000]'], ['name', 'UHSD2025']].filter((x, k) => k < 4 || k > 5));
@@ -386,9 +579,9 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   const [next, later] = [1, 2].map((k) => new Date().getFullYear() + k);
   const coming = P.parseDocument(body(`The report (Plan ${next}; Plan ${later}).`, ...list));
   check('the year to come may be printed on what is out already, the one after it may not', [seen(coming), aside(coming)],
-    [[['parenthesis', `(Plan ${next}; Plan ${later})`, `Plan ${next} >Plan ${later}<`]], [['future', `Plan ${later}`]]]);
+    [[['parenthesis', `(Plan ${next}; Plan ${later})`, `Plan ${next} >; Plan ${later}<`]], [['future', `Plan ${later}`]]]);
   const file = P.parseDocument(body('The model (Lager B2020; Smith 2019).', ...list));
-  check('a letter and four digits are no year at all, and nothing is put aside', [seen(file), aside(file)], [[['parenthesis', '(Lager B2020; Smith 2019)', 'Smith 2019 <Lager B2020>']], []]);
+  check('a letter and four digits are no year at all, and nothing is put aside', [seen(file), aside(file)], [[['parenthesis', '(Lager B2020; Smith 2019)', 'Smith 2019 <Lager B2020;>']], []]);
   const programs = P.parseDocument(body('Excel 2019', 'It was made (Excel 2019, 2021).'));
   check('a program is put aside with every year after it, and a cell of a table with where it stands', [seen(programs), programs.aside.map((x) => [x.why, x.para, x.text, x.start, x.end])],
     [[], [['name', 0, 'Excel 2019', 0, 10], ['name', 1, 'Excel 2019', 13, 23], ['name', 1, '2021', 25, 29]]]);
@@ -410,18 +603,18 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   const by = P.parseDocument(body(...words, 'References', ...named));
   check('a word that the list has as an author of that year is one, the first where no other is cited, but no date', seen(by), [
     ['parenthesis', '(May 1973; March 1991)', 'May 1973', 'March 1991'], ['narrative', '(2017)', 'Smith & In 2017 [a]'], ['narrative', '(2019)', 'He 2019 [a]'], ['parenthesis', '(Page 2005)', 'Page 2005'],
-    ['parenthesis', '(Excel 2019; Microsoft Office 2016)', 'Excel 2019 >Microsoft Office 2016<'], ['parenthesis', '(So & Lee 2019)', 'So & Lee 2019']]);
+    ['parenthesis', '(Excel 2019; Microsoft Office 2016)', 'Excel 2019 >; Microsoft Office 2016<'], ['parenthesis', '(So & Lee 2019)', 'So & Lee 2019']]);
   check('... each tied to its entry', by.refs.map((r) => r.entry && r.entry.authors[0]), ['May', 'March', 'Smith', 'He', 'Page', 'Excel', 'So']);
   const bare = P.parseDocument(body(...words));
   check('without a list, what may be the person before, a page or a program is put aside', aside(bare), [['word', 'He (2019)'], ['word', 'Page 2005'], ['name', 'Excel 2019'], ['name', 'Microsoft Office 2016']]);
   const plain = body('Erosion (Smith 2020; Jones 2019), and as Smith (2020) says.', ...list);
   const without = P.parseDocument(plain, { aside: new Set(['smith|2020']) });
   check('what the user says is no citation is put aside wherever it stands, its words kept with its neighbour', [seen(without), aside(without)],
-    [[['parenthesis', '(Smith 2020; Jones 2019)', 'Jones 2019 <Smith 2020>']], [['user', 'Smith 2020'], ['user', 'Smith (2020)']]]);
+    [[['parenthesis', '(Smith 2020; Jones 2019)', 'Jones 2019 <Smith 2020;>']], [['user', 'Smith 2020'], ['user', 'Smith (2020)']]]);
   check('... and the next year of the same authors stays, with the words of the first', seen(P.parseDocument(body('Erosion (Smith 2020, 2021).', ...list), { aside: new Set(['smith|2020']) })),
-    [['parenthesis', '(Smith 2020, 2021)', 'Smith 2021 <Smith 2020>']]);
+    [['parenthesis', '(Smith 2020, 2021)', 'Smith 2021 <Smith 2020,>']]);
   check('... after another citation too', seen(P.parseDocument(body('Erosion (Berg 2018; Smith 2020, 2021).', ...list), { aside: new Set(['smith|2020']) })),
-    [['parenthesis', '(Berg 2018; Smith 2020, 2021)', 'Berg 2018', 'Smith 2021 <Smith 2020>']]);
+    [['parenthesis', '(Berg 2018; Smith 2020, 2021)', 'Berg 2018', 'Smith 2021 <Smith 2020,>']]);
   check('an address of what is put aside is one of the text', without.aside.map((x) => plain[x.para].text.slice(x.start, x.end)), ['Smith 2020', 'Smith (2020)']);
 }
 
@@ -444,6 +637,71 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   check('... initials alone too', P.parseDocument(body('Two (M Nilsson 2020; K Nilsson 2020).')).refs.map((r) => [r.label, r.key]), [['M Nilsson 2020', 'nilsson~m|2020'], ['K Nilsson 2020', 'nilsson~k|2020']]);
   check('without a list, what the text cites elsewhere tells where a name begins', P.parseDocument(texts).refs.map((r) => r.label), ['PSAR in Hedin 2020', 'Petrone et al. 2020', 'Petrone et al. 2020']);
   check('... in a parenthesis the words in front of it are the prefix', P.parseDocument(body('Corrosion (Consult Hedin 2020).', ...list)).groups.map((g) => describe(g)), [['parenthesis', '(Consult Hedin 2020)', 'Hedin 2020 <Consult>']]);
+}
+
+/* ---- who the authors are: what the list, the text and the library tell ------- */
+{
+  const body = (...texts) => texts.map((text) => ({ text, story: 'body' }));
+  const more = ['Holm L, 2016. A title.', 'Lind M, 2015. A title.', 'Ek N, 2014. A title.'];
+  const read = (texts, options) => P.parseDocument(body(...texts), options).groups.map((g) => describe(g).slice(2).join('; '));
+  const library = (organisations, ...works) => ({ library: { organisations, knows: (r) => works.includes(P.refLabel(r)) } });
+  const doubtful = 'As in Berg, Smith et al. (2020).';
+  check('a comma in running text joins two authors, or is no part of a name: the list tells', [
+    read([doubtful, 'References', 'Berg A, Smith B, Lund C, 2020. A title.', ...more]), read([doubtful, 'References', 'Smith B, Lund C, Dahl D, 2020. A title.', ...more]), read([doubtful])],
+  [['Berg, Smith et al. 2020 [a]'], ['Smith et al. 2020 [a]'], ['Smith et al. 2020 [a]']]);
+  check('... or the library', read([doubtful], library([], 'Berg, Smith et al. 2020')), ['Berg, Smith et al. 2020 [a]']);
+  check('... or the rest of the text, which the doubtful one does not change', read([doubtful, 'So it is (Berg, Smith et al. 2020).']), ['Berg, Smith et al. 2020 [a]', 'Berg, Smith et al. 2020']);
+  check('a place before the names of a list that ends in "and"', read(['In Sweden, Smith and Jones (2020) did, and in Norway, Berg, Smith and Jones (2019).', 'References', 'Smith B, Jones C, 2020. A title.', 'Berg A, Smith B, Jones C, 2019. A title.', ...more]),
+    ['Smith & Jones 2020 [a]', 'Berg, Smith & Jones 2019 [a]']);
+  check('... with another word before it, by the library', read(['In southern Sweden, Smith and Jones (2020) did.'], library([], 'Smith & Jones 2020')), ['Smith & Jones 2020 [a]']);
+  check('names joined for certain are cut for the list alone, not for a work of another in the library or the text', [
+    read(['It is (Berg, Smith et al. 2020).'], library([], 'Smith et al. 2020')), read(['It is (Berg, Smith et al. 2020), as Smith et al. (2020) say.']),
+    read(['It is (Berg, Smith et al. 2020).', 'References', 'Smith B, Lund C, Dahl D, 2020. A title.', ...more]), read(['It is (Forsmark, Smith 2020), as Smith (2020) says.'])],
+  [['Berg, Smith et al. 2020'], ['Berg, Smith et al. 2020', 'Smith et al. 2020 [a]'], ['Smith et al. 2020 <Berg,>'], ['Smith 2020 <Forsmark,>', 'Smith 2020 [a]']]);
+  check('a slash with room around it joins two authors, one name, or what is none, as the list tells', [
+    read(['By (SI / SKB 2010) and the SI / SKB (2010) convention.']), read(['By (SI / SKB 2010).', 'References', 'SKB, 2010. A title.', ...more]), read(['By (OECD / NEA 2010).', 'References', 'OECD/NEA, 2010. A title.', 'NEA, 2010. A title.', ...more])],
+  [['SI & SKB 2010', 'SKB 2010 [a]'], ['SKB 2010 <SI / >'], ['OECD/NEA 2010']]);
+  check('... or the rest of the text and the library, but neither of them a name less', [
+    read(['By (OECD / NEA 2010) and (OECD/NEA 2010).']), read(['By (OECD / NEA 2010).'], library([], 'OECD/NEA 2010')), read(['By (OECD / NEA 2010).'], library([], 'NEA 2010')), read(['By (Smith / Jones 2010) and (Jones 2010).'])],
+  [['OECD/NEA 2010', 'OECD/NEA 2010'], ['OECD/NEA 2010'], ['OECD & NEA 2010'], ['Smith & Jones 2010', 'Jones 2010']]);
+  check('words in front of a name are none of it when the library has what is left', read(['Consult Smith (2020).', 'So it is (Consult Smith 2020).'], library([], 'Smith 2020')), ['Smith 2020 [a]', 'Smith 2020 <Consult>']);
+  check('... nor of SKB\'s, if no organisation of the library\'s is called so', [read(['It is (Posiva SKB 2017).']), read(['It is (Posiva SKB 2017).'], library(['Posiva SKB']))], [['SKB 2017 <Posiva>'], ['Posiva SKB 2017']]);
+  check('... but what is left of an organisation\'s is not its acronym alone', read(['Rates (US DOE 2002).'], library([], 'DOE 2002')), ['US DOE 2002']);
+  const french = ['Doses (Comité européen de la radioprotection 2010), as Comité européen de la radioprotection (2010) says.'];
+  check('an organisation of the library\'s is known by its name, whatever words are in it', [read(french), read(french, library(['Comité européen de la radioprotection']))],
+    [[], ['Comité européen de la radioprotection 2010', 'Comité européen de la radioprotection 2010 [a]']]);
+  check('... and one of the list\'s', read(['Doses (Institute for Rock and Water 2010).', 'References', 'Institute for Rock and Water, 2010. A title.', ...more]), ['Institute for Rock and Water 2010']);
+  check('... but not as the end of a longer name, nor two authors that a library has in the field of one', read(['(Nuclear Energy Agency 2010; Smith and Jones 2010)'], library(['Energy Agency', 'Smith and Jones'])),
+    ['Nuclear Energy Agency 2010; Smith & Jones 2010']);
+  const running = ['As shown by Smith and Jones 2020 in the field, and by Smith and Berg 2020 too.', 'References', 'Smith B, Jones C, 2020. A title.', ...more];
+  check('two names and a year without parentheses are a citation where the list has the work', read(running), ['Smith & Jones 2020 [a]']);
+  const model = 'The model of Smith et al. 2020 in the field';
+  check('... none of them in a heading or in the result of a field', P.parseDocument([{ text: model, story: 'body', level: 1 }, { text: model, story: 'body', fixed: [[0, model.length]] }, { text: model, story: 'body' }]).groups.map((g) => g.para), [2]);
+  const aside = P.parseDocument(body(model), { aside: new Set(['smith+etal|2020']) });
+  check('... and one put aside is shown with its names', [aside.groups.length, aside.aside.map((x) => [x.why, x.text])], [0, [['user', 'Smith et al. 2020']]]);
+  const tied = (text, ...entries) => P.parseDocument(body(text, 'References', ...entries, ...more)).refs.map((r) => [r.label, r.key, r.entry && r.entry.para]);
+  check('a work of two years is tied by either', tied('(Freud 1900/1953; Marx 1867/1976)', 'Freud S, 1953. The title of a work.', 'Marx K, 1867. The title of another.'), [['Freud 1900/1953', 'freud|1953', 2], ['Marx 1867/1976', 'marx|1976', 3]]);
+  check('letters after "n.d." and in capitals tell works apart', tied('(SKB n.d.-b; SKB 2007B)', 'SKB, n.d.-a. A page about clay.', 'SKB, n.d.-b. A page about copper.', 'SKB, 2007a. A work about clay.', 'SKB, 2007b. A work about copper.'),
+    [['SKB n.d.-b', 'skb|ndb', 3], ['SKB 2007b', 'skb|2007b', 5]]);
+  check('authors with the first three in common are told apart by the fourth, and no key is longer without need', P.parseDocument(body('(Berg, Lund, Holm & Lind 2020; Berg, Lund, Holm & Ek 2020; Dahl, Lund, Holm & Ek 2020)')).refs.map((r) => r.key),
+    ['berg+lund+holm+lind|2020', 'berg+lund+holm+ek|2020', 'dahl+lund+holm|2020']);
+  check('each number between "[1]" and "[3]" has its entry, and stands from the one to the other', (() => {
+    const text = 'As shown [1]–[3].';
+    return P.parseDocument(body(text, 'References', '[1] Smith J, 2020. A title.', '[2] Jones A, 2019. A title.', '[3] Brown P, 2018. A title.')).refs.map((r) => [r.entry.para, text.slice(...r.span)]);
+  })(), [[2, '1'], [3, '1]–[3'], [4, '3']]);
+}
+
+/* ---- characters that take no room -------------------------------------------- */
+{
+  const text = 'The clay (Ander\u00adsson 2020) and\u200b as \ufeffSmith\u200b (2019, p.\u00ad 4) says, in the Data\u200b report too.';
+  const [a, b] = [text.indexOf('Data'), text.indexOf(' too')];
+  const doc = P.parseDocument([{ text, story: 'body', bold: [[a, b]] }], { names: P.readNameList('Data report: SKB TR-10-52').names });
+  check('a name with a soft hyphen or a joiner in it is read without', doc.refs.map((r) => [r.label, r.key, r.locator]), [['Andersson 2020', 'andersson|2020', ''], ['Smith 2019', 'smith|2019', '4'], ['Data report', 'n|data report', '']]);
+  check('... and what it covers is counted in the text as it is', doc.groups.map((g) => [text.slice(g.start, g.end), g.text === text.slice(g.start, g.end), text.slice(g.authorStart, g.end)]),
+    [['(Ander\u00adsson 2020)', true, '(Ander\u00adsson 2020)'], ['(2019, p.\u00ad 4)', true, 'Smith\u200b (2019, p.\u00ad 4)'], ['Data\u200b report', true, 'Data\u200b report']]);
+  check('... each reference too, and what is in bold', doc.refs.map((r) => [text.slice(...r.span), r.bold]), [['Ander\u00adsson 2020', null], ['2019, p.\u00ad 4', null], ['Data\u200b report', true]]);
+  const aside = 'On\u00ad that (Plan\u200b 2090) day.';
+  check('... and what is put aside', P.parseDocument([{ text: aside, story: 'body' }]).aside.map((x) => aside.slice(x.start, x.end)), ['Plan\u200b 2090']);
 }
 
 /* ---- a citation and its entry ------------------------------------------------- */
@@ -598,7 +856,7 @@ check('headings', ['References', 'Referenser', '7 References', 'Litteraturförte
   doc.groups.map((g) => [g.para, ...describe(g)]), [
     [1, 'inline', 'Data report', 'Data report'], [1, 'parenthesis', '(Data report, Section 2.1)', 'Data report @section:2.1'],
     [2, 'inline', 'Data Report', 'Data report'],
-    [5, 'narrative', '(2020, as in the Data report)', 'Smith 2020 >as in the Data report< [a]'], [5, 'inline', 'Climate report', 'Climate report']]);
+    [5, 'narrative', '(2020, as in the Data report)', 'Smith 2020 >, as in the Data report< [a]'], [5, 'inline', 'Climate report', 'Climate report']]);
   const named = doc.refs.filter((r) => r.abbrev);
   check('where each name stands, and whether it is in bold', named.map((r) => [paras[doc.groups[r.group].para].text.slice(...r.at), r.bold]),
     [['Data report', false], ['Data report', false], ['Data Report', true], ['Climate report', false]]);
