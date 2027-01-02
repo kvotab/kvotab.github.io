@@ -1348,6 +1348,30 @@ async def main():
             same('on which side the keys stand is as it is chosen, whoever plays', await two.js(f'[{KEPT}.settings.side, {KEPT}.history.length]'), ['left', 1])
             await turn(two, 'Kim')
             same('for Kim, too', await two.js(f'{KEPT}.settings.side'), 'left')
+
+            # Also when the page hears of it while the button is down; but what is somebody's own is not chosen for somebody else.
+            async def held(sel, who, there):
+                await t.when(f'!({there})', 'the tab shows who played until now')
+                await t.ev('sleep(); 1')
+                await turn(two, who)
+                await told(two, t)
+                x, y = await t.spot(f'#su-settings {sel}')
+                await asyncio.sleep(t.how['calm'])
+                await t.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+                await t.ev("dispatchEvent(new Event('storage')); 1")
+                await t.when(there, 'the tab shows who plays now')
+                await asyncio.sleep(0.3)
+                await t.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+                await asyncio.sleep(0.3)
+                await told(t, two)
+            bos = f"{OFFERED}[0] === 'Lätt nr 16, 4 % klart'"
+            rule = await two.js(f'{KEPT}.settings.mistakes')
+            await held('[data-set="side"][data-value="right"]', 'Bo', bos)
+            same('it is chosen also when the page hears of somebody else while it is pressed', await two.js(f'{KEPT}.settings.side'), 'right')
+            same('and the settings show it', await t.js("[...document.querySelectorAll('#su-settings [data-set=\"side\"]')].map(b => b.getAttribute('aria-checked'))"), ['true', 'false'])
+            other = 'never' if rule != 'never' else 'clash'
+            await held(f'[data-set="mistakes"][data-value="{other}"]', 'Kim', f'!({bos})')
+            same('but a habit that is pressed just then is not chosen for who plays now', await two.js(f'{KEPT}.settings.mistakes'), rule)
             await clean(a, two, t)
 
         @part

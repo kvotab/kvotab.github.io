@@ -532,6 +532,19 @@ async def part_idle(page):
             told.append(await page.ev(names))
             await press(page, '#su-timer')
     check('the clock says what a press of it does, in the language chosen during the pause too', told, [[True] + ['Resume'] * 4, [True] + ['Fortsätt'] * 4, [False] + ['Pausa'] * 4, [True] + ['Resume'] * 4])
+    # the clock pressed just as the second changes: in Safari a press ends in nothing when what is under it is written anew
+    took = {}
+    for clock, shown, w, h in (('#su-timer', 'su-time', 1280, 800), ('#su-timer2', 'su-time2', 844, 340)):
+        await size(page, w, h)
+        await start(page, P1, level=2)
+        x, y = await spot(page, clock, 0.35)
+        was = await page.ev(f"document.getElementById('{shown}').textContent")
+        await page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y}, session=page.sid)
+        await page.call('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left', 'buttons': 1, 'clickCount': 1}, session=page.sid)
+        anew = await until(page, f"document.getElementById('{shown}').textContent !== {json.dumps(was)}")
+        await page.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'buttons': 0, 'clickCount': 1}, session=page.sid)
+        took[clock] = [anew, await until(page, 'SU.inspect().paused', limit=10)]
+    check('the clock pressed while the second changes: the game pauses', took, {'#su-timer': [True, True], '#su-timer2': [True, True]})
 
 
 async def part_back(page):

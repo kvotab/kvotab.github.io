@@ -4446,7 +4446,7 @@ const SU = (() => {
   // other devices comes in. A page that has not been touched for two minutes
   // is in nobody's hands, whatever was begun on it; nor is what lies under
   // the settings or the family's own dialog.
-  let handsAt = 0, held = false;
+  let handsAt = 0, held = null;       // what a finger or the mouse is down on
   function busy() {
     if (Math.abs(Date.now() - handsAt) > 120000) return false;
     if (held || !$('su-menu').hidden || document.querySelector('.su-dialog[open]:not(#su-settings, #su-solved)')) return true;
@@ -4477,10 +4477,22 @@ const SU = (() => {
     // a puzzle that is typed in or read off a picture is the page's own, and is not checked once more
     if (!['game', 'lesson', 'create', 'import'].includes(view)) steady(redraw, $('su-' + view));
   }
+  let wearing = 0;
   function wearSettings() {
+    clearTimeout(wearing);
     if (S().lang && S().lang !== lang) setLang(S().lang, false);
     applySettings();
-    if ($('su-settings').open && JSON.stringify(S()) !== shownAs) steady(openSettings, $('su-settings-body'));
+    if (!$('su-settings').open || JSON.stringify(S()) === shownAs) return;
+    if (busy() && onDevices(held)) wearing = setTimeout(wearSettings, 100);
+    else steady(openSettings, $('su-settings-body'));
+  }
+  // Whether this is a setting of the device's own. One that is being pressed
+  // is chosen whoever plays here by now, so it is not drawn anew just then. Any
+  // other is: what the one before was pressing is not for who plays here now.
+  function onDevices(e) {
+    const box = e && e.closest && e.closest('#su-settings .su-seg-btn, #su-settings .su-check');
+    const it = box && (box.dataset.set ? box : box.querySelector('[data-set]'));
+    return !!it && (it.dataset.set === 'theme' || R.SCREEN.includes(it.dataset.set));
   }
   // What becomes of the game on the board. While its board is among the kept
   // ones, whatever it is called there, it stays, with the hint or the path
@@ -5579,7 +5591,7 @@ const SU = (() => {
     // what another tab has kept, also while the page lay in the browser's history
     for (const what of ['storage', 'pageshow']) window.addEventListener(what, reread);
     for (const [what, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['keydown'], ['input']]) {
-      document.addEventListener(what, () => { handsAt = Date.now(); if (down !== undefined) held = down; }, { capture: true, passive: true });
+      document.addEventListener(what, (e) => { handsAt = Date.now(); if (down !== undefined) held = down ? e.target : null; }, { capture: true, passive: true });
     }
     for (const what of ['pointerdown', 'pointermove', 'keydown', 'wheel']) document.addEventListener(what, stir, { capture: true, passive: true });
     // what has its place by the window's size, in a window of another (a phone turned)

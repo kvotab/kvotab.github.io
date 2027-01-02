@@ -405,6 +405,9 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
+/* (Safari gives no click when what is under the pointer is written anew while
+   it is down, as the time is each second: the button itself is pressed.) */
+.su-timer > * { pointer-events: none; }
 .su-timer-icon svg { width: 13px; height: 13px; display: block; }
 .su-timer.is-hidden #su-time { display: none; }
 #su-timer2.is-hidden { display: none; }

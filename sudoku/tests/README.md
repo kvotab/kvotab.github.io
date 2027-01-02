@@ -420,7 +420,8 @@ when the page is opened anew.
   * looks: the three boards and the large digits, and a device that asks for
     contrast or puts its own colours in.
   * idle: a game nobody touches, paused by itself, and its time given back when
-    somebody was there; and the language changed during a pause.
+    somebody was there; the language changed during a pause; and the clock pressed
+    just as the second changes, in the bar and in the panel.
   * back: how a solved game went: its longest stop, drawn and told, and the
     lesson of the technique that was the way on.
   * library: which puzzles are shown (all, not solved, begun, solved), page after
@@ -524,7 +525,7 @@ it in Safari's engine), on free ports:
 | `hands` | a finger on the page, the menu, a digit, a colour or several cells held, a hint, the solution path, a question, a practice, a puzzle half typed in, a picture read: what is new waits, but not for what has been left for two minutes |
 | `by_itself` | nobody presses anything: what is new comes when the page is looked at again, or at the first touch where it has lain in sight for long, and what is looked at and what has the keyboard stay where they were; and what is only one device's own is not told to the others |
 | `person` | somebody else plays here, and then the first one again: each has their own games and their own statistics |
-| `turned` | the same, said in one tab while another is in the middle of something, awake or asleep: that ends, and none of it is with what the other has done |
+| `turned` | the same, said in one tab while another is in the middle of something, awake or asleep: that ends, and none of it is with what the other has done; and a setting that is pressed just as the page hears of it, which is chosen if it is the device's and not if it is somebody's own |
 | `unmarked` | tabs from before there was a family, asleep until somebody has gone on in another one |
 | `address` | the family's link, opened in the page in the middle of a game too |
 | `offline` | no connection, in a family: the page comes up from its own copy, a game is played to its end, and it goes to the others when there is one again (Chrome only) |
