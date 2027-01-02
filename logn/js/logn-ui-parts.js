@@ -32,6 +32,53 @@
     return node;
   }
 
+  /**
+   * Put `next` in the place of what is in `box`, by changing what is there:
+   * an element that is the same kind in the same place stays, with the text,
+   * the attributes and the value of the new one. A button that is pressed as
+   * the field before it is left, or that has the keyboard, would otherwise be
+   * gone from under the press. Listeners of the new ones are not taken over:
+   * the box listens for them.
+   *
+   * @param {Element} box
+   * @param {...Node} next
+   */
+  function renew(box, ...next) {
+    const there = [...box.childNodes];
+    next.forEach((now, i) => {
+      const old = there[i];
+      if (!old) box.append(now);
+      else if (old.nodeName !== now.nodeName) old.replaceWith(now);
+      else if (now.nodeType !== Node.ELEMENT_NODE) { if (old.data !== now.data) old.data = now.data; }
+      else {
+        for (const { name } of [...old.attributes]) if (!now.hasAttribute(name)) old.removeAttribute(name);
+        for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+        const value = now.value;   // a select's, while it has its options
+        renew(old, ...now.childNodes);
+        if (/^(?:INPUT|SELECT|TEXTAREA)$/.test(now.nodeName) && old.value !== value) old.value = value;
+      }
+    });
+    for (const old of there.slice(next.length)) old.remove();
+  }
+
+  const canHave = (node) => !!node && node.isConnected && !node.disabled && node.getClientRects().length > 0;
+  /**
+   * Do something that can take away the button the keyboard is on, and hand
+   * the keyboard to the first of `next` that can have it: it would be at the
+   * start of the page otherwise. Nothing where it was on no button, as after
+   * a press in Safari, or where it has gone somewhere by itself.
+   *
+   * @param {function(): void} act
+   * @param {...(function(): ?Element)} next
+   */
+  function passOn(act, ...next) {
+    const had = document.activeElement, was = had && had !== document.body;
+    act();
+    const now = document.activeElement;
+    if (!was || (now === had && canHave(had)) || (now && now !== had && now !== document.body)) return;
+    for (const of of next) { const node = of(); if (canHave(node)) { node.focus({ preventScroll: true }); return; } }
+  }
+
   /* ---- What the metrics are called ------------------------------------------ */
 
   /*
@@ -169,6 +216,8 @@
       if (first) first.focus({ preventScroll: true });
     });
     list.addEventListener('keydown', (event) => {
+      /* on to what comes after the button, which has the keyboard again */
+      if (event.key === 'Tab') { list.hidePopover(); return; }
       const all = items_(), at = all.indexOf(document.activeElement);
       const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key];
       if (to === undefined || !all.length) return;
@@ -199,27 +248,40 @@
   /* ---- The message at the foot of the window --------------------------------------- */
 
   let sayTimer = 0;
+  const shown = { said: null, offered: null };   // a message that goes by itself, and one with something to do about it
 
-  /** Take the message away. */
-  function hush() {
-    clearTimeout(sayTimer);
-    byId('message').replaceChildren();
+  function take(which) {
+    if (which === 'said') clearTimeout(sayTimer);
+    if (shown[which]) shown[which].remove();
+    shown[which] = null;
   }
+
+  /** Take away the message with something to do about it. */
+  const hush = () => take('offered');
+
+  /* What had the keyboard before it came to a message. */
+  let before = null;
+  document.addEventListener('focusin', (event) => { if (!event.target.closest('#message')) before = event.target; });
+  const back = () => before, otherwise = ['dist-add', 'copy-link'].map((id) => () => byId(id));
 
   /**
    * Say something at the foot of the window: for a few seconds, or, with
    * something to do about it, until it is done, shut or no longer possible
-   * (hush).
+   * (hush). What is copied in between does not take an Undo away, nor move it:
+   * the one that goes by itself stands over the other.
    *
    * @param {string} text
    * @param {{label: string, run: function(): void}} [action]
    */
   function say(text, action) {
-    clearTimeout(sayTimer);
-    const close = el('button', { type: 'button', class: 'message-close', 'aria-label': 'Close', text: '×', on: { click: hush } });
-    byId('message').replaceChildren(el('div', { class: 'message-box' }, el('span', { text }),
-      action && el('button', { type: 'button', class: 'btn', text: action.label, on: { click: () => { hush(); action.run(); } } }), close));
-    if (!action) sayTimer = setTimeout(hush, 4000);
+    const which = action ? 'offered' : 'said';
+    take('said');
+    take(which);
+    const close = el('button', { type: 'button', class: 'message-close', 'aria-label': 'Close', text: '×', on: { click: () => passOn(() => take(which), back, ...otherwise) } });
+    shown[which] = el('div', { class: 'message-box' }, el('span', { text }),
+      action && el('button', { type: 'button', class: 'btn', text: action.label, on: { click: () => passOn(() => { hush(); action.run(); }, back, ...otherwise) } }), close);
+    byId('message')[action ? 'append' : 'prepend'](shown[which]);
+    if (!action) sayTimer = setTimeout(() => take('said'), 4000);
   }
 
   /* ---- Copying and saving ------------------------------------------------------------ */
@@ -287,15 +349,34 @@
       say('Excel files need a script that did not load. The CSV file has the same numbers.');
       return;
     }
-    const book = new root.XlsxWriter(name);
-    book.writeData(rows.slice(1).map((row) => row.map((cell) => (cell === undefined || cell === null || (typeof cell === 'number' && !Number.isFinite(cell)) ? '' : cell))), sheet, { header: rows[0].map(String) });
+    const book = new root.XlsxWriter(name), isText = (cell) => typeof cell === 'string' && cell !== '';
+    book.writeData(rows.map((row) => row.map((cell) => (typeof cell === 'number' && Number.isFinite(cell) ? cell : ''))), sheet);
+    /* a name that begins with = is a name, and a sign that a workbook cannot have makes Excel refuse all of it */
+    rows.forEach((row, r) => row.forEach((cell, c) => { if (isText(cell)) book.writeString(r, c, cell.replace(NO_XML, (sign) => (sign.length > 1 ? sign : '')), null, sheet); }));
     save(name, await book.save(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }
 
-  /** A text area that takes a text file dropped on it: the browser would
-      leave the page to show the file. */
+  /* Control characters and halves of a pair, which XML does not have; whole
+     pairs are found with them, and stay. */
+  const NO_XML = /[\ud800-\udbff][\udc00-\udfff]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/g;
+
+  const hasFile = (event) => !!event.dataTransfer && [...event.dataTransfer.types].includes('Files');
+  /* A file dropped beside a text area: the browser would leave the page, and
+     what is on it, to show the file. */
+  document.addEventListener('dragover', (event) => { if (hasFile(event) && !event.defaultPrevented) { event.preventDefault(); event.dataTransfer.dropEffect = 'none'; } });
+  document.addEventListener('drop', (event) => { if (hasFile(event)) event.preventDefault(); });
+
+  /** The text of a file: in Unicode, or as Windows programs write it
+      without. */
+  async function textOf(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : '';
+    if (wide) return new TextDecoder(wide).decode(bytes);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (error) { return new TextDecoder('windows-1252').decode(bytes); }
+  }
+
+  /** A text area that takes a text file dropped on it. */
   function takesFiles(area) {
-    const hasFile = (event) => [...event.dataTransfer.types].includes('Files');
     area.addEventListener('dragover', (event) => { if (hasFile(event)) { event.preventDefault(); area.classList.add('dropping'); } });
     area.addEventListener('dragleave', () => area.classList.remove('dropping'));
     area.addEventListener('drop', async (event) => {
@@ -306,7 +387,8 @@
       if (!file) return;
       const { tooLarge, reason } = root.kvotFileTooLarge ? root.kvotFileTooLarge(file) : {};
       if (tooLarge) { say(reason); return; }
-      const text = await file.text();
+      let text;
+      try { text = await textOf(file); } catch (error) { say(`${file.name} could not be read.`); return; }
       /* a workbook or a picture is no text */
       if (text.includes('\u0000')) { say(`${file.name} is no text file: save it as CSV, or copy its cells and paste them.`); return; }
       area.value = text;
@@ -315,5 +397,5 @@
     return area;
   }
 
-  root.LognParts = Object.freeze({ byId, el, GROUPS, METRICS, prose, roving, menu, say, hush, copyText, copy, save, saveExcel, takesFiles });
+  root.LognParts = Object.freeze({ byId, el, GROUPS, METRICS, prose, renew, passOn, roving, menu, say, hush, copyText, copy, save, saveExcel, takesFiles });
 }(typeof self !== 'undefined' ? self : this));

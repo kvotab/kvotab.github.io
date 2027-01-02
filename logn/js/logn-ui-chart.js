@@ -38,7 +38,7 @@
     /** What is wrong with them, and the settings it is in; the band and the
         line are only looked at while they are drawn. */
     function problemOf({ min, max, band, from, to, line, at }) {
-      const P_ = (v) => `P${M.format(v, 6)}`;
+      const P_ = (v) => `P${page.exact(v)}`;
       if (!(min > 0 && max < 100 && min < max)) return ['The range goes from a percentile above 0 to a higher one below 100.', ['min', 'max']];
       if (band && !(from >= min && to <= max && from < to)) return [`The band goes from one percentile to a higher one, both within the range, ${P_(min)} to ${P_(max)}.`, ['from', 'to']];
       if (line && !(at >= min && at <= max)) return [`The line stands at a percentile within the range, ${P_(min)} to ${P_(max)}.`, ['at']];
@@ -61,10 +61,18 @@
       return !message;
     }
 
+    /** The axis that is drawn: the probability plot has no linear one, and
+        one that was chosen is there again with the other curves. */
+    function drawAxis() {
+      const plot = settings.curves === 'plot';
+      byId('axis').querySelector('[value="linear"]').disabled = plot;
+      byId('axis').value = plot && settings.axis === 'linear' ? 'log' : settings.axis;
+    }
+
     /** The fields as the settings have them: after a link, or a new start. */
     function fill() {
-      byId('axis').value = settings.axis;
       byId('curves').value = settings.curves;
+      drawAxis();
       for (const [key, id] of Object.entries(PERCENTS)) byId(id).value = settings[key];
       for (const [key, id] of Object.entries(TICKS)) byId(id).checked = settings[key];
       limits = limitsOf(root.LognLink.SETTINGS);
@@ -78,7 +86,7 @@
     }
 
     byId('axis').addEventListener('change', () => page.set('axis', byId('axis').value));
-    byId('curves').addEventListener('change', () => page.set('curves', byId('curves').value));
+    byId('curves').addEventListener('change', () => { page.set('curves', byId('curves').value); drawAxis(); });
     byId('chart-more').addEventListener('click', () => { openSettings(byId('chart-settings').hidden); page.keep(); });
     for (const [key, id] of Object.entries(PERCENTS)) byId(id).addEventListener('input', () => { settings[key] = byId(id).value; check(); page.changed(); });
     for (const [key, id] of Object.entries(TICKS)) byId(id).addEventListener('change', () => { settings[key] = byId(id).checked; check(); page.changed(); });
@@ -108,7 +116,7 @@
       const { a, b } = page.shareLimits();
       return {
         drawn, axis: settings.axis, curves: settings.curves, raw: settings.raw, limits, unit: settings.unit, theme, ...size, ...more,
-        marks: [a, b].filter((x) => x > 0).map((x) => ({ name: page.number(x), x })),
+        marks: [a, b].filter((x) => x > 0).map((x) => ({ name: page.exact(x), x })),
       };
     }
 
@@ -177,13 +185,14 @@
        drawn again when the box changes. In the next frame, since drawing in
        the observer's own callback would be a change it has to report again. */
     let frameAsked = 0;
-    new ResizeObserver(() => {
+    function resized() {
       cancelAnimationFrame(frameAsked);
       frameAsked = requestAnimationFrame(() => {
         const { width, height } = sizeOf();
         if (drawn && width && height && (width !== drawn.width || height !== drawn.height)) draw();
       });
-    }).observe(frame);
+    }
+    new ResizeObserver(resized).observe(frame);
     byId('chart-details').addEventListener('toggle', () => { if (byId('chart-details').open) draw(); });
 
     let plotlyFailed = false;
@@ -303,7 +312,7 @@
       page.decimalComma(),
     ], 'save-chart'));
 
-    return Object.freeze({ draw, fill, openSettings });
+    return Object.freeze({ draw, fill, resized, openSettings });
   }
 
   root.lognChartView = lognChartView;

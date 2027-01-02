@@ -62,7 +62,7 @@ git sparse-checkout add kompartment/src
 | `js/logn-model.js` | the arithmetic: which metrics go together, μ and σ from any pair of them, the fits to a data set, products, and every statistic |
 | `js/logn-chart.js` | the chart as what Plotly is given, what stands at one x of it, and the curves as a table |
 | `js/logn-code.js` | a distribution as other programs write it, and in words |
-| `js/logn-link.js` | the page as an address, and as what the browser keeps |
+| `js/logn-link.js` | the page as an address, as what the browser keeps, and with less in it where there is no room for all |
 | `js/logn-table.js` | a pasted table read and converted row by row, and tables written as text and CSV |
 | `js/logn-ui.js` | the page: the distributions, their tabs, their metrics and fields |
 | `js/logn-ui-results.js` | the numbers, the comparison, the other programs |

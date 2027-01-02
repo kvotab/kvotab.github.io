@@ -64,7 +64,13 @@ for (const [label, given, address] of [
     Object.entries(given.settings).filter(([k]) => !['min', 'max', 'from', 'to', 'percentiles'].includes(k)));
 }
 same('an address written by hand, in small letters', comesTo(L.decode('a=GM:3,Gsd:2').state), comesTo(state([gm])));
-same('with % signs in it already', L.decode('#A=mean%3A5%2Csd%3A2').strange, ['mean%3A5%2Csd%3A2', 'A=mean%3A5%2Csd%3A2']);
+{
+  /* as some programs pass an address on: the marks as well, and the % too */
+  const address = 'A=mean:5,sd:2,name:a%2C+b%3A&B=data:3+4+%3C0.5,fit:mom&selected=B&unit=mg/L&limits=1,2', want = L.decode(address).state;
+  same('with every mark of it written with %', L.decode(`#${encodeURIComponent(address)}`), { state: want, strange: [] });
+  same('with some', [L.decode('#A=mean%3A5%2Csd%3A2').state, L.decode('#A%3Dmean%3A5%2csd%3a2%26unit%3Dkg').state.settings.unit], [L.decode('A=mean:5,sd:2').state, 'kg']);
+  same('a name with them in it stays one', L.decode(address).state.dists[0].name, 'a, b:');
+}
 for (const hash of ['', '#', '#equations-details', '#help', '#unit=mg/L', '#J=mean:5,sd:2', null]) check(`"${hash}" is not one of these addresses`, L.decode(hash) === null);
 
 /* What is not understood is left out and named; the rest is taken. */
@@ -159,6 +165,31 @@ for (const [label, given] of [['nothing', null], ['a number', 5], ['a list', []]
     [{ 'data@1': { data: long } }, { 'SD@2': { SD: '2' } }]);
   same('at most eight', L.clean({ dists: [...'ABCDEFGHABCDEFGH'].map((letter) => ({ ...gm, letter })) }).dists.length, 8);
   same('one is drawn where none was', L.clean({ dists: [{ ...gm, visible: false }, { ...mean, visible: false }] }).dists.map((d) => d.visible), [true, false]);
+}
+
+/* ---- Names, small percentiles, and what there is no room for --------------------- */
+
+{
+  const gm = (more) => ({ dists: [{ letter: 'A', name: 'A', metrics: ['GM', 'GSD'], order: ['GM', 'GSD'], values: { 'GM@1': { GM: '3' }, 'GSD@2': { GSD: '2' } }, pick: 0, visible: true, ...more }], active: 'A', settings: { ...L.SETTINGS } });
+  const face = '\u{1f600}', long = `${'n'.repeat(23)}${face}`;
+  same('a name is cut before a sign of two halves, not through it', [L.cut(long, L.NAME_LENGTH), L.decode(`A=gm:3,gsd:2,name:${encodeURIComponent(long)}`).state.dists[0].name, L.cut(face.repeat(20), 24)], ['n'.repeat(23), 'n'.repeat(23), face.repeat(12)]);
+  same('half a sign, from wherever it came, does not stop the link', L.decode(L.encode(gm({ name: `x${face[0]}y` }))).state.dists[0].name, 'xy');
+  const points = (p) => gm({ metrics: ['GM', 'percentile'], order: ['GM', 'percentile'], values: { 'GM@1': { GM: '3' }, 'percentile@2': { p, x: '0.1' } } });
+  for (const p of ['1.5e-7', '1e-9', '0.001', '2.5', '5']) same(`P${p} there and back`, [L.decode(L.encode(points(p))).strange, L.decode(L.encode(points(p))).state.dists[0].values['percentile@2'].p], [[], p]);
+
+  const values = (n, from = 1) => Array.from({ length: n }, (_, i) => String(from + i % 7)).join(' ');
+  const data = (letter, n, more) => ({ letter, name: letter, metrics: ['data'], order: ['data'], values: { 'data@1': { data: values(n), data_method: 'N1' } }, pick: 0, visible: true, ...more });
+  const state = { ...gm(), dists: [data('A', 900), data('B', 3000), { ...gm().dists[0], letter: 'C', values: { ...gm().dists[0].values, 'data@1': { data: values(2000) } } }], active: 'B' };
+  const fit = vm.runInContext('LognModel', page).resolve(['data'], state.dists[1].values, 5).stats, size = (s) => JSON.stringify(s).length;
+  same('a state with room enough is as it was', L.lighter(state, 1e6), { state, left: [] });
+  const one = L.lighter(state, size(state) - 1);
+  same('else the largest data go, and the lognormal fitted to them stays', [one.left, one.state.dists[1].metrics, +one.state.dists[1].values['mu@1'].mu, +one.state.dists[1].values['sigma@2'].sigma, 'data@1' in one.state.dists[1].values],
+    [[{ letter: 'B', fitted: true }], ['mu', 'sigma'], +fit.mu.toPrecision(12), +fit.sigma.toPrecision(12), false]);
+  same('the others with all they had, and what was given is not touched', [one.state.dists[0], one.state.dists[2], state.dists[1].metrics], [state.dists[0], state.dists[2], ['data']]);
+  const all = L.lighter(state, 2000);
+  same('as many as it takes; data that gave nothing go without a word of a fit', [all.left.map(({ letter, fitted }) => [letter, fitted]), all.state.dists[2].metrics, size(all.state) <= 2000], [[['B', true], ['C', false], ['A', true]], ['GM', 'GSD'], true]);
+  same('data with no fit leave nothing to give it by', L.lighter({ ...state, dists: [data('A', 1, { values: { 'data@1': { data: `5${' '.repeat(3000)}` } } })] }, 1000).left, [{ letter: 'A', fitted: false }]);
+  same('what is left is a state of the page', L.clean(all.state), { ...all.state, settings: { ...L.SETTINGS } });
 }
 
 for (const f of failures) console.log(`FAIL  ${f}`);

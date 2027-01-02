@@ -223,6 +223,21 @@ close('far out on the left', M.between(0.7, 0.9, 1e-6, 1e-5), 3.019511532622966e
 same('with no spread all of it is at the median', [M.below(0, 0, 0.9), M.below(0, 0, 1), M.above(0, 0, 0.9), M.above(0, 0, 1)], [0, 1, 1, 0]);
 same('nothing lies below 0', [M.below(0.7, 0.9, 0), M.above(0.7, 0.9, 0), M.below(0.7, 0.9, -1)], [0, 1, 0]);
 
+/* A wide one, whose variance no double holds though its sd is held; one so far
+   down that it is the variance that is lost; and numbers very far apart. */
+close('the sd where the variance is too large', M.statsFrom(0, 19).sd, 6.0298702490003524e156, 1e-12);
+same('which is then not shown as a number', Number.isFinite(M.statsFrom(0, 19).variance), false);
+close('the CV at σ = 30', M.statsFrom(0, 30).cv, 2.7071782767869983e+195, 1e-12);
+close('the sd of a very small one', M.statsFrom(-400, 1).sd, Math.exp(-399.5) * Math.sqrt(Math.expm1(1)), 1e-12);
+same('a number too small for a double is none, and no 0', [M.statsFrom(-400, 1).variance, M.statsFrom(-800, 1).median, M.statsFrom(0, 40).mode].map(Number.isNaN), [true, true, true]);
+same('without spread the sd and the variance are 0', [M.statsFrom(0, 0).sd, M.statsFrom(0, 0).variance], [0, 0]);
+{
+  const far = (mean, sd) => M.resolve(...pair('mean', mean, 'SD', sd), 5).stats, wide = Math.sqrt(2 * 200 * Math.LN10);
+  close('a mean and an sd 200 powers of ten apart: σ', far('1e-100', '1e100').sigma, wide); close('and μ', far('1e-100', '1e100').mu, -100 * Math.LN10 - wide * wide / 2);
+  close('the other way', far('1e100', '1e-100').sigma, 1e-200);
+  close('a CV of 1e200', M.resolve(...pair('mean', '1', 'CV', '1e200'), 5).stats.sigma, wide);
+}
+
 /* ---- A data set --------------------------------------------------------------- */
 
 const NINE = '48 2 31 3 20 4 13 6 9';
@@ -452,6 +467,12 @@ for (const [text, message] of [
 same('those that more text can put right', ['A*', 'A*(B', 'A^(1/2', '12', 'A^', 'sqrt', '(A'].map((text) => parsed(text).unfinished), Array(7).fill(true));
 same('and those that it cannot', ['A+B', 'A B', 'A*B)', 'J*A', '0*A', 'A^B', 'sqrt A', 'A*#'].map((text) => parsed(text).unfinished), Array(8).fill(false));
 same('no product yet', parsed('  '), { empty: true });
+for (const [text, want] of [
+  ['A⁻¹', [{ A: -1 }, 1]], ['A⁴', [{ A: 4 }, 1]], ['A² × B⁻³', [{ A: 2, B: -3 }, 1]], ['10⁻³ × A', [{ A: 1 }, 0.001]], ['3.5×10⁻⁴ × A', [{ A: 1 }, 0.00035]], ['A / 10^3', [{ A: 1 }, 0.001]],
+  ['1 000 × A', [{ A: 1 }, 1000]], ['1\u00a0000 × A', [{ A: 1 }, 1000]], ['1,000.5*A', [{ A: 1 }, 1000.5]], ['1.000,5*A', [{ A: 1 }, 1000.5]], ['1,000,000*A', [{ A: 1 }, 1e6]], ['A*2 100', [{ A: 1 }, 2100]], ['1,000*A', [{ A: 1 }, 1]], ['10 × 100 × A', [{ A: 1 }, 1000]],
+]) same(`the product ${text}`, parsed(text), want);
+same('thousands that are none', [parsed('1,000.500,2*A').error, parsed('1 00*A').error], ['“1,000.500,2” is not a number.', 'Write × or / before “00*A”.']);
+same('the numbers that were written in a way of their own, to be read back', ['1 000 × A', '1,000 × A × 2,5', '1000 × A', '1e3*A', '10⁻³ × A'].map((text) => M.parseProduct(text).readAs), [[1000], [1, 2.5], [], [], []]);
 
 const made = (letter, text, name) => ({ letter, name, metrics: ['product'], values: { 'product@1': { product: text } } });
 const given = (letter, mu, sigma, name) => ({ letter, name, metrics: ['mu', 'sigma'], values: { 'mu@1': { mu: String(mu) }, 'sigma@2': { sigma: String(sigma) } } });

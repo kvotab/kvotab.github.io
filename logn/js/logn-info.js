@@ -63,7 +63,7 @@
             text: 'The browser’s own **Print**, or its Save as PDF, gives what is typed for the selected distribution, its results, the chart, the Comparison and the other sections that are open. At the top stands the address that opens the page like that again.',
           }, {
             heading: 'Kept in this browser',
-            text: 'What is on the page is there again at the next visit, in this browser only. When a link is opened, what was there before is put aside, and a line under the tabs brings it back. **Start again** clears the distributions, the settings and the pasted table, which can be undone until the next change; the program chosen and the sections that are open stay.',
+            text: 'What is on the page is there again at the next visit, in this browser only. A data set of more than about a hundred thousand values is more than the browser keeps: the next visit has the lognormal fitted to it instead, and a line says so. When a link is opened, what was there before is put aside, and a line under the tabs brings it back: the last five pages are kept like that, one after the other. **Start again** clears the distributions, the settings and the pasted table, which can be undone until the next change; the program chosen and the sections that are open stay.',
           }],
         };
       },
@@ -88,7 +88,7 @@
           }, {
             heading: 'Typing numbers',
             list: [
-              '`0.35`, `0,35`, `3.5e-4`, `3.5×10⁻⁴` and `12 500` are all read. One comma alone is a decimal mark: `1,234` is a little over one. Where the page reads something other than what a program would, the line under the field says what it was read as.',
+              '`0.35`, `0,35`, `3.5e-4`, `3.5×10⁻⁴`, `12 500` and `12,500.5` are all read. One comma alone is a decimal mark: `1,234` is a little over one. Where the page reads something other than what a program would, the line under the field says what it was read as.',
               'The up and down arrow keys move the last digit typed, and with Shift ten times as far.',
             ],
           }],
@@ -284,7 +284,8 @@
           sections: [{
             heading: 'What is read',
             list: [
-              'A comma is taken for a decimal mark where something else parts the values, as in `1,5 2,3`. Where there are commas, a choice under the values says what they were taken for, and changes it.',
+              'A comma is taken for a decimal mark where something else parts the values, as in `1,5 2,3`, and for a mark of thousands where a point in the list shows that it is one, as in `12,500 950.5`. Where there are commas, a choice under the values says what they were taken for, and changes it.',
+              'An ordinary blank parts two values: `12 500` is 12 and 500. The blank that a spreadsheet puts between thousands is another sign, and is read as that. Where marks of thousands were taken out, the line under the values says how one was read.',
               '`<0.1` is a value known only to lie below 0.1, such as a measurement under a detection limit. It counts in the fit as the probability of lying below 0.1; leaving such values out, or putting half the limit in their place, moves the fit.',
               'Numbers that are not above 0 and text are left out, and the line under the values says which.',
             ],
@@ -317,6 +318,7 @@
             '`1000 × A` is A in a unit a thousand times smaller.',
             'The results say how much of σ² each distribution brings: where most of the spread comes from.',
             'A letter twice is the same variable twice: `A × A` is `A^2` and `A × B / B` is `A`. That holds through a product of products.',
+            'A number is read as in the other fields: `1 000 × A`, `10⁻³ × A`. A power can be raised: `A²`, `A⁻¹`.',
             'Factors that vary together give another σ, larger or smaller, and the page does not work that out.',
           ],
         }, {
@@ -354,7 +356,7 @@
       'set:percentiles': () => ({
         kicker: 'Results', title: 'Percentiles',
         lead: 'The values that these percentages of the distribution lie below. Type the ones wanted, with blanks between: `5 25 50 75 95` or `2.5 50 97.5`.',
-        facts: [['Shown', page.percentiles().list.map((p) => `P${M.format(p, 6)}`).join(' ') || 'none'], ['At most', '20']],
+        facts: [['Shown', page.percentiles().list.map((p) => `P${page.exact(p)}`).join(' ') || 'none'], ['At most', '20']],
         sections: [{ text: 'The Comparison and Convert a table have the same ones.' }],
         more: more('eq-percentile'),
       }),
@@ -381,7 +383,7 @@
           choices: [
             ['logarithmic', 'Equal steps are equal factors, and a lognormal is a symmetric bell. The numbers along it are x.', settings.axis === 'log'],
             ['log₁₀ x', 'The same picture with the logarithms along the axis: 0 is x = 1, 1 is x = 10, −1 is x = 0.1.', settings.axis === 'log10'],
-            ['linear', 'The distribution as it is on its own scale, with its long right tail.', settings.axis === 'linear'],
+            ['linear', 'The distribution as it is on its own scale, with its long right tail. Not with the probability plot, which has its straight lines on a logarithmic axis.', settings.axis === 'linear'],
           ],
         }, {
           text: 'On the first two the PDF is that of log₁₀ x, so that the area under it is still the share: it peaks at the median, and its height is not that of the density of x.',
@@ -463,7 +465,14 @@
         lead: 'Many lognormals at once. Paste rows from a spreadsheet, with a heading or without, or drop a CSV or text file: a name, if there is one, and two numbers in each row.',
         sections: [{
           heading: 'The columns',
-          text: 'A heading such as gm, median, gsd, mean, sd, CV, P5 or 95 % says what its column is; the list over the column says what it was taken for, and changes it. Without headings the first two columns of numbers are taken for the mean and the sd.',
+          list: [
+            'A heading such as gm, median, gsd, mean, sd, CV, P5 or 95 % says what its column is; the list over the column says what it was taken for, and changes it. Without headings the first two columns of numbers are taken for the mean and the sd. With headings that say nothing the page knows, nothing is taken for anything: choose two in the lists.',
+            'A unit after the name is read past: `Median (mg/L)`, `mean, kg`. `CV (%)` has its numbers in percent. `mean (ln)` and `sd (ln)` are μ and σ; those of log₁₀ x are not, and are left for you to convert.',
+            'A title over the headings is left out, and a line of units under them is taken as part of them.',
+          ],
+        }, {
+          heading: 'The numbers',
+          text: 'They are read as in the fields, and all of them together: where one has commas between thousands and a point, `12,500` is 12500 in the others, too. **Export** has the given numbers as they were read.',
         }, {
           heading: 'What comes out',
           list: [

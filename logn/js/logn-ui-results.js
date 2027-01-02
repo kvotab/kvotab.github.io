@@ -147,13 +147,13 @@
     function rows(dists) {
       const of = (f) => (dist) => (dist.shown.stats ? f(dist.shown.stats, dist) : undefined);
       const list = STATISTICS.map(([key, name, , power]) => ({ name, power, of: of((stats) => stats[key]) }));
-      for (const p of page.percentiles().list) list.push({ name: `P${M.format(p, 6)}`, power: 1, of: of(({ mu, sigma }) => M.percentile(mu, sigma, p)) });
+      for (const p of page.percentiles().list) list.push({ name: `P${page.exact(p)}`, power: 1, of: of(({ mu, sigma }) => M.percentile(mu, sigma, p)) });
       const { a, b } = shareLimits(), share = (name, f) => list.push({ name, power: 0, percent: true, of: of(({ mu, sigma }) => 100 * f(mu, sigma)) });
       const low = a ?? b, high = b ?? a;
       if (low !== undefined) {
-        share(`Below ${page.number(low)}`, (mu, sigma) => M.below(mu, sigma, low));
-        if (low !== high) share(`${page.number(low)} to ${page.number(high)}`, (mu, sigma) => M.between(mu, sigma, low, high));
-        share(`Above ${page.number(high)}`, (mu, sigma) => M.above(mu, sigma, high));
+        share(`Below ${page.exact(low)}`, (mu, sigma) => M.below(mu, sigma, low));
+        if (low !== high) share(`${page.exact(low)} to ${page.exact(high)}`, (mu, sigma) => M.between(mu, sigma, low, high));
+        share(`Above ${page.exact(high)}`, (mu, sigma) => M.above(mu, sigma, high));
       }
       if (dists.some((dist) => dist.shown.data && dist.shown.stats)) {
         const data = (f) => of((stats, dist) => (dist.shown.data ? f(dist.shown.data) : undefined));
@@ -219,7 +219,7 @@
       const { list, wrong } = page.percentiles();
       byId('percentiles').setAttribute('aria-invalid', String(!!wrong));
       note('percentile-note', wrong);
-      percentileRow(list.map((p) => [`P${M.format(p, 6)}`, 1, stats ? M.percentile(stats.mu, stats.sigma, p) : undefined, '', p === 50]));
+      percentileRow(list.map((p) => [`P${page.exact(p)}`, 1, stats ? M.percentile(stats.mu, stats.sigma, p) : undefined, '', p === 50]));
       drawShares(stats);
 
       byId('data-band').hidden = !(data && stats);
@@ -251,13 +251,14 @@
       };
       const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('#compare-table .compare-name');
       const back = focused && focused.dataset.letter;
-      byId('compare-table').replaceChildren(
+      P.renew(byId('compare-table'),
         el('thead', null, el('tr', null, el('td'), ...page.dists.map(head))),
         el('tbody', null, el('tr', { class: 'given' }, el('th', { scope: 'row', text: 'Given by' }), ...page.dists.map((dist) => el('td', { text: givenBy(dist) || '—' }))), ...rows(page.dists).map(({ name, power, percent, of }) => el('tr', null,
           el('th', { scope: 'row' }, name, page.unitOf(power) && el('span', { class: 'value-unit', text: ` ${page.unitOf(power)}` })),
           ...page.dists.map((dist) => { const v = of(dist); return el('td', { text: typeof v === 'number' && Number.isFinite(v) ? page.number(v) + (percent ? ' %' : '') : '—' }); })))),
       );
-      if (back) { const at = byId('compare-table').querySelector(`[data-letter="${back}"]`); if (at) at.focus({ preventScroll: true }); }
+      /* a column before it can have come or gone */
+      if (back) { const at = byId('compare-table').querySelector(`[data-letter="${back}"]`); if (at && at !== document.activeElement) at.focus({ preventScroll: true }); }
     }
     byId('compare-table').addEventListener('click', (event) => {
       const button = event.target.closest('.compare-name');
@@ -272,16 +273,22 @@
     function codeLines() {
       return root.LognCode.lines(byId('program').value, page.active().shown.stats, { comma: settings.mark === ',' });
     }
+    let written = [];   // the lines on show, each with its Copy button
     function drawCode() {
-      const lines = codeLines(), { stats } = page.active().shown, box = byId('code-lines');
+      const lines = codeLines(), { stats } = page.active().shown;
       byId('copy-code').disabled = !lines;
       byId('code-note').textContent = lines ? lines.note
-        : stats ? 'With no spread this is no lognormal in any of these programs.' : 'The lines are written once the distribution is given by two numbers.';
-      const all = lines ? [...lines.lines, { what: 'In words', code: root.LognCode.sentence(stats, page.number, page.unit()), words: true }] : [];
-      box.replaceChildren(...all.map(({ what, code, words }) => el('div', { class: 'code-line' },
+        : !stats ? 'The lines are written once the distribution is given by two numbers.'
+          : stats.sigma > 0 ? 'The numbers of this distribution are too large or too small for these programs.' : 'With no spread this is no lognormal in any of these programs.';
+      written = lines ? [...lines.lines, { what: 'In words', code: root.LognCode.sentence(stats, page.number, page.unit()), words: true }] : [];
+      P.renew(byId('code-lines'), ...written.map(({ what, code, words }, i) => el('div', { class: 'code-line' },
         el('span', { class: 'code-what', text: what }), el(words ? 'span' : 'code', { class: words ? 'code-words' : null, text: code }),
-        el('button', { type: 'button', class: 'btn small', 'aria-label': `Copy: ${what}`, text: 'Copy', on: { click: () => P.copy(code, `“${what}” is`) } }))));
+        el('button', { type: 'button', class: 'btn small', 'data-line': i, 'aria-label': `Copy: ${what}`, text: 'Copy' }))));
     }
+    byId('code-lines').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-line]');
+      if (button) P.copy(written[Number(button.dataset.line)].code, `“${written[Number(button.dataset.line)].what}” is`);
+    });
     byId('copy-code').addEventListener('click', () => { const lines = codeLines(); if (lines) P.copy(lines.lines.map(({ code }) => code).join('\n'), 'The lines are'); });
 
     /** Everything here, from what the page holds now. */

@@ -142,8 +142,10 @@
    */
   function sentence(stats, number, unit) {
     const u = unit ? ` ${unit}` : '';
+    /* with very much spread these are past what a number can be */
+    const arithmetic = Number.isFinite(stats.mean) && Number.isFinite(stats.sd) ? `arithmetic mean ${number(stats.mean)}${u}, standard deviation ${number(stats.sd)}${u}; ` : '';
     return `Lognormal distribution with geometric mean ${number(stats.median)}${u} and geometric standard deviation ${number(stats.gsd)}`
-      + ` (arithmetic mean ${number(stats.mean)}${u}, standard deviation ${number(stats.sd)}${u}; μ = ${number(stats.mu)} and σ = ${number(stats.sigma)} for the natural logarithm).`;
+      + ` (${arithmetic}μ = ${number(stats.mu)} and σ = ${number(stats.sigma)} for the natural logarithm).`;
   }
 
   return Object.freeze({ list, lines, sentence });

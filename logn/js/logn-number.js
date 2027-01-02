@@ -25,14 +25,27 @@
     '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', '⁺': '+',
   };
 
-  /* The signs and powers of ten a text can have, written as a program
-     writes them: a real minus as -, 3×10⁻⁵ and 3·10^-5 as 3e-5. */
+  /* Blanks that hold a number together, as spreadsheets and texts put them
+     between the thousands of 1 234,5. */
+  const HELD = '\\u00a0\\u2007\\u2009\\u202f';
+  const HELD_RUN = new RegExp(`\\d[\\d.,]*(?:[${HELD}][\\d.,]+)+`, 'g');
+  const HELD_NUMBER = new RegExp(`^\\d{1,3}(?:[${HELD}]\\d{3})+(?:[.,]\\d+)?[.,]?$`);
+  const HELD_BLANKS = new RegExp(`[${HELD}]`, 'g');
+
+  /* The thousands a text parts by such blanks, without them. */
+  const joined = (text) => text.replace(HELD_RUN, (run) => (HELD_NUMBER.test(run) ? run.replace(HELD_BLANKS, '') : run));
+
+  /* A real minus as -, and raised digits as a power: 10⁻⁵ as 10^-5. */
+  const plainMinus = (text) => text
+    .replace(/[−‒–﹣－]/g, '-')
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, (run) => '^' + [...run].map((c) => RAISED[c]).join(''));
+
+  /* The signs and powers of ten a text can have, be it one number or a list,
+     written as a program writes them: 3×10⁻⁵ and 3 · 10^-5 as 3e-5. */
   function plainSigns(text) {
-    return text
-      .replace(/[−‒–﹣－]/g, '-')
-      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, (run) => '^' + [...run].map((c) => RAISED[c]).join(''))
-      .replace(/\s*[×xX*·⋅]\s*10\s*\^\s*\(?\s*([+-]?\d+)\s*\)?$/, 'e$1')
-      .replace(/^([+-]?)10\s*\^\s*\(?\s*([+-]?\d+)\s*\)?$/, '$11e$2');
+    return joined(plainMinus(text))
+      .replace(/(\d[.,]?)\s*[×xX*·⋅]\s*10\s*\^\s*\(?\s*([+-]?\d+)(?:\s*\))?/g, '$1e$2')
+      .replace(/(^|[\s;,<>≤≥])([+-]?)10\s*\^\s*\(?\s*([+-]?\d+)(?:\s*\))?/g, '$1$21e$3');
   }
 
   /* Digits grouped in threes, by `mark`, with the marks taken out; or null
@@ -177,26 +190,49 @@
 
   const BLANKS = /[\s;]+/;
   const ONE_DECIMAL_COMMA = /^[<>≤≥]?[+-]?\d+,\d+(?:[eE][+-]?\d+)?%?$/;
+  /* 1,234.5 and 1,234,567; 1.234,5; 1.234 */
+  const COMMAS_IN_THREES = /^[<>≤≥]?[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+  const POINTS_IN_THREES = /^[<>≤≥]?[+-]?\d{1,3}(?:\.\d{3})+,\d+(?:[eE][+-]?\d+)?$/;
+  const POINTS_ALONE = /^[<>≤≥]?[+-]?\d{1,3}(?:\.\d{3})+$/;
 
   /**
-   * What the commas of a list of numbers are: 'decimal', 'separator', or
-   * null where there are none.
+   * What the marks in the numbers of a list are. `comma` is 'decimal',
+   * 'thousands', 'separator', or null where there are none; `points` whether
+   * the points part thousands, as in 1.234,5.
    *
-   * They are decimal marks where every value that has one has it once,
+   * Commas are decimal marks where every value that has one has it once,
    * between digits, where the values are parted by something else -- blanks,
-   * new lines, semicolons -- and where none of them has a point. One value
-   * alone, "2,3", is two numbers, but for "0,3", since a list does not begin
-   * with a zero that is no value of a lognormal.
+   * new lines, semicolons -- and where none of them has a point that is no
+   * mark of thousands. One value alone, "2,3", is two numbers, but for
+   * "0,3", since a list does not begin with a zero that is no value of a
+   * lognormal. They part thousands where they stand in threes in every value
+   * that has one, and something says that they are no decimal marks: a point
+   * in the list, or a value with two commas whose last digits no list would
+   * have by themselves, 12,500,000. And otherwise they part the values.
    */
-  function commaRole(text) {
+  function marksOf(text) {
     const s = String(text || '');
-    if (!s.includes(',')) return null;
+    if (!s.includes(',')) return { comma: null, points: false };
     const pieces = plainSigns(s).replace(/([<>≤≥])\s+/g, '$1').split(BLANKS).filter(Boolean);
     const withComma = pieces.filter((piece) => piece.includes(',') && /\d/.test(piece));
-    if (!withComma.length || !withComma.every((piece) => ONE_DECIMAL_COMMA.test(piece))) return 'separator';
-    if (pieces.some((piece) => /\d\.\d/.test(piece))) return 'separator';
-    if (pieces.filter((piece) => /\d/.test(piece)).length > 1) return 'decimal';
-    return /^[<>≤≥]?0+,/.test(withComma[0]) ? 'decimal' : 'separator';
+    const several = pieces.filter((piece) => /\d/.test(piece)).length > 1, parted = { comma: 'separator', points: false };
+    if (!withComma.length) return parted;
+    const points = withComma.some((piece) => POINTS_IN_THREES.test(piece));
+    const withPoint = pieces.filter((piece) => !piece.includes(',') && /\d\.\d/.test(piece));
+    if (withComma.every((piece) => ONE_DECIMAL_COMMA.test(piece) || POINTS_IN_THREES.test(piece)) && (points ? withPoint.every((piece) => POINTS_ALONE.test(piece)) : !withPoint.length)) {
+      return several || /^[<>≤≥]?0+,/.test(withComma[0]) ? { comma: 'decimal', points } : parted;
+    }
+    const surely = pieces.some((piece) => /\d\.\d/.test(piece)) || withComma.some((piece) => /,\d{3},/.test(piece) && /,0\d\d/.test(piece));
+    return several && surely && withComma.every((piece) => COMMAS_IN_THREES.test(piece)) ? { comma: 'thousands', points: false } : parted;
+  }
+  const commaRole = (text) => marksOf(text).comma;
+
+  /** A number of a list without its marks of thousands, where `marks` says
+      that the list has them; any other text as it is. */
+  function unmarked(piece, { comma, points }) {
+    if (comma === 'thousands' && COMMAS_IN_THREES.test(piece)) return piece.replace(/,/g, '');
+    if (points && POINTS_ALONE.test(piece)) return piece.replace(/\./g, '');
+    return piece;
   }
 
   /* ---- A data set --------------------------------------------------------- */
@@ -205,26 +241,33 @@
    * The values of a pasted data set, and what became of the rest.
    *
    * @param {string} text
-   * @param {'decimal'|'separator'|''} [comma]  what a comma is, where the
-   *   text's own answer (commaRole) is not wanted
+   * @param {'decimal'|'thousands'|'separator'|''} [comma]  what a comma is,
+   *   where the text's own answer (marksOf) is not wanted
    * @returns {{values: number[], below: number[], comma: ?string,
-   *   zero: string[], text: string[]}}
+   *   zero: string[], text: string[], thousands: ?{text: string, value: number}}}
    *   `values` those above 0; `below` the limits of the values written as
    *   lying under one, <0.1; `zero` the numbers that are not above 0 and
-   *   `text` the pieces that are no numbers, both left out
+   *   `text` the pieces that are no numbers, both left out; `thousands` the
+   *   first value that had marks of thousands, and what it was read as
    */
   function data(text, comma) {
-    const s = plainSigns(String(text || '')).replace(/([<>≤≥])\s+/g, '$1');
-    const role = s.includes(',') ? comma || commaRole(s) : null;
-    const pieces = s.split(role === 'decimal' ? BLANKS : /[\s;,]+/).filter(Boolean);
-    const out = { values: [], below: [], comma: role, zero: [], text: [] };
+    const typed = String(text || ''), s = plainSigns(typed).replace(/([<>≤≥])\s+/g, '$1');
+    const own = marksOf(s), marks = s.includes(',') && comma ? { comma, points: comma === 'decimal' && own.points } : own, role = marks.comma;
+    const pieces = s.split(role === 'decimal' || role === 'thousands' ? BLANKS : /[\s;,]+/).filter(Boolean);
+    const out = { values: [], below: [], comma: role, zero: [], text: [], thousands: null };
     for (const piece of pieces) {
-      const limit = /^[<≤]/.test(piece);
-      const got = read(limit ? piece.slice(1) : piece);
+      const limit = /^[<≤]/.test(piece), number = unmarked(limit ? piece.slice(1) : piece, marks);
+      /* where commas part thousands, 1,5 is no number */
+      const got = role === 'thousands' && number.includes(',') ? { state: 'bad' } : read(number);
+      if (got.state === 'number' && !out.thousands && (number.length < piece.length - limit || POINTS_IN_THREES.test(piece))) out.thousands = { text: piece, value: got.value };
       if (got.state !== 'number') out.text.push(piece);
       else if (!(got.value > 0)) out.zero.push(piece);
       else (limit ? out.below : out.values).push(got.value);
     }
+    /* those parted by blanks are said first; one that was left out is not said to be read */
+    const held = (typed.match(HELD_RUN) || []).filter((run) => HELD_NUMBER.test(run)).map((run) => run.replace(/[.,]$/, ''))
+      .map((run) => ({ text: run, value: read(run).value })).find(({ value }) => out.values.includes(value) || out.below.includes(value));
+    if (held) out.thousands = held;
     return out;
   }
 
@@ -239,5 +282,5 @@
     });
   }
 
-  return Object.freeze({ read, write, step, commaRole, data, percentiles });
+  return Object.freeze({ read, write, step, plainMinus, joined, commaRole, marksOf, unmarked, data, percentiles });
 }));

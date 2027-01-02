@@ -5,15 +5,15 @@ it and two more; one drives the page in a headless Chrome.
 
 | Test | What it tests | Checks |
 |---|---|---|
-| `test-number.mjs` | `js/logn-number.js`: numbers as people type them | 203 |
-| `test-model.mjs` | `js/logn-model.js`: the arithmetic | 457 |
-| `test-chart.mjs` | `js/logn-chart.js`: the chart as what Plotly is given | 148 |
-| `test-code.mjs` | `js/logn-code.js`: the lines for other programs | 44 |
-| `test-link.mjs` | `js/logn-link.js`: the page as an address, and what it keeps | 124 |
-| `test-table.mjs` | `js/logn-table.js`: a pasted table | 108 |
+| `test-number.mjs` | `js/logn-number.js`: numbers as people type them | 233 |
+| `test-model.mjs` | `js/logn-model.js`: the arithmetic | 483 |
+| `test-chart.mjs` | `js/logn-chart.js`: the chart as what Plotly is given | 174 |
+| `test-code.mjs` | `js/logn-code.js`: the lines for other programs | 45 |
+| `test-link.mjs` | `js/logn-link.js`: the page as an address, and what it keeps | 139 |
+| `test-table.mjs` | `js/logn-table.js`: a pasted table | 226 |
 | `test-info.mjs` | `js/logn-info.js`: what the (i) panels say | 376 |
 | `test-erf.mjs` | `resources/js/erf.js`: the error functions, which rb.html uses too | 64 |
-| `test-ui.py` | `logn.html` in a browser | 540 |
+| `test-ui.py` | `logn.html` in a browser | 633 |
 
 ## Running them
 
@@ -83,8 +83,9 @@ products of distributions, numbers as the results write them.
 
 **`test-number.mjs`** has the expected values written by hand: what a text is
 read as, with decimal commas, thousands, exponents and powers of ten; the step
-of an arrow key; what the commas of a pasted list are; what is left out of a data
-set. Numbers made at random, written the ways people write them, are read back.
+of an arrow key; what the commas and points of a pasted list are; what is left out
+of a data set. Numbers made at random, written the ways people write them, are read
+back.
 
 **`test-erf.mjs`** has mpmath's values at 40 digits: erf, erfc, erfcx, erfinv and
 erfcinv around each branch of Cody's CALERF and of the inverses, the limits
@@ -110,7 +111,8 @@ made at random, and hands the reader what no page would write: what is not
 understood is left out piece by piece and named.
 
 **`test-table.mjs`** has tables as they are pasted, from a spreadsheet, a CSV
-file or a report, with a heading or without; each row is worked out as the page
+file or a report, with a heading or without, with titles and units about it; what a
+hundred headings say their columns are; each row is worked out as the page
 works out one distribution; and what is written as text and CSV is read back.
 
 **`test-info.mjs`** works out again what the (i) panels say: every number, every
@@ -136,6 +138,11 @@ numbers it expects are worked out in it, with Python's own normal distribution.
 | `keep` | the next visit, the link, what a link puts aside, what is not understood in it |
 | `table` | pasting, saying what a column is, a row made a distribution, the export |
 | `code` | the lines for other programs |
+| `marks` | what would be a wrong number without a word: marks of thousands, powers and blanks in a list, in a product and in a table, headings with units and headings that say nothing |
+| `work` | that nothing typed is lost: more data than the browser keeps, one link opened after another, each Undo, a file dropped beside a field |
+| `steady` | that a press which ends a field's change reaches what it was on, and where the keyboard is when what it was on has gone |
+| `small` | very wide distributions, very small percentiles, links other programs have changed, names and files with unusual signs |
+| `missing` | the page without one of its own files says so |
 | `keyboard` | the Tab key through the page, that where it is can be seen, the menus |
 | `windows`, `phones` | the page as full as it gets, at nine sizes, light or dark: nothing wider than the window, no word cut, menus and messages in sight |
 | `touch` | the chart read with a finger |
@@ -153,5 +160,12 @@ The behaviour with several distributions is also tested, from outside, by
 [`resources/tests/site/test-chrome-distributions.py`](../../resources/tests/site/README.md),
 and `characterise.py` there fingerprints the page with the rest of the site.
 
-Not covered by any of these: Safari and Firefox, a real phone, a screen reader,
-and a real printer.
+On a Mac the same parts run in Safari's engine and in Firefox, without a window, by
+[`pylab/tests/webkit.py`](../../pylab/tests/webkit.py) and
+[`pylab/tests/firefox.py`](../../pylab/tests/firefox.py), which listen where Chrome
+would: `LOGN_CDP_PORT` is then their port. `offline` and `missing` need a browser
+that can be told to keep a file back, which Safari's engine cannot; and there one
+check each of `fields`, `dists` and `touch` takes for granted what only Chrome does:
+that a pressed button has the keyboard, and that a window the size of a phone is one.
+
+Not covered by any of these: a real phone, a screen reader, and a real printer.

@@ -106,13 +106,56 @@
     return { dists, active: dists.some((dist) => dist.letter === given.active) ? given.active : dists[0].letter, settings: cleanSettings(given.settings) };
   }
 
+  /**
+   * A state with less in it, for where there is no room for all: the largest
+   * data sets go, one after the other, until what is left has at most `most`
+   * characters. A distribution that is given by its data is given by the μ
+   * and σ that were fitted to them instead.
+   *
+   * @param {Object} state
+   * @param {number} most
+   * @returns {{state: Object, left: Array<{letter: string, fitted: boolean}>}}
+   *   `left` the distributions whose data are not in it
+   */
+  function lighter(state, most) {
+    const key = LognModel.storeKey('data', 1), left = [];
+    const dists = state.dists.map((dist) => ({ ...dist, values: { ...dist.values } })), out = { ...state, dists };
+    const size = (dist) => ((dist.values[key] || {}).data || '').length;
+    while (JSON.stringify(out).length > most) {
+      const dist = dists.reduce((a, b) => (size(b) > size(a) ? b : a));
+      if (!size(dist)) break;
+      const given = dist.metrics[0] === 'data', fit = given ? LognModel.resolve(dist.metrics, dist.values, 5).stats : null;
+      delete dist.values[key];
+      if (given) {
+        dist.metrics = ['mu', 'sigma'];
+        dist.order = ['mu', 'sigma'];
+        dist.pick = 0;
+        dist.values[LognModel.storeKey('mu', 1)] = { mu: fit ? LognNumber.write(fit.mu) : '' };
+        dist.values[LognModel.storeKey('sigma', 2)] = { sigma: fit ? LognNumber.write(fit.sigma) : '' };
+      }
+      left.push({ letter: dist.letter, fitted: !!fit });
+    }
+    return { state: out, left };
+  }
+
   /* ---- The address ---------------------------------------------------------- */
+
+  /* A text with no half of a pair in it, which an address cannot have; and
+     one cut to a length with none left at its end. */
+  const whole = (text) => String(text).replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (c) => (c.length === 2 ? c : ''));
+  const cut = (text, length) => whole(String(text).slice(0, length));
 
   /* Blanks as +, and as few others written with % as the address can do
      with: / in mg/L stays as it is. */
-  const pack = (text) => encodeURIComponent(text).replace(/%20/g, '+').replace(/%2F/g, '/').replace(/%C2%B7/g, '·');
+  const pack = (text) => encodeURIComponent(whole(text)).replace(/%20/g, '+').replace(/%2F/g, '/').replace(/%C2%B7/g, '·');
   function unpack(text) {
     try { return decodeURIComponent(text.replace(/\+/g, ' ')); } catch (error) { return null; }
+  }
+  /* Some programs write the marks of an address with % as well, gm%3A3 for
+     gm:3: taken back where `mark` is nowhere as it is. */
+  function unmarked(text, mark) {
+    if (text.includes(mark) || !text.toUpperCase().includes(encodeURIComponent(mark))) return text;
+    try { return /%25/.test(text) ? decodeURIComponent(text) : text.replace(/%(?:3A|2C|3D|26)/gi, decodeURIComponent); } catch (error) { return text; }
   }
   /* A typed number with a point and nothing between its digits; a text that
      is no number, as it was typed. */
@@ -178,11 +221,11 @@
       const key = LognModel.storeKey(metric, slot);
       (dist.values[key] || (dist.values[key] = {}))[field] = value;
     };
-    for (const piece of text.split(',')) {
+    for (const piece of unmarked(text, ':').split(',')) {
       if (!piece) continue;
       const colon = piece.indexOf(':');
       const word = colon < 0 ? null : unpack(piece.slice(0, colon)), value = colon < 0 ? null : unpack(piece.slice(colon + 1));
-      const percent = word && /^p(_|\d*[.,]?\d+|\d+e-\d+)$/i.exec(word);
+      const percent = word && /^p(_|(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?)$/i.exec(word);
       const small = (word || '').toLowerCase();
       if (value === null || word === null) strange.push(piece);
       else if (percent) { put('percentile', 'p', percent[1].replace('_', '')); put('percentile', 'x', value); }
@@ -191,7 +234,7 @@
       else if (small === 'data') put('data', 'data', value);
       else if (small === 'fit' && LognModel.FIT_METHODS.includes(value.toUpperCase())) put('data', 'data_method', value.toUpperCase());
       else if (small === 'product') put('product', 'product', value);
-      else if (small === 'name') dist.name = value.slice(0, NAME_LENGTH);
+      else if (small === 'name') dist.name = cut(value, NAME_LENGTH);
       else if (small === 'pick' && /^[123]$/.test(value)) dist.pick = Number(value) - 1;
       else if (small === 'hidden') dist.visible = value !== '1';
       else strange.push(piece);
@@ -211,7 +254,7 @@
    *   page can make; `strange` the pieces that were not understood
    */
   function decode(hash) {
-    const text = String(hash || '').replace(/^#/, '');
+    const text = unmarked(String(hash || '').replace(/^#/, ''), '=');
     if (!/(?:^|&)[A-Ha-h]=/.test(text) || text.length > DATA_LENGTH) return null;
     const strange = [], dists = [], settings = {};
     let active = '';
@@ -226,7 +269,7 @@
       const value = unpack(raw), two = value === null ? [] : value.split(',');
       if (value === null) strange.push(part);
       else if (key === 'selected') active = value.toUpperCase();
-      else if (key === 'unit') settings.unit = value.slice(0, UNIT_LENGTH);
+      else if (key === 'unit') settings.unit = cut(value, UNIT_LENGTH);
       else if (key === 'digits' || key === 'axis') settings[key] = value;
       else if (key === 'show') settings.curves = value;
       else if (key === 'percentiles') settings.percentiles = value.replace(/,/g, ' ');
@@ -240,5 +283,5 @@
     return { state: clean({ dists, active, settings }), strange };
   }
 
-  return Object.freeze({ SETTINGS, CHOICES, LETTERS, NAME_LENGTH, UNIT_LENGTH, DATA_LENGTH, clean, cleanSettings, encode, decode });
+  return Object.freeze({ SETTINGS, CHOICES, LETTERS, NAME_LENGTH, UNIT_LENGTH, DATA_LENGTH, clean, cleanSettings, lighter, cut, encode, decode });
 }));

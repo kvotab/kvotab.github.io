@@ -67,6 +67,9 @@ check('none where a number is past what a double holds', C.lines('risk', M.stats
 same('in words', C.sentence(stats, (v) => M.format(v, 3), 'mg/L'),
   'Lognormal distribution with geometric mean 1.65 mg/L and geometric standard deviation 3.49 (arithmetic mean 3.6 mg/L, standard deviation 6.99 mg/L; μ = 0.5 and σ = 1.25 for the natural logarithm).');
 
+same('and without a mean or sd past what a double holds', C.sentence(M.statsFrom(0, 240), (v) => M.format(v, 3), 'mg/L'),
+  'Lognormal distribution with geometric mean 1 mg/L and geometric standard deviation 1.7e+104 (μ = 0 and σ = 240 for the natural logarithm).');
+
 /* ---- Read by Kompartment itself ------------------------------------------------ */
 
 const KOMPARTMENT = file('../../kompartment/src/domain/pdf.js');

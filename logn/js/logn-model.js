@@ -343,6 +343,13 @@
     return s > 40 ? s / 2 : Math.log(Math.expm1(s)) / 2;
   }
 
+  /* σ from the CV, σ² = ln(1 + CV²), for any CV a double holds, and for the
+     logarithm of one it does not. */
+  function sigmaOfCv(lnCv, cv) {
+    if (cv < 1e-8) return cv;
+    return Math.sqrt(cv > 1e8 ? 2 * lnCv : Math.log1p(cv * cv));
+  }
+
   /* σ from the sd and the mode, L = ln(sd/mode): 1.5 σ² + ½ ln(e^(σ²) − 1)
      = L, which rises with σ, so there is always one. */
   function sigmaFromSdAndMode(L) {
@@ -410,7 +417,7 @@
     let sigma;
     if (has('sigma')) sigma = args.sigma;
     if (has('GSD')) sigma = Math.log(args.GSD);
-    if (has('CV')) sigma = Math.sqrt(Math.log1p(args.CV ** 2));
+    if (has('CV')) sigma = sigmaOfCv(Math.log(args.CV), args.CV);
     if (has('error_factor')) sigma = Math.log(args.error_factor) / 1.645;
     const point = has('x') && has('p') && !has('min') ? { z: zOf(args.p), x: args.x } : null;
 
@@ -436,7 +443,7 @@
     } else if (has('mean')) {
       const from = (s) => add(Math.log(args.mean) - s * s / 2, s);
       if (sigma !== undefined) from(sigma);
-      else if (has('SD')) from(Math.sqrt(Math.log1p((args.SD / args.mean) ** 2)));
+      else if (has('SD')) from(sigmaOfCv(Math.log(args.SD) - Math.log(args.mean), args.SD / args.mean));
       else if (has('mode')) from(Math.sqrt(2 * Math.log(args.mean / args.mode) / 3));
       else if (point) {
         /* σ²/2 − zσ + L = 0, L = ln(x/mean); each root in the form that
@@ -466,17 +473,20 @@
     return found.length > 1 ? found.filter(([, s]) => s > 0) : found;
   }
 
-  /** Every statistic the page shows, from the two parameters. */
+  /** Every statistic the page shows, from the two parameters. One that a
+      double does not hold is Infinity, or NaN where it is too small: it is
+      not 0. */
   function statsFrom(mu, sigma) {
-    const spread = Math.expm1(sigma ** 2);
-    const cv = Math.sqrt(spread);
-    const variance = spread * Math.exp(2 * mu + sigma ** 2);
+    const s = sigma ** 2, wide = s > 40, held = (v) => (v > 0 ? v : NaN), spread = (v) => (sigma > 0 ? held(v) : v);
+    /* √(e^s − 1) is e^(s/2) to the last digit long before e^s is too large */
+    const cv = wide ? Math.exp(s / 2) : Math.sqrt(Math.expm1(s)), mean = Math.exp(mu + s / 2);
+    const sd = wide ? Math.exp(mu + s) : mean * cv;
     return {
       mu, sigma,
-      mean: Math.exp(mu + sigma ** 2 / 2),
-      median: Math.exp(mu),
-      mode: Math.exp(mu - sigma ** 2),
-      variance, sd: Math.sqrt(variance),
+      mean: held(mean),
+      median: held(Math.exp(mu)),
+      mode: held(Math.exp(mu - s)),
+      variance: spread(sd * sd), sd: spread(sd),
       gsd: Math.exp(sigma), cv,
       skewness: cv ** 3 + 3 * cv,
       kurtosis: cv ** 8 + 6 * cv ** 6 + 15 * cv ** 4 + 16 * cv ** 2,
@@ -595,7 +605,7 @@
 
   /* A data set: its fit, or why there is none. `data` is there for any text
      with something in it, what the fit is judged by once there is a fit. */
-  function resolveData(text, method, comma) {
+  function fitOf(text, method, comma) {
     const read = LognNumber.data(text, comma);
     const { values, below: limits } = read;
     const n = values.length + limits.length;
@@ -615,6 +625,17 @@
     }
     const stats = statsFrom(mu, sigma);
     return { stats, solutions: [stats], pick: 0, data };
+  }
+
+  /* The last fits, one for each distribution the page can hold: a large data
+     set takes its time, and every change of anything asks for all of them. */
+  const FITS = 8, fits = [];
+  function resolveData(text, method, comma) {
+    const at = fits.findIndex((one) => one.method === method && one.comma === comma && one.text === text);
+    const [fit] = at < 0 ? [{ text, method, comma, outcome: fitOf(text, method, comma) }] : fits.splice(at, 1);
+    fits.unshift(fit);
+    fits.length = Math.min(fits.length, FITS);
+    return { ...fit.outcome };
   }
 
   /**
@@ -685,11 +706,12 @@
    * @param {string} text
    * @param {function(string): string} [letterOf]  the letter of the
    *   distribution that has this name, or '', for the message
-   * @returns {{powers: ?Object<string, number>, lnConstant: ?number, error: ?string, unfinished: ?boolean, empty: ?boolean}}
+   * @returns {{powers: ?Object<string, number>, lnConstant: ?number, readAs: ?number[], error: ?string, unfinished: ?boolean, empty: ?boolean}}
+   *   `readAs` the numbers written with marks of their own, 1 000 and 1,5;
    *   `unfinished` with an error at the end of the text, which more of it can put right
    */
   function parseProduct(text, letterOf = () => '') {
-    const s = String(text || '').replace(/[²³]/g, (c) => (c === '²' ? '^2' : '^3')).replace(/\*\*/g, '^').replace(/[−–]/g, '-');
+    const s = LognNumber.plainMinus(String(text || '')).replace(/\*\*/g, '^'), readAs = [];
     if (!s.trim()) return { empty: true };
     let at = 0;
     const fail = (message) => { throw new SyntaxError(message); };
@@ -702,6 +724,8 @@
     };
     /* 2E3 is a number, 2E a 2 and the letter E */
     const NUMBER = /^(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+-]?\d+)?(?![.,\d])/;
+    /* 1 000, 1,000.5, 1.000,5 and 1,000,000, as in a field */
+    const MARKED = /^\d{1,3}(?:[ \u00a0\u2007\u2009\u202f'’.,]\d{3}(?!\d))+(?:[.,]\d+)?(?:[eE][+-]?\d+)?(?![.,\d])/;
     const number = (m) => Number(m[0].replace(',', '.'));
     const rest = () => { blank(); return s.slice(at); };
 
@@ -735,9 +759,11 @@
         if (m[0] !== '√' && !/^\s*\(/.test(s.slice(at))) fail('Write sqrt with brackets, such as sqrt(A*B).');
         return raise(base(), .5);
       }
-      if ((m = take(NUMBER))) {
-        const value = number(m);
-        if (!(value > 0) || !Number.isFinite(value)) fail('The number in a product must be above 0.');
+      if ((m = take(MARKED) || take(NUMBER))) {
+        const { state, value } = LognNumber.read(m[0]);
+        if (state !== 'number') fail(`“${m[0]}” is not a number.`);
+        if (!(value > 0)) fail('The number in a product must be above 0.');
+        if (Number(m[0]) !== value) readAs.push(value);
         return { powers: {}, lnConstant: Math.log(value) };
       }
       if ((m = take(/^\p{L}[\p{L}\p{N}_]*/u))) {
@@ -768,7 +794,7 @@
       if (/^\)/.test(rest())) fail('There is a bracket too many.');
       if (rest()) fail(`Write × or / before “${rest().slice(0, 12)}”.`);
       if (!Object.keys(v.powers).length) fail('Name a distribution by its letter, such as A × B.');
-      return v;
+      return { ...v, readAs };
     } catch (error) {
       if (error instanceof SyntaxError) return { error: error.message, unfinished: !rest() };
       throw error;

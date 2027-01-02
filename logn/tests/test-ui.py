@@ -101,6 +101,12 @@ STANDINS = r"""
 (() => {
   window.__clip = { text: null, type: null, refuse: false, calls: 0 };
   window.__saved = [];
+  /* what is said at the foot of the window, also when it has gone again: most of it does after four seconds */
+  window.__told = [];
+  addEventListener('DOMContentLoaded', () => {
+    const at = document.getElementById('message');
+    if (at) new MutationObserver(() => { if (at.textContent) window.__told.push(at.textContent); }).observe(at, { childList: true });
+  });
   const no = () => Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'));
   const C = navigator.clipboard && Object.getPrototypeOf(navigator.clipboard);
   const base64 = async (blob) => { const b = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 9000) s += String.fromCharCode(...b.subarray(i, i + 9000)); return btoa(s); };
@@ -185,6 +191,12 @@ class Page:
             if got == want or time.monotonic() >= end:
                 return got
             await asyncio.sleep(ASK)
+
+    async def told(self, text):
+        """The text where the page has said it since it was last asked here, though it may have gone again; else what it says."""
+        if await self.settle("(() => { const said = window.__told.includes(%s); if (said) window.__told.length = 0; return said; })()" % json.dumps(text)):
+            return text
+        return await self.ev(MESSAGE)
 
     async def until(self, expression, will_do, limit=None):
         """The same, until a function says that what it gives will do."""
@@ -494,7 +506,7 @@ async def metrics(page):
     await page.press('.pill[data-id="mean"]')
     near('the next one starts from the last distribution', (await page.until(FIELDS, lambda g: isinstance(g, dict) and '2mean' in g or '1mean' in g)).get('2mean'), s['mean'], 1e-9)
     await page.press('.pill[data-id="product"]')
-    check('a product needs another distribution', await page.settle(MESSAGE, 'A product is made of other distributions: add one first.×'), 'A product is made of other distributions: add one first.×')
+    check('a product needs another distribution', await page.told('A product is made of other distributions: add one first.×'), 'A product is made of other distributions: add one first.×')
     check('and the metrics stay', await page.ev(CHOSEN), ['mean', 'sigma'])
 
     # where the new numbers fit two lognormals, it is the one there was, here the wider
@@ -688,7 +700,7 @@ async def data(page):
     near('a file dropped on the field is read', await value(page, 'median', 20), 20)
     await page.ev("""(() => { const t = document.getElementById('field-1-data'), d = new DataTransfer(); d.items.add(new File([new Uint8Array([80, 75, 3, 4, 0, 0, 1])], 'x.xlsx'));
       t.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: d })); })()""")
-    check('a workbook is not', await page.settle(MESSAGE, 'x.xlsx is no text file: save it as CSV, or copy its cells and paste them.×'), 'x.xlsx is no text file: save it as CSV, or copy its cells and paste them.×')
+    check('a workbook is not', await page.told('x.xlsx is no text file: save it as CSV, or copy its cells and paste them.×'), 'x.xlsx is no text file: save it as CSV, or copy its cells and paste them.×')
     await page.press('.pill[data-id="GM"]')
     note = 'The lognormal fitted to the data, now given by gm and gsd. The data are kept under data.'
     check('from the data to numbers', await page.settle(STATUS, note), note)
@@ -728,7 +740,7 @@ async def dists(page):
     check('the dot hides one', sorted({p[0] for p in await page.until(PARTS, lambda parts: isinstance(parts, list) and not any(p.startswith('A') for p in parts))}), ['B'])
     check('which the comparison says', await page.text('.compare-state'), 'Hidden in the chart.')
     await page.press('.dot[data-letter="B"]')
-    check('one always stays', await page.settle(MESSAGE, 'One distribution always stays in the chart.×'), 'One distribution always stays in the chart.×')
+    check('one always stays', await page.told('One distribution always stays in the chart.×'), 'One distribution always stays in the chart.×')
     await page.press('.dist-close[data-letter="B"]')
     check('also when it was hidden and the other is removed', [await page.settle(TABS, ['*A']), sorted({p[0] for p in await page.until(PARTS, lambda parts: isinstance(parts, list) and any(p.startswith('A') for p in parts))})], [['*A'], ['A']])
     await page.press('#message .btn')
@@ -777,7 +789,7 @@ async def dists(page):
     check('the selected one removed: the next is selected', await page.settle(TABS, ['A', '*C']), ['A', '*C'])
     await page.press('.dist-close[data-letter="C"]')
     check('or, after the last, the one before it', await page.settle(TABS, ['*A']), ['*A'])
-    await page.goto('#A=gm:5,gsd:2&B=gm:12,gsd:2,name:Release&C=product:A*B')
+    await page.goto('#A=gm:5,gsd:2&B=gm:12,gsd:2,name:Release&C=gm:7,gsd:2')
     await page.press('.dist-close[data-letter="A"]')
     await page.settle(TABS, ['*Release', 'C'])
     await page.fill('#field-1-GM', '6')
@@ -984,7 +996,7 @@ async def offline(page):
     await page.settle(TABS, ['A', '*B'])
     await page.menu('export-comparison', 'Excel')
     said = 'Excel files need a script that did not load. The CSV file has the same numbers.×'
-    check('and an Excel file says what it lacks', await page.settle(MESSAGE, said), said)
+    check('and an Excel file says what it lacks', await page.told(said), said)
 
 
 async def files(page):
@@ -992,7 +1004,7 @@ async def files(page):
     m, s = math.log(3), math.log(2)
     text = await page.copied(page.press('#cards .value:nth-child(1)'))
     near('a number pressed is copied with all its digits', text, m, 1e-14)
-    check('and said to be', await page.settle(MESSAGE, f'μ copied: {text}×'), f'μ copied: {text}×')
+    check('and said to be', await page.told(f'μ copied: {text}×'), f'μ copied: {text}×')
     check('fifteen of them', len(text.replace('.', '')), 15)
     text = await page.copied(page.menu('copy-results', 'For a spreadsheet'))
     rows = [line.split('\t') for line in text.split('\n')]
@@ -1042,11 +1054,11 @@ async def files(page):
     near('and the PDF', rows[200][1], math.exp(-((math.log(x) - m) / s) ** 2 / 2) / (x * s * math.sqrt(2 * math.pi)), 1e-9)
     await page.ev('window.__clip.refuse = true')
     await page.press('#cards .value:nth-child(1)')
-    check('a browser that refuses is not taken for one that copied', await page.settle(MESSAGE, 'The browser did not let the page copy.×'), 'The browser did not let the page copy.×')
+    check('a browser that refuses is not taken for one that copied', await page.told('The browser did not let the page copy.×'), 'The browser did not let the page copy.×')
     await page.press('#message .message-close')
     await page.settle(MESSAGE, '')
     await page.menu('copy-results', 'In a sentence')
-    check('nor from a menu', await page.settle(MESSAGE, 'The browser did not let the page copy.×'), 'The browser did not let the page copy.×')
+    check('nor from a menu', await page.told('The browser did not let the page copy.×'), 'The browser did not let the page copy.×')
     check('and what is said goes by itself', await page.settle(MESSAGE, ''), '')
     await page.fill('#field-1-GM', '', leave=True)
     await page.settle("document.getElementById('res-mean').textContent", '—')
@@ -1092,7 +1104,7 @@ async def keep(page):
     await page.ev("location.hash = '#A=gm:9,gsd:3'")
     check('an address changed by hand is followed', await page.settle(FIELDS, {'1GM': '9', '2GSD': '3'}), {'1GM': '9', '2GSD': '3'})
     await page.ev("location.hash = '#A=nonsense'")
-    check('one that says nothing changes nothing', [await page.settle(MESSAGE, 'The link holds no distribution that the page can make.×'), await page.ev(FIELDS)], ['The link holds no distribution that the page can make.×', {'1GM': '9', '2GSD': '3'}])
+    check('one that says nothing changes nothing', [await page.told('The link holds no distribution that the page can make.×'), await page.ev(FIELDS)], ['The link holds no distribution that the page can make.×', {'1GM': '9', '2GSD': '3'}])
     await page.goto('#A=mean:5%3Cimg+src=x+onerror=alert(1)%3E,sd:2,name:%3Cb%3EX%3C/b%3E')
     check('nothing of a link is markup', [await page.ev("document.querySelectorAll('#logn img[src=x], #logn .dist-tab b').length"), await page.ev(TABS), page.boxes], [0, ['*<b>X</b>'], 0])
     await page.ev("(() => { window.setTimeout = () => 1; const f = document.getElementById('field-1-mean'); f.value = '8'; f.dispatchEvent(new Event('input', { bubbles: true })); })()")
@@ -1341,8 +1353,9 @@ async def paper(page):
     check('the titles of the axes beside their numbers', await page.ev(titles), [3, []])
     check('no section is parted that has room on a page, so no heading stands alone', await page.ev("[...document.querySelectorAll('#inputs, #logn .kvot-info-sec, #logn tr')].filter((e) => e.getClientRects().length && getComputedStyle(e).breakInside !== 'avoid').map((e) => e.id || e.className)"), [])
     check('names in the comparison as text, which a heading repeated on the next page can have', during['names'], ['SPAN'] * 3)
-    await page.ev("dispatchEvent(new Event('afterprint'))")
+    # in this order, as the browsers do it: a button that is not on paper cannot have the keyboard while it is paper
     await page.call('Emulation.setEmulatedMedia', {'media': '', **screen})
+    await page.ev("dispatchEvent(new Event('afterprint'))")
     check('and then the page is as it was', await page.settle(how, before), before)
     await page.press('.info-panel-close')
     await page.press('#compare-table .compare-name[data-letter="A"]')
@@ -1375,7 +1388,295 @@ async def paper(page):
     await page.ev("dispatchEvent(new Event('afterprint'))")
 
 
-PARTS_OF_TEST = [load, info, metrics, fields, data, dists, chart, offline, files, keep, table, code, keyboard, windows, phones, touch, paper]
+async def marks(page):
+    """Numbers with marks of thousands, powers and blanks in them, and headings: what would be a wrong number without a word."""
+    hint = "document.getElementById('hint-1').textContent"
+    await page.fresh('#A=gm:3,gsd:2')
+    await page.press('.pill[data-id="data"]')
+    await page.paste('#field-1-data', '12,500\n950.5\n3,100')
+    near('commas between thousands, where a point says that they are', await value(page, 'median', (12500 * 950.5 * 3100) ** (1 / 3)), (12500 * 950.5 * 3100) ** (1 / 3))
+    check('which is said, and can be changed', [await page.ev(hint), await page.ev("document.querySelector('#commas select').value")], ['3 values. “12,500” is read as 12500.', 'thousands'])
+    await page.paste('#field-1-data', '1,234\n2,345')
+    near('with nothing that says so a comma is a decimal mark', await value(page, 'median', (1.234 * 2.345) ** 0.5), (1.234 * 2.345) ** 0.5)
+    await page.choose('#commas select', 'thousands')
+    near('and the visitor can say that it is not', await value(page, 'median', (1234 * 2345) ** 0.5), (1234 * 2345) ** 0.5)
+    await page.paste('#field-1-data', '1\u00a0234,5\n2\u00a0345,6')
+    check('which does not make a number of what it does not fit', await page.settle(hint, '0 values. Left out, as they are no numbers: “1234,5” and “2345,6”.'), '0 values. Left out, as they are no numbers: “1234,5” and “2345,6”.')
+    await page.choose('#commas select', 'decimal')
+    near('blanks between thousands, as a spreadsheet has them', await value(page, 'median', (1234.5 * 2345.6) ** 0.5), (1234.5 * 2345.6) ** 0.5)
+    await page.paste('#field-1-data', '3 × 10⁻⁵\n4 × 10⁻⁵')
+    near('powers of ten with blanks in them', await value(page, 'median', 12 ** 0.5 * 1e-5), 12 ** 0.5 * 1e-5)
+
+    await page.goto('#A=gm:3,gsd:2&B=product:A')
+    await page.press('button.dist-name[data-letter="B"]')
+    for text, want, said in (('1 000 × A', 3000, 'Read as 1000.'), ('1,000.5 × A', 3001.5, 'Read as 1000.5.'), ('10⁻³ × A⁻¹', 1 / 3000, None), ('1,000 × A', 3, 'Read as 1.')):
+        await page.paste('#field-1-product', text)
+        near(f'the product {text}', await value(page, 'median', want), want)
+        if said:
+            check('and how its number was read', await page.settle(hint, said), said)
+
+    await page.goto('#A=gm:5,gsd:2&B=gm:12,gsd:2&C=product:A*B')
+    await page.press('.dist-close[data-letter="B"]')
+    await page.settle(TABS, ['*A', 'C'])
+    await page.press('#dist-add')
+    check('a new one does not take the letter a product still names', await page.settle(TABS, ['A', 'C', '*D']), ['A', 'C', '*D'])
+    check('so the product still says what it lacks', await page.text('.compare-state.is-error'), 'There is no distribution B on the page.')
+    for n in range(4, 8):
+        await page.press('#dist-add')
+        await page.settle("document.querySelectorAll('.dist-tab').length", n)
+    await page.press('#dist-add')
+    said = 'The distribution is added as B, which C is made from.×'
+    # the message first: it goes by itself after four seconds
+    check('but where no other is left, and says so', [await page.told(said), await page.settle("document.querySelectorAll('.dist-tab').length", 8)], [said, 8])
+
+    await page.goto()
+    await page.press('#table-details > summary')
+    head = "[...document.querySelectorAll('#table-out thead select')].map((e) => e.value)"
+    state = "document.getElementById('table-state').textContent"
+    row = "[...document.getElementById('table-out').tBodies[0].rows[%d].cells].slice(%d).map((c) => c.textContent)"
+    await page.paste('#table-text', 'Table 3. Kd, soils\nElement\tGM\tCV (%)\n\tL/kg\t\nCs\t12,500\t30\nSr\t950.5\t45')
+    check('a title over a table, units under its headings, a CV in percent', [await page.settle(head, ['name', 'GM', 'CV%']), await page.ev(state)], [['name', 'GM', 'CV%'], '2 rows. The line above the headings is left out.'])
+    got = await page.ev(row % (0, 4))
+    near('thousands are thousands', got[2], 12500)
+    near('and 30 is 30 %', got[7], 0.3)
+    text = await page.copied(page.menu('export-table', 'Copy'))
+    check('what was given is in the copy as it was read', text.split('\n')[1].split('\t')[:3], ['Cs', '12500', '30'])
+    await page.press('.dist-close[data-letter="D"]')
+    await page.press('[data-add="0"]')
+    check('and in the fields of a row taken up', await page.settle(FIELDS, {'1GM': '12500', '2CV': '30 %'}), {'1GM': '12500', '2CV': '30 %'})
+    await page.paste('#table-text', 'Element\tKd\terr\nCs\t3\t2')
+    said = 'The headings do not say what the columns are: choose two.'
+    check('headings that say nothing: nothing is taken for the mean', [await page.settle(state, said), await page.ev(head)], [said, ['name', '', '']])
+    await page.paste('#table-text', 'Element\tmean (log10)\tSD (log10)\nCs\t3\t2')
+    check('nor are those of a logarithm to base 10', [await page.settle("document.querySelectorAll('.column-title')[1].textContent", 'mean (log10)'), await page.ev(head)], ['mean (log10)', ['name', '', '']])
+
+
+async def work(page):
+    """What a visitor has done is not lost: to a large data set, to a second link, to the Example, to a message."""
+    stored = "(JSON.parse(localStorage.getItem('logn.state')) || { dists: [] })"
+    await page.fresh('#A=gm:3,gsd:2,name:Kd')
+    await page.fill('#field-1-GM', '4')
+    await page.press('#dist-add')
+    await page.settle(TABS, ['Kd', '*B'])
+    await page.press('.pill[data-id="data"]')
+    # two hundred thousand values: more than is kept
+    await page.ev("(() => { const t = document.getElementById('field-1-data'); t.value = Array.from({ length: 200000 }, (_, i) => (1 + (i * 7919 % 1000) / 100).toFixed(2)).join('\\n') + '\\n'.repeat(60000) + '5'; t.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    said = '200,001 values. They are more than the browser keeps: the next visit has the lognormal fitted to them.'
+    check('more values than are kept: that is said with them', await page.settle("document.getElementById('hint-1').textContent", said), said)
+    mu, sigma = await page.result('mu'), await page.result('sigma')
+    check('the rest is kept', await page.settle(f"{stored}.dists.map((d) => d.metrics.join())", ['GM,GSD', 'mu,sigma']), ['GM,GSD', 'mu,sigma'])
+    await page.goto()
+    check('the next visit has the other distribution, and the one that was fitted', [await page.ev(TABS), [await page.result('mu'), await page.result('sigma')]], [['Kd', '*B'], [mu, sigma]])
+    said = 'The data of B were more than the browser keeps: it is given by the lognormal that was fitted to them.'
+    check('and says what became of the data', await page.text('#link-text'), said)
+    await page.press('#link-close')
+    check('until that is shut', await page.settle("document.getElementById('link-note').hidden"))
+
+    # links, one after another
+    await page.goto('#A=mean:5,sd:2')
+    await page.fill('#field-1-mean', '6')
+    await page.settle("(JSON.parse(localStorage.getItem('logn.before')) || []).length", 1)
+    await page.goto('#A=mode:7,sd:2')
+    await page.press('#link-back')
+    check('a second link does not take away what was there before the first: the last comes back', [await page.settle(FIELDS, {'1mean': '6', '2SD': '2'}), await page.text('#link-text')], [{'1mean': '6', '2SD': '2'}, 'What was here before a link was opened is kept.'])
+    await page.press('#link-back')
+    check('and then the first', [await page.settle(TABS, ['Kd', '*B']), await page.shown('#link-note')], [['Kd', '*B'], False])
+    await page.press('#message .btn')
+    check('which can be undone', [await page.settle(FIELDS, {'1mean': '6', '2SD': '2'}), await page.shown('#link-back')], [{'1mean': '6', '2SD': '2'}, True])
+    await page.press('#link-close')
+    check('what is let go can be had again', [await page.settle("document.getElementById('link-note').hidden"), await page.ev(MESSAGE)], [True, 'What was here before is no longer kept.Undo×'])
+    await page.press('#message .btn')
+    await page.press('#link-back')
+    check('whole', await page.settle(TABS, ['Kd', '*B']), ['Kd', '*B'])
+    await page.ev("location.hash = '#A=gm:8,gsd:2'")
+    await page.settle(FIELDS, {'1GM': '8', '2GSD': '2'})
+    await page.ev("location.hash = '#A=gm:9,gsd:2'")
+    await page.settle(FIELDS, {'1GM': '9', '2GSD': '2'})
+    await page.press('#link-back')
+    check('a link only looked at is not put aside itself', await page.settle(TABS, ['Kd', '*B']), ['Kd', '*B'])
+
+    # the page's own link
+    await page.goto('#A=gm:3,gsd:2')
+    await page.fill('#field-1-GM', '3,50')
+    await page.menu('copy-results', 'Decimal comma')
+    await page.key('Escape')
+    await page.copied(page.press('#copy-link'))
+    await page.settle(f"{stored}.dists[0].values['GM@1'].GM", '3,50')
+    await page.ev('localStorage.removeItem("logn.before")')
+    await page.goto('#A=gm:3.5,gsd:2')
+    check('its own link opened again is the page as it was, and no stranger’s', [await page.ev(FIELDS), await page.shown('#link-note')], [{'1GM': '3,50', '2GSD': '2'}, False])
+    await page.goto('#A=gm:7,gsd:2')
+    check('and another’s does not change how the visitor has numbers written', [await page.ev("document.querySelector('#res-median').textContent"), ',' in await page.copied(page.press('#cards .value:nth-child(1)'))], ['7', True])
+
+    # the pasted table, and the message
+    await page.ev("document.getElementById('table-details').open = true")
+    text = "document.getElementById('table-text').value"
+    await page.paste('#table-text', 'Mine\t3\t2')
+    await page.settle("document.querySelectorAll('#table-out tbody tr').length", 1)
+    await page.press('#table-example')
+    check('the Example over a table of one’s own can be undone', await page.settle(MESSAGE, 'The example is in the place of your rows.Undo×'), 'The example is in the place of your rows.Undo×')
+    boxes, at = "document.querySelectorAll('#message .message-box').length", "(({ left, top }) => [left, top])(document.querySelector('#message .btn').getBoundingClientRect())"
+    alone = await page.ev(at)
+    await page.press('#cards .value:nth-child(1)')
+    await page.settle(boxes, 2)
+    check('also when something has been copied since', [await page.ev("document.querySelector('#message .btn').textContent"), 'copied' in await page.ev(MESSAGE)], ['Undo', True])
+    two = await page.ev(at)
+    await page.settle(boxes, 1)
+    check('and the Undo stays where it is as the other message comes and goes', [two, await page.ev(at)], [alone, alone])
+    await page.press('#message .btn')
+    check('and the rows are back', await page.settle(text, 'Mine\t3\t2'), 'Mine\t3\t2')
+    await page.press('#table-clear')
+    await page.settle(text, '')
+    await page.press('#message .btn')
+    check('so can Clear', [await page.settle(text, 'Mine\t3\t2'), await page.settle("document.querySelectorAll('#table-out tbody tr').length", 1)], ['Mine\t3\t2', 1])
+
+    # a file dropped beside the field
+    got = await page.ev("""(() => { const d = new DataTransfer(); d.items.add(new File(['1 2'], 'x.txt')); const at = document.getElementById('results');
+      return ['dragover', 'drop'].map((type) => !at.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: d }))); })()""")
+    check('a file dropped beside a field does not take the page away', got, [True, True])
+
+
+async def steady(page):
+    """A press that ends a field's change reaches what it was on, and the keyboard is not thrown to the top of the page."""
+    async def pressed(act, selector):
+        """A field changed as it is left, by the press itself."""
+        await act()
+        x, y = await page.at(selector)
+        await page.mouse('mouseMoved', x, y)
+        await page.mouse('mousePressed', x, y, button='left', clickCount=1)
+        await page.mouse('mouseReleased', x, y, button='left', clickCount=1)
+    await page.fresh('#A=gm:3,gsd:2&B=mean:5,sd:2&limits=1,2')
+    await page.ev("document.getElementById('code-details').open = true")
+    await page.copied(page.press('.code-line:nth-child(2) .btn'))
+    await page.ev("window.__clip.text = null")
+    await pressed(lambda: page.fill('#share-a', '1.5'), '.code-line:nth-child(2) .btn')
+    check('the first press on Copy after a field', (await page.until('window.__clip.text', lambda t: t is not None) or '').startswith('=LOGNORM.DIST'))
+    await page.fill('#percentiles', '10 90')
+    await pressed(lambda: page.fill('#share-a', '1.7'), '#compare-table .compare-name[data-letter="B"]')
+    check('on a name in the comparison', await page.settle(TABS, ['A', '*B']), ['A', '*B'])
+    await page.fill('#share-b', '3')
+    await page.key('Tab')
+    here = await page.ev(FOCUS)
+    await page.fill('#share-b', '4')
+    await page.ev("document.querySelector('#compare-table .compare-name[data-letter=\"A\"]').focus()")
+    await page.key('Enter')
+    check('Enter there keeps the keyboard there', [await page.settle(TABS, ['*A', 'B']), await page.ev("document.activeElement.className + document.activeElement.dataset.letter")], [['*A', 'B'], 'compare-nameA'])
+    check('Tab from a field that was changed goes on', here not in ('BODY', ''), True)
+
+    await page.ev("document.getElementById('table-details').open = true")
+    await page.paste('#table-text', 'Kd\tP5\tP95\nCs\t1\t10\nSr\t2\t9')
+    await page.settle("document.querySelectorAll('#table-out tbody tr').length", 2)
+    await pressed(lambda: page.fill('#table-out thead input', '10'), '[data-add="1"]')
+    check('on “+ add” after a percentile of the table', [await page.settle(TABS, ['A', 'B', '*Sr']), (await page.ev(FIELDS)).get('1p')], [['A', 'B', '*Sr'], '10'])
+    await page.ev("document.querySelector('#table-out thead input').focus()")
+    await page.fill('#table-out thead input', '20')
+    await page.key('Tab')
+    check('and the Tab key goes to the next column', await page.ev("document.activeElement.tagName + document.activeElement.dataset.column"), 'SELECT2')
+
+    # what is pressed by the keyboard and then gone
+    await page.goto('#A=gm:3,gsd:2&B=mean:5,sd:2&C=gm:1,gsd:3')
+    enter = lambda selector: page.ev("document.querySelector(%s).focus()" % json.dumps(selector))
+    where = "(() => { const e = document.activeElement; return [e.className || e.id || e.tagName, e.dataset.letter || e.textContent]; })()"
+    await enter('.dist-close[data-letter="B"]')
+    await page.key('Enter')
+    await page.settle(TABS, ['*A', 'C'])
+    check('a tab shut from the keyboard: on to the next one’s ×', await page.ev(where), ['dist-close', 'C'])
+    await page.key('Enter')
+    await page.settle(TABS, ['*A'])
+    check('the last that can be: to + add', await page.ev(FOCUS), 'dist-add')
+    await enter('#message .btn')
+    await page.key('Enter')
+    await page.settle(TABS, ['*A', 'C'])
+    check('Undo gives it back', await page.ev(FOCUS), 'dist-add')
+    await enter('#start-again')
+    await page.key('Enter')
+    await page.settle("document.getElementById('start-again').disabled")
+    check('Start again, which is then greyed', await page.settle(FOCUS, 'copy-link'), 'copy-link')
+    await enter('#digits')
+    await enter('#message .message-close')
+    await page.key('Enter')
+    check('a message shut: back to where it was', [await page.settle(MESSAGE, ''), await page.ev(FOCUS)], ['', 'digits'])
+    await enter('#copy-results')
+    await page.key('Enter')
+    await page.settle(MENU)
+    await page.key('Tab')
+    check('Tab shuts an open menu and goes on from its button', [await page.settle(MENU, False), await page.ev("document.activeElement.closest('.menu') === null && document.activeElement !== document.body")], [False, True])
+
+
+async def small(page):
+    """What was wrong in a corner each."""
+    await page.fresh('#A=gm:3,gsd:2&limits=1.2345678,5')
+    names = "[...document.querySelectorAll('#percentile-values .value-name')].map((e) => e.textContent)"
+    await page.fill('#percentiles', '99.99999 0.00001')
+    check('a percentile is called what it was typed as', await page.settle(names, ['P99.99999', 'P0.00001']), ['P99.99999', 'P0.00001'])
+    text = await page.copied(page.menu('copy-results', 'For a spreadsheet'))
+    check('and a value, in what is copied', [line.split('\t')[0] for line in text.split('\n')][-3:], ['Below 1.2345678', '1.2345678 to 5', 'Above 5'])
+    check('and on the chart', await page.ev("document.getElementById('chart').layout.annotations.map((a) => a.text).filter((t) => t.startsWith('1.2') || t === '5')"), ['1.2345678', '5'])
+
+    await page.choose('#axis', 'linear')
+    await page.choose('#curves', 'plot')
+    axis = "[document.getElementById('axis').value, document.querySelector('#axis [value=linear]').disabled]"
+    check('the probability plot has no linear axis, and the list says which it has', await page.settle(axis, ['log', True]), ['log', True])
+    await page.choose('#curves', 'pdf')
+    check('the one that was chosen is there again with the others', [await page.settle(axis, ['linear', False]), await page.settle("document.getElementById('chart').layout.xaxis.type", 'linear')], [['linear', False], 'linear'])
+
+    await page.goto('#A=mu:0,sigma:19')
+    near('the sd where the variance is past what a number can be', (await page.result('sd')).replace('e+', 'e'), 6.0299e156)
+    await page.ev("document.getElementById('code-details').open = true")
+    check('and the lines for other programs are there', await page.ev("document.querySelectorAll('#code-lines code').length > 3"))
+    await page.fill('#field-2-sigma', '240')
+    await page.choose('#program', 'kompartment')
+    said = 'The numbers of this distribution are too large or too small for these programs.'
+    check('with more spread than that they say why they are not', await page.settle("document.getElementById('code-note').textContent", said), said)
+    await page.choose('#program', 'excel')
+    words = "(document.querySelector('.code-words') || {}).textContent"
+    check('and the words leave out what is no number', await page.settle(words, 'Lognormal distribution with geometric mean 1 and geometric standard deviation 1.7009e+104 (μ = 0 and σ = 240 for the natural logarithm).'), 'Lognormal distribution with geometric mean 1 and geometric standard deviation 1.7009e+104 (μ = 0 and σ = 240 for the natural logarithm).')
+    check('and the axis still goes from low to high', await page.ev("(() => { const [a, b] = document.getElementById('chart').layout.xaxis.range; return a < b; })()"))
+
+    await page.goto('#A=gm:3,p1.5e-7:0.01')
+    strange = "document.getElementById('link-text').textContent.includes('Not understood')"
+    check('a very small percentile in a link', [await page.ev(FIELDS), await page.ev(strange)], [{'1GM': '3', '2p': '1.5e-7', '2x': '0.01'}, False])
+    await page.goto('#A=gm%3A3%2Cgsd%3A2&unit=(mSv/year+per+Bq/kg)')
+    check('a link whose marks were written with %', [await page.ev(FIELDS), await page.ev(strange)], [{'1GM': '3', '2GSD': '2'}, False])
+    face = '\U0001f600'
+    await page.ev("document.getElementById('table-details').open = true")
+    await page.paste('#table-text', f'{"n" * 23}{face}\t3\t2\n=1+1\x01\t3\t2\n"two\nlines"\t3\t2')
+    await page.settle("document.querySelectorAll('#table-out tbody tr').length", 3)
+    check('a line break in a cell makes no row of its own', await page.ev("document.getElementById('table-out').tBodies[0].rows[2].cells[1].textContent"), 'two lines')
+    name, kind, body = await page.saved(page.menu('export-table', 'Excel'))
+    book = zipfile.ZipFile(io.BytesIO(body))
+    sheet = book.read('xl/worksheets/sheet1.xml').decode()
+    strings = book.read('xl/sharedStrings.xml').decode()
+    check('a name that begins with = is a name in the workbook, and no sign stops Excel', ['<f>' in sheet, '=1+1<' in strings, '\x01' in strings, face in strings], [False, True, False, True])
+    await page.press('[data-add="0"]')
+    url = await page.copied(page.press('#copy-link'))
+    check('a name is not cut through a sign, which no link can hold', [url is not None, await page.ev("document.querySelector('input.dist-name').value")], [True, 'n' * 23])
+
+    drop = """(async (bytes) => { const t = document.getElementById('table-text'), d = new DataTransfer(); d.items.add(new File([new Uint8Array(bytes)], 'x.csv'));
+      t.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: d })); })(%s)"""
+    for name, encoding in (('as Windows programs write it', 'windows-1252'), ('in UTF-16, as Excel does', 'utf-16')):
+        await page.ev(drop % list('Ämne;gm;gsd\nKväve;3;2'.encode(encoding)))
+        check(f'a file {name}', await page.settle("document.getElementById('table-text').value", 'Ämne;gm;gsd\nKväve;3;2'), 'Ämne;gm;gsd\nKväve;3;2')
+        await page.ev("document.getElementById('table-clear').click()")
+
+
+async def missing(page):
+    """A part of the page that does not come is said, and not left as fields that do nothing."""
+    up = "document.readyState === 'complete'"
+    short = "!document.getElementById('logn-short').hidden"
+    await page.fresh()
+    check('nothing is said of a page that is whole', await page.ev(short), False)
+    for part in ('logn-number.js', 'logn-ui-paper.js', 'logn.css', 'kvot-info.js'):
+        await page.call('Network.setBlockedURLs', {'urls': [f'*{part}*']})
+        await page.goto('#A=gm:3,gsd:2', ready=up)
+        check(f'without {part}', await page.settle(short))
+    page.errors.clear()
+    await page.call('Network.setBlockedURLs', {'urls': []})
+    await page.press('#logn-again')
+    check('and loaded again it is whole', await page.settle(f'{READY} && !({short})', True, 60))
+
+
+PARTS_OF_TEST = [load, info, metrics, fields, data, marks, dists, chart, offline, files, keep, work, table, code, keyboard, steady, small, missing, windows, phones, touch, paper]
 
 
 async def main():
@@ -1399,7 +1700,7 @@ async def main():
                 await known[name](page)
             except Exception as error:      # a part that cannot go on: its failure is said, and the next one runs
                 check(f'the part went to its end ({type(error).__name__}: {str(error)[:200]})', False)
-            blocked = name == 'offline'     # its scripts are kept from it on purpose
+            blocked = name in ('offline', 'missing')    # their scripts are kept from them on purpose
             check('no script error', page.errors, [])
             check('nothing in the console', [] if blocked else page.console, [])
             check('no box of the browser\'s own', page.boxes, 0)

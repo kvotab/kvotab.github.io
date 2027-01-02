@@ -20,10 +20,11 @@
   const LONG = 400;
 
   /**
-   * @param {{draw: function(): void, address: function(boolean): string}} page
-   *   draw everything again; the page's address, with what is on it or bare
+   * @param {{draw: function(): void, resized: function(): void, address: function(boolean): string}} page
+   *   draw everything again; draw the chart again where its box is no longer
+   *   as large as it was drawn; the page's address, with what is on it or bare
    */
-  function lognPaper({ draw, address }) {
+  function lognPaper({ draw, resized, address }) {
     const html = document.documentElement;
     let screen = null;    // how the page was, while it is as on paper
 
@@ -70,6 +71,9 @@
       if (at && at !== document.activeElement && at.isConnected) at.focus({ preventScroll: true });
       /* and a page that was shorter there may have been scrolled back */
       root.scrollTo({ top: scrolled, behavior: 'instant' });
+      /* Firefox has the page as wide as the window again only after this, and
+         does not say that it has */
+      requestAnimationFrame(() => requestAnimationFrame(resized));
     }
 
     root.addEventListener('beforeprint', toPaper);

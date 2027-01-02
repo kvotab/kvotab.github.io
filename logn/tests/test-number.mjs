@@ -152,6 +152,10 @@ for (const [text, want] of [
   ['1,5e-3 2,5e-3', 'decimal'], ['12\n0,5', 'decimal'], ['mg/L 0,5 0,7', 'decimal'],
   ['1,2,3', 'separator'], ['1, 2, 3', 'separator'], ['2,3', 'separator'], ['1.5,2.5', 'separator'], ['1,5 2.5', 'separator'], ['4,5;6\n7 8.5', 'separator'],
   ['1,2,', 'separator'], ['a, 2, -3, 0, 4,5;6\n7 x 1e2', 'separator'], ['x,y', 'separator'],
+  /* between thousands, where something says that they are no decimal marks: a point, or digits no list has by themselves */
+  ['1,234.5 950.2', 'thousands'], ['12,500\n950.5', 'thousands'], ['<1,234.5\n950.5', 'thousands'], ['12,500,000\n3,400', 'thousands'], ['1,234\n2,345', 'decimal'], ['12,500,000', 'separator'],
+  ['100,200,300\n400,500,600', 'separator'], ['1,234.5', 'separator'], ['1,234.5 2,5', 'separator'], ['5,100.5', 'separator'],
+  ['1.234,5 2.345,6', 'decimal'], ['1.234,5 12', 'decimal'], ['1.234,5 1.5', 'separator'],
 ]) {
   same(`the commas of ${JSON.stringify(text)}`, N.commaRole(text), want);
 }
@@ -171,6 +175,26 @@ same('a limit that is no number', data('<LOD 3 4'), [[3, 4], [], null, [], ['<LO
 same('a limit of 0 limits nothing', data('<0 3 4'), [[3, 4], [], null, ['<0'], []]);
 same('exponents, a real minus in one', data('1e-3 2E+2 3e−1 4×10⁻²'), [[0.001, 200, 0.3, 0.04], [], null, [], []]);
 same('nothing', data(''), [[], [], null, [], []]);
+same('commas between thousands', data('1,234.50\n2,345.60\n987.10'), [[1234.5, 2345.6, 987.1], [], 'thousands', [], []]);
+same('and where the text by itself does not say so, on request', data('1,234\n2,345\n987', 'thousands'), [[1234, 2345, 987], [], 'thousands', [], []]);
+same('a comma that parts no thousands is then none', data('1,234 1,5', 'thousands'), [[1234], [], 'thousands', [], ['1,5']]);
+same('points between thousands', data('1.234,5\n12.500\n<2.000,5 7'), [[1234.5, 12500, 7], [2000.5], 'decimal', [], []]);
+same('a point that parts none, beside decimal commas', data('1,5 2,5\n1.234,5 1.234'), [[1.5, 2.5, 1234.5, 1234], [], 'decimal', [], []]);
+for (const blank of ['\u00a0', '\u202f', '\u2009', '\u2007']) {
+  same(`thousands parted by U+${blank.charCodeAt(0).toString(16)}, as a spreadsheet does`, data(`1${blank}234,5\n12${blank}345${blank}678\n<2${blank}000 987,1`), [[1234.5, 12345678, 987.1], [2000], 'decimal', [], []]);
+}
+same('the same blank between values that are no thousands', data('1\u00a02\u00a03 0,5\u00a0234'), [[1, 2, 3, 0.5, 234], [], 'decimal', [], []]);
+same('an ordinary blank parts values', data('1 234\n5 678'), [[1, 234, 5, 678], [], null, [], []]);
+same('what the marks were taken out of, to be said', ['1,234.5 950.2', '950.5 <1,234.5', '1\u00a0234,5 2', '1.234,5 2', '1 2', '1,5 2,5'].map((text) => N.data(text).thousands),
+  [{ text: '1,234.5', value: 1234.5 }, { text: '<1,234.5', value: 1234.5 }, { text: '1\u00a0234,5', value: 1234.5 }, { text: '1.234,5', value: 1234.5 }, null, null]);
+same('but nothing of one that was left out', N.data('1\u00a0234,5\n2,345', 'thousands').thousands, { text: '2,345', value: 2345 });
+same('powers of ten with blanks about the ×, one after another', data('3 × 10⁻⁵\n4 ×10⁻⁵ 2 · 10^-5; 7 x 10^(-3)'), [[3e-5, 4e-5, 2e-5, 7e-3], [], null, [], []]);
+same('and powers alone', data('10⁻³ 10^-2\n<10⁻⁴ 5'), [[1e-3, 1e-2, 5], [1e-4], null, [], []]);
+{
+  const began = process.cpuUsage().user;
+  same('a hundred thousand empty lines between two values', N.data(`1${'\n'.repeat(100000)}2`).values, [1, 2]);
+  check('take no time', process.cpuUsage().user - began < 2e6, `${(process.cpuUsage().user - began) / 1e6} s`);
+}
 same('a number no double holds is no number', data('2 3 1e999 Infinity'), [[2, 3], [], null, [], ['1e999', 'Infinity']]);
 
 for (const [text, want] of [

@@ -38,7 +38,7 @@ const state = L.clean({ dists: [{ letter: 'A', metrics: ['mu', 'sigma'], values:
 const dists = state.dists.map((dist) => ({ ...dist, shown: { stats: M.statsFrom(0, 1) } }));
 const page = {
   dists, settings: state.settings, limit: L.LETTERS.length, active: () => dists[0], several: () => dists.length > 1, name: (dist) => dist.name || dist.letter,
-  number: (v) => M.format(v, 5), percentiles: () => ({ list: N.percentiles(state.settings.percentiles) }),
+  number: (v) => M.format(v, 5), exact: (v) => N.write(v), percentiles: () => ({ list: N.percentiles(state.settings.percentiles) }),
 };
 const topics = root.lognInfoTopics(page);
 const drawn = (key) => (typeof topics[key] === 'function' ? topics[key]() : topics[key]);
@@ -180,8 +180,8 @@ same('a gsd of 1, of less, and an error factor of 1', [['GSD', '1'], ['GSD', '0.
 /* ---- What can be typed -------------------------------------------------------------------- */
 
 const number = (text, kind) => N.read(text, kind).value;
-has('set:metrics', '`0.35`, `0,35`, `3.5e-4`, `3.5×10⁻⁴` and `12 500` are all read.');
-same('they are', ['0.35', '0,35', '3.5e-4', '3.5×10⁻⁴', '12 500', '1,234'].map((s) => number(s)), [.35, .35, 3.5e-4, 3.5e-4, 12500, 1.234]);
+has('set:metrics', '`0.35`, `0,35`, `3.5e-4`, `3.5×10⁻⁴`, `12 500` and `12,500.5` are all read.');
+same('they are', ['0.35', '0,35', '3.5e-4', '3.5×10⁻⁴', '12 500', '12,500.5', '1,234'].map((s) => number(s)), [.35, .35, 3.5e-4, 3.5e-4, 12500, 12500.5, 1.234]);
 has('metric:CV', '`0.3` and `30 %` are the same');
 same('a fraction, a percentage and no sign', ['0.3', '30 %', '30'].map((s) => number(s, 'fraction') ?? number(s)), [.3, .3, 30]);
 has('set:percentiles', '`5 25 50 75 95` or `2.5 50 97.5`');

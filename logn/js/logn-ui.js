@@ -41,6 +41,7 @@
     };
   }
 
+  const held = () => ({ dists: dists.map(({ letter, name, metrics, order, values, pick, visible }) => ({ letter, name, metrics, order, values, pick, visible })), active: activeLetter, settings });
   const FRESH = L.clean({ dists: [{ letter: 'A', metrics: ['mu', 'sigma'], values: { 'mu@1': { mu: '0' }, 'sigma@2': { sigma: '1' } } }] });
   const MOST_PERCENTILES = 20;
 
@@ -57,6 +58,8 @@
 
     digits: () => Number(settings.digits),
     number: (v) => M.format(v, page.digits()),
+    /** A number that was typed, in a name: with all its digits. */
+    exact: (v) => N.write(v),
     unit: () => settings.unit.trim(),
     /** The unit to a power: mg/L, and (mg/L)² for a variance. */
     unitOf(power) {
@@ -76,12 +79,18 @@
 
     /* What the page keeps between visits and puts in a link. */
     fresh: () => structuredClone(FRESH),
-    state: () => L.clean({ dists: dists.map(({ letter, name, metrics, order, values, pick, visible }) => ({ letter, name, metrics, order, values, pick, visible })), active: activeLetter, settings }),
+    state: () => L.clean(held()),
+    /* All of it, for an Undo and for a link: no data set is too large. */
+    snapshot: () => structuredClone(held()),
     view: () => ({
       open: Object.fromEntries([...document.querySelectorAll('#logn details[id]')].map((section) => [section.id, section.open])),
       chartSettings: !byId('chart-settings').hidden, program: byId('program').value, table: table.state(),
     }),
     keep: () => keep.viewed(),
+    /** The distributions whose data the browser has no room for; and whether
+        it has none for the pasted table. */
+    unkept(letters) { if (letters.join() !== unkept.join()) { unkept = letters; drawStatus(); } },
+    unkeptTable: (is) => table.tooMany(is),
 
     /** A setting that is right whatever it is: taken at once. */
     set(key, value) {
@@ -89,6 +98,9 @@
       page.changed();
       if (key === 'digits' || key === 'percentiles') table.draw();
     },
+    /** Take up another state in the place of what the page holds. */
+    open(state) { forgetUndo(); page.restore(state); },
+    undoable: (...given) => undoable(...given),
     /** The visitor has changed something. */
     changed() {
       forgetUndo();
@@ -124,21 +136,25 @@
     },
     /** One more distribution, selected; its letter, or null when the page is full. */
     add(given) {
-      const letter = [...L.LETTERS].find((one) => !page.byLetter(one));
-      if (!letter) { P.say(`The page holds ${page.limit} distributions at most. Remove one first.`); return null; }
-      dists.push(made({ ...given, letter, name: String(given.name || letter).slice(0, L.NAME_LENGTH) }));
+      const free = [...L.LETTERS].filter((one) => !page.byLetter(one));
+      if (!free.length) { P.say(`The page holds ${page.limit} distributions at most. Remove one first.`); return null; }
+      /* a letter that a product still names would make this one its factor */
+      const namedIn = (letter) => dists.filter((dist) => letter in (M.parseProduct((dist.values['product@1'] || {}).product).powers || {}));
+      const letter = free.find((one) => !namedIn(one).length) || free[0], products = namedIn(letter).filter(({ metrics }) => metrics[0] === 'product');
+      dists.push(made({ ...given, letter, name: L.cut(given.name || letter, L.NAME_LENGTH) }));
       page.select(letter);
-      if (given.name) P.say(`${page.name(page.active())} is added as ${letter}.`);
+      const into = products.length ? `, which ${P.prose(products.map(page.name))} ${products.length > 1 ? 'are' : 'is'} made from` : '';
+      if (given.name || into) P.say(`${given.name ? page.name(page.active()) : 'The distribution'} is added as ${letter}${into}.`);
       return letter;
     },
   };
 
   /* Something can be undone, until the next change: the state there was
-     before it, and the pasted table where that went, too. */
-  let undoing = false;
+     before it, the pasted table, or what else `back` puts back. */
+  let undoing = false, unkept = [];
   function forgetUndo() { if (undoing) { undoing = false; P.hush(); } }
-  function undoable(text, before, pasted) {
-    P.say(text, { label: 'Undo', run: () => { undoing = false; page.restore(before); if (pasted) table.restore(pasted); keep.changed(); } });
+  function undoable(text, before, pasted, back) {
+    P.say(text, { label: 'Undo', run: () => { undoing = false; if (before) page.restore(before); if (pasted) table.restore(pasted); if (back) back(); if (before) keep.changed(); } });
     undoing = true;
   }
 
@@ -174,7 +190,7 @@
   /* ---- The tabs of the distributions ----------------------------------------------- */
 
   function drawTabs() {
-    byId('dist-tabs').replaceChildren(...dists.map((dist) => {
+    P.renew(byId('dist-tabs'), ...dists.map((dist) => {
       const { letter } = dist, active = dist === page.active();
       return el('li', null, el('span', { class: 'dist-tab', 'data-letter': letter },
         el('button', { type: 'button', class: 'dot', 'data-letter': letter, 'data-on-click': 'showInChart' }),
@@ -226,13 +242,16 @@
     },
     remove(event, element) {
       if (dists.length < 2) return;
-      const before = page.state(), dist = page.byLetter(element.dataset.letter), at = dists.indexOf(dist), wasActive = dist === page.active();
+      const before = page.snapshot(), dist = page.byLetter(element.dataset.letter), at = dists.indexOf(dist), wasActive = dist === page.active();
       dists.splice(at, 1);
       if (!dists.some((other) => other.visible)) dists[0].visible = true;
       if (wasActive) { activeLetter = dists[Math.min(at, dists.length - 1)].letter; swapNote = ''; }
-      drawTabs();
-      if (wasActive) drawSelection();
-      page.changed();
+      /* to the × of the one that is in its place now */
+      P.passOn(() => {
+        drawTabs();
+        if (wasActive) drawSelection();
+        page.changed();
+      }, () => byId('dist-tabs').querySelectorAll('.dist-close')[Math.min(at, dists.length - 1)], () => byId('dist-add'));
       undoable(`${page.name(dist)} is removed.`, before);
     },
     showInChart(event, element) {
@@ -249,10 +268,12 @@
     },
     copyLink: () => keep.copyLink(),
     startAgain() {
-      const before = page.state(), pasted = table.state();
-      page.restore(page.fresh());
-      table.restore({});
-      keep.changed();
+      const before = page.snapshot(), pasted = table.state();
+      P.passOn(() => {
+        page.restore(page.fresh());
+        table.restore({});
+        keep.changed();
+      }, () => byId('copy-link'));
       undoable('What was on the page is cleared.', before, pasted);
     },
   });
@@ -388,7 +409,7 @@
     const select = (name, value, options) => el('select', { 'data-slot': 1, 'data-field': name, value }, ...options.map(([v, text]) => el('option', { value: v, text })));
     return el('div', { class: 'data-fields' }, P.takesFiles(area), el('div', { class: 'data-how' },
       named('Fit by', select('data_method', store.data_method || 'MLE', [['MLE', 'maximum likelihood'], ['N1', 'the sample sd, n − 1'], ['MOM', 'mean and variance']])),
-      el('span', { id: 'commas', hidden: true }, named('A comma is', select('data_comma', '', [['decimal', 'a decimal mark'], ['separator', 'between values']])))));
+      el('span', { id: 'commas', hidden: true }, named('A comma is', select('data_comma', '', [['decimal', 'a decimal mark'], ['thousands', 'between thousands'], ['separator', 'between values']])))));
   }
 
   /** The panel of one metric: its name, its (i), its fields and a hint. */
@@ -445,6 +466,8 @@
       const text = input.value.trim(), { state, value } = N.read(text, input.dataset.kind);
       return state !== 'number' || Number(input.dataset.kind === 'percent' ? text.replace(/\s*%$/, '') : text) === value ? '' : String(value);
     }).filter(Boolean);
+    const product = box.querySelector('[data-field="product"]');
+    if (product) read.push(...(M.parseProduct(product.value).readAs || []).map(String));
     return read.length ? `Read as ${P.prose(read)}.` : '';
   }
 
@@ -453,10 +476,11 @@
     const short = pieces.slice(0, 3).map((piece) => `“${piece.length > 16 ? `${piece.slice(0, 15)}…` : piece}”`);
     return P.prose(pieces.length > 3 ? [...short, `${(pieces.length - 3).toLocaleString('en')} more`] : short);
   }
-  function dataRead({ values, below, zero, text }) {
+  function dataRead({ values, below, zero, text, thousands }) {
     const n = values.length + below.length;
     return [`${n.toLocaleString('en')} ${n === 1 ? 'value' : 'values'}${below.length ? `, ${below.length.toLocaleString('en')} of them below a limit` : ''}.`,
-      zero.length ? `Left out, as they are not above 0: ${some(zero)}.` : '', text.length ? `Left out, as they are no numbers: ${some(text)}.` : ''].filter(Boolean).join(' ');
+      unkept.includes(activeLetter) ? 'They are more than the browser keeps: the next visit has the lognormal fitted to them.' : '',
+      thousands ? `“${thousands.text}” is read as ${thousands.value}.` : '', zero.length ? `Left out, as they are not above 0: ${some(zero)}.` : '', text.length ? `Left out, as they are no numbers: ${some(text)}.` : ''].filter(Boolean).join(' ');
   }
 
   /* What is still to be filled in. */
@@ -531,5 +555,7 @@
   keep.ready();
 
   document.documentElement.addEventListener('kvot-theme-change', draw);
-  lognPaper({ draw, address: keep.address });
+  lognPaper({ draw, resized: chart.resized, address: keep.address });
+  /* every part is there: logn.html says so where one is not */
+  window.lognReady = true;
 }());

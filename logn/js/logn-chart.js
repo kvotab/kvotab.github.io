@@ -100,6 +100,8 @@
       to = Math.max(to, M.percentile(mu, sigma, limits.max));
       if (raw && data) for (const { x } of [data.steps[0], data.steps[data.steps.length - 1]]) { from = Math.min(from, x); to = Math.max(to, x); }
     }
+    /* as far as a double goes, with some room */
+    [from, to] = [from, to].map((x) => Math.min(1e300, Math.max(1e-300, x)));
     /* no spread anywhere: some room either side of the line */
     if (!(to > from * (1 + 1e-9))) { from /= 1.25; to *= 1.25; }
     return [axisOf(options) === 'linear' && from < to / 10 ? 0 : from, to];
@@ -242,8 +244,9 @@
 
       if (curves === 'plot') {
         const ends = [Math.max(from, M.percentile(mu, sigma, limits.min)), Math.min(to, M.percentile(mu, sigma, limits.max))];
-        trace('line', flat ? { x: [put(median), put(median)], y: [M.zOf(limits.min), M.zOf(limits.max)], line: { color: colour, width: 2 } }
-          : { x: ends.map(put), y: ends.map((v) => (Math.log(v) - mu) / sigma), line: { color: colour, width: 2 } });
+        if (flat) trace('line', { x: [put(median), put(median)], y: [M.zOf(limits.min), M.zOf(limits.max)], line: { color: colour, width: 2 } });
+        /* not where all of it is past what a double holds */
+        else if (ends[0] < ends[1]) trace('line', { x: ends.map(put), y: ends.map((v) => (Math.log(v) - mu) / sigma), line: { color: colour, width: 2 } });
         if (raw && data) {
           /* a value at the middle of its step */
           const steps = thinned(data.steps).filter((s) => s.top > 0 && s.foot < 1);
@@ -301,7 +304,7 @@
       }
 
       if (limits.line) {
-        const at = M.percentile(mu, sigma, limits.at), label = `P${M.format(limits.at, 6)}`;
+        const at = M.percentile(mu, sigma, limits.at), label = `P${+limits.at.toPrecision(12)}`;
         if (inRange(at)) {
           if (showPdf && !flat) {
             const y = densityOn(axis, mu, sigma, at);

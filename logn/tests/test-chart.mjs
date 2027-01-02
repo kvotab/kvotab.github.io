@@ -222,6 +222,16 @@ for (const [theme, page] of [['light', '#ffffff'], ['dark', '#0d1015']]) {
   const flat = C.build(options({ drawn: [dist('A', 0, 0)] }));
   same('a distribution with no spread is a line at its median, and a step', [order(flat), parts(flat, 'spike')[0].x, parts(flat, 'cdf')[0].y], ['spike cdf mark', [1, 1], [0, 0, 1, 1]]);
   same('with some room about it', flat.layout.xaxis.range.map((v) => +(10 ** v).toFixed(6)), [0.8, 1.25]);
+  /* a σ past what a double holds: the axis ends where that does, its ends the right way round */
+  for (const [mu, sigma] of [[0, 240], [800, 1], [-800, 1], [0, 400]]) for (const axis of ['log', 'log10', 'linear']) for (const curves of ['both', 'plot']) {
+    const { data, layout } = C.build(options({ axis, curves, drawn: [dist('A', mu, sigma)] })), [lo, hi] = layout.xaxis.range;
+    check(`μ = ${mu}, σ = ${sigma}, ${axis}, ${curves}: an axis from its lower end to its upper`, Number.isFinite(lo) && Number.isFinite(hi) && hi > lo && data.every((t) => t.x.every(Number.isFinite)), JSON.stringify([lo, hi]));
+  }
+  {
+    const [line] = parts(C.build(options({ curves: 'plot', drawn: [dist('A', 690, 10)] })), 'line');
+    check('a line that goes past it is drawn as far as the axis', line.x.every(Number.isFinite) && line.x[1] > line.x[0] && line.x[1] >= 1e299, JSON.stringify(line.x));
+  }
+  same('the line is named by the percentile as it was typed', [99.99999, 0.000012, 50].map((at) => parts(C.build(options({ limits: { ...LIMITS, min: 1e-6, max: 99.999999, at } })), 'reference')[0].text[1]), ['P99.99999', 'P0.000012', 'P50']);
   const marks = [{ name: 'a = 2', x: 2 }, { name: 'b = 900', x: 900 }];
   for (const axis of ['log', 'log10', 'linear']) {
     const { shapes, annotations } = C.build(options({ axis, marks })).layout;

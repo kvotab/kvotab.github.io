@@ -22,13 +22,13 @@
 
   /* What a column is called: in a list, and in a sentence. */
   const isPoint = (what) => /^p\d/.test(what);
-  const listed = (what) => (isPoint(what) ? `P${what.slice(1)}` : P.METRICS[what].pill);
-  const said = (what) => (isPoint(what) ? `P${what.slice(1)}` : P.METRICS[what].said);
+  const listed = (what) => (isPoint(what) ? `P${what.slice(1)}` : what === 'CV%' ? 'CV, in %' : P.METRICS[what].pill);
+  const said = (what) => (isPoint(what) ? `P${what.slice(1)}` : what === 'CV%' ? 'the CV in %' : P.METRICS[what].said);
 
   /** @param {Object} page  what logn-ui.js hands its parts */
   function lognTableView(page) {
     const { settings } = page, text = P.takesFiles(byId('table-text')), out = byId('table-out');
-    let table = null, results = [], problem = '';
+    let table = null, results = [], problem = '', unkept = false;
 
     /** Read the text; the columns keep what was said of them while they are
         the same columns. */
@@ -42,6 +42,7 @@
     }
     function work() {
       problem = table ? T.problem(table.columns, said) : '';
+      if (problem && table.unclear && !table.columns.some(({ what }) => what && what !== 'name')) problem = 'The headings do not say what the columns are: choose two.';
       results = table && !problem ? T.convert(table, page.digits()) : [];
       draw();
       page.pasted();
@@ -49,44 +50,53 @@
 
     let asked = 0;
     text.addEventListener('input', () => { clearTimeout(asked); asked = setTimeout(read, 200); });
-    byId('table-example').addEventListener('click', () => { text.value = EXAMPLE; table = null; read(); });
-    byId('table-clear').addEventListener('click', () => { text.value = ''; table = null; read(); text.focus(); });
+    /* Another text in the place of the one there is, which an Undo brings back. */
+    function put(now, said_) {
+      const before = state(), lost = text.value.trim() && text.value !== now;
+      clearTimeout(asked);
+      text.value = now;
+      table = null;
+      read();
+      if (lost) page.undoable(said_, null, before);
+    }
+    byId('table-example').addEventListener('click', () => put(EXAMPLE, 'The example is in the place of your rows.'));
+    byId('table-clear').addEventListener('click', () => { put('', 'The rows are cleared.'); text.focus(); });
 
     /* ---- The columns ---------------------------------------------------------- */
 
     /* What a column is taken for: a choice, and for a percentile its number. */
     function columnHead(column, i) {
       const point = column.what === 'p' || isPoint(column.what);
-      const select = el('select', { 'aria-label': `What column ${i + 1}${column.title ? `, ${column.title},` : ''} is`, value: point ? 'p' : column.what },
+      const select = el('select', { 'data-column': i, 'aria-label': `What column ${i + 1}${column.title ? `, ${column.title},` : ''} is`, value: point ? 'p' : column.what },
         el('option', { value: '', text: 'not used' }), el('option', { value: 'name', text: 'name' }),
         ...T.METRICS.map((what) => el('option', { value: what, text: listed(what) })), el('option', { value: 'p', text: 'percentile' }));
-      select.addEventListener('change', () => {
-        column.what = select.value === 'p' ? `p${table.columns.some(({ what }) => what === 'p95') ? 5 : 95}` : select.value;
-        work();
-        out.querySelectorAll('thead select')[i].focus();
-      });
-      const number = point && el('input', { type: 'text', class: 'field tiny', 'data-range': 'percent', 'data-kind': 'percent', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Which percentile', value: column.what.slice(1) });
-      if (number) {
-        number.addEventListener('change', () => {
-          const got = N.read(number.value, 'percent');
-          column.what = got.state === 'number' && got.value > 0 && got.value < 100 ? `p${got.value}` : 'p';
-          work();
-        });
-      }
+      const number = point && el('input', { 'data-column': i, type: 'text', class: 'field tiny', 'data-range': 'percent', 'data-kind': 'percent', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'Which percentile', value: column.what.slice(1) });
       return el('th', { scope: 'col', class: column.what === 'name' ? 'is-words' : null }, el('span', { class: 'column-title', text: column.title || `column ${i + 1}` }), el('span', { class: 'column-what' }, select, number));
     }
 
+    out.addEventListener('change', ({ target }) => {
+      const column = target.dataset.column && table.columns[Number(target.dataset.column)];
+      if (!column) return;
+      if (target.tagName === 'SELECT') column.what = target.value === 'p' ? `p${table.columns.some(({ what }) => what === 'p95') ? 5 : 95}` : target.value;
+      else {
+        const got = N.read(target.value, 'percent');
+        column.what = got.state === 'number' && got.value > 0 && got.value < 100 ? `p${got.value}` : 'p';
+      }
+      work();
+    });
+
     const percentiles = () => page.percentiles().list;
-    const outTitles = () => [...COLUMNS.map(([title]) => title), ...percentiles().map((p) => `P${M.format(p, 6)}`)];
+    const outTitles = () => [...COLUMNS.map(([title]) => title), ...percentiles().map((p) => `P${page.exact(p)}`)];
     const outNumbers = (stats) => [...COLUMNS.map(([, key]) => stats[key]), ...percentiles().map((p) => M.percentile(stats.mu, stats.sigma, p))];
     const noteOf = (row) => row.error || (row.several > 1 ? `${row.several === 2 ? 'Two' : 'Three'} lognormals fit; this is the narrowest.` : '');
 
     function draw() {
       const failed = results.filter((row) => row.error).length, notes = results.some((row) => !row.error && noteOf(row));
-      byId('table-state').textContent = !table ? '' : problem || [
+      const left = table && table.above ? `${table.above === 1 ? 'The line' : `The ${table.above} lines`} above the headings ${table.above === 1 ? 'is' : 'are'} left out.` : '', lasts = table && unkept ? 'The rows are more than the browser keeps for the next visit.' : '';
+      byId('table-state').textContent = !table ? '' : problem ? [problem, left].filter(Boolean).join(' ') : [
         `${table.rows.length.toLocaleString('en')} ${table.rows.length === 1 ? 'row' : 'rows'}${failed ? `, ${failed.toLocaleString('en')} of them not worked out` : ''}.`,
         table.more ? `The ${table.more.toLocaleString('en')} rows after the first ${T.ROWS.toLocaleString('en')} are left out.` : '',
-        table.rows.length > SHOWN ? `The first ${SHOWN} are shown; a copy or a file has them all.` : '',
+        table.rows.length > SHOWN ? `The first ${SHOWN} are shown; a copy or a file has them all.` : '', left, lasts,
       ].filter(Boolean).join(' ');
       byId('table-state').classList.toggle('is-error', !!problem);
       byId('table-clear').disabled = !text.value;
@@ -105,7 +115,7 @@
           ...(!row ? [] : row.error ? [el('td', { class: 'is-first row-error', colspan: titles.length + (notes ? 1 : 0), text: row.error })]
             : [...outNumbers(row.stats).map((v, i) => el('td', { class: i ? null : 'is-first', text: page.number(v) })), notes && el('td', { class: 'row-note', text: noteOf(row) })]));
       }));
-      out.replaceChildren(head, body);
+      P.renew(out, head, body);
     }
 
     out.addEventListener('click', (event) => {
@@ -119,10 +129,11 @@
 
     function rows() {
       const used = table.columns.map(({ what }, i) => ({ what, i })).filter(({ what }) => what && what !== 'name');
-      const cell = (text_, what) => { const got = N.read(text_, isPoint(what) ? '' : M.kindOf(M.METRIC_FIELD[what])); return got.state === 'number' ? got.value : text_ || ''; };
+      const cellOf = T.reader(table);
+      const cell = (row, i, what) => { const got = N.read(cellOf(row, i), isPoint(what) ? '' : M.kindOf(M.METRIC_FIELD[what === 'CV%' ? 'CV' : what])); return got.state !== 'number' ? row[i] || '' : what === 'CV%' ? +(100 * got.value).toPrecision(15) : got.value; };
       return [
         ['Name', ...used.map(({ what }) => `${listed(what)}, given`), ...outTitles(), 'Note'],
-        ...results.map((row, r) => [row.name, ...used.map(({ what, i }) => cell(table.rows[r][i], what)), ...(row.stats ? outNumbers(row.stats) : outTitles().map(() => undefined)), noteOf(row)]),
+        ...results.map((row, r) => [row.name, ...used.map(({ what, i }) => cell(table.rows[r], i, what)), ...(row.stats ? outNumbers(row.stats) : outTitles().map(() => undefined)), noteOf(row)]),
       ];
     }
     byId('table-end').append(P.menu('Export', [
@@ -133,11 +144,15 @@
       page.decimalComma(),
     ], 'export-table'));
 
+    /* What a visit leaves for the next. */
+    function state() { return { text: text.value, whats: table ? table.columns.map(({ what }) => what) : [] }; }
+
     return Object.freeze({
       /** After a change of the digits or the percentiles. */
       draw: () => { if (table) draw(); },
-      /** What a visit leaves for the next. */
-      state: () => ({ text: text.value, whats: table ? table.columns.map(({ what }) => what) : [] }),
+      state,
+      /** Whether the rows are more than the browser keeps. */
+      tooMany(is) { if (is !== unkept) { unkept = is; draw(); } },
       /** What an earlier visit left, or an Undo brings back; nothing where
           there is none. */
       restore({ text: before, whats }) {

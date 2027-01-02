@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
   <link rel="stylesheet" href="./resources/css/kvot-info.css?v=20261031">
-  <link rel="stylesheet" href="./logn/css/logn.css?v=20261222">
+  <link rel="stylesheet" href="./logn/css/logn.css?v=20270102">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <title>Lognormal Conversions — kvot ab</title>
@@ -30,11 +30,36 @@
   <meta property="og:url" content="https://kvotab.se/logn.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
+  <script>
+    // A part of the page that does not come, or comes empty or cut off, leaves the page standing there with fields that do
+    // nothing. So it is said (#logn-short): when the file of a tag of the site's own fails, or a script breaks while the
+    // page loads; and when the page has loaded and its own start was not made, or its looks are not there -- an empty file
+    // is no error of its tag. The chart and the equations have scripts of others, which the page does without.
+    (function () {
+      var short = false;
+      function heard(e) {
+        var t = e.target;
+        if (t === window ? !!e.error : ((t.tagName === 'SCRIPT' || t.rel === 'stylesheet') && /^\.\/(?:logn|resources)\//.test(t.getAttribute('src') || t.getAttribute('href') || ''))) short = true;
+      }
+      window.addEventListener('error', heard, true);
+      window.addEventListener('load', function () {
+        window.removeEventListener('error', heard, true);
+        var has = function (name) { return !!getComputedStyle(document.getElementById('logn')).getPropertyValue(name); };
+        if (short || !window.lognReady || !has('--bg-primary') || !has('--logn-came')) document.getElementById('logn-short').hidden = false;
+      });
+    })();
+  </script>
   <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" integrity="sha384-Wuix6BuhrWbjDBs24bXrjf4ZQ5aFeFWBuKkFekO2t8xFU0iNaLQfp2K6/1Nxveei" crossorigin="anonymous"></script>
   <!-- the page does without it until it is there: only the chart waits -->
   <script id="plotly" defer src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
 </head>
 <body>
+  <!-- Its looks are its own: the part that did not come may be the stylesheet. -->
+  <div id="logn-short" role="alert" hidden style="position:fixed; z-index:1000; top:16px; left:50%; transform:translateX(-50%); box-sizing:border-box; width:min(30rem, calc(100vw - 32px)); padding:14px 18px; border:1px solid #b45309; border-radius:8px; background:#fff7ed; color:#1f2937; font:15px/1.5 system-ui, sans-serif; box-shadow:0 8px 30px rgb(0 0 0 / 0.25)">
+    <p style="margin:0 0 10px"><b>A part of this page did not come</b>, so it does not work as it should. What you had on it at your last visit is still kept in this browser.</p>
+    <button type="button" id="logn-again" style="padding:7px 14px; border:0; border-radius:6px; background:#9a3412; color:#fff; font:600 14px system-ui, sans-serif; cursor:pointer">Load it again</button>
+  </div>
+  <noscript><p style="margin:16px; font:15px/1.5 system-ui, sans-serif">This page works out its numbers in this browser, and needs JavaScript for it.</p></noscript>
   <header></header>
   <div class="content">
     <main id="logn">
@@ -284,6 +309,20 @@
   <div id="message" role="status"></div>
   <footer></footer>
 
+  <script>
+    // Every part asked for anew, past what the browser has kept of it, and then the page loaded again: Safari does not
+    // ask again by a reload for one that did not come.
+    document.getElementById('logn-again').addEventListener('click', function () {
+      this.disabled = true;
+      this.textContent = 'Loading…';
+      var again = function () { location.reload(); };
+      var parts = document.querySelectorAll('script[src^="./"], link[rel="stylesheet"][href^="./"]');
+      Promise.race([
+        Promise.all([].map.call(parts, function (e) { return fetch(e.src || e.href, { cache: 'reload' }).then(function (r) { return r.blob(); }).catch(function () {}); })),
+        new Promise(function (done) { setTimeout(done, 10000); })
+      ]).then(again, again);
+    });
+  </script>
   <script src="./resources/js/kvot-errors.js?v=20260921"></script>
   <script src="./resources/js/kvot-safe.js?v=20260911"></script>
   <script src="./resources/js/kvot-actions.js?v=20260902"></script>
@@ -297,19 +336,19 @@
     KVOT.initMap('kvotmap');
   </script>
   <script src="./resources/js/erf.js?v=20261004"></script>
-  <script src="./logn/js/logn-number.js?v=20261222"></script>
-  <script src="./logn/js/logn-model.js?v=20261222"></script>
-  <script src="./logn/js/logn-code.js?v=20261222"></script>
-  <script src="./logn/js/logn-link.js?v=20261222"></script>
-  <script src="./logn/js/logn-chart.js?v=20261222"></script>
-  <script src="./logn/js/logn-table.js?v=20261222"></script>
-  <script src="./logn/js/logn-info.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui-parts.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui-results.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui-chart.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui-table.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui-keep.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui-paper.js?v=20261222"></script>
-  <script src="./logn/js/logn-ui.js?v=20261222"></script>
+  <script src="./logn/js/logn-number.js?v=20270102"></script>
+  <script src="./logn/js/logn-model.js?v=20270102"></script>
+  <script src="./logn/js/logn-code.js?v=20270102"></script>
+  <script src="./logn/js/logn-link.js?v=20270102"></script>
+  <script src="./logn/js/logn-chart.js?v=20270102"></script>
+  <script src="./logn/js/logn-table.js?v=20270102"></script>
+  <script src="./logn/js/logn-info.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui-parts.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui-results.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui-chart.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui-table.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui-keep.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui-paper.js?v=20270102"></script>
+  <script src="./logn/js/logn-ui.js?v=20270102"></script>
 </body>
 </html>
