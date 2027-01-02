@@ -28,7 +28,10 @@ const GT = (() => {
   const IDLE_STOP_MS = 3 * 60 * 1000;   // the microphone closes after this long with no string heard
   const FRAME_MS = 28;                  // a reading at most this often
   const MARK_TAU = 90;                  // ms; how fast the meter's mark follows
-  const DEAD_MS = 2500;                 // only exact zeros this long after opening: no sound comes in
+  const DEAD_MS = 2500;                 // only exact zeros this long after opening: no sound comes in...
+  const MUTED_MS = 1000;                // ...nor after this long where the browser says that the microphone is muted...
+  const LULL_MS = 6000;                 // ...and where there was sound before, after this (some microphones send zeros in a quiet room)
+  const ASK_MS = 1500;                  // no microphone after this long: the browser is asking about it
   const GO_ON_MS = 1300;                // in order: a string in tune is shown this long before the next
   const TRACE_MS = 6000;                // the trace under the meter goes back this far
   const TONE_EVERY = 3000;              // ms: a tone is played again this often...
@@ -43,21 +46,23 @@ const GT = (() => {
   const state = {
     running: false,
     starting: false,
+    asking: false,        // starting, and the browser is waiting for an answer: Starta takes it back
     error: null,          // a message when the microphone could not start
-    stopped: null,        // why it stopped: 'user', 'idle', 'hidden', 'tap' (sound needs a tap first)
+    stopped: null,        // why it stopped: 'user', 'idle', 'hidden', 'lost', 'tap' (sound needs a tap first)
     settings: T.clean(null),
     tuning: T.make(null), // GT_TUNINGS.make of the settings
     picked: null,         // the string the player picked, or null
     target: 0,            // in order: the string to tune now, -1 when all are
     goOnAt: 0,            // in order: when to go on to the next, or 0
     snap: null,           // GT_PITCH's tracker, as of the last reading
+    came: null,           // the string or note that came in tune with it, ticked before or not
     last: [],             // per string: the cents it last read
     trace: [],            // the readings of the last seconds: { t, c }
     level: 0,             // the last window's rms
-    silent: false,        // nothing but exact zeros since the microphone opened
+    silence: null,        // nothing but exact zeros: 'never' any sound since it opened, 'muted' or 'now'
     heardAt: 0,           // when a string was last heard
     missed: [],           // when something was plucked that no string was made out of
-    note: 9,              // any note: the one played last, C is 0
+    note: 69,             // any note: the one played last, a MIDI number
     mark: 0,              // the meter mark's position in cents, eased
     markAt: 0,
   };
@@ -67,30 +72,42 @@ const GT = (() => {
   let deafUntil = 0;      // the page does not listen to its own sounds
   let raf = 0, lastRead = -Infinity;
   let wakeLock = null;
+  let pending = null;     // the start under way: { ctx }
   let resumeOnShow = false;
   let idleStopMs = IDLE_STOP_MS;
   let parts = [];         // per string: the key, string and post elements
   let ring = null;        // any note: the ring's elements
   let dom = {};
-  let said = { text: '', at: -Infinity };
+  let said = { text: '', at: -Infinity, news: '' };
+  let kept = {};          // the settings as this page last read or kept them
 
-  function loadSettings() {
-    let raw = null;
+  function readStore() {
     try {
-      raw = JSON.parse(localStorage.getItem(STORE) || 'null');
+      return JSON.parse(localStorage.getItem(STORE) || 'null');
     } catch (e) { /* storage unavailable or damaged: the defaults stand */ }
-    state.settings = T.clean(raw);
+    return null;
   }
 
+  function loadSettings() {
+    state.settings = T.clean(readStore());
+    kept = Object.assign({}, state.settings);
+  }
+
+  /* The page may be open in two tabs: what was changed in this one is kept,
+     and the rest left as the other has it. */
   function saveSettings() {
+    const there = readStore(), now = T.clean(there || state.settings);
+    for (const k of Object.keys(now)) if (JSON.stringify(state.settings[k]) !== JSON.stringify(kept[k])) now[k] = state.settings[k];
+    kept = Object.assign({}, state.settings);
     try {
-      localStorage.setItem(STORE, JSON.stringify(state.settings));
+      localStorage.setItem(STORE, JSON.stringify(now));
     } catch (e) { /* private mode: the setting lasts for this visit */ }
   }
 
   const free = () => state.tuning.free;
   const strings = () => state.tuning.strings;
   const within = () => (state.settings.fine ? 2 : 5);          // cents: in tune
+  const whole = c => Math.sign(c) * Math.round(Math.abs(c));   // as the cents are shown, and as they are judged
 
   /* The string the page listens for, or null for whichever is plucked. */
   function wanted() {
@@ -121,7 +138,7 @@ const GT = (() => {
   }
 
   function tolerance() {
-    tracker.options.inTuneCents = within();
+    tracker.options.inTuneCents = within() + 0.499;            // what is shown as 5 is within 5
     tracker.options.offTuneCents = state.settings.fine ? 6 : 12;
     dom.meter.style.setProperty('--gt-within', `${2 * within()}%`);
   }
@@ -161,7 +178,7 @@ const GT = (() => {
   /* ── Rendering ────────────────────────────────────────────────────────── */
 
   function tone(cents) {
-    const a = Math.abs(cents);
+    const a = Math.abs(whole(cents));
     return a <= within() ? 'ok' : a <= NEAR ? 'near' : 'off';
   }
 
@@ -183,19 +200,22 @@ const GT = (() => {
       return say(`Spelar ${v.label}: ${fmt(v.freq)} Hz.`, 'info', state.running ? 'Sidan lyssnar inte medan tonen ljuder.' : '');
     }
     if (state.error) return say(state.error, 'error');
-    if (state.starting) return say('Startar mikrofonen …');
+    if (state.starting) return say('Startar mikrofonen …', 'info', state.asking ? 'Frågar webbläsaren om sidan får använda mikrofonen? Tryck på Tillåt.' : '');
     const snap = state.snap;
     if (!state.running) {
       if (state.stopped === 'idle') return say('Mikrofonen stängdes efter tre minuter utan gitarrljud. Tryck på Starta för att fortsätta.');
       if (state.stopped === 'hidden') return say('Mikrofonen stängdes när du lämnade sidan. Tryck på Starta för att fortsätta.');
       if (state.stopped === 'user') return say('Mikrofonen är avstängd. Tryck på Starta för att fortsätta.');
       if (state.stopped === 'tap') return say('Tryck på Starta för att börja lyssna.');
+      if (state.stopped === 'lost') return say('Mikrofonen kopplades bort. Se efter att den sitter i och är tillåten, och tryck på Starta.', 'error');
       return say('Tryck på Starta och tillåt mikrofonen.');
     }
-    if (state.silent) return say('Mikrofonen ger inget ljud än. Stäng andra appar som använder den.', 'error');
+    if (state.silence === 'never') return say('Mikrofonen ger inget ljud än. Stäng andra appar som använder den.', 'error');
+    if (state.silence === 'muted') return say('Mikrofonen är avstängd i webbläsaren eller datorn. Slå på den där.', 'error');
     const only = wanted();
     if (!snap || !snap.shown) {
-      const lost = state.missed.length > 2 ? 'Hör något, men ingen tydlig ton. Kom närmare gitarren.' : '';
+      const lost = state.silence ? 'Inget ljud kommer från mikrofonen. Är den avstängd?'
+        : state.missed.length > 2 ? 'Hör något, men ingen tydlig ton. Kom närmare gitarren.' : '';
       if (only !== null) return say(`Slå an ${labelOf(only)}.`, 'info', lost || (state.picked === null ? left() : ''));
       if (free()) return say('Spela en ton i taget.', 'info', lost);
       return say('Slå an en sträng i taget och låt den klinga.', 'info', lost);
@@ -276,7 +296,7 @@ const GT = (() => {
       p.post.classList.toggle('is-turn', on && turnable);
       p.post.classList.toggle('is-near', on && t === 'near');
       if (on && way) H.setTurn(p, way.keyFront, way.post);
-      const c = state.last[i], r = c === null || on ? null : Math.round(c);
+      const c = state.last[i], r = c === null || on ? null : whole(c);
       put('last' + i, r === null ? '' : signed(r), v => { p.last.textContent = v; });
       put('lastState' + i, c === null ? '' : tone(c), v => p.last.setAttribute('data-state', v));
       const label = `${capital(labelOf(i))}, ${strings()[i].ordinal}`
@@ -307,7 +327,7 @@ const GT = (() => {
         more.append(span('gt-ordinal', which), ' ', span('gt-hz', `${fmt(snap.freq)} Hz`));
         dom.what.append(b, ' ', more);
       });
-      put('cents', signed(Math.round(cents)), v => {
+      put('cents', signed(whole(cents)), v => {
         dom.cents.textContent = '';
         const b = document.createElement('b');
         b.textContent = v;
@@ -324,10 +344,10 @@ const GT = (() => {
     put('msgState', m.state, v => { dom.msg.setAttribute('data-state', v); });
 
     // The buttons and the level.
-    const label = state.running ? 'Stoppa' : state.starting ? 'Startar \u2026' : 'Starta';
+    const label = state.running ? 'Stoppa' : state.asking ? 'Avbryt' : state.starting ? 'Startar \u2026' : 'Starta';
     put('start', label, v => { dom.startLabel.textContent = v; });
     put('startOn', String(state.running), v => dom.start.classList.toggle('is-on', v === 'true'));
-    put('startDisabled', String(state.starting), v => { dom.start.disabled = v === 'true'; });
+    off('startOff', dom.start, state.starting && !state.asking);
     put('modes', String(!free()), v => {
       dom.modes.hidden = dom.howto.hidden = v !== 'true';
       dom.howtoNotes.hidden = v === 'true';
@@ -349,10 +369,20 @@ const GT = (() => {
     });
 
     const all = !free() && !!(snap && snap.tuned.every(Boolean));
-    put('done', String(all), v => { dom.done.hidden = v !== 'true'; });
+    put('done', String(all), v => {
+      if (v !== 'true' && dom.done.contains(document.activeElement)) dom.start.focus();
+      dom.done.hidden = v !== 'true';
+    });
 
-    announce(active, t, cents, snap);
+    announce(active, t, cents, m, doubt);
   }
+
+  /* A button with nothing to do for now. It is not disabled, for the keyboard
+     would be thrown off it, back to the top of the page. */
+  function off(key, button, is) {
+    put(key, String(is), v => button.setAttribute('aria-disabled', v));
+  }
+  const isOff = button => !!button && button.getAttribute('aria-disabled') === 'true';
 
   function renderRing(active, t, live, snap) {
     const at = active === null ? -1 : ((active % 12) + 12) % 12, sounding = voice ? voice.now.i : -1;
@@ -387,21 +417,36 @@ const GT = (() => {
     return says.join(' · ');
   }
 
-  /* What a screen reader hears: the string when it changes, and when it is
-     in tune - not every frame's cents. */
-  function announce(active, t, cents, snap) {
-    let text = '';
-    const name = i => capital(free() ? T.note(i, state.tuning.how).text : labelOf(i));
-    if (snap && snap.justTuned !== null) text = free() ? '' : `${name(snap.justTuned)} är stämd.`;
-    else if (active !== null && snap.live) {
-      const r = Math.round(cents);
-      text = t === 'ok' ? '' : `${name(active)}, ${Math.abs(r)} cent för ${r < 0 ? 'lågt' : 'högt'}.`;
+  /* What a screen reader hears. News once, as it comes: that the microphone
+     would not start, or has stopped or fallen silent, and the string to pluck
+     now. Of what is played, the string and how far out it is, and that it is in
+     tune when it has been so for a moment - not every frame's cents, but each
+     time it is plucked anew. */
+  function announce(active, t, cents, m, doubt) {
+    const now = performance.now(), came = state.came, name = i => capital(free() ? T.note(i, state.tuning.how).text : labelOf(i));
+    state.came = null;
+    if (active === null) {
+      said.text = '';
+      const silent = state.silence === 'now';
+      const news = voice ? said.news : state.asking || silent ? m.hint
+        : m.state === 'error' || state.running || (state.stopped && state.stopped !== 'user' && !state.starting) ? m.text : '';
+      if (news && news !== said.news) tell(news);
+      said.news = news;
+      return;
     }
-    const now = performance.now();
-    if (!text || text === said.text) return;
-    if (snap.justTuned === null && now - said.at < 2500) return;
-    said = { text, at: now };
-    dom.say.textContent = text;
+    if (!state.snap.live) { said.text = ''; return; }
+    const r = whole(cents);
+    const text = came !== null ? `${name(came)} är ${free() ? 'ren' : 'stämd'}.` : t === 'ok' ? '' : doubt ? m.text : `${name(active)}, ${Math.abs(r)} cent för ${r < 0 ? 'lågt' : 'högt'}.`;
+    if (!text || text === said.text || (came === null && now - said.at < 2500)) return;
+    said.text = text;
+    said.at = now;
+    tell(text);
+  }
+
+  /* The same words once more are news to a screen reader only where the text
+     is another: with a space after it, then. */
+  function tell(text) {
+    dom.say.textContent = dom.say.textContent === text ? `${text}\u00a0` : text;
   }
 
   /* The mark eases toward the reading, frame by frame. */
@@ -469,14 +514,21 @@ const GT = (() => {
     if (heard.onset) state.missed.push(now);
     if (hit) { state.heardAt = now; state.missed = []; }
     while (state.missed.length && now - state.missed[0] > 12000) state.missed.shift();
+    const was = state.snap;
+    if (hit && !was.shown) tracker.reset();               // plucked anew: in tune when it has been so for a moment
     const snap = state.snap = tracker.update(now, hit);
     if (hit) {
       if (!free()) state.last[snap.string] = snap.cents;
       state.trace.push({ t: now, c: snap.cents, i: snap.string });
     }
-    if (snap.justTuned !== null) inTune(snap.justTuned, now);
+    if (snap.inTune && !(was.inTune && was.string === snap.string)) state.came = snap.string;
+    // in order, a string chosen again is done with when it is in tune, though it had its tick already
+    if (snap.justTuned !== null || (state.came !== null && hit && goesOn())) inTune(snap.string, now);
     return hit;
   }
+
+  /* In order, is there another string to go on to from the one in tune? */
+  const goesOn = () => state.settings.order && !free() && !state.goOnAt && (state.target >= 0 || !state.snap.tuned.every(Boolean));
 
   /* A string just came in tune. */
   function inTune(i, now) {
@@ -486,14 +538,14 @@ const GT = (() => {
       void p.key.getBoundingClientRect();
       p.key.classList.add('is-pulse');
     }
-    if (state.settings.order && !free()) state.goOnAt = now + GO_ON_MS;
+    if (goesOn()) state.goOnAt = now + GO_ON_MS;
     if (state.settings.chime && !free()) chime(now);
   }
 
   /* In order: on to the next string that is not in tune yet. */
   function goOn() {
     state.goOnAt = 0;
-    state.target = T.next(state.snap.tuned, state.target);
+    state.target = T.next(state.snap.tuned, state.target >= 0 || state.snap.string === null ? state.target : state.snap.string);
     letGo();
   }
 
@@ -525,12 +577,7 @@ const GT = (() => {
         if (voice) state.snap = tracker.update(now, null);
       } else {
         audio.analyser.getFloatTimeDomainData(audio.buf);
-        // Every real microphone hisses a little: exact zeros are no sound at
-        // all. The page says so, and listens on until sound comes.
-        if (!audio.alive) {
-          audio.alive = audio.buf.some(v => v !== 0);
-          state.silent = !audio.alive && !audio.player && now - audio.startedAt > DEAD_MS;
-        }
+        if (!audio.player) state.silence = silence(now);
         step(now, audio.buf, audio.ear);
         if (now - state.heardAt > idleStopMs) {
           stop('idle');
@@ -541,6 +588,16 @@ const GT = (() => {
     }
     moveMark(now);
     raf = requestAnimationFrame(frame);
+  }
+
+  /* Every real microphone hisses a little: exact zeros are no sound at all.
+     The page says so, and listens on until sound comes. */
+  function silence(now) {
+    if (audio.buf.some(v => v !== 0)) audio.soundAt = now;
+    const quiet = now - (audio.soundAt || audio.startedAt);
+    if (audio.track && audio.track.muted && quiet > MUTED_MS) return 'muted';
+    if (!audio.soundAt) return quiet > DEAD_MS ? 'never' : null;
+    return quiet > LULL_MS ? 'now' : null;
   }
 
   /* ── The page's own tones ─────────────────────────────────────────────── */
@@ -609,12 +666,21 @@ const GT = (() => {
     render();
   }
 
+  /* Another string is asked for, or none: one string's tone gives way to the
+     new one's, or ends. */
+  function retone() {
+    if (!voice) return;
+    if (wanted() !== null) playTones(toneList());
+    else if (voice.list.length === 1) hush();
+  }
+
   /* Which tone the button plays: the string on screen or listened for, else
-     all six from the low one up; of any note, the one played last. */
+     all six from the low one up; of any note, the one on screen, else the one
+     played last. */
   function toneList() {
     if (free()) {
-      const midi = 60 + state.note, n = T.note(midi, state.tuning.how);
-      return [{ i: state.note, freq: P.noteFreq(midi, state.tuning.a4), label: `${n.text}${n.octave}` }];
+      const midi = state.note = state.snap.shown ? state.snap.string : state.note, n = T.note(midi, state.tuning.how);
+      return [{ i: ((midi % 12) + 12) % 12, freq: P.noteFreq(midi, state.tuning.a4), label: `${n.text}${n.octave}` }];
     }
     const all = strings().map((s, i) => ({ i, freq: s.freq, label: s.label })), only = wanted();
     if (only !== null) return [all[only]];
@@ -660,43 +726,75 @@ const GT = (() => {
       return;
     }
     state.starting = true;
+    const mine = pending = { ctx: null };
     render();
-    // Made and resumed inside the tap, which is what a browser asks of sound.
-    const ctx = new AC();
-    const resumed = ctx.resume().catch(() => {});
-    let stream;
+    let stream = null, listen = null;
     try {
+      // Made and resumed inside the tap, which is what a browser asks of sound.
+      const ctx = listen = mine.ctx = new AC();
+      const resumed = ctx.resume().catch(() => {});
       const plain = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
       // `ideal`: a microphone that is no longer there gives way to the browser's choice
       if (state.settings.mic) plain.deviceId = { ideal: state.settings.mic };
+      // A browser that has to ask waits for the answer, for ever if none is given.
+      setTimeout(() => { if (pending === mine && !stream) { state.asking = true; render(); } }, ASK_MS);
       stream = await navigator.mediaDevices.getUserMedia({ audio: plain });
+      if (pending !== mine) { letGoOf(stream, listen); return; }       // taken back meanwhile
+      state.asking = false;
+      render();
+      // A browser that wants a tap before sound runs leaves resume() waiting
+      // for ever - it does when the microphone reopens by itself after the
+      // page was hidden - so the wait is bounded and a tap on Starta is asked.
+      await Promise.race([resumed, new Promise(r => setTimeout(r, 1500))]);
+      if (pending === mine) listen = mine.ctx = await listenAt(stream, ctx);
+      // The page may have been left meanwhile, and does not listen unseen.
+      const why = document.hidden ? 'hidden' : listen.state !== 'running' ? 'tap' : '';
+      if (pending !== mine || why) {
+        letGoOf(stream, listen);
+        if (pending === mine) {
+          notStarting();
+          state.stopped = why;
+          resumeOnShow = why === 'hidden';
+          render();
+        }
+        return;
+      }
+      connect(listen, listen.createMediaStreamSource(stream), stream);
     } catch (e) {
-      shut(ctx);
-      state.starting = false;
+      letGoOf(stream, listen);
+      if (pending !== mine) return;          // taken back: what came of it is nobody's business
+      notStarting();
       state.error = micError(e);
       render();
       return;
     }
-    // A browser that wants a tap before sound runs leaves resume() waiting
-    // for ever - it does when the microphone reopens by itself after the
-    // page was hidden - so the wait is bounded and a tap on Starta is asked.
-    await Promise.race([resumed, new Promise(r => setTimeout(r, 1500))]);
-    const listen = state.starting ? await listenAt(stream, ctx) : ctx;
-    // The page may have been left meanwhile, and does not listen unseen.
-    const why = document.hidden ? 'hidden' : listen.state !== 'running' ? 'tap' : '';
-    if (!state.starting || why) {
-      stream.getTracks().forEach(t => t.stop());
-      shut(listen);
-      if (state.starting) {
-        state.starting = false;
-        state.stopped = why;
-        resumeOnShow = why === 'hidden';
-        render();
-      }
-      return;
-    }
-    connect(listen, listen.createMediaStreamSource(stream), stream);
     listMics();
+  }
+
+  function notStarting() {
+    pending = null;
+    state.starting = state.asking = false;
+  }
+
+  /* A microphone and a sound that came to nothing. */
+  function letGoOf(stream, ctx) {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (ctx && ctx.state !== 'closed') shut(ctx);
+  }
+
+  /* Starta, Stoppa and Avbryt are one button, and the space bar. */
+  function press() {
+    if (state.running) {
+      stop('user');
+    } else if (!state.starting) {
+      start();
+    } else if (state.asking) {
+      const { ctx } = pending;
+      notStarting();
+      state.stopped = null;
+      letGoOf(null, ctx);
+      render();
+    }
   }
 
   /* THE MICROPHONE IS HEARD AT ITS OWN RATE. The context made in the tap
@@ -750,14 +848,18 @@ const GT = (() => {
     hp.connect(analyser);
     analyser.connect(sink);
     sink.connect(ctx.destination);
-    audio = { ctx, stream, source, analyser, buf: new Float32Array(size), ear, startedAt: performance.now(), alive: false, deaf: false };
-    state.silent = false;
+    const track = stream ? stream.getAudioTracks()[0] : null;
+    audio = { ctx, stream, track, source, analyser, buf: new Float32Array(size), ear, startedAt: performance.now(), soundAt: 0, deaf: false };
+    // Unplugged, or taken back in the browser: no sound will come of it again.
+    if (track) track.addEventListener('ended', () => { if (audio && audio.track === track) stop('lost'); });
+    state.silence = null;
     state.missed = [];
-    state.goOnAt = 0;
     tracker.reset();
     state.snap = tracker.update(performance.now(), null);
-    if (state.settings.order && state.snap.tuned[state.target]) state.target = T.next(state.snap.tuned, state.target);
-    state.starting = false;
+    // stopped just after a string had come in tune: the next one
+    if (state.goOnAt) state.target = T.next(state.snap.tuned, state.target);
+    state.goOnAt = 0;
+    notStarting();
     state.running = true;
     state.heardAt = performance.now();
     lastRead = -Infinity;
@@ -768,7 +870,7 @@ const GT = (() => {
 
   function stop(why) {
     hush();
-    state.starting = false;
+    notStarting();
     if (audio) {
       if (audio.stream) audio.stream.getTracks().forEach(t => t.stop());
       if (audio.player) { try { audio.player.stop(); } catch (e) { /* already ended */ } }
@@ -779,6 +881,7 @@ const GT = (() => {
     raf = 0;
     state.running = false;
     state.stopped = why || 'user';
+    state.silence = null;
     state.level = 0;
     letGo();
     sleepOK();
@@ -851,10 +954,7 @@ const GT = (() => {
       state.picked = state.picked === i ? null : i;
     }
     letGo();
-    if (voice) {
-      if (wanted() === null) hush();
-      else playTones(toneList());
-    }
+    retone();
     render();
   }
 
@@ -869,6 +969,7 @@ const GT = (() => {
       else state.target = T.next(tuned, -1);
     }
     letGo();
+    retone();
     render();
   }
 
@@ -883,7 +984,8 @@ const GT = (() => {
       hush();
       return;
     }
-    state.note = i;
+    letGo();                       // the note pressed, not the one on screen
+    state.note = 60 + i;
     playTones(toneList());
   }
 
@@ -895,7 +997,8 @@ const GT = (() => {
   };
 
   /* The page's own keys: space starts and stops, 1 to 6 pick a string by its
-     number, 0 lets the page choose, T plays the tone. */
+     number, 0 lets the page choose, T plays the tone. Where any note will do
+     there are no strings to choose from. */
   function onKey(e) {
     if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
     const at = e.target instanceof Element ? e.target : document.body;
@@ -903,12 +1006,11 @@ const GT = (() => {
     const k = e.key.toLowerCase();
     if (k === ' ') {
       if (at.closest('button, a, summary, [role="button"]')) return;
-      if (state.running) stop('user');
-      else start();
+      press();
     } else if (/^[1-6]$/.test(k)) {
       pick(6 - Number(k));
     } else if (k === '0') {
-      setOrder(false);
+      if (!free()) setOrder(false);
     } else if (k === 't') {
       toggleTone();
     } else {
@@ -993,8 +1095,8 @@ const GT = (() => {
     dom.ownBox.hidden = s.tuning !== T.OWN;
     own.forEach((o, i) => {
       o.note.textContent = T.note(s.own[i], { h: s.h }).text;
-      o.up.disabled = s.own[i] >= T.STANDARD[i] + T.UP;
-      o.down.disabled = s.own[i] <= T.STANDARD[i] - T.DOWN;
+      o.up.setAttribute('aria-disabled', String(s.own[i] >= T.STANDARD[i] + T.UP));
+      o.down.setAttribute('aria-disabled', String(s.own[i] <= T.STANDARD[i] - T.DOWN));
     });
     const beware = free() ? 'Sidan visar vilken ton den hör, också med capo, på bandade toner och på andra instrument. Tryck på en ton i ringen för att höra den.'
       : T.caution(s.tuning, strings().map(x => x.midi));
@@ -1006,7 +1108,7 @@ const GT = (() => {
     for (const b of document.querySelectorAll('#gt-tunings [data-on-click="gt:capo"], #gt-tunings [data-on-click="gt:a4"]')) {
       const by = Number(b.getAttribute('data-by')), capo = b.getAttribute('data-on-click') === 'gt:capo';
       const v = (capo ? s.capo : s.a4) + by;
-      b.disabled = capo ? v < 0 || v > T.CAPO_HIGH : v < T.A4_LOW || v > T.A4_HIGH;
+      b.setAttribute('aria-disabled', String(capo ? v < 0 || v > T.CAPO_HIGH : v < T.A4_LOW || v > T.A4_HIGH));
     }
   }
 
@@ -1033,7 +1135,7 @@ const GT = (() => {
   }
 
   const actions = {
-    'gt:start': () => (state.running ? stop('user') : start()),
+    'gt:start': press,
     'gt:auto': () => setOrder(false),
     'gt:order': () => setOrder(true),
     'gt:tone': toggleTone,
@@ -1056,11 +1158,12 @@ const GT = (() => {
       choose(change);
     },
     'gt:own': (e, elem) => {
+      if (isOff(elem)) return;
       const i = Number(elem.getAttribute('data-i')), by = Number(elem.getAttribute('data-by'));
       choose({ own: state.settings.own.map((m, k) => (k === i ? m + by : m)) });
     },
-    'gt:capo': (e, elem) => choose({ capo: state.settings.capo + Number(elem.getAttribute('data-by')) }),
-    'gt:a4': (e, elem) => choose({ a4: state.settings.a4 + Number(elem.getAttribute('data-by')) }),
+    'gt:capo': (e, elem) => { if (!isOff(elem)) choose({ capo: state.settings.capo + Number(elem.getAttribute('data-by')) }); },
+    'gt:a4': (e, elem) => { if (!isOff(elem)) choose({ a4: state.settings.a4 + Number(elem.getAttribute('data-by')) }); },
     'gt:setting': (e, elem) => {
       const s = state.settings, name = elem.name;
       if (name === 'head') s.head = elem.value === '6' ? '6' : '3+3';
@@ -1104,12 +1207,17 @@ const GT = (() => {
 
   /* gitarr-sw.js keeps what the page fetches and answers with it when there
      is no network. What was loaded before it was there is put in here, from
-     the first visit on. */
+     the first visit on. Where it was there from the start it has kept all that
+     is to be kept - and an earlier file that it let stand in for a newer one
+     must not be kept as the newer one. */
   const KEPT = 'gitarr-v1';
+  const served = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+  let copied = false;     // done with it
   async function keepCopy() {
     if (!('serviceWorker' in navigator) || typeof caches === 'undefined' || !window.isSecureContext) return;
     try {
       await navigator.serviceWorker.register('./gitarr-sw.js', { scope: './gitarr' });
+      if (served) return;
       const cache = await caches.open(KEPT), have = new Set((await cache.keys()).map(r => r.url));
       const files = [new URL('./gitarr.html', location.href), ...performance.getEntriesByType('resource').map(e => new URL(e.name))]
         .filter(u => u.origin === location.origin && !u.pathname.endsWith('/gitarr-sw.js'));
@@ -1118,7 +1226,10 @@ const GT = (() => {
         const res = await fetch(u.href).catch(() => null);
         if (res && res.ok && !res.redirected) await cache.put(u.href, res);
       }
-    } catch (e) { /* no copy, then: the page works as long as there is a network */ }
+    } catch (e) { /* no copy, then: the page works as long as there is a network */
+    } finally {
+      copied = true;
+    }
   }
 
   /* ── Start-up ─────────────────────────────────────────────────────────── */
@@ -1159,6 +1270,8 @@ const GT = (() => {
     return JSON.parse(JSON.stringify({
       running: state.running,
       starting: state.starting,
+      asking: state.asking,
+      copied,
       error: state.error,
       stopped: state.stopped,
       picked: state.picked,
@@ -1186,7 +1299,8 @@ const GT = (() => {
       mark: Math.round(state.mark * 10) / 10,
       done: !dom.done.hidden,
       level: state.level,
-      silent: state.silent,
+      silent: state.silence === 'never',
+      silence: state.silence,
       sampleRate: audio ? audio.ctx.sampleRate : null,
       deaf: !!audio && audio.deaf,
     }));

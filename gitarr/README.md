@@ -91,7 +91,8 @@ that lie a little apart in pitch. So a pluck counts only when its loudest
 partial is clearly louder than it has been in the last few seconds.
 
 A string picked on the headstock, or the one whose turn it is, is measured
-against its own note however far out it is.
+against its own note, from an octave under it, as a new string can be, to seven
+semitones over.
 
 A room is never silent, and its noise is a hundred times louder at 80 Hz than
 at 2000. The ear learns it as it goes, band by band, and a partial is one that

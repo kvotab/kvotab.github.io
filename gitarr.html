@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./gitarr/css/gitarr.css?v=20261222">
+  <link rel="stylesheet" href="./gitarr/css/gitarr.css?v=20270102">
   <!-- The page's own mark, in the kvot mark's language (see gitarr-icon.svg): a
        tuning fork. The 32 px PNG comes first, for a browser that will not take
        an SVG (Safari before version 26); Chrome and Firefox take the SVG, which
@@ -212,10 +212,11 @@
     <h3>Andra stämningar</h3>
     <p>Tryck på stämningens namn ovanför gitarren. Där finns Drop D, DADGAD, öppna stämningar och lägre stämningar, och <b>Egen</b>, där du själv väljer varje sträng.
       Ställ in <b>Capo</b> om du stämmer med capot på, och <b>Kammarton</b> om du spelar med ett instrument som inte har A = 440 Hz.</p>
-    <p><b>Alla toner</b> visar vilken ton som helst i en ring: för att kontrollera tonen vid tolfte bandet, för capo, och för andra instrument.</p>
-    <h3>Strängarna</h3>
-    <table class="gt-table">
-      <thead><tr><th>Sträng</th><th>Namn</th><th>Ton</th><th>Frekvens</th></tr></thead>
+    <p><b>Alla toner</b> visar vilken ton som helst i en ring: för att kontrollera tonen vid tolfte bandet, för capo, och för andra instrument.
+      <b>Hör tonen</b> spelar där tonen på skärmen, eller den som spelades sist.</p>
+    <h3 id="gt-table-title">Strängarna</h3>
+    <table class="gt-table" aria-labelledby="gt-table-title">
+      <thead><tr><th scope="col">Sträng</th><th scope="col">Namn</th><th scope="col">Ton</th><th scope="col">Frekvens</th></tr></thead>
       <tbody id="gt-table-body"></tbody>
     </table>
     <h3>Tangenter</h3>
@@ -273,11 +274,11 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
 <script src="./gitarr/js/gitarr-pitch.js?v=20261222"></script>
-<script src="./gitarr/js/gitarr-ear.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr-ear.js?v=20270102"></script>
 <script src="./gitarr/js/gitarr-tunings.js?v=20261222"></script>
 <script src="./gitarr/js/gitarr-tone.js?v=20261222"></script>
 <script src="./gitarr/js/gitarr-head.js?v=20261222"></script>
-<script src="./gitarr/js/gitarr.js?v=20261222"></script>
+<script src="./gitarr/js/gitarr.js?v=20270102"></script>
 <script>
   KVOT.renderHeader('Gitarrstämmare');
   KVOT.renderNav('gitarr.html');

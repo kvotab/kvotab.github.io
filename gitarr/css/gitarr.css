@@ -123,7 +123,7 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 :root.kvot-full .gt-brand { display: flex; }
 /* beside four buttons in the narrow column the name would be cut short: the
    window's tab carries it (a phone has the width for it, below) */
-:root.kvot-full .gt-title { display: none; }
+:root.kvot-full .gt-title { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); }
 :root.kvot-full .gt-top-end > .theme-toggle { display: inline-flex; }
 
 /* A phone never shows the site's header and footer: a narrow screen, or a
@@ -137,7 +137,7 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .gt-brand { display: flex; }
   .gt-top-end > .theme-toggle { display: inline-flex; }
   .gt-top-end > .kvot-fullwin { display: none; }
-  :root.kvot-full .gt-title { display: block; }
+  :root.kvot-full .gt-title { position: static; width: auto; height: auto; clip: auto; }
 }
 
 /* ── The headstock ────────────────────────────────────────────────────── */
@@ -449,10 +449,11 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   cursor: pointer;
   touch-action: manipulation;
 }
-.gt-btn:hover:not(:disabled) { border-color: var(--accent-line); }
+.gt-btn[aria-disabled="true"] { cursor: default; }
+.gt-btn:hover:not([aria-disabled="true"]) { border-color: var(--accent-line); }
 .gt-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .gt-btn-go { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; font-weight: bold; }
-.gt-btn-go:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
+.gt-btn-go:hover:not([aria-disabled="true"]) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
 .gt-btn-quiet { background: transparent; border-color: var(--border-color); }
 #gt-start { min-width: 132px; }
 #gt-start.is-on { background: transparent; color: var(--text-primary); border-color: var(--input-border); font-weight: normal; }
@@ -557,9 +558,9 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gt-own-note { font-size: 1.25rem; min-width: 2em; text-align: center; }
 .gt-step { width: 44px; max-width: 100%; height: 44px; padding: 0; border: 1px solid var(--input-border); border-radius: 8px; background: var(--bg-surface);
   color: var(--text-primary); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer; touch-action: manipulation; }
-.gt-step:hover:not(:disabled) { border-color: var(--accent-line); }
+.gt-step:hover:not([aria-disabled="true"]) { border-color: var(--accent-line); }
 .gt-step:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
-.gt-step:disabled { opacity: .4; cursor: default; }
+.gt-step[aria-disabled="true"] { opacity: .4; cursor: default; }
 .gt-caution { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--gt-near); background: var(--bg-secondary); border-radius: 0 8px 8px 0; font-size: .92rem; }
 .gt-caution[hidden], .gt-own[hidden], .gt-stepper[hidden], .gt-field[hidden] { display: none; }
 .gt-steppers { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-color); }
@@ -677,7 +678,6 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .gt-trace { height: 26px; }
 }
 @media (max-width: 680px) and (max-height: 600px) {
-  .gt-title { font-size: 1.25rem; }
   .gt-iconbtn, .gt-top-end > .theme-toggle { width: 36px; height: 36px; }
   .gt-homelink img { width: 24px; height: 24px; }
   .gt-scale, .gt-trace { display: none; }
@@ -690,14 +690,12 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* Narrow phones. */
 @media (max-width: 380px) {
-  .gt-title { font-size: 1.2rem; }
   .gt-tuning { max-width: 112px; }
   #gt-start { min-width: 0; padding: 8px 11px; gap: 6px; }
   .gt-modes button { padding: 6px 9px; font-size: .9rem; }
   .gt-own-strings { gap: 4px; }
 }
 @media (max-width: 340px) {
-  .gt-title { font-size: 1.04rem; }
   .gt-brand { gap: 7px; }
   .gt-top { gap: 6px; }
   .gt-top-end { gap: 6px; }
@@ -706,6 +704,56 @@ body.gt-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .gt-tuning-notes { display: none; }
   .gt-stepper { gap: 4px; }
   .gt-stepper b { min-width: 3.6em; }
+}
+
+/* Low, wider than high, and too narrow for a phone's two columns: a small phone
+   on its side, half the screen of a phone held upright, a window zoomed in. The
+   buttons take the width they need and the guitar the rest. */
+@media (max-height: 500px) and (orientation: landscape) and (max-width: 640px) {
+  .gt { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 12px; }
+  .gt-controls { gap: 6px; }
+  #gt-start { min-width: 0; padding: 8px 11px; gap: 6px; }
+  #gt-tone { width: 42px; }
+  .gt-modes button { padding: 6px 9px; font-size: .9rem; }
+  .gt-tuning { max-width: none; }              /* its name in one line lies over no key */
+  .gt-done { gap: 6px; padding: 4px 5px 4px 10px; font-size: .88rem; line-height: 1.25; }   /* nor this, over the lowest two */
+  .gt-done .gt-btn { padding: 4px 8px; font-size: .88rem; white-space: nowrap; }
+}
+/* Narrower still, they stand in two rows. The name gives way: the mark is there,
+   and a screen reader has it still. In the lowest windows the page scrolls. */
+@media (max-height: 500px) and (orientation: landscape) and (max-width: 519px) {
+  .gt { grid-template-columns: minmax(0, 1fr) 190px; min-height: 330px; }
+  .gt-title { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); }
+  .gt-iconbtn, .gt-top-end > .theme-toggle { width: 36px; height: 36px; }
+  .gt-controls { flex-wrap: wrap; }
+  .gt-modes { margin-left: 0; }
+  .gt-tuning-notes { display: none; }
+  .gt-readout { min-height: 38px; gap: 6px; }
+  .gt-what { gap: 5px; }
+  .gt-what b { font-size: 1.6rem; }
+  .gt-which { font-size: .78rem; }
+  .gt-hz { font-size: .78rem; }
+  .gt-cents { font-size: .8rem; }
+  .gt-cents b { font-size: 1.25rem; }
+  .gt-scale { font-size: .75rem; }
+  .gt-words { min-height: 98px; }
+  .gt-msg { font-size: 1rem; }
+  .gt-msg[data-state="info"] { font-size: .95rem; }
+  .gt-msg[data-state="error"] { font-size: .88rem; }
+  .gt-hint { font-size: .85rem; }
+  .gt-done { flex-wrap: wrap; justify-content: center; text-align: center; }
+}
+
+/* The name beside the mark is as large as the bar has room for, whatever the
+   size of the screen and of the letters the reader has chosen: it is never cut
+   short. --gt-bar is what stands beside it, 7.15 how many times its own size it
+   is wide. */
+@supports (width: 1cqi) {
+  .gt-top { container-type: inline-size; --gt-bar: 188px; }
+  .gt-title { font-size: min(1.45rem, calc((100cqi - var(--gt-bar)) / 7.15)); }
+  @media (max-width: 680px) and (max-height: 600px) { .gt-top { --gt-bar: 172px; } }
+  @media (max-width: 340px) { .gt-top { --gt-bar: 176px; } }
+  @media (max-width: 340px) and (max-height: 600px) { .gt-top { --gt-bar: 160px; } }
 }
 
 @media (prefers-reduced-motion: reduce) {

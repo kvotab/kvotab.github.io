@@ -408,13 +408,16 @@ NEAR_LOW, NEAR_HIGH = f'Lite för lågt {DASH} spänn lite till.', f'Lite för h
 TURN_LITTLE = 'Vrid lite i taget åt pilens håll.'
 UNDER = 'Gå strax under tonen och spänn upp till den.'
 SURE = 'Fel sträng? Tryck på rätt skruv i bilden.'
+REFUSED = 'Sidan fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan i webbläsarens inställningar och tryck på Starta igen.'
+# what the keyboard stands on
+STANDS = "(e => (e === document.body ? 'nothing' : e.id || e.getAttribute('data-on-click') + ' ' + e.getAttribute('data-by')))(document.activeElement)"
 
 # ── What is wrong with the picture on the screen ─────────────────────────────
 
 # Everything the page shows is on the screen, nothing scrolls, nothing lies over
 # a key or a note, no words are cut off or run into the buttons.
 PICTURE = """(() => {
-  const out = [], q = s => document.querySelector(s), shown = e => !!e && e.checkVisibility();
+  const out = [], q = s => document.querySelector(s), shown = e => !!e && e.checkVisibility() && e.getBoundingClientRect().width !== 1;   // (1: for a screen reader only)
   const box = e => e.getBoundingClientRect(), on = b => b.top >= -0.5 && b.left >= -0.5 && b.bottom <= innerHeight + 0.5 && b.right <= innerWidth + 0.5;
   const c = q('.gt-content'), root = document.documentElement;
   if (c.scrollHeight > c.clientHeight) out.push(`scrolls ${c.scrollHeight - c.clientHeight} px`);
@@ -766,7 +769,7 @@ async def tune(page):
     await page.run("T.listen('gt-say')")
     flat = f'{capital(the("låga E"))}, 25 cent för lågt.'
     await page.pluck(0, -25)
-    check('a screen reader is told the string and how far out it is, once', await page.js('T.said()'), [flat])
+    check('a screen reader is told what to do, and then the string and how far out it is, once', await page.js('T.said()'), [ANY, flat])
     await page.hear([{'f0': freq(40), 'bend': [[0, -40], [0.5, -40], [2.2, 0]], 'tau1': 3}], 3.2)
     check('…a key turned: not every cent on the way, and at once when it is in tune', await page.js('T.said()'), [f'{capital(the("låga E"))} är stämd.'])
     await page.run('T.later(5000)')
@@ -774,7 +777,27 @@ async def tune(page):
     check('…later the string again', await page.js('T.said()'), [flat])
     await page.run('T.later(5000)')
     await page.pluck(0, -25)
-    check('…and nothing where nothing is new', await page.js('T.said()'), [])
+    check('…and plucked once more, just as far out, it is told again: silence would be no answer', await page.js('T.said()'), [flat + '\u00a0'])
+    await page.run('T.later(5000)')
+    await page.pluck(0, 1)
+    await page.pluck(0, 1)
+    tuned = f'{capital(the("låga E"))} är stämd.'
+    check('…in tune, twice, and ticked since before: told both times', await page.js('T.said()'), [tuned, tuned + '\u00a0'])
+
+    # what is shown as 5 cents is in tune, and what is shown as 6 is not
+    await page.load()
+    g = await page.pluck(1, 5.4)
+    check('an A 5.4 cents sharp: +5, and in tune', [g['cents'], g['msg'], g['meter'], g['tuned'][1]], ['+5 cent', f'{the("A")} är stämd!', 'ok', True])
+    g = await page.pluck(2, -5.4)
+    check('…and a D as much flat: −5, and in tune', [g['cents'], g['msg'], g['tuned'][2]], [f'{MINUS}5 cent', f'{the("D")} är stämd!', True])
+    g = await page.pluck(3, 5.6)
+    check('a G 5.6 cents sharp: +6, and not', [g['cents'], g['msg'], g['meter'], g['tuned'][3]], ['+6 cent', NEAR_HIGH, 'near', False])
+    await page.load(settings={'fine': True})
+    got = []
+    for c in (2.4, 2.6):
+        g = await page.pluck(1, c)
+        got.append([g['cents'], g['meter'], g['tuned'][1]])
+    check('within 2 cents, where that is asked for: the same', got, [['+2 cent', 'ok', True], ['+3 cent', 'near', True]])
     await page.load()
     await page.pluck(0, 1)
 
@@ -848,6 +871,20 @@ async def choose(page):
     check('Auto gives the choice back', [g['picked'], g['picked_keys'], await page.js(buttons)], [None, [False] * 6, ['true', 'false']])
     g = await page.pluck(2, -400)
     check('…and then the same note is an A, 100 cents sharp', [g['active'], g['cents'], g['msg'], g['hint']], [1, '+100 cent', FAR_HIGH, SURE])
+    # another string than the one picked, and then none picked
+    for i, j in ((2, 1), (0, 1), (4, 3)):
+        await page.click(f'.gt-key[data-i="{i}"]')
+        was = await page.pluck(j, 0)
+        await page.click('#gt-auto')
+        got = [(await page.pluck(j, c))['active'] for c in (0, 20)]
+        check(f'{NAMES[i]} picked and {NAMES[j]} plucked, then Auto: it is {NAMES[j]} that lights, again and again', [was['active'], got], [i, [j, j]])
+    # a new string, far too slack
+    for i, c in ((0, -400), (0, -800), (1, -1000)):
+        await page.run('GT.test.reset()')
+        await page.click(f'.gt-key[data-i="{i}"]')
+        g = await page.pluck(i, c)
+        check(f'{NAMES[i]} picked and {-c} cents slack: wind it up, not down', [g['cents'], g['msg'], g['turn'] and g['turn']['front']], [f'{MINUS}{-c} cent', FAR_LOW, 'up'])
+    await page.run('GT.test.reset()')
     await page.run(key.format(3) + '.focus()')
     await page.key('Enter')
     check('Enter on the G\'s key picks the G', (await page.gt())['picked'], 3)
@@ -914,7 +951,46 @@ async def choose(page):
     await page.click('#gt-order')
     g = await page.gt()
     check('In order pressed again when all are in tune: from the start', [g['target'], g['tuned'], g['done']], [0, [False] * 6, False])
+    # a string that has its tick, chosen again
+    await page.pluck(0, 0)
+    await page.js('T.still(1500)')
+    for how, c in (('as it is', 0), ('eight cents out, and then right', 8)):
+        await page.click('.gt-key[data-i="0"]')
+        got = [(await page.gt())['target']]
+        if c:
+            g = await page.pluck(0, c)
+            got.append([g['target'], g['tuned'][0], (await page.js('T.still(1500)'))['target']])
+        g = await page.pluck(0, 0)
+        check(f'the low E, in tune since before, chosen again {how}: and on to the A', got + [g['hint'], (await page.js('T.still(1500)'))['target']],
+              [0] + ([[0, True, 0]] if c else []) + [f'Sedan {the("A")}.', 1])
+    for i in range(1, 6):
+        await page.pluck(i, 0)
+        await page.js('T.still(1500)')
+    await page.run(f'T.begin([{{ f0: {freq(50, 1)}, tau1: 4 }}], 4)')
+    g = await page.js('T.on(3.9)')
+    check('all six in tune, and one of them plucked: it stays on screen for as long as it sounds', [g['target'], g['active'], g['msg']], [-1, 2, f'{the("D")} är stämd!'])
+    await page.pluck(3, 30)
+    await page.pluck(3, 0)
+    g = await page.js('T.still(1500)')
+    check('…one that had gone out, put right: nothing is left to go on to', [g['target'], g['tuned']], [-1, [True] * 6])
+    await page.pluck(4, 30)
+    await page.pluck(3, 30)
+    g = await page.pluck(3, 0)
+    check('…and with another one out still: on to that', [g['hint'], (await page.js('T.still(1500)'))['target']], [f'Sedan {the("B")}.', 4])
+
+    # what a screen reader hears of it
+    await page.load(settings={'order': True})
+    await page.run("T.listen('gt-say')")
+    await page.run(f'T.begin([{{ f0: {freq(40, 1)}, tau1: 4 }}], 4)')
+    await page.js('T.on(4)')
+    asked = f'Slå an {the("A")}.'
+    check('in order a screen reader is told which string to pluck, and the next', await page.js('T.said()'), [f'Slå an {the("låga E")}.', f'{capital(the("låga E"))} är stämd.', asked])
+    await page.run('T.later(5000)')
+    await page.pluck(2, 0)
+    check('…and that another sounded', await page.js('T.said()'), [f'Det lät som {the("D")}.'])
+    await page.run("document.querySelector('#gt-auto').click()")
     await page.again()
+    await page.click('#gt-order')
     g = await page.gt()
     check('the page opened anew goes on in order', [g['settings']['order'], g['target'], await page.js(buttons)], [True, 0, ['false', 'true']])
     await page.pluck(0, 0)
@@ -994,7 +1070,7 @@ async def tunings(page):
           [['D♯', 'A', 'D', 'G', 'A', 'D'], ['D♯', 'A', 'D', 'G', 'A', 'D'], True, [39, 45, 50, 55, 57, 62]])
     for _ in range(6):
         await page.click(step.format(0, 1))
-    off = lambda s: page.js(f"document.querySelector({json.dumps(s)}).disabled")
+    off = lambda s: page.js(f"document.querySelector({json.dumps(s)}).getAttribute('aria-disabled') === 'true'")
     g = await page.gt()
     check('…up to five over standard and no further, with a warning', [g['letters'][0], await off(step.format(0, 1)), await off(step.format(0, -1)), await page.js(caution)],
           ['A', True, False, 'En sträng som spänns mer än två halvtoner över standard kan gå av.'])
@@ -1036,6 +1112,17 @@ async def tunings(page):
     await page.load(settings={'a4': 415})
     await page.click('.gt-tuning')
     check('415 Hz is the lowest', [await off(a4.format(-1)), await off(a4.format(1))], [True, False])
+    # pressed by the keyboard to the end of the way, and once more
+    await page.load(settings={'capo': 1, 'a4': 465, 'tuning': 'own', 'own': [44, 45, 50, 55, 59, 64]})
+    await page.click('.gt-tuning')
+    got = []
+    for sel, what in ((capo.format(-1), 'capo'), (a4.format(1), 'a4'), (step.format(0, 1), 'own')):
+        await page.run(f'document.querySelector({json.dumps(sel)}).focus()')
+        for _ in range(2):
+            await page.key('Enter')
+        got.append([await page.js(STANDS), (await page.gt())['settings'][what]])
+    check('a button pressed by the keyboard to the end of its way keeps the keyboard, and goes no further', got,
+          [['gt:capo -1', 0], ['gt:a4 1', 466], ['gt:own 1', [45, 45, 50, 55, 59, 64]]])
 
 
 # the steps that are on screen: the strings' or the ring's
@@ -1096,6 +1183,7 @@ async def ring(page):
     check('a screen reader is told the note', await page.js("document.getElementById('gt-say').textContent"), 'F♯, 20 cent för högt.')
     await page.hear([{'f0': freq(66, 0)}])
     check('the chime and the shake are for strings: a note in tune has none', [(await page.gt())['msg'], await page.js('T.shaken')], ['Tonen är ren.', []])
+    check('…but a screen reader is told', await page.js("document.getElementById('gt-say').textContent"), 'F♯ är ren.')
     g = await page.js('T.knocks([0.5, 1.5, 2.5, 3.5], 4.4, 0.15)')
     check('a hand brushing over the wood: no note, and a word about it', [g['msg'], g['hint']], ['Spela en ton i taget.', 'Hör något, men ingen tydlig ton. Kom närmare gitarren.'])
     g = await page.js('T.still(13000)')
@@ -1111,7 +1199,9 @@ async def ring(page):
     check('…and its button says so', await page.js(names), ['C♯, spelas'])
     check('…and that is what sounds', abs(await page.js('T.pitch(0)') - 61) < 0.02, True)
     await page.click('.gt-note[data-i="9"]')
-    check('another note in its place', [(await page.gt())['sounding']['freq'], await page.js(names), await page.js('T.ends')], [440, ['A, spelas'], ['to 0 in 0.02 s', 'over after 0.12 s']])
+    ends = await page.js('T.ends')          # (one end more for every three seconds that this has taken: a tone is played again)
+    check('another note in its place, the one before it gone at once', [(await page.gt())['sounding']['freq'], await page.js(names), ends[:2], ends == ends[:2] * (len(ends) // 2)],
+          [440, ['A, spelas'], ['to 0 in 0.02 s', 'over after 0.12 s'], True])
     await page.click('.gt-note[data-i="9"]')
     check('the same again stops it', (await page.gt())['sounding'], None)
     await page.click('#gt-tone')
@@ -1124,6 +1214,23 @@ async def ring(page):
     check('…and space stops it', (await page.gt())['sounding'], None)
     await page.key('1')
     check('the strings\' numbers do nothing here', (await page.gt())['picked'], None)
+    # the note on screen is the one the button plays, in its own octave
+    await page.hear([{'f0': freq(40, -20)}])
+    await page.click('#gt-tone')
+    g = await page.gt()
+    check('with a low E on screen the button plays that, not the note played last', [g['sounding'] and [g['sounding']['i'], round(g['sounding']['freq'], 2)], g['msg'], await page.js(names)],
+          [[4, 82.41], 'Spelar E2: 82,4 Hz.', ['E, spelas']])
+    check('…and that is what sounds', abs(await page.js('T.pitch(T.sounds.length - 1)') - 40) < 0.02, True)
+    await page.click('#gt-tone')
+    await page.js('T.still(3000)')
+    await page.click('#gt-tone')
+    check('…and once it has gone from the screen, as the last one played', round((await page.gt())['sounding']['freq'], 2), 82.41)
+    await page.hear([{'f0': freq(45)}])
+    await page.click('.gt-note[data-i="7"]')
+    check('a note pressed in the ring is the one that is played, whatever is on screen', round((await page.gt())['sounding']['freq'], 2), 392)
+    await page.load(settings={'tuning': 'notes', 'order': True})
+    await page.key('0')
+    check('0, which lets the page choose the string, leaves In order as it was: there are no strings here', (await page.gt())['settings']['order'], True)
 
     await page.load(settings={'tuning': 'notes', 'h': True, 'a4': 432})
     g = await page.hear([{'f0': freq(59, 1, 432)}])
@@ -1183,6 +1290,20 @@ async def tones(page):
     await page.click('.gt-key[data-i="4"]')
     g = await page.gt()
     check('…and on it once more: quiet, any string', [g['picked'], g['sounding']], [None, None])
+    await page.click('.gt-key[data-i="4"]')
+    await page.click('#gt-tone')
+    await page.click('#gt-auto')
+    g = await page.gt()
+    check('the B\'s tone, and then Auto: quiet', [g['picked'], g['sounding']], [None, None])
+    await page.click('.gt-key[data-i="4"]')
+    await page.click('#gt-tone')
+    await page.click('#gt-order')
+    check('…and In order: the low E\'s, whose turn it is', [(await page.gt())['target'], ((await page.gt())['sounding'] or {}).get('i')], [0, 0])
+    await page.click('#gt-auto')
+    await page.click('#gt-tone')
+    await page.click('#gt-auto')
+    check('all six one after the other: they go on, Auto pressed or not', ((await page.gt())['sounding'] or {}).get('of'), 6)
+    await page.click('#gt-tone')
     await page.pluck(3, -25)
     await page.click('#gt-tone')
     check('with a G on screen: the G', (await page.gt())['sounding']['i'], 3)
@@ -1319,6 +1440,19 @@ async def keys(page):
     await page.key(' ')
     g = await page.gt()
     check('space on a button presses the button and starts nothing', [g['settings']['order'], g['running'], g['starting']], [True, False, False])
+    await page.run("navigator.mediaDevices.getUserMedia = () => new Promise((_, no) => { T.refuse = () => no(new DOMException('no', 'NotAllowedError')); })")
+    await page.run("document.getElementById('gt-start').focus()")
+    await page.key('Enter')
+    was = await page.js(STANDS)
+    await page.run('T.refuse()')
+    check('Starta pressed by the keyboard, and refused: the keyboard stands on it still', [was, await page.until('GT.inspect().msgState', 'error'), await page.js(STANDS)], ['gt-start', 'error', 'gt-start'])
+    await page.run('GT.test.reset()')
+    for i in range(6):
+        await page.pluck(i, 0)
+    await page.run("document.querySelector('[data-on-click=\"gt:again\"]').focus()")
+    await page.key('Enter')
+    check('"Stäm igen" by the keyboard: it stands on the microphone\'s button then, and not on nothing', [(await page.gt())['done'], await page.js(STANDS)], [False, 'gt-start'])
+    await page.run('GT.test.reset()')
     await page.key('0')
     await page.run("document.querySelector('.gt').insertAdjacentHTML('beforeend', '<input id=\"typed\">'); document.getElementById('typed').focus()")
     for k in ('3', 't'):
@@ -1418,6 +1552,21 @@ async def settings(page):
         await page.load(stored=text)
         check(f'{text} in the storage: the defaults', (await page.gt())['settings'], default)
 
+    # the page open in another tab as well, which has set something else meanwhile
+    await page.load(settings={'capo': 2, 'h': True})
+    await page.run("localStorage.setItem('gitarr.settings', JSON.stringify(Object.assign(JSON.parse(localStorage.getItem('gitarr.settings')), { tuning: 'dadgad', lefty: true, capo: 3 })))")
+    await page.click('#gt-order')
+    both = await page.js(stored)
+    check('what another tab has set is left as it is, and what is set here is kept', [both[k] for k in ('tuning', 'lefty', 'capo', 'h', 'order')], ['dadgad', True, 3, True, True])
+    await page.click('.gt-tuning')
+    await page.click('#gt-tunings [data-on-click="gt:capo"][data-by="-1"]')
+    both = await page.js(stored)
+    check('…the same setting in both: as it was set last', [both[k] for k in ('tuning', 'capo')], ['dadgad', 1])
+    await page.run("localStorage.removeItem('gitarr.settings')")
+    await page.click('#gt-tunings [data-on-click="gt:capo"][data-by="-1"]')
+    both = await page.js(stored)
+    check('…and the storage emptied: all of this one\'s', [both[k] for k in ('tuning', 'capo', 'h', 'order')], ['standard', 0, True, True])
+
 
 async def help_(page):
     """The help and its table."""
@@ -1429,6 +1578,7 @@ async def help_(page):
     check('? opens the help over the page', [await page.js(opened), await page.js("document.querySelectorAll('dialog:modal').length")], [True, 1])
     check('its table has the six strings, thin to thick', await page.js(rows),
           [['1', 'E', 'E4', '329,63 Hz'], ['2', 'B', 'B3', '246,94 Hz'], ['3', 'G', 'G3', '196,00 Hz'], ['4', 'D', 'D3', '146,83 Hz'], ['5', 'A', 'A2', '110,00 Hz'], ['6', 'E', 'E2', '82,41 Hz']])
+    check('…and a name, and its columns theirs', await page.js("(t => [document.getElementById(t.getAttribute('aria-labelledby')).textContent, [...t.querySelectorAll('th')].map(h => h.scope)])(document.querySelector('.gt-table'))"), ['Strängarna', ['col'] * 4])
     await page.shot('desk-help.png')
     # every button and setting the help speaks of is there by that name
     missing = await page.js("""(() => {
@@ -1605,9 +1755,19 @@ async def microphone(page):
         resume() { return new Promise(() => {}); }
       };
     })()""")
+    # looked at, and pressed again, in the same moment as it was pressed
+    await page.run("""document.addEventListener('click', () => {
+      const e = document.getElementById('gt-start'), d = navigator.mediaDevices, own = d.getUserMedia;
+      const was = [e.getAttribute('aria-disabled'), e.textContent.trim(), GT.inspect().msg];
+      let more = 0;
+      d.getUserMedia = c => { more++; return own.call(d, c); };
+      e.click();
+      d.getUserMedia = own;
+      T.twice = [was, more, GT.inspect().starting];
+    }, { once: true })""")
     await page.click('#gt-start')
-    check('while it waits the button cannot be pressed twice', await page.js("(e => [e.disabled, e.textContent.trim(), GT.inspect().msg])(document.getElementById('gt-start'))"),
-          [True, 'Startar …', 'Startar mikrofonen …'])
+    check('while it waits the button says so, and pressed again it opens no second microphone and goes on waiting',
+          await page.js('T.twice'), [['true', 'Startar …', 'Startar mikrofonen …'], 0, True])
     check('sound that never starts is given up', await page.until('GT.inspect().starting', False), False)
     g = await page.gt()
     check('…and the microphone let go of', [g['running'], g['stopped'], await page.js('window.__gum[window.__gum.length - 1].track.readyState')], [False, 'tap', 'ended'])
@@ -1653,6 +1813,85 @@ async def microphone(page):
     await page.run('window.__gum[1].gain.gain.value = 1')
     check('sound after all: the note goes and the string is heard', await page.until('(g => [g.active, g.silent])(GT.inspect())', [0, False]), [0, False])
 
+    # unplugged, or taken back in the browser, while the page listens
+    await page.load(**phone)
+    await page.run(MIC_STUB % freq(40, -20))
+    await page.run('T.spy()')
+    await page.click('#gt-start')
+    await page.until('GT.inspect().active', 0)
+    await page.run("T.listen('gt-say')")
+    await page.run("window.__gum[0].track.dispatchEvent(new Event('ended'))")
+    g = await page.gt()
+    lost = 'Mikrofonen kopplades bort. Se efter att den sitter i och är tillåten, och tryck på Starta.'
+    check('the microphone unplugged: the page stops, says so, and Starta is there', [g['running'], g['stopped'], g['msg'], g['msgState'], g['active'], await page.js("document.getElementById('gt-start').textContent.trim()")],
+          [False, 'lost', lost, 'error', None, 'Starta'])
+    check('…and tells a screen reader', await page.js('T.said()'), [lost])
+    check('…its sound closed', await page.until("T.contexts.every(c => c.state === 'closed')"), True)
+    await page.click('#gt-start')
+    check('…and it starts again', await page.until('GT.inspect().active', 0), 0)
+    await page.run("window.__gum[0].track.dispatchEvent(new Event('ended'))")
+    check('what the microphone before this one does is none of its business', (await page.gt())['running'], True)
+
+    # muted while the page listens: by the browser, which says so, and by something that does not
+    await page.js('T.said()')
+    muted = "Object.defineProperty(window.__gum[1].track, 'muted', {{ configurable: true, get: () => {} }}); window.__gum[1].gain.gain.value = {}"
+    await page.run(muted.format('true', 0))
+    check('muted in the browser: the page says so', [await page.until('GT.inspect().silence', 'muted'), (await page.gt())['msg'], (await page.gt())['msgState']],
+          ['muted', 'Mikrofonen är avstängd i webbläsaren eller datorn. Slå på den där.', 'error'])
+    check('…to a screen reader too', (await page.js('T.said()'))[-1:], ['Mikrofonen är avstängd i webbläsaren eller datorn. Slå på den där.'])
+    await page.run(muted.format('false', 1))
+    check('…and listens on when it is not', await page.until('(g => [g.silence, g.active])(GT.inspect())', [None, 0]), [None, 0])
+    await page.run('T.t0 = performance.now(); window.__gum[1].gain.gain.value = 0')
+    after = await page.js("(async () => { while (!GT.inspect().silence && performance.now() - T.t0 < 30000) await new Promise(r => setTimeout(r, 20)); return performance.now() - T.t0; })()")
+    g = await page.gt()
+    check('nothing but zeros after it has worked: what to do stands there still, and under it a question', [g['silence'], g['msg'], g['hint'], g['running']], ['now', ANY, 'Inget ljud kommer från mikrofonen. Är den avstängd?', True])
+    check('…not before six seconds of it: some microphones send nothing in a quiet room', 5900 < after < 29000, True)
+    await page.run('window.__gum[1].gain.gain.value = 1')
+    check('…and sound again: the question goes and the string is heard', await page.until('(g => [g.silence, g.active])(GT.inspect())', [None, 0]), [None, 0])
+    await page.click('#gt-start')
+
+    # the browser asks, and nobody answers
+    await page.load(**phone)
+    await page.run(MIC_STUB % freq(40, -20))
+    await page.run('T.spy()')
+    await page.run("(d => { const own = d.getUserMedia; T.answers = []; d.getUserMedia = c => new Promise(yes => { T.answers.push(async () => yes(await own(c))); }); })(navigator.mediaDevices)")
+    await page.run("T.listen('gt-say')")
+    await page.click('#gt-start')
+    asks = 'Frågar webbläsaren om sidan får använda mikrofonen? Tryck på Tillåt.'
+    button = "(e => [e.textContent.trim(), e.getAttribute('aria-disabled')])(document.getElementById('gt-start'))"
+    check('a question left open: the page says what the browser is waiting for, and the button takes it back',
+          [await page.until('GT.inspect().asking'), (await page.gt())['hint'], await page.js(button), await page.js('T.said()')], [True, asks, ['Avbryt', 'false'], [asks]])
+    await page.run('T.answers[0]()')
+    check('…answered after all: it listens', [await page.until('GT.inspect().active', 0), (await page.gt())['asking']], [0, False])
+    await page.click('#gt-start')
+    await page.click('#gt-start')
+    await page.until('GT.inspect().asking')
+    await page.click('#gt-start')
+    g = await page.gt()
+    check('Avbryt: as it was before Starta', [g['starting'], g['running'], g['error'], g['msg'], await page.js(button)], [False, False, None, START, ['Starta', 'false']])
+    check('…the sound opened for it closed', await page.until("T.contexts.every(c => c.state === 'closed')"), True)
+    await page.click('#gt-start')
+    await page.run('T.answers[1]()')
+    check('…and a microphone that is allowed after that is let go of at once', [await page.until('window.__gum.length', 2), await page.until('window.__gum[1].track.readyState', 'ended')], [2, 'ended'])
+    check('…though the page is starting again', (await page.gt())['starting'], True)
+    await page.run('T.answers[2]()')
+    check('…which that does not disturb', [await page.until('GT.inspect().active', 0), await state(2)], [0, 'live'])
+    await page.click('#gt-start')
+
+    # a microphone that opens, and a browser that will not listen to it
+    await page.load(**phone)
+    await page.run(MIC_STUB % freq(40, -20))
+    await page.run('T.spy()')
+    await page.run("T.listens = AudioContext.prototype.createMediaStreamSource; AudioContext.prototype.createMediaStreamSource = () => { throw new DOMException('no', 'NotSupportedError'); }")
+    await page.click('#gt-start')
+    check('a microphone that the browser will not listen to: the page says so, lets go of it, and can be started again',
+          [await page.until('GT.inspect().msgState', 'error'), (await page.gt())['msg'], await state(0), await page.js(button), await page.until("T.contexts.every(c => c.state === 'closed')")],
+          ['error', 'Mikrofonen gick inte att starta.', 'ended', ['Starta', 'false'], True])
+    await page.run('AudioContext.prototype.createMediaStreamSource = T.listens')
+    await page.click('#gt-start')
+    check('…and is', await page.until('GT.inspect().active', 0), 0)
+    await page.click('#gt-start')
+
     # more than one microphone
     await page.load(**phone)
     await page.run(MIC_STUB % freq(40, -20))
@@ -1676,18 +1915,22 @@ async def refused(page):
     check = page.check
     await page.load()
     await page.run('T.spy()')
+    told, wants = [], []
     for names, want in ((('NotAllowedError', 'SecurityError', 'PermissionDeniedError'),
-                         'Sidan fick inte använda mikrofonen. Tillåt mikrofonen för den här sidan i webbläsarens inställningar och tryck på Starta igen.'),
+                         REFUSED),
                         (('NotFoundError', 'OverconstrainedError', 'DevicesNotFoundError'), 'Hittade ingen mikrofon. Koppla in en och tryck på Starta igen.'),
                         (('NotReadableError', 'AbortError', 'TrackStartError'), 'Mikrofonen gick inte att starta. Den kanske används av en annan app.'),
                         (('TypeError',), 'Mikrofonen gick inte att starta.')):
         for name in names:
             await page.run(f"T.asked = false; navigator.mediaDevices.getUserMedia = () => {{ T.asked = true; return Promise.reject(new DOMException('no', '{name}')); }}")
             await page.click('#gt-start')
+            wants.append(want)
             await page.until('T.asked && !GT.inspect().starting')
             g = await page.gt()
-            check(f'{name}: says so, and Starta can be pressed again', [g['msg'], g['msgState'], g['running'], await page.js("document.getElementById('gt-start').disabled")],
-                  [want, 'error', False, False])
+            check(f'{name}: says so, and Starta can be pressed again', [g['msg'], g['msgState'], g['running'], await page.js("document.getElementById('gt-start').getAttribute('aria-disabled')")],
+                  [want, 'error', False, 'false'])
+            told.append(await page.js("document.getElementById('gt-say').textContent"))
+    check('…each time to a screen reader too, the same words as well', [t.rstrip('\u00a0') for t in told] == wants and all(a != b for a, b in zip(told, told[1:])), True)
     check('…and the sound opened for each try is closed', await page.until("T.contexts.length === 10 && T.contexts.every(c => c.state === 'closed')"), True)
     await page.shot('desk-refused.png')
     await page.run('Object.defineProperty(navigator, "mediaDevices", { configurable: true, get: () => undefined })')
@@ -1769,11 +2012,12 @@ PHONES = [(390, 664, 'iPhone upright'), (844, 340, 'iPhone on its side'), (375, 
           (360, 560, 'small Android upright'), (320, 520, 'narrowest phone'), (430, 830, 'large phone, no browser bars')]
 
 
-async def fits(page, width, height, label, mobile=True):
-    """A size of screen, with the longest texts there are in each mode."""
+async def fits(page, width, height, label, mobile=True, least=29.5):
+    """A size of screen, with the longest texts there are in each mode; no key
+    under `least` pixels."""
     check = page.check
     tick = lambda s: page.run(f'document.querySelector({json.dumps(s)}).click()')
-    whole = lambda what: page.js(PICTURE)
+    whole = lambda what: page.js(PICTURE.replace('29.5', str(least)))
     await page.load(width=width, height=height, mobile=mobile)
     places = "['#gt-guitar', '#gt-meter', '.gt-controls'].map(s => (b => [b.left, b.top, b.width, b.height].map(Math.round))(document.querySelector(s).getBoundingClientRect()))"
     got, stands = [await whole('at the start')], [await page.js(places)]
@@ -1899,6 +2143,58 @@ async def tablets(page):
     st = await page.js(CHROME)
     page.check('the full window: no header or footer, the brand and the theme switch in the bar, the picture whole',
                [st['header'], st['footer'], st['brand'], st['theme'], await page.js(PICTURE)], [False, False, True, True, []])
+    page.check('…and its heading, for a screen reader only', await page.js("[...document.querySelectorAll('h1')].filter(h => h.checkVisibility()).map(h => [h.textContent, h.getBoundingClientRect().width])"), [['Gitarrstämmare', 1]])
+
+
+async def small(page):
+    """Windows wider than high and narrower than most phones on their side, and
+    the name beside the mark."""
+    check = page.check
+    await fits(page, 568, 320, 'small phone on its side')
+    await fits(page, 412, 360, 'half the screen of a phone held upright', least=23.5)
+    await fits(page, 344, 740, 'a fold\'s cover')
+    size = lambda w, h: page.call('Emulation.setDeviceMetricsOverride', {'width': w, 'height': h, 'deviceScaleFactor': 1, 'mobile': True})
+    # pressed where they are, which is not outside the screen
+    reach = """(() => {
+      const c = document.querySelector('.gt-content'), out = c.scrollWidth > c.clientWidth ? [`slides ${c.scrollWidth - c.clientWidth} px sideways`] : [];
+      for (const e of document.querySelectorAll('#gt-start, #gt-tone, #gt-auto, #gt-order, .gt-tuning, .gt-top-end > .gt-iconbtn, .gt-key')) {
+        (e.matches('.gt-key') ? e.querySelector('.gt-key-face') : e).scrollIntoView({ block: 'nearest' });
+        const b = (e.querySelector('.gt-key-face') || e).getBoundingClientRect(), at = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+        if (!at || !(e === at || e.contains(at))) out.push(`${e.id || e.getAttribute('aria-label') || 'the tuning'} is out of reach`);
+      }
+      c.scrollTop = 0;
+      return out;
+    })()"""
+    await page.load(width=640, height=340, mobile=True)
+    await page.pluck(3, 70)
+    got, sizes = [], [(w, h) for w in (360, 430, 480, 519, 520, 568, 610, 640, 641) for h in (267, 300, 341, 400) if w > h]
+    for w, h in sizes:
+        await size(w, h)
+        await page.until('[innerWidth, innerHeight]', [w, h])
+        got += [f'{w} x {h}: {t}' for t in await page.js(reach)]
+    check(f'{len(sizes)} low windows from 360 to 641 px wide: nothing slides sideways, and all there is to press can be', got, [])
+    # the lowest there are: an old iPhone SE on its side in Safari is 568 x 232
+    await page.load(width=640, height=340, mobile=True)
+    for i in range(6):
+        await page.pluck(i, 0)
+    got = []
+    for w, h in ((344, 341), (360, 330), (412, 360), (520, 232), (520, 260), (568, 232), (568, 260), (640, 232), (640, 300)):
+        await size(w, h)
+        await page.until('[innerWidth, innerHeight]', [w, h])
+        got += [f'{w} x {h}: {t}' for t in await page.js(PICTURE) if 'covered' in t or 'cut off' in t or 'sideways' in t]
+    check('all six in tune in the lowest windows: what says so lies over no key', got, [])
+    # the name is whole at every width, and where the reader has chosen larger letters
+    cut = "(e => e.scrollWidth > e.clientWidth && `${innerWidth} px: cut`)(document.querySelector('.gt-title'))"
+    got = []
+    for letters in (16, 20, 24, 32):
+        await page.run(f"document.documentElement.style.fontSize = '{letters}px'")
+        for w in (*range(320, 352, 3), 360, 375, 381, 390, 412, 430, 600, 667, 740):
+            await size(w, 700 if w < 600 else 360)
+            await page.until('innerWidth', w)
+            got += [f'letters of {letters} px, {c}' for c in [await page.js(cut)] if c]
+    check('the name beside the mark is never cut short: 320 to 740 px wide, letters up to twice as large', got, [])
+    await page.load(width=390, height=664, mobile=True)
+    check('…and on most phones as large as ever', round(await page.js("parseFloat(getComputedStyle(document.querySelector('.gt-title')).fontSize)"), 2), 23.2)
 
 
 class Trouble(http.server.BaseHTTPRequestHandler):
@@ -1996,7 +2292,8 @@ async def offline(page):
           await c.put(key, new Response(t.replace('<title>', '<title>Nyare ').replace('gitarr-tone.js?v=', 'gitarr-tone.js?v=1'), { headers: { 'content-type': 'text/html; charset=utf-8' } }));
         })()""")
         await anew()
-        check('a newer page kept without one of its files: it comes up whole, the earlier file standing in',
+        await page.until('GT.inspect().copied')             # the page has put in what it puts in
+        check('a newer page kept without one of its files: it comes up whole, the earlier file standing in, under its own name only',
               [await page.js('document.title'), await page.js(stamps), (await page.pluck(1, -25))['msg']], ['Nyare Gitarrstämmare — kvot ab', [stamp], LOW])
         with socket.socket() as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -2035,7 +2332,7 @@ async def offline(page):
 # The files the offline part serves; another folder when a copy of the page is tested.
 SITE = os.environ.get('GT_SITE', ROOT)
 PARTS = {'look': look, 'tune': tune, 'choose': choose, 'tunings': tunings, 'ring': ring, 'tones': tones, 'keys': keys, 'settings': settings, 'help': help_,
-         'microphone': microphone, 'refused': refused, 'played': played, 'phones': phones, 'tablets': tablets, 'offline': offline}
+         'microphone': microphone, 'refused': refused, 'played': played, 'phones': phones, 'tablets': tablets, 'small': small, 'offline': offline}
 
 
 async def main(names):

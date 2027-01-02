@@ -26,8 +26,9 @@
                                      hit { i, cents, freq } or null; `string`
                                      is the one the player picked, or null
        .setStrings(midi, a4)
-       .forget()                    lets go of the string followed; what rings
-                                    on is not taken up again, a new pluck is
+       .forget()                    lets go of the string followed and of
+                                    what it was called; what rings on is not
+                                    taken up again, a new pluck is
        .reset()                     as when the ear opened
    ========================================================================== */
 
@@ -44,9 +45,12 @@ const GT_EAR = (() => {
     fft: 4096,
     low: 62,           // Hz: under this a room rumbles and hums, and a string need not be heard...
     top: 2300,         // ...and over this its partials are few
-    partials: 12,      // of a candidate, at most
+    partials: 12,      // of a candidate, at most...
+    more: 20,          // ...and of one under them all, whose partials lie so close that twelve are soon passed
     step: 10,          // cents between candidates
-    reach: 350,        // cents beyond the lowest and the highest string
+    reach: 350,        // cents beyond the lowest and the highest string...
+    slack: 1200,       // ...and so far under a string that the player picked, for a new one starts as slack as that...
+    tight: 700,        // ...and over it
     peakDb: 34,        // a peak this far under the strongest is not one
     leak: 3,           // dB a second: how fast the noise learned may rise; it falls at once
     peakSnr: 5,        // a peak under this many times the noise is not one either...
@@ -141,7 +145,8 @@ const GT_EAR = (() => {
     const hiss = new Float64Array(half);              // the room's noise, bin by bin...
     let bands = [], hissAt = 0;                       // ...made from what it is in some bands: { lo, hi, v }
 
-    let strings = null, a4 = P.A4, grid = [];
+    let strings = null, a4 = P.A4, grid = [];         // the candidates...
+    let beyond = [];                                  // ...and those that only a picked string can be
     let focus = null;        // the string followed, as follow() makes it
     let pluck = null;        // a pluck being made out: { at, last: the last reading, said: the one believed, snap: it had an attack }
     let quiet = true;        // nothing was growing in the last reading
@@ -156,7 +161,14 @@ const GT_EAR = (() => {
       const lo = strings ? P.noteFreq(Math.min(...strings), a4) * Math.pow(2, -o.reach / 1200) : 39;
       const hi = strings ? P.noteFreq(Math.max(...strings), a4) * Math.pow(2, o.reach / 1200) : 1150;
       grid = [];
-      for (let f = lo; f <= hi; f *= Math.pow(2, o.step / 1200)) grid.push(f);
+      const up = Math.pow(2, o.step / 1200);
+      for (let f = lo; f <= hi; f *= up) grid.push(f);
+      beyond = [];
+      if (strings) {
+        const last = P.noteFreq(Math.min(...strings), a4) * Math.pow(2, -o.slack / 1200), first = P.noteFreq(Math.max(...strings), a4) * Math.pow(2, o.tight / 1200);
+        for (let f = grid[0] / up; f >= last; f /= up) beyond.push(f);
+        for (let f = grid[grid.length - 1] * up; f <= first; f *= up) beyond.push(f);
+      }
       k0 = Math.max(2, Math.floor((strings ? Math.max(o.low, 0.97 * grid[0]) : 0.97 * grid[0]) / bin));
       bands = [];
       for (let from = k0 * bin; from < topHz;) {       // each to half as high again as it starts, and 70 Hz wide at least
@@ -169,14 +181,16 @@ const GT_EAR = (() => {
 
     function reset() {
       forget();
-      quiet = true; waiting = false; lastNote = null; opened = null;
+      quiet = true; waiting = false; opened = null;
       for (const b of bands) b.v = 0;
       crest.fill(0);
       while (past.length) spare.push(past.pop().s);
     }
 
+    /* What the last string was called goes too: it may have been called so
+       only because it was the one picked. */
     function forget() {
-      focus = null; pluck = null; steady = [];
+      focus = null; pluck = null; steady = []; lastNote = null;
       waiting = true;
     }
 
@@ -294,12 +308,12 @@ const GT_EAR = (() => {
        winning - it leaves the odd partials over - and the second one too
        low, which has a gap at every other place. A fundamental under 130 Hz
        may be missing: few phones hear it. */
-    function score(peaks, f) {
+    function score(peaks, f, most) {
       let on = 0, all = 0, seen = 0, last = 0;
       for (const p of peaks) {
         all += p.w;
         const h = Math.round(p.f / f);
-        if (h < 1 || h > o.partials) continue;
+        if (h < 1 || h > most) continue;
         // a stiff string's partials run sharp of the multiples, up to some 15 cents at the twelfth
         const off = p.f / (h * f) - 1;
         const wide = 0.009 + 0.6 * bin / p.f;
@@ -320,15 +334,28 @@ const GT_EAR = (() => {
       return (on / all) * (there / places);
     }
 
+    /* The candidate that explains a set of peaks best, those far from any
+       string, or from the one picked, for a little less. A string picked may
+       lie further out than any string does that the ear has to find by
+       itself: a low E a fourth too slack was read an octave up, as one far
+       too high, and the arrow went the wrong way. */
     function bestOf(peaks, fixed) {
+      const own = fixed === null ? 0 : P.noteFreq(strings[fixed], a4);
       let best = null;
-      for (const f of grid) {
-        const s = score(peaks, f);
-        if (s < 0.2) continue;
+      const look = (f, most) => {
+        const s = score(peaks, f, most);
+        if (s < 0.2) return;
         let off = 0;
-        if (strings) off = Math.abs(fixed === null ? nearest(f).cents : P.centsBetween(f, P.noteFreq(strings[fixed], a4)) / 4);
+        if (strings) off = Math.abs(fixed === null ? nearest(f).cents : P.centsBetween(f, own) / 4);
         const v = s - o.off * off / 100;
         if (!best || v > best.v) best = { f, v, s };
+      };
+      for (const f of grid) look(f, o.partials);
+      if (own) {
+        for (const f of beyond) {
+          const c = P.centsBetween(f, own);
+          if (c >= -o.slack - 1 && c <= o.tight + 1) look(f, c < 0 ? o.more : o.partials);
+        }
       }
       return best;
     }

@@ -283,7 +283,7 @@ async def engine(page):
     check('no microphone allowed: said so', [await page.until("GT.inspect().error !== null"), (await page.gt())['msg'][:36]], [True, 'Sidan fick inte använda mikrofonen. T'[:36]])
 
 
-PARTS = {'engine': engine, **{n: UI.PARTS[n] for n in ('look', 'tune', 'choose', 'tunings', 'ring', 'keys', 'settings', 'help', 'refused', 'phones', 'tablets')}}
+PARTS = {'engine': engine, **{n: UI.PARTS[n] for n in ('look', 'tune', 'choose', 'tunings', 'ring', 'keys', 'settings', 'help', 'refused', 'phones', 'tablets', 'small')}}
 
 
 async def main(names):

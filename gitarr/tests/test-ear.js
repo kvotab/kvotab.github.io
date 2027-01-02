@@ -193,6 +193,41 @@ for (const [first, second, cents, seed] of [[5, 1, 5, 1], [5, 1, 12, 2], [4, 0, 
   check('the string picked is what a pluck is measured against', l.filter(r => r.t > 0.7 && r.t < 1.2).every(r => r.i === 3 && Math.abs(r.cents - 10) < 0.5) && l.filter(r => r.t > 1.75).every(r => r.i === 4 && Math.abs(r.cents + 20) < 0.5), runs(l));
 }
 
+/* A new string starts as slack as an octave under its note. Read an octave up
+   it was one far too high, and the arrow went the wrong way. Every reading
+   counts here, from the first one shown. */
+for (const [how, o, strings] of [['close by', {}, [0, 1, 2, 3, 4, 5]], ['by a phone', { hp: 120 }, [0, 1, 5]], ['dying soon', { tau1: 0.6, seed: 31 }, [0, 1, 5]]]) {
+  const sr = 16000, off = [];
+  let n = 0;
+  for (const i of strings) {
+    for (const c of [-1150, -900, -600, -400, 400, 600]) {
+      const l = read(S.add(hiss(silence(sr, 1.2), 1e-5, 2 + i), sr, Object.assign({ f0: at(i, c), at: 0.3, seed: 5 + i, B: 6e-5 }, o)), sr, { picked: () => i }).filter(r => r.i !== null);
+      n++;
+      if (l.length < 15 || l.some(r => r.i !== i || Math.abs(r.cents - c) > 5)) off.push(`${NAME(i)} ${c}: ${[...new Set(l.map(r => Math.round(r.cents)))].join(' ') || 'nothing'}`);
+    }
+  }
+  check(`a string picked, from an octave too slack to seven semitones too tight, ${how}: as far out as it is, in every reading`, n === 6 * strings.length && !off.length, off.join('; '));
+}
+{
+  const sr = 16000, x = S.add(hiss(silence(sr, 1.7), 1e-6), sr, { f0: at(0, -400), at: 0.25, seed: 7 });
+  const l = read(x, sr).filter(r => r.i !== null);
+  check('…but with none picked a low E as slack as that is a D, 200 cents flat: that it is the E is for the player to say', l.length > 20 && l.every(r => r.i === 2 && Math.abs(r.cents + 200) < 3), runs(l));
+}
+
+/* The D picked and the A plucked by mistake: the A was called a D for as long
+   as it was plucked, after the D had been let go of. */
+{
+  const sr = 16000, off = [];
+  for (const [want, got] of [[2, 1], [0, 1], [1, 0], [3, 4], [5, 4], [4, 2]]) {
+    const x = hiss(silence(sr, 5), 1e-6);
+    for (const [k, t] of [0.25, 1.9, 3.5].entries()) S.add(x, sr, { f0: at(got, 2), at: t, amp: 0.2 + 0.05 * k, tau1: 0.5, seed: 7 + k });
+    const l = read(x, sr, { picked: t => (t < 1.7 ? want : null), before: (() => { let gone = false; return (t, ear) => { if (!gone && t >= 1.7) { gone = true; ear.forget(); } }; })() });
+    const then = l.filter(r => r.t < 1.6 && r.i !== null), now = l.filter(r => r.t > 2.2 && r.i !== null);
+    if (!(then.length > 20 && then.every(r => r.i === want) && now.length > 40 && now.every(r => r.i === got))) off.push(`${NAME(want)} picked, ${NAME(got)} plucked: ${runs(l)}`);
+  }
+  check('another string plucked than the one picked, and then none picked: the string plucked is called by its own name', !off.length, off.join('; '));
+}
+
 /* ── From out of tune to in tune ─────────────────────────────────────── */
 
 /* A string wound up as it rings, by the pitch it has at each moment; the

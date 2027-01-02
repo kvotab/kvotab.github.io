@@ -34,8 +34,9 @@ function level(x, sr, f) {
 
 const sr = 48000;
 {
-  // every pitch any tuning has, and the ends of what one's own can be
-  const all = [...new Set([33, 69, ...T.LIST.flatMap(t => [...t.midi])])].sort((a, b) => a - b);
+  // every pitch any tuning has, the ends of what one's own can be, and, a third apart, the notes
+  // that Alla toner can have on screen: the button plays the one that is there
+  const all = [...new Set([33, 69, ...T.LIST.flatMap(t => [...t.midi]), 27, 31, 35, 73, 77, 81, 85, 86])].sort((a, b) => a - b);
   let worst = 0, worstAt = '', ends = 0, soft = 0, loud = [];
   for (const midi of all) {
     const f = P.noteFreq(midi), x = G.pluck(f, sr, 1.2);
@@ -49,7 +50,7 @@ const sr = 48000;
     soft = Math.max(soft, peak(x.subarray(0, 0.0003 * sr)), peak(x.subarray(x.length - 0.01 * sr)));
     loud.push(peak(x));
   }
-  check(`each of the ${all.length} pitches the page can play, A1 to A4, is that pitch within 0.1 cent`, worst < 0.1, `${worst.toFixed(3)} at ${worstAt}`);
+  check(`each of the ${all.length} pitches tried, D♯1 to D6, is that pitch within 0.1 cent`, worst < 0.1, `${worst.toFixed(3)} at ${worstAt}`);
   check('each starts and ends in silence, so neither end clicks', ends < 1e-6 && soft < 0.03, `${ends}, ${soft.toFixed(3)}`);
   check('each is as loud at its loudest: 0.7 of full scale', loud.every(v => Math.abs(v - 0.7) < 1e-6) && G.PEAK === 0.7, loud.join());
 }

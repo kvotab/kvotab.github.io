@@ -3,12 +3,12 @@
 Four suites run in Node and need nothing else. Two have the page in a browser:
 in headless Chrome, and, on a Mac, in Safari's engine:
 
-    node gitarr/tests/test-ear.js       # what the microphone hears: 140 checks
+    node gitarr/tests/test-ear.js       # what the microphone hears: 145 checks
     node gitarr/tests/test-pitch.js     # what is shown of it, which way a key turns: 58
     node gitarr/tests/test-tunings.js   # the tunings, the names, the settings: 83
     node gitarr/tests/test-tone.js      # the tones the page plays: 14
-    python3 gitarr/tests/test-ui.py     # the page: 466
-    python3 gitarr/tests/test-webkit.py # the page in Safari's engine: 371
+    python3 gitarr/tests/test-ui.py     # the page: 545
+    python3 gitarr/tests/test-webkit.py # the page in Safari's engine: 427
 
 `test-ear.js` takes about half a minute, the other three in Node a few seconds
 together, and the page a minute or two in each browser. Each prints a line per
@@ -47,8 +47,10 @@ judges every reading.
 - **String after string, all left ringing,** in several tunings and orders:
   each pluck shown within 0.4 s, half of them within 0.2 s, and kept until the
   next, also while two strings beat against each other.
-- **A picked string** read against itself however far out it is, and a string
-  followed all the way as it is wound up.
+- **A picked string** read against itself from nearly an octave flat to six
+  semitones sharp, near the microphone and by a phone, and a string followed all
+  the way as it is wound up. And another string than the one picked: once none is
+  picked any longer, it is heard as itself.
 - **What is not a string:** knocks, claps, a sleeve against the wood, white
   noise, the hum of the mains, a fan, someone talking.
 - **Rooms:** soft plucks in each kind of room, a room that gets louder, a chair
@@ -86,8 +88,8 @@ that are damaged.
 
 ## test-tone.js
 
-Each tone measured sample by sample: its pitch within 0.1 cent, how loud it is,
-how it dies away, that neither end clicks, and that the low E can be heard from
+Each tone, of every tuning's strings and of the notes up to D6, measured sample by
+sample: its pitch within 0.1 cent, how loud it is, how it dies away, that neither end clicks, and that the low E can be heard from
 a phone's small loudspeaker, which plays little under 200 Hz.
 
 ## test-ui.py
@@ -111,18 +113,19 @@ them. It needs the Python package `websockets`.
 | Part | What it checks |
 |---|---|
 | `look` | the page as it comes up, the headstock and the logo carved into it, dark mode, reduced motion |
-| `tune` | every string flat and sharp: which key lights, which way its arrows go, the words, the colours, the trace, the ticks and the banner |
-| `choose` | one string picked, a wrong string plucked, the strings taken in order |
+| `tune` | every string flat and sharp: which key lights, which way its arrows go, the words, the colours, the trace, the ticks and the banner, and what a screen reader is told |
+| `choose` | one string picked, a wrong string plucked, a new string far too slack, the strings taken in order, also from one that is in tune already |
 | `tunings` | the dialog with the tunings, one's own, the capo, the concert pitch |
 | `ring` | the ring of twelve notes |
 | `tones` | the tones and the chime, and that the page does not listen to its own sound |
-| `keys` | the keyboard |
-| `settings` | what each setting does, and that it is kept |
+| `keys` | the keyboard, and that it always stands on something |
+| `settings` | what each setting does, that it is kept, and that two tabs leave each other's settings alone |
 | `help` | the help and its table of strings |
-| `microphone` | Starta, Stoppa, the page hidden and shown, a silent microphone, a choice of two |
+| `microphone` | Starta, Stoppa, the page hidden and shown, a silent microphone, one that is unplugged, muted or falls silent, a browser's question that nobody answers, a choice of two |
 | `refused` | a microphone that is refused, missing or busy |
 | `played` | strings through the real audio path, and a microphone that hears no guitar |
 | `phones`, `tablets` | everything on one screen at the sizes a page really gets, with the longest texts, and nothing that jumps when the words change |
+| `small` | windows lower than they are wide and narrower than most phones on their side: nothing slides sideways, every button can be reached; and the page's name whole at every width, with larger letters too |
 | `offline` | the copy that answers when there is no network, and how it is renewed |
 
 Each part has a browser context of its own, so three run side by side
@@ -160,7 +163,7 @@ those of `test-ui.py`, at the same sizes, and one of its own:
 | Part | What it checks |
 |---|---|
 | `engine` | the ear reads six strings as it does in Node, the page plays the right tone, a refused microphone is told of |
-| `look`, `tune`, `choose`, `tunings`, `ring`, `keys`, `settings`, `help`, `refused`, `phones`, `tablets` | the same as in Chrome |
+| `look`, `tune`, `choose`, `tunings`, `ring`, `keys`, `settings`, `help`, `refused`, `phones`, `tablets`, `small` | the same as in Chrome |
 
 `tones`, `microphone`, `played` and `offline` stay with Chrome: they need sound,
 or a service worker, which a `WKWebView` does not have.
