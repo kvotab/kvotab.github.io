@@ -5,9 +5,9 @@ them; one drives the page in a headless Chrome.
 
 | Test | What it tests | Checks |
 |---|---|---|
-| `test-rules.js` | from an accounting program's file to the report's numbers: the file read, the accounts' items, the statements in whole kronor, the notes, what is missing and what is worth a look | 249 |
+| `test-rules.js` | from an accounting program's file to the report's numbers: the file read, the accounts' items, the statements in whole kronor, the notes, what is missing and what is worth a look | 251 |
 | `test-document.js` | the documents: the iXBRL written, the checker, the copies in Word and PDF, last year's report read | 272 |
-| `test-ui.py` | `arsredovisning.html` in a browser | 304 |
+| `test-ui.py` | `arsredovisning.html` in a browser | 307 |
 
 They share the rest of this folder:
 

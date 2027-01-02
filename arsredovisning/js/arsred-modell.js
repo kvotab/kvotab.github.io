@@ -51,6 +51,24 @@ const KVOT_ARSRED_MODELL = (() => {
     .map(([namn, v]) => `${namn} ${v}`).sort().join(', ');
 
   /**
+   * Alla rader i förändringen av eget kapital, öppnade för rättning.
+   *
+   * De som redan är rättade står som de är. De andra tas över som sidan räknade
+   * dem, och minns vad det var: den som ingen ändrar är inte rättad.
+   *
+   * @param {Object[]} egnaRader - de som är rättade
+   * @param {Object} egetKapital - från rakna(), med dem
+   * @returns {Object[]}
+   */
+  function oppnadeRader(egnaRader, egetKapital) {
+    const egna = new Set(egnaRader.map(rad => rad.nyckel));
+    return [...egnaRader, ...egetKapital.rader.filter(rad => rad.nyckel && !egna.has(rad.nyckel)).map(({ nyckel, celler }) => {
+      const { [B.TOTALT]: bort, ...sidans } = celler;
+      return { nyckel, celler: { ...sidans }, sidans };
+    })];
+  }
+
+  /**
    * De rader i förändringen av eget kapital som någon har ändrat, av dem som
    * öppnats för rättning.
    *
@@ -65,10 +83,13 @@ const KVOT_ARSRED_MODELL = (() => {
     if (!eget.egnaRader.length) return eget.egnaRader;
     const { statements, egetKapital } = rakna(book, { koppling: eget.koppling });
     const raknad = new Map(egetKapital.rader.map(rad => [rad.nyckel, belopp(rad.celler)]));
-    const andrade = eget.egnaRader.filter(rad => belopp(rad.celler) !== (raknad.get(rad.nyckel) || ''));
+    const skilda = (mot) => eget.egnaRader.filter(rad => belopp(rad.celler) !== mot(rad));
+    const urBoken = (rad) => raknad.get(rad.nyckel) || '';
     /* Räknas en orörd rad annorlunda bredvid de ändrade står allt kvar. */
     const bild = (rader) => JSON.stringify(B.egetKapitalMatris(statements, rader).rader.map(rad => belopp(rad.celler)));
-    return bild(andrade) === bild(eget.egnaRader) ? andrade : eget.egnaRader;
+    /* Bredvid en rättad rad kan sidan ha räknat en annan än ur boken ensam. */
+    return [skilda(rad => rad.sidans ? belopp(rad.sidans) : urBoken(rad)), skilda(urBoken)]
+      .find(andrade => bild(andrade) === bild(eget.egnaRader)) || eget.egnaRader;
   }
 
   /**
@@ -376,7 +397,7 @@ const KVOT_ARSRED_MODELL = (() => {
     return ['arsredovisning', String(m.orgnr).replace(/\D/g, ''), m.rakenskapsar.tom].filter(Boolean).join('-');
   }
 
-  return { rakna, rattadeRader, rattadeNoter, modell, aldreAr, skiftAr, periodEtikett, tillNastaAr, filnamn, TJANSTEUPPDRAG };
+  return { rakna, oppnadeRader, rattadeRader, rattadeNoter, modell, aldreAr, skiftAr, periodEtikett, tillNastaAr, filnamn, TJANSTEUPPDRAG };
 })();
 
 /* Så att samma kod kan köras i Node för test. */

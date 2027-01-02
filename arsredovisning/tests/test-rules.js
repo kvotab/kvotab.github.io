@@ -500,6 +500,17 @@ const table = (k, ...columns) => k.egetKapital.rader.map((r) => [r.label, ...col
     taken((rows, row) => Object.assign(row('nyemission'), { celler: {}, borta: true })), taken((rows) => rows.push({ nyckel: 'tillskott', celler: { BalanseratResultat: 0 } }))].map(keys), [[], ['utdelning'], ['nyemission'], []]);
   same('where a row left alone would be worked out anew beside the one put in, all stand as they were left', keys(taken((rows) => rows.push({ nyckel: 'tillskott', celler: { BalanseratResultat: 5 } }))).sort(),
     [...keys(k.egetKapital.rader.filter((r) => r.nyckel)), 'tillskott'].sort());
+  /* Opened once more, with some of them corrected already. Beside a repayment the page takes only the rest for a dividend. */
+  const again = (egnaRader, change = () => {}) => {
+    const all = M.oppnadeRader(egnaRader, M.rakna(book, { egnaRader }).egetKapital);
+    change((nyckel) => all.find((r) => r.nyckel === nyckel));
+    return [keys(all).sort(), keys(M.rattadeRader(book, { koppling: new Map(), egnaRader: all }))];
+  };
+  const everyRow = keys(k.egetKapital.rader.filter((r) => r.nyckel));
+  const repaid = [{ nyckel: 'aterbetalning', celler: { BalanseratResultat: -50000 } }];
+  same('with a row corrected every row is opened again, and it alone is corrected when no other is changed', [again(dividend), again(repaid)],
+    [[[...everyRow].sort(), ['utdelning']], [[...everyRow, 'aterbetalning'].sort(), ['aterbetalning']]]);
+  same('  and another changed then is corrected too', again(dividend, (row) => { row('reservfond').celler.BalanseratResultat = -1; })[1].sort(), ['reservfond', 'utdelning']);
   const { egetKapital } = M.rakna(after, { egnaRader: dividend });
   same('with the books read again what was changed stands and the others follow', [egetKapital.rader.filter((r) => ['utdelning', 'arets'].includes(r.nyckel)).map((r) => [r.nyckel, r.celler[B.TOTALT], r.egen]), egetKapital.skillnader],
     [[['utdelning', -150000, true], ['arets', 1144289, false]], [{ kolumn: 'BalanseratResultat', belopp: -50000 }]]);

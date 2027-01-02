@@ -284,13 +284,8 @@ const KVOT_ARSRED_NOTER_UI = (() => {
 
   S.handlingar({
     'ek:ratta': () => {
-      if (!state.egnaRader.length) {
-        state.egnaRader = state.egetKapital.rader.filter(rad => rad.nyckel).map(({ nyckel, celler }) => {
-          const { [B.TOTALT]: bort, ...egna } = celler;
-          return { nyckel, celler: egna };
-        });
-        raknaEk();
-      }
+      state.egnaRader = M.oppnadeRader(state.egnaRader, state.egetKapital);
+      raknaEk();
       rattarEk = true;
       ritaEgetKapital();
       const forst = document.querySelector('#bygg-eget-kapital input');

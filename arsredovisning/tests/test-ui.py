@@ -671,6 +671,13 @@ async def part_corrections(p):
     await p.sees('Klar shows the rows as they will be printed, and which of them are corrected: those that were changed', f"{equity}.filter((r) => /rättad/.test(r[0])).map((r) => [r[0], r[5]])",
                  [['Utdelning rättad', '-230 000'], ['Erhållna aktieägartillskott rättad', '30 000']])
     await p.do('ek:ratta')
+    fields = "[...document.querySelectorAll('#bygg-eget-kapital tbody tr')].filter((r) => r.querySelector('input')).map((r) => r.dataset.nyckel)"
+    await p.sees('Rätta raderna once more makes every row fields, not only those that are corrected', fields,
+                 ['nyrakning', 'utdelning', 'tillskott', 'nyemission', 'reservfond', 'uppskrivning', 'arets'])
+    p.check('  with the amounts they had', await p.ev("[__v('ek-utdelning-BalanseratResultat'), __v('ek-tillskott-BalanseratResultat'), __v('ek-arets-AretsResultatEgetKapital') !== '', __t('#bygg-ek-skillnad')]"), ['-230 000', '30 000', True, ''])
+    await p.do('ek:klar')
+    await p.sees('  and Klar with nothing changed leaves the same two corrected', f"{equity}.filter((r) => /rättad/.test(r[0])).map((r) => r[0])", ['Utdelning rättad', 'Erhållna aktieägartillskott rättad'])
+    await p.do('ek:ratta')
     await p.do('ek:bort', '[data-nyckel="tillskott"]')
     await p.sees('a row taken away is gone, and what it left is missing', f"[{equity}.some((r) => /tillskott/.test(r[0])), __t('#bygg-ek-skillnad')]", [False, 'Balanserat resultat: det fattas 30 000 kr för att raderna ska gå från ingående till utgående belopp.'])
     await p.do('ek:aterstall')
@@ -737,6 +744,7 @@ async def part_corrections(p):
             [['Inköp', '360 000'], ['Redovisat värde', '690 000'], 'Konto 1210, 1219', ''])
     p.check('  while the equity that was corrected still is', await p.ev(f"{equity}.filter((r) => /rättad/.test(r[0])).map((r) => r[0])"), ['Utdelning rättad'])
     await p.do('ek:ratta')
+    await p.do('ek:bort', '[data-nyckel="nyemission"]')
     await p.type('#ek-utdelning-Overkursfond', '3x0')
     complained = "[!!document.getElementById('ek-utdelning-Overkursfond'), __all('#bygg-brister li').filter((t) => t.includes('3x0')).length]"
     await p.sees('an amount that cannot be read, in a part of the equity', complained, [True, 1])
