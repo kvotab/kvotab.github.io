@@ -140,6 +140,11 @@ async def checks(page):
     check('engine ready', await wait_engine(page), 'ready')
     await page.ev(HELP)
     await page.ev(GRAPHS_JS)
+    # (before anything else: smui/py/smui/webkit.py)
+    got, err = await python(page, """import numpy as np; from scipy import stats, special; x = np.linspace(0, 9, 60001); u = x / 9.001
+of = {'t': stats.t.sf(x, 7.5), 'quantiles of t': stats.t.ppf(u[1:], 12), 'F': stats.f.sf(x, 3, 40), 'quantiles of F': stats.f.ppf(u, 3, 40), 'beta': stats.beta.cdf(u, 2, 5), 'quantiles of beta': stats.beta.ppf(u, 2, 5), 'binomial': stats.binom.cdf(np.round(4 * x), 40, 0.3), 'incomplete beta': special.betainc(3.75, 0.5, 7.5 / (7.5 + x * x))}
+far = np.abs(of['t'] - of['incomplete beta'] / 2).max()""", '[{k: int((~np.isfinite(v)).sum()) for k, v in of.items() if not np.isfinite(v).all()}, bool(far < 1e-12)]', 'SM.app.tables[0]')
+    check('the first 60,000 values of t, F, beta and the binomial in a page: none is missing', (err, got), (None, [{}, True]))
     at = await ev(page, '''SM.app.launch('graphmaker'); for (let i = 0; i < 100 && !SM.app.reports.length; i++) await settle();
       window._rep = SM.app.reports[SM.app.reports.length - 1]; await settle(); await _gm.idle();
       const mid = (e) => { const r = e.getBoundingClientRect(); return [r.x + Math.min(30, r.width / 2), r.y + r.height / 2]; };

@@ -12,6 +12,7 @@
     "jmp.py",
     "distribution.py",
     "multcomp.py",
+    "webkit.py",
     "bivariate.py",
     "fit_model.py",
     "mixed.py",
@@ -58,6 +59,7 @@
     "jsl_python.py"
   ],
   "modules": [
+    "webkit",
     "datasets",
     "files",
     "distribution",

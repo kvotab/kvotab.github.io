@@ -13,6 +13,7 @@ import json
 
 API = {}
 PACKAGES = {}
+still_right = None      # in Safari: whether SciPy's functions were right to the end of an analysis (webkit.py)
 
 
 def api(name, packages=()):
@@ -51,6 +52,9 @@ def dispatch(name, payload_json, _data=None):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         out = fn(**payload)
+        if still_right is not None and not still_right():
+            fresh = json.loads(payload_json or '{}')        # (the first try may have changed a list in it)
+            out = fn(**{k: fresh.get(k, v) for k, v in payload.items()})
     seen = []
     for w in caught:
         text = f'{w.category.__name__}: {w.message}'

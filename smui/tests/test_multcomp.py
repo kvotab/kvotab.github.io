@@ -24,7 +24,7 @@ import pandas as pd
 from scipy import integrate, special, stats
 
 from backend import Checks, call, call_packed, columns, table
-from smui import bivariate, multcomp, util
+from smui import bivariate, multcomp, registry, util, webkit
 
 check = Checks()
 rng = np.random.default_rng(20270101)
@@ -244,6 +244,19 @@ for kind, make in KINDS.items():
 y = np.array([-INF, 0.0, 1.0, 2.0, INF, 0.5, 1.5, 2.5, 3.5, INF])
 got = multcomp.hodges_lehmann(y, np.array([5, 5]), np.array([0]), np.array([1]), 1.96)[:, 0]
 check('infinite values: farther off than any other, and equal to each other', got.tolist(), [-1.5, -INF, INF])
+
+# ---- SciPy's distributions in Safari ---------------------------------------------------------
+check('the answers known of the family are SciPy\'s, and outside Safari nothing is done', [webkit.wrong(), webkit.settle(), webkit.in_safari(), registry.still_right], [0, True, False, None])
+made, stays, family = [], [True, False], webkit.FAMILY
+registry.API['trial'] = lambda marks: made.append(marks.pop()) or {'made': len(made)}
+registry.still_right = lambda: stays.pop()
+check('an analysis is made again, of the same things, when the family had gone wrong in it, and not otherwise', [call('trial', marks=[1, 2]), call('trial', marks=[1, 2]), made], [{'made': 2}, {'made': 3}, [2, 2, 2]])
+registry.still_right = None
+del registry.API['trial']
+webkit.FAMILY = family + [(np.array, ([np.nan],), 1.0), (np.array, ([np.inf],), 1.0)]
+check('a NaN and an infinite value are seen', [webkit.wrong(), webkit.settle(3)], [2, False])
+webkit.FAMILY = family
+
 
 # ---- two Poisson rates ---------------------------------------------------------------------
 rng = np.random.default_rng(4)
