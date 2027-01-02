@@ -93,6 +93,12 @@ header   { position: fixed; top: 0; left: 0; right: 0; z-index: 20; background: 
              background: var(--bg-surface); padding: 10px 14px; margin: 12px 0; font-size: .88rem; line-height: 1.5; color: var(--text-secondary); }
 #arsred .ar-besked p { font-size: inherit; margin: 0 0 8px; }
 
+/* En annan flik har ändrat samma utkast. Det syns var man än är på sidan. */
+.ar-annan { position: sticky; top: calc(var(--header-height) + var(--ar-steghojd)); z-index: 4; }
+.ar-annan > .ar-besked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; box-shadow: 0 4px 14px var(--shadow-color); }
+.ar-annan > .ar-besked > span { flex: 1 1 260px; }
+html:has(#utkast-annan:not([hidden])) { scroll-padding-top: calc(var(--header-height) + var(--ar-steghojd) + 76px); }
+
 #arsred ul.ar-problem { margin: 8px 0 12px; padding-left: 20px; color: var(--ar-fel); font-size: .88rem; line-height: 1.55; }
 #arsred ul.ar-problem li { margin-bottom: 3px; }
 #arsred ul.ar-info-list { color: var(--text-secondary); }
@@ -314,6 +320,7 @@ header   { position: fixed; top: 0; left: 0; right: 0; z-index: 20; background: 
 }
 
 @media (max-width: 640px) {
+  html:has(#utkast-annan:not([hidden])) { scroll-padding-top: calc(var(--header-height) + var(--ar-steghojd) + 120px); }
   #arsred { padding: 14px 14px 48px; }
   .ar-step { padding: 14px 14px 16px; margin: 12px -4px; }
   .ar-steg { margin: 12px -14px 0; padding: 0 6px; }
@@ -372,5 +379,5 @@ header   { position: fixed; top: 0; left: 0; right: 0; z-index: 20; background: 
 }
 
 @media print {
-  .ar-steg, .ar-btn-row, .ar-slapp { display: none; }
+  .ar-steg, .ar-annan, .ar-btn-row, .ar-slapp { display: none; }
 }

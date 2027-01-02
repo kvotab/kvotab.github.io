@@ -196,11 +196,18 @@ class Page:
             return 'EXCEPTION: ' + str(got['exceptionDetails'].get('exception', {}).get('description', ''))[:300]
         return got.get('result', {}).get('value')
 
-    async def open(self, width=1400, height=1000, phone=False, fresh=True):
+    async def beside(self):
+        """One more tab, in a window of its own, with the same things kept as this one. What goes wrong in it is told of here."""
+        other = Page(self.browser, self.name)
+        other.context, other.errors, other.console = self.context, self.errors, self.console
+        await other.open(window=True)
+        return other
+
+    async def open(self, width=1400, height=1000, phone=False, fresh=True, window=False):
         """The page in a tab with nothing kept from before."""
         if not self.context:
             self.context = (await self.browser.call('Target.createBrowserContext'))['browserContextId']
-        self.target = (await self.browser.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': self.context}))['targetId']
+        self.target = (await self.browser.call('Target.createTarget', {'url': 'about:blank', 'browserContextId': self.context, **({'newWindow': True} if window else {})}))['targetId']
         self.session = (await self.browser.call('Target.attachToTarget', {'targetId': self.target, 'flatten': True}))['sessionId']
         self.browser.pages[self.session] = self
         for domain in ('Runtime', 'Page', 'Network', 'DOM'):
@@ -1108,6 +1115,19 @@ async def part_swaps(p):
     p.check('  nor is one that was set aside brought back at the cost of the other', [await p.said(since), await p.ev(f'[!!{UI}.book, __drafts().map((k) => localStorage.getItem(k)).sort()]')],
             [['error', 'Webbläsaren har inte plats för båda utkasten för det året. Ta bort ett av dem eller något annat först.'], [False, kept]])
 
+    # --- texts from a file, with no books in it --------------------------------------------------------------------------------------------
+    await p.ev('localStorage.clear()')
+    await p.load()
+    await p.read('consultant.se')
+    await p.type('#bygg-verksamhet', 'Skrivet här.')
+    await p.ev(KEEP)
+    await p.load()
+    await p.ev("KVOT_ARSRED_UTKAST.oppnaFil(new File([JSON.stringify({ version: 1, falt: { 'bygg-verksamhet': 'Ur en fil.' } })], 'texter.json'))")
+    await p.read('consultant.se')
+    await p.ev(KEEP)
+    p.check('a draft with texts only, opened before the books are read: the browser\'s own for the same company and year is set aside then',
+            await p.ev("__drafts().map((k) => [k.split(':')[3] || '', JSON.parse(localStorage.getItem(k)).falt['bygg-verksamhet']])"), [['', 'Ur en fil.'], ['undan', 'Skrivet här.']])
+
     # --- companies without a number ------------------------------------------------------------------------------------------------------
     await p.ev('localStorage.clear()')
     await p.load()
@@ -1444,8 +1464,138 @@ WIDE = """(() => { const w = document.documentElement.clientWidth; const out = [
     return document.documentElement.scrollWidth > innerWidth ? ['the page itself', ...out] : out; })()"""
 
 
+async def part_tabs(p):
+    """The same draft open in two tabs."""
+    async def sees(tab, label, expression, want=True):
+        p.check(label, await tab.settle(expression, want), want)
+
+    kept = ("__drafts().map((k) => [k.split(':')[3] || '', ...['bygg-verksamhet', 'bygg-sate'].map((id) => JSON.parse(localStorage.getItem(k)).falt[id])])"
+            ".sort((a, b) => String(a) < String(b) ? -1 : 1)")
+    time_of = r"replace(/\d\d:\d\d/, 'TIME')"
+    notice = f"[__shown('#utkast-annan'), __t('#utkast-annan-text').{time_of}, __all('#utkast-annan button')]"
+    told = [True, 'Utkastet är ändrat i en annan flik klockan TIME. Skriver du vidare här sparas det för sig.', ['Hämta ändringarna']]
+    status = f"__t('#utkast-status').{time_of}"
+    await p.open()
+    await p.read('consultant.se')
+    await p.type('#bygg-verksamhet', 'Först.')
+    await p.ev(KEEP)
+    q = await p.beside()
+    await q.do('utkast:aterta')
+    await q.need(f"!!{UI}.modell && __v('bygg-verksamhet') === 'Först.'", 'the draft in the other tab')
+
+    # --- changed in one of them ---------------------------------------------------------------------------------------------------------------
+    await q.type('#bygg-sate', 'Knivsta')
+    await sees(q, 'a draft open in two tabs, and changed in one: it is still one', kept, [['', 'Först.', 'Knivsta']])
+    await sees(p, '  the other tab says so, with a way to have what was changed', notice, told)
+    p.check('  at the top of the window wherever one is on the page', await p.ev("(() => { scrollTo(0, 2500); const r = document.getElementById('utkast-annan').getBoundingClientRect(); return [scrollY > 2000, r.top >= 0 && r.bottom < 260]; })()"), [True, True])
+    p.check('  and the one it was changed in says nothing', await q.ev("__shown('#utkast-annan')"), False)
+    await p.do('ek:ratta')
+    await p.do('ek:klar')
+    await p.ev(KEEP)
+    p.check('a tab where nothing is changed does not write what it has over what is newer', await p.ev(kept), [['', 'Först.', 'Knivsta']])
+    await p.do('utkast:hamta')
+    await p.sees('Hämta ändringarna brings it, and the notice goes', "[__v('bygg-verksamhet'), __v('bygg-sate'), __shown('#utkast-annan'), document.activeElement.closest('#ar-steg') !== null]", ['Först.', 'Knivsta', False, True])
+
+    # --- changed in both ----------------------------------------------------------------------------------------------------------------------
+    await p.type('#bygg-verksamhet', 'I den första.')
+    await sees(q, 'what was brought is gone on with in its place, and the other tab is told in its turn', f'[{kept}, {notice}]', [[['', 'I den första.', 'Knivsta']], told])
+    since = await q.ev('window.__said.length')
+    await q.type('#bygg-sate', 'I den andra')
+    both = [['', 'I den första.', 'Knivsta'], ['flik', 'Först.', 'I den andra']]
+    await sees(q, 'changed in both: what is written last has a draft of its own, and nothing is written over', kept, both)
+    p.check('  which is said', [await q.said(since), await q.settle(status, 'Sparat för sig i webbläsaren TIME.'), await q.ev("__shown('#utkast-annan')")],
+            [['info', 'Samma utkast är ändrat i en annan flik. Det du skriver här sparas nu för sig, så att inget skrivs över. Båda finns bland utkasten.'], 'Sparat för sig i webbläsaren TIME.', False])
+    await p.type('#bygg-sate', 'Uppsala')
+    await q.type('#bygg-verksamhet', 'Också där.')
+    both = [['', 'I den första.', 'Uppsala'], ['flik', 'Också där.', 'I den andra']]
+    await sees(q, '  each goes on in its own place, and there are no more of them', kept, both)
+    p.check('  nor is anything more said', [len(await q.ev('window.__said')) - since, await p.ev("__shown('#utkast-annan')")], [1, False])
+
+    # --- the list -----------------------------------------------------------------------------------------------------------------------------
+    await q.do('bygg:rensa')
+    names = ['Exempelkonsult i Uppsala AB, 2026-06-30 sparat DAY', 'Exempelkonsult i Uppsala AB, 2026-06-30 sparat DAY, skrivet i en annan flik']
+    await sees(q, 'both are on the list, and which is which', f'{KEPT}.sort()', names)
+    apart = '[data-nyckel*=":flik:"]'
+    p.check('  for a screen reader too', await q.ev(f"__plain(document.querySelector('{apart}').getAttribute('aria-label')).{DAY}"), 'Fortsätt Exempelkonsult i Uppsala AB, 2026-06-30, från en annan flik, sparat DAY')
+    await q.do('utkast:aterta', apart)
+    await sees(q, 'Fortsätt on the one written apart gives it the usual place, and the other is set apart', f'[{WRITTEN}.slice(1), {kept}]',
+               [['Också där.', 'I den andra'], [['', 'Också där.', 'I den andra'], ['flik', 'I den första.', 'Uppsala']]])
+    await p.type('#bygg-verksamhet', 'Vidare i den första.')
+    await sees(p, '  and the tab that had that place loses nothing when it goes on', f"{kept}.map(([kind, words]) => kind + words).filter((t) => !t.includes('I den första'))", ['Också där.', 'flikVidare i den första.'])
+    await q.do('bygg:rensa')
+    await q.do('utkast:aterta', apart)
+    await sees(q, 'the one written apart opened in another tab while it is open in its own', f"{kept}.filter(([, words]) => words !== 'I den första.')", [['', 'Vidare i den första.', 'Uppsala'], ['flik', 'Också där.', 'I den andra']])
+    await sees(p, '  is not said to be taken away', status, 'Sparat i webbläsaren TIME.')
+    await p.type('#bygg-sate', 'Enköping')
+    await sees(p, '  and goes on in the place it has been given', f"{kept}.filter(([, words]) => words !== 'I den första.')", [['', 'Vidare i den första.', 'Enköping'], ['flik', 'Också där.', 'I den andra']])
+    await q.do('bygg:rensa')
+    await q.ev("document.querySelector('#utkast-lista [data-on-click=\"utkast:slang\"]:not([data-nyckel*=\":flik:\"])').focus()")
+    held = "[document.activeElement.dataset.onClick, document.activeElement.dataset.nyckel, document.querySelectorAll('#utkast-lista li').length]"
+    before = await q.ev(held)
+    await p.read('newcomer.se')
+    await p.ev(KEEP)
+    await sees(q, 'the list follows what another tab keeps, and the keyboard stays where it was in it', held, [*before[:2], before[2] + 1])
+
+    # --- taken away in one of them --------------------------------------------------------------------------------------------------------------
+    await p.ev('localStorage.clear()')
+    await p.load()
+    await p.read('consultant.se')
+    await p.type('#bygg-verksamhet', 'Kvar.')
+    await p.ev(KEEP)
+    await q.load()
+    await q.do('utkast:slang')
+    await sees(p, 'a draft that is taken away in one tab: the other, where it is open, says so', status, 'Utkastet är borttaget i en annan flik. Det sparas igen när du ändrar något här.')
+    await q.do('utkast:angra')
+    p.check('  brought back it is the same one', await p.ev(f'[KVOT_ARSRED_UTKAST.spara(), {kept}]'), [True, [['', 'Kvar.', '']]])
+    await q.do('utkast:slang')
+    await sees(p, '  and taken away again', '__drafts().length', 0)
+    await p.type('#bygg-sate', 'Heby')
+    await sees(p, '  and keeps it again when something is changed', f'[{kept}, {status}]', [[['', 'Kvar.', 'Heby']], 'Sparat i webbläsaren TIME.'])
+    await q.do('utkast:angra')
+    await sees(q, '  Ångra does not write over that', kept, [['', 'Kvar.', ''], ['flik', 'Kvar.', 'Heby']])
+
+    # --- on a phone ---------------------------------------------------------------------------------------------------------------------------
+    await q.load()
+    await q.do('utkast:aterta', ':not([data-nyckel*=":flik:"])')
+    await q.need(f'!!{UI}.modell', 'the draft')
+    await p.do('bygg:rensa')
+    await p.do('utkast:aterta', ':not([data-nyckel*=":flik:"])')
+    await p.need(f'!!{UI}.modell', 'the draft')
+    await p.type('#bygg-sate', 'Tierp')
+    await sees(q, 'a draft that is only opened, and changed in the other tab', notice, told)
+    p.check('  is not written anew', await q.ev(f'[KVOT_ARSRED_UTKAST.spara(), {kept}]'), [True, [['', 'Kvar.', 'Tierp'], ['flik', 'Kvar.', 'Heby']]])
+    await q.size(390, 760, phone=True)
+    await sees(q, 'on a phone the notice is no wider than the window, and its button can be pressed', "(() => { const r = document.getElementById('utkast-annan').getBoundingClientRect(); return [r.width > 0 && r.left >= 0 && r.right <= innerWidth, document.documentElement.scrollWidth <= innerWidth]; })()", [True, True])
+    await q.do('utkast:hamta')
+    await sees(q, '  and is', "[__v('bygg-sate'), __shown('#utkast-annan')]", ['Tierp', False])
+    await p.type('#bygg-sate', 'Heby')
+    await sees(q, 'the same words written in both', notice, told)
+    await q.type('#bygg-sate', 'Heby')
+    await sees(q, '  are one draft, and nothing is left to bring', f"[{kept}, __shown('#utkast-annan')]", [[['', 'Kvar.', 'Heby'], ['flik', 'Kvar.', 'Heby']], False])
+
+    # --- a tab that was not told ----------------------------------------------------------------------------------------------------------------
+    usual = "localStorage.key([...Array(localStorage.length).keys()].find((i) => /^kvot-arsred-utkast:[^:]*:[^:]*$/.test(localStorage.key(i))))"
+    await q.ev(f"(() => {{ const key = {usual}; localStorage.setItem(key, JSON.stringify({{ ...JSON.parse(localStorage.getItem(key)), sparat: '2026-11-01T12:00:00.000Z' }})); }})()")
+    p.check('a tab that slept while another one saved', await q.ev("__shown('#utkast-annan')"), False)
+    await q.ev("document.dispatchEvent(new Event('visibilitychange'))")
+    await sees(q, '  says so when it is looked at again', notice, told)
+    await q.do('bygg:rensa')
+    await q.do('exempel:visa')
+    await q.need(f'{UI}.exempel && !!{UI}.modell', 'the example')
+    await p.type('#bygg-sate', 'Gimo')
+    await p.ev(KEEP)
+    await q.frame()
+    p.check('  but not beside the made-up company, which is not kept', await q.ev("[__shown('#utkast-annan'), __t('#utkast-status').includes('borttaget')]"), [False, False])
+    await q.do('bygg:rensa')
+    for action in ('utkast:slang', 'utkast:aterta'):
+        rows = await q.settle("document.querySelectorAll('#utkast-lista li').length", lambda n: n > 0)
+        await q.ev("localStorage.removeItem(document.querySelector('#utkast-lista button').dataset.nyckel)")
+        await q.do(action)
+        await sees(q, f'a draft on the list that is no longer there, and pressed ({action}), goes from the list', "[document.querySelectorAll('#utkast-lista li').length, __all('#utkast-lista .namn').some((t) => t.includes('borttaget'))]", [rows - 1, False])
+
+
 PARTS = {'start': part_start, 'books': part_books, 'accounts': part_accounts, 'corrections': part_corrections, 'document': part_document,
-         'lastyear': part_lastyear, 'drafts': part_drafts, 'swaps': part_swaps, 'refused': part_refused, 'order': part_order, 'check': part_check, 'look': part_look}
+         'lastyear': part_lastyear, 'drafts': part_drafts, 'swaps': part_swaps, 'tabs': part_tabs, 'refused': part_refused, 'order': part_order, 'check': part_check, 'look': part_look}
 
 
 async def main():

@@ -7,7 +7,7 @@ them; one drives the page in a headless Chrome.
 |---|---|---|
 | `test-rules.js` | from an accounting program's file to the report's numbers: the file read, the accounts' items, the statements in whole kronor, the notes, what is missing and what is worth a look | 251 |
 | `test-document.js` | the documents: the iXBRL written, the checker, the copies in Word and PDF, last year's report read | 272 |
-| `test-ui.py` | `arsredovisning.html` in a browser | 307 |
+| `test-ui.py` | `arsredovisning.html` in a browser | 344 |
 
 They share the rest of this folder:
 
@@ -144,7 +144,8 @@ the scripts write in Node from the same books and the same words.
 | `document` | what is missing and the way to it, the document written, the menu of copies, the preview, who signs, going on to part B |
 | `lastyear` | last year's report in its three formats: what it offers, what is ticked and filled in, amounts that differ, another company's |
 | `drafts` | work kept, opened, removed and brought back, in the browser and in a file; the next year's books; a browser that keeps nothing |
-| `swaps` | a draft opened from a file where the browser has another, and the one set aside brought back; no room for both; companies without a number |
+| `swaps` | a draft opened from a file where the browser has another, and the one set aside brought back; no room for both; texts with no books; companies without a number |
+| `tabs` | the same draft open in two tabs: changed in one, in both, taken away in one; the notice, and the list |
 | `refused` | a browser that keeps nothing: what is written there is asked about before something else takes its place, and each answer |
 | `order` | several files at once, and files that are read slower than what is done meanwhile |
 | `check` | part B: a right document and one with faults, the list of tags, a document in a zip file, one that would run something |

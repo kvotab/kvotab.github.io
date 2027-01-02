@@ -20,7 +20,8 @@ Swedish.
   tags listed, searched and saved as CSV.
 - The work kept in the browser, a draft for each company and year, or in a file.
   No draft is written over by another: one opened from a file sets the browser's
-  own aside, and where nothing can be kept the page asks before work is left.
+  own aside, one changed in two tabs becomes two, and where nothing can be kept
+  the page asks before work is left.
 - A company that does not exist, to try it with.
 
 **Page:** [`arsredovisning.html`](../arsredovisning.html) · **On the web:** <https://kvotab.se/arsredovisning.html>

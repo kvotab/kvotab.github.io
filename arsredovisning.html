@@ -28,7 +28,7 @@
   <meta property="og:url" content="https://kvotab.se/arsredovisning.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="./arsredovisning/css/arsred.css?v=20270102">
+  <link rel="stylesheet" href="./arsredovisning/css/arsred.css?v=20270102b">
 </head>
 <body>
 <header></header>
@@ -70,6 +70,12 @@
     <a href="#steg-a6"><b>A6</b> Skriv ut</a>
     <a href="#del-b"><b>B</b> Granska</a>
   </nav>
+  <div class="ar-annan" role="status">
+    <div id="utkast-annan" class="ar-besked" hidden>
+      <span id="utkast-annan-text"></span>
+      <button type="button" class="ar-btn liten" data-on-click="utkast:hamta">Hämta ändringarna</button>
+    </div>
+  </div>
 
   <h2 class="ar-part" id="del-a">Del A. Skapa handlingen</h2>
   <p class="ar-part-lead">
@@ -121,7 +127,8 @@
         samma bolags bokföring igen står allt du skrivit kvar. Läser du in nästa års bokföring
         följer det med som brukar vara likadant från år till år. Ett utkast som sparats till en fil
         går att öppna på en annan dator. Finns det redan ett annat för samma bolag och år läggs det
-        undan, och står kvar i listan.</p>
+        undan, och står kvar i listan. Ändrar du samma utkast i två flikar blir det två, så att inget
+        skrivs över.</p>
     </details>
 
     <div id="bygg-kalla" hidden></div>
@@ -806,7 +813,7 @@ Soliditet (%): Justerat eget kapital (eget kapital och obeskattade reserver med 
 <script src="./arsredovisning/js/arsred-bygg-ui.js?v=20270102"></script>
 <script src="./arsredovisning/js/arsred-noter-ui.js?v=20270102"></script>
 <script src="./arsredovisning/js/arsred-tidigare.js?v=20270102"></script>
-<script src="./arsredovisning/js/arsred-utkast.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-utkast.js?v=20270102b"></script>
 <script src="./arsredovisning/js/arsred-exempel.js?v=20270102"></script>
 <script>
   KVOT.renderHeader('Digital årsredovisning');
