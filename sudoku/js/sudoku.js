@@ -45,6 +45,16 @@ const SU = (() => {
   const levelName = (lv) => (lv >= 1 && lv <= 7 ? t('lv' + lv) : t('levelUnknown'));
   const techName = (id, step) => X.name(id, lang, step);
   const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };     // rows, columns
+  // The digit of a key, or -1: by the place of the key, so that it is the same
+  // one with Shift and on a French keyboard; else by what it writes, as the keys
+  // of a keyboard on the screen may have no place.
+  function digitOf(e) {
+    const m = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || '') || /^([0-9])$/.exec(e.key);
+    return m ? +m[1] : -1;
+  }
+  // Whether Shift is down with it. (Of a key of the number pad Windows takes the
+  // Shift away and tells what the key is without Num Lock, such as End for 1.)
+  const shifted = (e) => e.shiftKey || (/^Numpad[0-9]$/.test(e.code || '') && !/^[0-9]$/.test(e.key) && !!e.getModifierState && e.getModifierState('NumLock'));
 
   // ── Icons ────────────────────────────────────────────────────────────────
 
@@ -305,7 +315,7 @@ const SU = (() => {
   async function libPuzzle(level, n) {
     const idx = await libIndex();
     const chunk = idx.chunk || 1000;
-    const list = await libChunk(level, Math.floor((n - 1) / chunk));
+    const list = n <= libCount(level) ? await libChunk(level, Math.floor((n - 1) / chunk)) : [];
     const e = list[(n - 1) % chunk];
     if (!e) throw new Error('no such puzzle');
     return { puzzle: C.parse(e.p), score: e.score };
@@ -469,6 +479,7 @@ const SU = (() => {
   // never takes the digits already placed in it.
   const keptGame = (p) => underWay((o) => o.givens === C.format(p));
   function openPuzzle(p, meta, how) {
+    if (isFull(p)) { toast(t('allFilled'), 4500); return; }
     if (!reread()) return;
     const kept = keptGame(p);
     if (!kept) { startGame(newGameObject(p, meta), how); return; }
@@ -477,14 +488,17 @@ const SU = (() => {
     if (!kept.beat) toast(t('carriedOn'));
   }
 
+  // A grid with a digit in every cell: solved or not, it is no puzzle to play.
+  const isFull = (p) => C.filled(p) === 81;
+
   // A puzzle by its clues alone, wherever it came from. One that is not a
   // proper puzzle opens where a puzzle is typed in, to be put right there,
   // if `fix` says so; false when there is nothing to open.
   function openGivens(p, kind, beat, how, fix) {
     const r = C.solve(p, { limit: 2, nodeCap: 300000 });
-    if (r.count !== 1) {
+    if (r.count !== 1 || isFull(p)) {
       if (!fix) return false;
-      toast(t('notProper', { what: r.count === 0 ? t('whatNone') : t('whatMany') }), 4500);
+      toast(r.count === 1 ? t('allFilled') : t('notProper', { what: r.count === 0 ? t('whatNone') : t('whatMany') }), 4500);
       setCreate(p);
       openCreate(how);
       return true;
@@ -498,7 +512,7 @@ const SU = (() => {
   async function openPosition(pos, how) {
     const givens = Int8Array.from(pos.givens);
     const r = C.solve(givens, { limit: 2, nodeCap: 300000 });
-    if (r.count !== 1) { toast(t('linkBad'), 5000); return; }
+    if (r.count !== 1 || isFull(givens)) { toast(t(r.count === 1 ? 'allFilled' : 'linkBad'), 5000); return; }
     let meta = null;
     if (pos.level && pos.n) {
       // the library's puzzle by its number, if the library says the same
@@ -560,7 +574,9 @@ const SU = (() => {
     } catch (e) {
       if (mine !== opening) return;
       if (goOn(id, how)) return;
-      if (orMake) makeNew(level, true); else toast(t('loadFailed'), 4000);
+      // (a number that the level has not can only have come in a link)
+      if (n > libCount(level)) toast(t('linkBad'), 5000);
+      else if (orMake) makeNew(level, true); else toast(t('loadFailed'), 4000);
     }
   }
 
@@ -592,9 +608,19 @@ const SU = (() => {
     return R.nextNumber(count, takenAt(level), 1, Math.random) || 1 + Math.floor(Math.random() * count);
   }
 
-  async function newAtLevel(level) {
-    if (!(await libIndex().then(() => true, () => false))) { makeNew(level, true); return; }
-    openLibrary(level, await newNumber(level), null, true);
+  // The library's index, for a puzzle that is to be opened: told of while it
+  // takes its time. Whether it has come, or null when the player has gone on to
+  // something else meanwhile, and nothing is to be opened any more.
+  async function indexCame() {
+    const mine = ++opening, done = meanwhile('loading');
+    const came = await libIndex().then(() => true, () => false).finally(done);
+    return mine === opening ? came : null;
+  }
+  // `from`: the number it is looked for from, of a game that goes on to the next.
+  async function newAtLevel(level, from) {
+    const came = await indexCame();
+    if (came) openLibrary(level, await newNumber(level, from), null, true);
+    else if (came === false) makeNew(level, true);
   }
 
   // ── Moves (SU_MOVES) ─────────────────────────────────────────────────────
@@ -605,10 +631,14 @@ const SU = (() => {
     const g = game;
     return reread() && game === g;
   }
+  // Nothing is done to a board that is covered: what changes it, or tells of
+  // it, ends the pause first.
+  function uncover() { if (paused) setPaused(false); }
   // A move made: its changes, and the notes' colours that go with them,
   // done on the board and kept for Undo.
   function act(changes, opts) {
     if (!game || game.done || !changes.length || !still()) return false;
+    uncover();
     const ch = M.withMarks(game, changes);
     M.apply(game, ch);
     loose = true;
@@ -641,7 +671,8 @@ const SU = (() => {
         if (C.UNITS[u].every((j) => game.values[j])) for (const j of C.UNITS[u]) flash.add(j);
       }
     }
-    for (const [i, , , d] of placed) {
+    // (`again`: the digits have been there before, and have been counted)
+    if (!(opts && opts.again)) for (const [i, , , d] of placed) {
       if (game.solution && game.solution[i] !== d && !game.givens[i]) game.mistakes++;
     }
     // a held digit is let go at its ninth: there is no room for another
@@ -738,6 +769,7 @@ const SU = (() => {
 
   function undo() {
     if (!game || !game.undo.length || game.done || !still()) return;
+    uncover();
     const ch = game.undo.pop();
     M.apply(game, ch, true);
     loose = true;
@@ -749,6 +781,7 @@ const SU = (() => {
   }
   function redo() {
     if (!game || !game.redo.length || game.done || !still()) return;
+    uncover();
     const ch = game.redo.pop();
     M.apply(game, ch);
     loose = true;
@@ -789,7 +822,7 @@ const SU = (() => {
     // unless somebody has gone on with it, or begun it anew, elsewhere
     if (keptBoard(game.id) === basis) delete store.games[game.id];
     store.current = null;
-    lock = 0; brush = null;
+    lock = 0; brush = null; mode = 'pen';
     sleepOK();
     keepAll();
     copyNow();
@@ -950,10 +983,8 @@ const SU = (() => {
     idle = 0;
     $('su-paused').hidden = !p;
     for (const id of ['su-idled', 'su-idled-count']) $(id).hidden = true;
-    const btn = $('su-timer');
-    btn.querySelector('.su-timer-icon').innerHTML = p ? ICONS.play : ICONS.pause;
-    btn.setAttribute('aria-label', p ? t('resumeTitle') : t('pause'));
-    btn.title = p ? t('resumeTitle') : t('pause');
+    $('su-timer').querySelector('.su-timer-icon').innerHTML = p ? ICONS.play : ICONS.pause;
+    for (const btn of [$('su-timer'), $('su-timer2')]) { btn.dataset.tLabel = p ? 'resumeTitle' : 'pause'; label(btn); }
     renderBoard();
     if (p) sleepOK(); else keepAwake();
   }
@@ -1083,8 +1114,8 @@ const SU = (() => {
     $('su-notes').setAttribute('aria-pressed', String(mode === 'notes'));
     $('su-notes-state').textContent = mode === 'notes' ? t('notesOn') : t('notesOff');
     $('su-colour').setAttribute('aria-pressed', String(mode === 'colour'));
-    $('su-hintbtn').disabled = game.done;
-    $('su-erase').disabled = game.done;
+    // (of a game that is solved nothing can be changed)
+    for (const id of ['su-hintbtn', 'su-erase', 'su-notes', 'su-colour', 'su-fillnotes']) $(id).disabled = game.done;
     const filled = C.filled(game.values), given = C.filled(game.givens);
     $('su-progress-bar').style.width = `${Math.round(100 * (filled - given) / Math.max(1, 81 - given))}%`;
     // with several cells picked, a digit is a note in each
@@ -1121,7 +1152,7 @@ const SU = (() => {
   // notes are (the key held down; Shift is always a note).
   function press(d, other) {
     if (!game || game.done || preview) return;
-    if (paused) setPaused(false);
+    uncover();
     if (multi()) { notePicks(d); return; }
     if (takesDigit()) {
       if ((mode === 'notes') !== !!other) toggleNote(sel, d); else setDigit(sel, d);
@@ -1136,7 +1167,7 @@ const SU = (() => {
 
   function tapCell(i, ev) {
     if (!game || game.done || preview) return;
-    if (paused) setPaused(false);
+    uncover();
     picks = new Set();
     if (mode === 'colour') {
       if (brush !== null) paintOn([i], brush); else { sel = i; renderAll(); }
@@ -1191,8 +1222,8 @@ const SU = (() => {
     const tag = (e.target && e.target.tagName) || '';
     if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
     if (document.querySelector('dialog[open]')) return;
-    // the button the keyboard is on takes these keys itself
-    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button')) return;
+    // the button the keyboard is on takes these keys itself, and a link Enter
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest(e.key === ' ' ? 'button, summary' : 'button, summary, a[href]')) return;
     if (!$('su-menu').hidden) {
       if (e.key === 'Escape') { closeMenu(true); e.preventDefault(); }
       else if (/^(?:ArrowDown|ArrowUp|Home|End)$/.test(e.key)) { e.preventDefault(); menuStep(e.key); }
@@ -1200,7 +1231,7 @@ const SU = (() => {
     }
     // with Ctrl or Command, and Alt with an arrow (Back and Forward), a key is
     // the browser's; Undo and Redo are the board's own
-    const k = e.key, code = e.code || '';
+    const k = e.key;
     const mod = e.metaKey || e.ctrlKey || (e.altKey && /^Arrow/.test(k));
     if (undoToast && view !== 'game' && (e.metaKey || e.ctrlKey) && !e.shiftKey && /^z$/i.test(k)) { e.preventDefault(); doToast(); return; }
     if (k === '?' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openHelp('keys'); return; }
@@ -1213,13 +1244,12 @@ const SU = (() => {
     if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (mod && (k === 'y' || k === 'Y')) { e.preventDefault(); redo(); return; }
     if (mod) return;
-    const dm = /^(?:Digit|Numpad)([1-9])$/.exec(code);
-    const digit = dm ? +dm[1] : (/^[1-9]$/.test(k) ? +k : 0);
-    if (digit) {
+    const digit = digitOf(e);
+    if (digit > 0) {
       e.preventDefault();
-      if (paused) setPaused(false);
-      if (mode === 'colour') { if (e.shiftKey) setPaint(paint === digit ? 0 : digit); else if (digit <= 6) pressColour(digit); return; }
-      press(digit, mode !== 'notes' && (e.shiftKey || e.altKey));
+      uncover();
+      if (mode === 'colour') { if (shifted(e)) setPaint(paint === digit ? 0 : digit); else if (digit <= 6) pressColour(digit); return; }
+      press(digit, mode !== 'notes' && (shifted(e) || e.altKey));
       return;
     }
     switch (k) {
@@ -1250,6 +1280,7 @@ const SU = (() => {
   }
 
   function setMode(m) {
+    if (!game || game.done) return;
     mode = m;
     if (m === 'colour') lock = 0; else brush = null;
     renderAll();
@@ -1262,6 +1293,15 @@ const SU = (() => {
     const out = new Uint16Array(81);
     for (let i = 0; i < 81; i++) if (!game.values[i]) out[i] = game.notes[i] ? rule[i] & game.notes[i] : rule[i];
     return out;
+  }
+  // What each cell can have, for digits that are to be placed by it alone: the
+  // player's notes when every empty cell has some and its right digit is among
+  // them, else what the rule leaves. A few notes made by hand (a digit in the
+  // two cells of a box that can have it) are not all there is for their cells:
+  // taken for that, they put wrong digits in, or tell which of the two is right.
+  function placingCands() {
+    const whole = game.values.every((v, i) => v || (game.notes[i] & BIT[game.solution[i]]));
+    return whole ? effectiveCands() : C.candidates(game.values);
   }
 
   function computeHint() {
@@ -1289,7 +1329,7 @@ const SU = (() => {
 
   function askHint() {
     if (!game || game.done || preview || !still()) return;
-    if (paused) setPaused(false);
+    uncover();
     if (hint) { moreHint(); return; }
     const step = computeHint();
     if (!step) { toast(t('noHint')); return; }
@@ -1310,6 +1350,7 @@ const SU = (() => {
   }
   function moreHint() {
     if (!hint) return;
+    uncover();
     hint.level = Math.min(4, hint.level + 1);
     renderAll();
   }
@@ -1438,6 +1479,7 @@ const SU = (() => {
   // Marks the digits that are wrong, and says what can be done about them.
   function checkBoard() {
     if (!game || game.done || !game.solution) return;
+    uncover();
     const bad = M.wrong(game.values, game.solution);
     const one = bad.length === 1 ? 'One' : '';
     wrongShown = new Map(bad.map((i) => [i, game.values[i]]));
@@ -1469,24 +1511,39 @@ const SU = (() => {
   // ── The menu ─────────────────────────────────────────────────────────────
 
   let menuAnchor = null;
+  const MENU_ITEMS = '.su-menu-item:not(:disabled, [hidden])';
   function openMenu(anchor) {
-    const menu = $('su-menu');
+    const menu = $('su-menu'), over = !game || game.done;
     menuAnchor = anchor;
     menu.hidden = false;
-    menu.querySelector('[data-act="back"]').disabled = !(game && game.save);
-    menu.querySelector('[data-act="redo"]').disabled = !(game && game.redo.length) || game.done;
-    menu.querySelector('[data-act="reveal"]').disabled = !(game && sel >= 0 && !game.values[sel] && game.solution);
-    menu.querySelector('[data-act="clearColours"]').disabled = !game || game.done || !(game.colours.some(Boolean) || game.marks.some(Boolean));
-    menu.querySelectorAll('[data-act="check"],[data-act="solve"],[data-act="singles"]').forEach((b) => { b.disabled = !(game && game.solution) || game.done; });
-    const r = anchor.getBoundingClientRect();
-    const w = menu.offsetWidth;
-    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
-    menu.style.top = `${r.bottom + 6}px`;
-    // as tall as there is room under its button, and scrolled within that
-    menu.style.maxHeight = `${Math.max(160, window.innerHeight - r.bottom - 14)}px`;
-    anchor.setAttribute('aria-expanded', 'true');
-    const first = menu.querySelector('.su-menu-item:not(:disabled)');
+    // what there is to do in it: a game that is solved has its result to show, and nothing to change
+    const item = (act) => menu.querySelector(`[data-act="${act}"]`);
+    item('result').hidden = !(game && game.done);
+    for (const act of ['fillNotes', 'clearNotes', 'save']) item(act).disabled = over;
+    for (const act of ['check', 'solve', 'singles']) item(act).disabled = over || !game.solution;
+    item('back').disabled = over || !game.save;
+    item('redo').disabled = over || !game.redo.length;
+    item('reveal').disabled = over || sel < 0 || !!game.values[sel] || !game.solution;
+    item('clearColours').disabled = over || !(game.colours.some(Boolean) || game.marks.some(Boolean));
+    placeMenu();
+    const first = menu.querySelector(MENU_ITEMS);
     if (first) first.focus({ preventScroll: true });
+  }
+  // Under its button, wherever that is now: a phone that is turned has it in
+  // another place, or another button for it.
+  function placeMenu() {
+    const menu = $('su-menu'), both = [$('su-menubtn'), $('su-menubtn2')];
+    if (menu.hidden) return;
+    menuAnchor = [menuAnchor, ...both].find((b) => b.getClientRects().length);
+    if (!menuAnchor) { closeMenu(); return; }
+    for (const b of both) b.setAttribute('aria-expanded', String(b === menuAnchor));
+    const r = menuAnchor.getBoundingClientRect(), w = menu.offsetWidth, foot = window.innerHeight - 8;
+    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
+    // as tall as there is room under its button, and scrolled within that; in
+    // a window too low for that, over the button
+    const top = Math.max(8, Math.min(r.bottom + 6, foot - 160));
+    menu.style.top = `${top}px`;
+    menu.style.maxHeight = `${foot - top}px`;
   }
   // `refocus`: the keyboard goes back to the button that opened the menu
   // (Escape), so that it is not left on nothing.
@@ -1498,7 +1555,7 @@ const SU = (() => {
   }
   // The arrow keys, Home and End go from item to item, round the ends.
   function menuStep(key) {
-    const items = [...$('su-menu').querySelectorAll('.su-menu-item:not(:disabled)')];
+    const items = [...$('su-menu').querySelectorAll(MENU_ITEMS)];
     if (!items.length) return;
     const at = items.indexOf(document.activeElement);
     const k = key === 'Home' ? 0 : key === 'End' ? items.length - 1
@@ -1509,11 +1566,13 @@ const SU = (() => {
     closeMenu();
     if (!game) return;
     // the path is of the position before what most of these do
-    if (!/^(?:analysis|share|copy|print|help|settings)$/.test(act)) closeAnalysis();
+    if (!/^(?:analysis|share|copy|print|help|settings|result)$/.test(act)) closeAnalysis();
+    if (act === 'reveal' || act === 'singles') uncover();
     switch (act) {
+      case 'result': showSolved(); break;
       case 'newSame': {
         const { level, kind, n } = game;
-        if (kind === 'lib' || kind === 'daily') newNumber(level, kind === 'lib' ? n + 1 : 1).then((next) => openLibrary(level, next, null, true));
+        if (kind === 'lib' || kind === 'daily') newAtLevel(level, kind === 'lib' ? n + 1 : 1);
         else if (level) makeNew(level);
         else show('home');
         break;
@@ -1529,7 +1588,7 @@ const SU = (() => {
       case 'singles': {
         // a wrong digit would only bring more of them
         if (M.wrong(game.values, game.solution).length) { checkBoard(); break; }
-        const s = L.makeState(game.values, effectiveCands());
+        const s = L.makeState(game.values, placingCands());
         const next = M.copy(game);
         let n = 0;
         for (let k = 0; k < 81; k++) {
@@ -1572,7 +1631,7 @@ const SU = (() => {
         p.notes.set(game.save.notes.split(',').slice(0, 81).map(Number));
         p.colours.set([...game.save.colours].map(Number));
         p.marks.set(M.unpackMarks(game.save.marks));
-        actTo(p, { quiet: true });
+        actTo(p, { quiet: true, again: true });
         toast(t('backAtSave'));
         break;
       }
@@ -1587,12 +1646,13 @@ const SU = (() => {
   // The puzzle from its start again, also one that has been solved.
   function restart() {
     if (!game || !reread() || !game) return;
+    uncover();
     const p = M.position(game.givens);
     if (S().notesStart === 'all') p.notes = C.candidates(p.values);
-    Object.assign(game, p, { undo: [], redo: [], pace: [], elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, done: false, over: false, started: Date.now() });
+    Object.assign(game, p, { undo: [], redo: [], save: null, pace: [], elapsed: 0, mistakes: 0, hints: 0, hinted: {}, checks: 0, revealed: false, done: false, over: false, started: Date.now() });
     store.current = game.id;
     loose = true;
-    hint = null; card = null; wrongShown = new Map(); sel = -1; lock = 0; brush = null; picks = new Set();
+    emptyHands();
     renderAll();
     note(Object.assign({ su: 'game' }, gameEntry(game)));
     keepAwake();
@@ -1613,7 +1673,7 @@ const SU = (() => {
 
   function openAnalysis() {
     if (!game) return;
-    if (paused) setPaused(false);
+    uncover();
     hint = null; card = null;
     if (game.done) analysisTab = 'path';
     // it tells what comes next: that is help
@@ -1956,8 +2016,9 @@ const SU = (() => {
   // is the page's own again: a reload then shows what the page showed, and
   // not the link's puzzle from its start.
   function openAddress(how) {
-    const link = R.readLink(location.hash);
+    const link = R.readLink(location.hash), cut = !link && /[#&](?:p|lib|g)=/.test(location.hash);
     try { history.replaceState(history.state, '', pageUrl + location.search); } catch (e) { /* no history here */ }
+    if (cut) toast(t('linkBad'), 5000);      // (a puzzle's link, cut short or changed)
     if (!link) return false;
     if (link.kind === 'place') {
       const last = R.inProgress(store.games)[0];
@@ -2085,9 +2146,9 @@ const SU = (() => {
     }
   }
   async function openDaily(date, tier) {
-    try { await libIndex(); } catch (e) { toast(t('loadFailed'), 4000); return; }
-    const ref = dailyRef(date, tier);
-    openLibrary(ref.level, ref.n, { kind: 'daily', date, tier });
+    const came = await indexCame();
+    if (came) { const ref = dailyRef(date, tier); openLibrary(ref.level, ref.n, { kind: 'daily', date, tier }); }
+    else if (came === false) toast(t('loadFailed'), 4000);
   }
   // The day has turned while the page was open: what is of a day is drawn anew.
   function sameDay() {
@@ -2386,9 +2447,9 @@ const SU = (() => {
     sayFirst();
   }
   function firstKey(e) {
-    const s = firstStep(), dm = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || ''), mv = ARROWS[e.key];
+    const s = firstStep(), d = digitOf(e), mv = ARROWS[e.key];
     if (!s) return;
-    if (dm) { e.preventDefault(); firstPress(+dm[1]); return; }
+    if (d > 0) { e.preventDefault(); firstPress(d); return; }
     if (/^h$/i.test(e.key) && s.ask === 'hint') { e.preventDefault(); firstHint(); return; }
     if (s.ask !== 'cell' || first.done) return;
     if (mv) {
@@ -3059,8 +3120,8 @@ const SU = (() => {
     drawPractice();
   }
   function practiceKey(e) {
-    const dm = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '');
-    if (dm) { e.preventDefault(); practicePress(+dm[1]); return; }
+    const d = digitOf(e);
+    if (d > 0) { e.preventDefault(); practicePress(d); return; }
     const p = practice;
     if (!p) return;
     const mv = ARROWS[e.key];
@@ -3140,9 +3201,8 @@ const SU = (() => {
 
   async function playWithLesson() {
     if (!lesson) return;
-    const mine = lesson, { def } = lesson;
-    try { await libIndex(); } catch (e) { toast(t('loadFailed')); return; }
-    if (lesson !== mine) return;
+    const { def } = lesson, came = await indexCame();
+    if (!came) { if (came === false) toast(t('loadFailed')); return; }
     const refs = lessonRefs(def);
     if (!refs.length) { toast(t('practiceNone')); return; }
     let play = 0;
@@ -3204,10 +3264,9 @@ const SU = (() => {
   // Typing a puzzle row by row: a digit, or 0, . or a space for an empty
   // cell, fills the cell and moves on; Backspace goes back.
   function createKey(e) {
-    const dm = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || '');
-    const mv = ARROWS[e.key];
-    const blank = (dm && dm[1] === '0') || e.key === '.' || e.key === ' ' || e.key === ',';
-    if (dm && dm[1] !== '0') { e.preventDefault(); createSet(+dm[1], true); }
+    const d = digitOf(e), mv = ARROWS[e.key];
+    const blank = d === 0 || e.key === '.' || e.key === ' ' || e.key === ',';
+    if (d > 0) { e.preventDefault(); createSet(d, true); }
     else if (blank) { e.preventDefault(); create.values[create.sel] = 0; if (create.sel < 80) create.sel++; changedCreate(); }
     else if (e.key === 'Backspace') { e.preventDefault(); if (!create.values[create.sel] && create.sel > 0) create.sel--; create.values[create.sel] = 0; changedCreate(); }
     else if (e.key === 'Delete') { e.preventDefault(); create.values[create.sel] = 0; changedCreate(); }
@@ -3231,6 +3290,7 @@ const SU = (() => {
       const r = C.solve(create.values, { limit: 2, nodeCap: 200000 });
       if (r.count === 0) { sayCreate(t('none'), 'is-bad'); return; }
       if (r.count !== 1) { sayCreate(t('many'), 'is-bad'); create.result = { many: true, solution: r.solution }; createButtons(); return; }
+      if (isFull(create.values)) { sayCreate(t('allFilled')); return; }
       const g = L.solve(create.values, { keepSteps: true, solution: r.solution });
       const counts = {};
       for (const st of g.steps) if (L.TECH[st.t].level >= 3) counts[st.t] = 1;
@@ -3301,27 +3361,30 @@ const SU = (() => {
     return ++scans;
   }
 
-  function askPaste() {
-    ask(t('pasteTitle'), t('pasteHelp'), [[t('cancel')], [t('open'), (text) => {
-      const p = C.parse(text || '');
-      if (!p) {
-        const n = ((text || '').match(/[0-9.]/g) || []).length;
-        toast(t('pasteBad', { n }), 3500);
-        return;
-      }
-      openGivens(p, 'own', 0, '', true);
-    }, true]], true);
+  // A puzzle as text, given to `then`: the box stays, with what is in it, until
+  // that is 81 cells.
+  function askPaste(then) {
+    const why = (text) => (C.parse(text) ? '' : t('pasteBad', { n: (text.match(/[0-9.]/g) || []).length }));
+    ask(t('pasteTitle'), t('pasteHelp'), [[t('cancel')], [t('open'), (text) => then(C.parse(text)), true, why]], true);
   }
 
   async function fileChosen(file) {
-    if (!file || !/^image\//.test(file.type || 'image/')) return;
+    if (!file) return;
+    // (what is no picture can be chosen all the same: a text, a progress file)
+    if (file.type && !/^image\//.test(file.type)) { fileDropped(file); return; }
     if (view !== 'import') show('import');
-    const scan = openReview();
-    let img = null;
-    try { img = await loadImage(file); } catch (e) { /* said below */ }
+    await readPicture(file);
+  }
+  // A picture opened and read, a file or its address; what cannot be opened as
+  // one is said to be none.
+  async function readPicture(src) {
+    const scan = openReview(), img = await loadImage(src).catch(() => null);
     if (scan !== scans) return;
-    if (!img) { importStage('start'); toast(t('scanNoFile'), 5000); return; }
-    await scanImage(img);
+    if (img) await scanImage(img); else noPicture();
+  }
+  function noPicture() {
+    importStage('start');
+    toast(t('scanNoFile'), 5000);
   }
   // A file dropped on the page: a picture is read, a text with a puzzle
   // opened, a progress file offered to be loaded; of any other the page says
@@ -3345,11 +3408,12 @@ const SU = (() => {
       img.src = url;
     });
   }
-  // The picture as grey levels, its long side at most `max` pixels.
+  // The picture as grey levels, its long side at most `max` pixels (and the
+  // other one at the least, however thin it is).
   function imageGray(img, max, rotate) {
     const w0 = img.naturalWidth || img.videoWidth || img.width, h0 = img.naturalHeight || img.videoHeight || img.height;
     const k = Math.min(1, max / Math.max(w0, h0));
-    let w = Math.round(w0 * k), h = Math.round(h0 * k);
+    const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
     const turn = ((rotate || 0) % 4 + 4) % 4;
     const cw = turn % 2 ? h : w, ch = turn % 2 ? w : h;
     const cv = document.createElement('canvas');
@@ -3370,7 +3434,8 @@ const SU = (() => {
     const mine = review, scan = ++scans;
     const here = () => review === mine && scan === scans;   // (or the player has gone on to something else)
     if (rotate !== undefined) mine.rotate = rotate;
-    const pic = mine.pic = imageGray(img, 1600, mine.rotate);
+    try { mine.pic = imageGray(img, 1600, mine.rotate); } catch (e) { noPicture(); return; }      // (none that the browser can draw)
+    const pic = mine.pic;
     // the picture as it came and an empty board, until it is read
     Object.assign(mine, { digits: null, sel: -1, peek: -1, compare: false });
     drawReviewPhoto(null);
@@ -3394,7 +3459,7 @@ const SU = (() => {
       res = await inWorker({ scan: Object.assign({ gray: pic.gray, w: pic.w, h: pic.h }, how) }, 30000);
     } catch (e) {
       // on the page's own thread, and so not for long
-      res = SU_SCAN.read(pic.gray, pic.w, pic.h, C, Object.assign({ ms: 2500 }, how));
+      try { res = SU_SCAN.read(pic.gray, pic.w, pic.h, C, Object.assign({ ms: 2500 }, how)); } catch (err) { /* no grid is found in it */ }
     }
     clearTimeout(longer);
     if (!here()) return;
@@ -3496,14 +3561,14 @@ const SU = (() => {
     const clash = C.conflicts(review.digits).size > 0;
     const count = clash ? 0 : C.solve(review.digits, { limit: 2, nodeCap: 200000 }).count;
     review.one = count === 1;
-    const sure = review.one && review.sure;
+    const sure = review.one && review.sure, full = review.one && isFull(review.digits);
     let left = 0;
     for (const [i] of review.removed) if (!review.digits[i]) left++;
     const more = [review.view ? t('scanRead', { n: C.filled(review.digits) }) : t('scanByHand')];
     if (doubts().size > left) more.push(t(review.view && !sure ? 'scanMarkedShown' : 'scanMarked'));
     if (left) more.push(left === 1 ? t('scanTidiedOne') : t('scanTidied', { n: left }));
-    sayReview(t(clash ? 'clash' : count === 0 ? 'scanNone' : count > 1 ? 'scanMany' : sure ? 'scanUnique' : 'scanDoubt'),
-      sure ? 'is-good' : review.one ? '' : 'is-bad', more.join(' '), review.one);
+    sayReview(t(clash ? 'clash' : count === 0 ? 'scanNone' : count > 1 ? 'scanMany' : full ? 'allFilled' : sure ? 'scanUnique' : 'scanDoubt'),
+      sure && !full ? 'is-good' : review.one ? '' : 'is-bad', more.join(' '), review.one && !full);
     drawReview();
   }
   // A cell tapped shows its piece of the picture; tapped again, its digit.
@@ -3531,8 +3596,8 @@ const SU = (() => {
   }
   function reviewKey(e) {
     if (importAt !== 'review' || !review || !review.digits) return;
-    const dm = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || '');
-    if (dm && review.sel >= 0) { e.preventDefault(); const d = +dm[1]; if (d) reviewPress(d); else putReviewed(0); return; }
+    const d = digitOf(e);
+    if (d >= 0 && review.sel >= 0) { e.preventDefault(); if (d) reviewPress(d); else putReviewed(0); return; }
     if ((e.key === 'Backspace' || e.key === 'Delete') && review.sel >= 0) { e.preventDefault(); putReviewed(0); return; }
     if (e.key === 'Enter' && !$('su-review-play').disabled) { e.preventDefault(); reviewPlay(); return; }
     const mv = ARROWS[e.key];
@@ -3628,7 +3693,7 @@ const SU = (() => {
     if (stream !== given) return;
     $('su-camera-say').textContent = t('cameraAim');
     camStable = 0; camLast = null;
-    loadModel();
+    loadModel().catch(() => { /* said when there is something to read */ });
     camTimer = setInterval(cameraLook, 220);
   }
   function stopCamera() {
@@ -3699,9 +3764,7 @@ const SU = (() => {
       const sh = sharpness(frame);
       if (sh > best) { best = sh; cv = frame; }
     }
-    const scan = openReview();
-    const img = await loadImage(cv.toDataURL('image/jpeg', 0.92));
-    if (scan === scans) await scanImage(img);
+    await readPicture(cv.toDataURL('image/jpeg', 0.92));
   }
 
   // ── Statistics ───────────────────────────────────────────────────────────
@@ -4648,14 +4711,15 @@ const SU = (() => {
       renderAll();
     }
   }
+  // The words of a button that has only a picture, by its data-t-label.
+  function label(el) {
+    el.title = t(el.dataset.tLabel);
+    el.setAttribute('aria-label', el.title);
+  }
   function translate() {
     buildColours();
     for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
-    for (const el of document.querySelectorAll('[data-t-label]')) {
-      const w = t(el.dataset.tLabel);
-      el.setAttribute('aria-label', w);
-      el.title = w;
-    }
+    document.querySelectorAll('[data-t-label]').forEach(label);
     for (const el of document.querySelectorAll('[data-t-aria]')) el.setAttribute('aria-label', t(el.dataset.tAria));
     $('su-pad').setAttribute('aria-label', lang === 'sv' ? 'Siffror' : 'Digits');
     drawNews();
@@ -4999,12 +5063,15 @@ const SU = (() => {
   }
   function hideToast() { $('su-toast').hidden = true; unseen = null; toastDo = null; undoToast = false; clearTimeout(toastTimer); }
   function doToast() { const f = toastDo; hideToast(); if (f) f(); }
-  // Said while something is fetched or made, once it has taken a moment, and
-  // for as long as it takes; what is given ends it.
+  // Said while something that is to be opened is fetched, once it has taken a
+  // moment, for as long as it takes and is waited for (`opening`); what is
+  // given ends it.
   function meanwhile(word) {
+    const mine = opening, text = t(word);
     let said = false;
-    const timer = setTimeout(() => { said = true; toast(t(word), 120000); }, 250);
-    return () => { clearTimeout(timer); if (said && !$('su-toast').hidden && $('su-toast').textContent === t(word)) hideToast(); };
+    const end = () => { clearInterval(timer); if (said && !$('su-toast').hidden && $('su-toast').textContent === text) hideToast(); };
+    const timer = setInterval(() => { if (mine !== opening) end(); else if (!said) { said = true; toast(text, 120000); } }, 250);
+    return end;
   }
   // At the foot of the window; during a game with the keys beside the
   // board, at the foot of the keys' side, clear of the board and of the
@@ -5031,9 +5098,12 @@ const SU = (() => {
     if (d.open) d.close();
   }
 
-  // ask(title, text, [[label, fn, primary]...], withInput, inputValue)
+  // ask(title, text, [[label, fn, primary, why]...], withInput, inputValue).
+  // `why(text)`: what is wrong with what is written, or '': it is said in the
+  // box then, which stays as it is.
+  let written = () => false;      // whether something has been written in the box, that would be gone with it
   function ask(title, text, buttons, withInput, value) {
-    const d = $('su-ask');
+    const d = $('su-ask'), wrong = $('su-ask-wrong');
     $('su-ask-title').textContent = title;
     $('su-ask-text').textContent = text;
     $('su-ask-text').hidden = !text;
@@ -5043,14 +5113,23 @@ const SU = (() => {
     input.hidden = !withInput && value === undefined;
     input.value = value || '';
     input.setAttribute('aria-label', title);
+    written = () => !!withInput && !!input.value.trim() && input.value !== (value || '');
+    const sayWrong = (what) => { wrong.textContent = what; wrong.hidden = !what; };
+    sayWrong('');
+    input.oninput = () => sayWrong('');
     const foot = $('su-ask-foot');
     foot.textContent = '';
-    for (const [label, fn, primary] of buttons) {
+    for (const [word, fn, primary, why] of buttons) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'su-btn' + (primary ? ' su-btn-go' : '');
-      b.textContent = label;
-      b.addEventListener('click', () => { closeDialog(d); if (fn) fn(input.value); });
+      b.textContent = word;
+      b.addEventListener('click', () => {
+        const what = why ? why(input.value) : '';
+        if (what) { sayWrong(what); input.focus(); return; }
+        closeDialog(d);
+        if (fn) fn(input.value);
+      });
       foot.appendChild(b);
     }
     openDialog(d);
@@ -5060,7 +5139,8 @@ const SU = (() => {
   // The second of two quick taps lands on what the first has put in its place:
   // a question's Yes, a puzzle of the list that a tile opened, a key under a
   // hint that is done. It was not meant for that, and does nothing. Where what
-  // was pressed first is still there (a digit, Show more), both count.
+  // was pressed first is still there (a digit, Show more), or has moved a little
+  // and is what the second lands on, both count.
   const QUICK_MS = 400;
   let pressed = null;
   const pressable = (el) => (el && el.closest ? el.closest('button, a, label, summary') : null);
@@ -5070,7 +5150,7 @@ const SU = (() => {
     pressed = on && e.detail ? { on, call: callOf(on), x: e.clientX, y: e.clientY, at } : null;
     if (!last || !e.detail || at - last.at > QUICK_MS || Math.hypot(e.clientX - last.x, e.clientY - last.y) > 30) return;
     const there = pressable(document.elementFromPoint(last.x, last.y));
-    if (there && (there === last.on || callOf(there) === last.call)) return;
+    if ([on, there].some((b) => b && (b === last.on || callOf(b) === last.call))) return;
     pressed = Object.assign(last, { at });
     e.preventDefault();
     e.stopPropagation();
@@ -5311,7 +5391,10 @@ const SU = (() => {
     $('su-lib-grid').addEventListener('click', (e) => { const b = e.target.closest('.su-libcell'); if (b) openLibrary(libLevel, +b.dataset.n); });
     $('su-lib-prev').addEventListener('click', () => libTo(libLevel, libPage - 1));
     $('su-lib-nextpage').addEventListener('click', () => libTo(libLevel, libPage + 1));
-    $('su-lib-next').addEventListener('click', async () => openLibrary(libLevel, await nextUnplayed(libLevel)));
+    $('su-lib-next').addEventListener('click', async () => {
+      const level = libLevel, came = await indexCame();
+      if (came) openLibrary(level, await nextUnplayed(level)); else if (came === false) toast(t('loadFailed'), 4000);
+    });
     $('su-lib-random').addEventListener('click', () => makeNew(libLevel));
     $('su-lib-print').addEventListener('click', () => openPrint('lib'));
     $('su-lib-jump').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); libJump(); } });
@@ -5354,11 +5437,7 @@ const SU = (() => {
       if (i >= 0) { e.preventDefault(); create.sel = i; drawCreate(); }
     });
     $('su-create-clear').addEventListener('click', () => { setCreate(null); drawCreate(); checkCreate(); });
-    $('su-create-paste').addEventListener('click', () => ask(t('pasteTitle'), t('pasteHelp'), [[t('cancel')], [t('open'), (text) => {
-      const p = C.parse(text || '');
-      if (!p) { toast(t('pasteBad', { n: ((text || '').match(/[0-9.]/g) || []).length }), 3500); return; }
-      setCreate(p); drawCreate(); checkCreate();
-    }, true]], true));
+    $('su-create-paste').addEventListener('click', () => askPaste((p) => { setCreate(p); drawCreate(); checkCreate(); }));
     $('su-create-play').addEventListener('click', () => createPlay(false));
     $('su-create-path').addEventListener('click', () => createPlay(true));
     $('su-create-solve').addEventListener('click', createSolution);
@@ -5368,7 +5447,7 @@ const SU = (() => {
       $(id).addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) fileChosen(f); });
     }
     $('su-live').addEventListener('click', startCamera);
-    $('su-paste-text').addEventListener('click', askPaste);
+    $('su-paste-text').addEventListener('click', () => askPaste((p) => openGivens(p, 'own', 0, '', true)));
     $('su-camera-cancel').addEventListener('click', () => { stopCamera(); importStage('start'); });
     $('su-camera-shoot').addEventListener('click', cameraShoot);
     $('su-review-boardhost').addEventListener('pointerdown', (e) => {
@@ -5450,12 +5529,12 @@ const SU = (() => {
     for (const what of ['pointermove', 'pointerdown', 'pointerleave']) $('su-lookback-chart').addEventListener(what, lookBackAt);
     $('su-solved-home').addEventListener('click', () => { closeDialog($('su-solved')); show('home'); });
     $('su-solved-path').addEventListener('click', () => { closeDialog($('su-solved')); openAnalysis(); });
-    $('su-solved-next').addEventListener('click', async () => {
+    $('su-solved-next').addEventListener('click', () => {
       closeDialog($('su-solved'));
       const g = game;
       if (!g) { show('home'); return; }
       if (g.kind === 'daily') { show('daily'); return; }
-      if (g.kind === 'lib') { openLibrary(g.level, await newNumber(g.level, g.n + 1), null, true); return; }
+      if (g.kind === 'lib') { newAtLevel(g.level, g.n + 1); return; }
       if (g.kind === 'gen' && g.level) { makeNew(g.level); return; }
       if (g.level) { newAtLevel(g.level); return; }
       show('home');
@@ -5467,12 +5546,18 @@ const SU = (() => {
     $('su-share-send').addEventListener('click', sendShare);
     $('su-share-link').addEventListener('focus', (e) => e.target.select());
 
-    // dialogs: close buttons, and blur after a pointer
+    // dialogs: close buttons, and blur after a pointer. A press beside one closes
+    // it, too: begun and ended beside it, as its own margins are pressed like the
+    // rest of it, and what is marked in it may be let go of outside. Not one that
+    // something has been written in.
     for (const d of document.querySelectorAll('.su-dialog')) {
+      let begun = false;
+      const beside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+      d.addEventListener('pointerdown', (e) => { begun = beside(e); });
       d.addEventListener('click', (e) => {
         const b = e.target.closest('[data-close]');
         if (b) { closeDialog(d); if (e.detail > 0 && document.activeElement) document.activeElement.blur(); }
-        else if (e.target === d) closeDialog(d);
+        else if (begun && beside(e) && !(d.id === 'su-ask' && written())) closeDialog(d);
       });
       d.addEventListener('close', () => { if (d.contains($('su-toast'))) document.body.appendChild($('su-toast')); lastTick = performance.now(); if (view === 'game') renderAll(); keepAwake(); });
     }
@@ -5497,6 +5582,8 @@ const SU = (() => {
       document.addEventListener(what, () => { handsAt = Date.now(); if (down !== undefined) held = down; }, { capture: true, passive: true });
     }
     for (const what of ['pointerdown', 'pointermove', 'keydown', 'wheel']) document.addEventListener(what, stir, { capture: true, passive: true });
+    // what has its place by the window's size, in a window of another (a phone turned)
+    window.addEventListener('resize', () => { placeMenu(); if (!$('su-toast').hidden) placeToast($('su-toast')); });
     window.addEventListener('popstate', (e) => onPop(e.state));
     // what is pressed last, a finger or the mouse, or a key: the focus is
     // ringed for the keys alone

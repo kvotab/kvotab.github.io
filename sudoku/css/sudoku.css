@@ -263,7 +263,7 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
 }
-.su [hidden], .su-menu[hidden], .su-toast[hidden], .su-drop[hidden], .su-dialog [hidden] { display: none !important; }
+.su [hidden], .su-menu[hidden], .su-menu [hidden], .su-toast[hidden], .su-drop[hidden], .su-dialog [hidden] { display: none !important; }
 /* buttons take the page's font; :where() keeps this from outweighing any class */
 :where(.su, .su-menu, .su-dialog) button { font: inherit; color: inherit; }
 .su-noscript { position: fixed; left: 16px; right: 16px; top: 80px; text-align: center; }
@@ -318,6 +318,8 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-btn-go { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
 .su-btn[aria-pressed="true"] { border-color: var(--accent-line); background: color-mix(in srgb, var(--color-kvot-accent) 14%, transparent); color: var(--accent-text); }
 .su-btn:disabled, .su-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+/* where a column may be narrower than a button's words, they go on in a second line */
+:is(#su-first-end, .su-lesson-actions, .su-practice-actions, .su-help-body) .su-btn { max-width: 100%; padding-block: 6px; line-height: 1.3; white-space: normal; }
 .su-link {
   border: 0;
   background: none;
@@ -610,12 +612,14 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 .su-panel-head { display: none; align-items: center; gap: 6px; }
 .su-panel-head .su-timer { margin-left: auto; }
-/* A phone on its side: the board takes the height, the bar's buttons go to the panel. */
-@media (max-height: 460px) and (orientation: landscape) {
+/* A phone on its side: the board takes the height, the bar's buttons go to the
+   panel. (Only where that stands beside the board: under it is no room.) */
+@media (max-height: 460px) and (min-aspect-ratio: 23/20) {
   .su[data-view="game"] .su-bar { display: none; }
   .su[data-view="game"] .su-panel-head { display: flex; }
+  .su-panel { --head: 50px; }
 }
-.su-progress { height: 4px; border-radius: 2px; background: var(--su-card-line); overflow: hidden; }
+.su-progress { flex: none; height: 4px; border-radius: 2px; background: var(--su-card-line); overflow: hidden; }
 .su-progress span { display: block; height: 100%; width: 0; background: var(--chip, var(--accent-line)); transition: width 0.3s; }
 
 /* The board: nine boxes in a frame of thick lines, nine cells in each box
@@ -781,6 +785,11 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 }
 .su-paused-in { display: grid; justify-items: center; gap: 10px; padding: 16px; }
 .su-paused-in p { max-width: 280px; margin: 0 0 4px; font-size: 15.5px; line-height: 1.45; text-align: center; text-wrap: balance; }
+@container (max-height: 430px) {
+  .su-paused-in { gap: 6px; padding: 4px; }
+  .su-paused-in p { margin: 0; font-size: 13px; line-height: 1.3; }
+  .su-paused .su-btn { min-height: 34px; padding: 4px 12px; font-size: 14px; line-height: 1.2; text-wrap: balance; }
+}
 
 /* Tools and keys */
 .su-tools { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
@@ -908,22 +917,30 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .su-panel-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; }
 
 /* The game's layout, after the keys' own rules so that it wins. */
-/* Wide: the board beside the panel. */
+/* Wide: the board beside the panel, and never less than about half of the
+   width. The panel is as high as the board, or as what is in it where the
+   board is small (a narrow window, or one zoomed); and where the window has
+   less than that, the keys are lower. */
 @container (min-aspect-ratio: 23/20) {
   .su-play {
-    --bs: min(calc(100cqh - 32px), calc(100cqw - 400px), 780px);
-    --ps: clamp(250px, calc(100cqw - var(--bs) - 64px), 360px);
+    --bs: min(calc(100cqh - 32px), max(calc(100cqw - 400px), calc(50cqw - 14px)), 780px);
+    --ps: clamp(min(250px, calc(100cqw - var(--bs) - 50px)), calc(100cqw - var(--bs) - 64px), 360px);
+    --keys: calc(0.8 * var(--ps) + 2.4px);
     grid-template-columns: var(--bs) var(--ps);
   }
   /* a setting: the keys on the left */
   .su.side-left .su-play { grid-template-columns: var(--ps) var(--bs); }
   .su.side-left .su-boardwrap { order: 1; }
   .su-boardwrap { width: var(--bs); height: var(--bs); }
-  .su-panel { height: var(--bs); }
-  .su-pad { grid-template-columns: repeat(3, 1fr); }
+  .su-panel { min-height: var(--bs); max-height: calc(100cqh - 32px); }
+  .su-keys { flex: 0 1 var(--keys); min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .su-pad { grid-template-columns: repeat(3, 1fr); grid-auto-rows: minmax(0, 1fr); }
   .su-paint { grid-template-columns: repeat(5, 1fr); }
   .su-swatches { grid-template-columns: repeat(4, 1fr); }
-  .su-key { aspect-ratio: 1.25; font-size: calc(clamp(24px, 4.4cqh, 38px) * var(--su-key-x, 1)); }
+  .su-key { font-size: calc(clamp(24px, 4.4cqh, 38px) * var(--su-key-x, 1)); }
+}
+@container (min-aspect-ratio: 23/20) and (max-width: 640px) {
+  .su-tool { font-size: 11px; }
 }
 /* Tall: the board above the panel. */
 @container (max-aspect-ratio: 23/20) {
@@ -931,13 +948,14 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
     --bs: min(calc(100cqw - 16px), calc(100cqh - 178px), 720px);
     --under: calc(100cqh - var(--bs) - 18px);
     --coord: 9px;
-    grid-template-columns: var(--bs);
+    /* (with a small board the keys are as wide as there is room for) */
+    grid-template-columns: max(var(--bs), min(calc(100cqw - 16px), 320px));
     grid-template-rows: var(--bs) auto;
     align-content: start;
     gap: 10px;
     padding: 8px 8px 0;
   }
-  .su-boardwrap { width: var(--bs); height: var(--bs); }
+  .su-boardwrap { width: var(--bs); height: var(--bs); justify-self: center; }
   .su-panel { gap: 8px; }
   .su-pad { grid-template-columns: repeat(9, 1fr); }
   .su-paint { grid-template-columns: 1.7fr repeat(9, 1fr); }
@@ -953,15 +971,67 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .su-key { height: 78px; font-size: calc(34px * var(--su-key-x, 1)); }
   .su-tool { min-height: 60px; }
 }
-/* Very short and wide (a phone on its side): a smaller pad. */
-@container (min-aspect-ratio: 23/20) and (max-height: 430px) {
-  .su-play { --bs: min(calc(100cqh - 18px), calc(100cqw - 300px), 780px); --coord: 9px; padding: 10px 8px 8px; gap: 12px; }
-  .su-panel { gap: 6px; }
-  .su-key { aspect-ratio: auto; height: calc((var(--bs) - 140px) / 3); font-size: calc(23px * var(--su-key-x, 1)); }
+/* Low (a phone on its side, half a phone's screen): the tools without their
+   words, and the links under the keys are in the game menu. */
+@container ((min-aspect-ratio: 23/20) and (max-height: 430px)) or (max-height: 400px) {
   .su-tool { min-height: 44px; font-size: 0; }
   .su-tool span:not(.su-tool-state) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .su-panel-foot { display: none; }
   .su-progress { display: none; }
+}
+@container (max-aspect-ratio: 23/20) and (max-height: 400px) {
+  .su-play { --bs: min(calc(100cqw - 16px), calc(100cqh - 130px)); }
+  .su-keys { height: 58px; }
+  .su-colours { grid-template-rows: auto minmax(0, 1fr); gap: 4px; }
+  .su-paint { gap: 3px; padding: 2px; }
+  .su-paintkey { min-height: 22px; font-size: 13px; line-height: 1.3; }
+  .su-swatches { gap: 3px; }
+  .su-swatch, .su-swatch-all { min-height: 0; border-radius: 8px; }
+}
+/* ...and wide: the keys fill the panel. */
+@container (min-aspect-ratio: 23/20) and (max-height: 430px) {
+  .su-play {
+    --bs: min(calc(100cqh - 18px), max(calc(100cqw - 300px), calc(50cqw - 14px)), 780px);
+    --ps: clamp(min(250px, calc(100cqw - var(--bs) - 28px)), calc(100cqw - var(--bs) - 64px), 360px);
+    --coord: 9px;
+    padding: 10px 8px 8px;
+    gap: 12px;
+  }
+  .su-panel { height: calc(100cqh - 18px); min-height: 0; max-height: none; gap: 6px; }
+  .su-keys { flex: 1 1 0; max-height: var(--ps); }
+  .su-key { font-size: calc(23px * var(--su-key-x, 1)); }
+}
+/* A narrow panel: the level is in the page's own bar or not at all, and what
+   the notes are is told by their tool's colour. */
+@container (min-aspect-ratio: 23/20) and (max-width: 527px) {
+  #su-level-chip2 { display: none; }
+  .su-tools { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .su-tool { padding: 4px 0; }
+  .su-paint { grid-template-columns: 1.5fr repeat(4, 1fr); }
+  .su-paintkey { padding: 0; }
+}
+@container (min-aspect-ratio: 23/20) and (max-width: 527px) and (max-height: 430px) {
+  .su-tool-state { display: none; }
+}
+/* Lower still (a small phone on its side, a window zoomed to 250 % and more):
+   a key's count stands beside its digit, and the colours share what there is. */
+@container (min-aspect-ratio: 23/20) and (max-height: 290px) {
+  .su-pad { gap: 5px; }
+  .su-key { flex-direction: row; gap: 5px; border-radius: 9px; font-size: calc(clamp(16px, 7.6cqh, 21px) * var(--su-key-x, 1)); line-height: 1.1; }
+  .su-colours { grid-template-rows: auto minmax(0, 1fr); gap: 5px; }
+  .su-paint { gap: 2px; padding: 2px; }
+  .su-paintkey { min-height: 0; font-size: 13px; line-height: 1.45; }
+  .su-swatches { grid-auto-rows: minmax(0, 1fr); gap: 4px; }
+  .su-swatch, .su-swatch-all { min-height: 0; border-radius: 8px; }
+  .su-swatch-all svg { width: 17px; height: 17px; }
+}
+@container (min-aspect-ratio: 23/20) and (max-height: 215px) {
+  .su-panel, .su-tools, .su-pad, .su-panel-head { gap: 4px; }
+  .su-panel-head .su-iconbtn { width: 30px; height: 30px; }
+  .su-panel-head .su-timer { height: 28px; }
+  .su-tool { min-height: 32px; border-radius: 9px; }
+  .su-tool svg { width: 20px; height: 20px; }
+  .su-paintkey { font-size: 11.5px; line-height: 1.35; }
 }
 
 
@@ -1002,13 +1072,51 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    the board it covers the tools and the keys, just as large as they are
    when that is enough. */
 @container (min-aspect-ratio: 23/20) {
-  .su-hint { bottom: 0; max-height: calc(100% - 82px); }
+  .su-hint { bottom: 0; max-height: calc(100% - 82px - var(--head, 0px)); }
 }
 @container (max-aspect-ratio: 23/20) {
   .su-hint { top: 0; min-height: 100%; max-height: var(--under); }
 }
 @container (min-aspect-ratio: 23/20) and (max-height: 430px) {
   .su-hint { top: 44px; bottom: 0; max-height: none; }
+}
+/* In a narrow panel or a low one the words are smaller and closer, without the
+   dots of the steps; what has no room yet is scrolled to. */
+@container ((min-aspect-ratio: 23/20) and ((max-width: 527px) or (max-height: 290px))) or (max-height: 400px) {
+  .su-hint { padding: 6px 10px; }
+  .su-hint-steps { display: none; }
+  .su-hint-title { font-size: 14px; line-height: 1.25; }
+  .su-hint-close { width: 28px; height: 28px; }
+  .su-hint-text { margin: 4px 0 8px; font-size: 13px; line-height: 1.4; }
+  .su-hint-actions { gap: 5px; }
+  .su-hint-actions .su-btn { min-height: 32px; padding: 2px 9px; font-size: 13px; line-height: 1.15; }
+}
+@container (min-width: 528px) and (max-height: 290px) {
+  .su-hint-text { font-size: 14px; }
+}
+@container (max-aspect-ratio: 23/20) and (max-height: 400px) {
+  .su-hint { padding: 4px 10px; }
+  .su-hint-text { margin: 2px 0 4px; line-height: 1.35; }
+  .su-hint-actions .su-btn { min-height: 30px; }
+}
+/* In a narrow panel, too, its buttons are in one row, where Do it has its place
+   from the first step: in a row of its own it would move the others. */
+@container (min-aspect-ratio: 23/20) and (min-width: 360px) and (max-width: 610px) {
+  .su-hint > .su-hint-actions { flex-wrap: nowrap; gap: 4px; }
+  .su-hint > .su-hint-actions .su-btn { min-width: 0; min-height: 34px; padding: 2px 7px; font-size: 13px; line-height: 1.15; white-space: normal; }
+  .su-hint > .su-hint-actions .su-btn[hidden] { display: inline-flex !important; visibility: hidden; }
+}
+@container (min-aspect-ratio: 23/20) and (min-width: 360px) and (max-width: 500px) {
+  .su-hint > .su-hint-actions .su-btn { padding: 2px 5px; font-size: 12px; }
+}
+@container (min-aspect-ratio: 23/20) and (max-height: 215px) {
+  .su-hint { top: 34px; padding: 2px 6px 6px 8px; }
+  .su-hint-head { gap: 4px; }
+  .su-hint-title { font-size: 12.5px; }
+  .su-hint-close { width: 26px; height: 26px; }
+  .su-hint-text { margin: 2px 0 6px; }
+  .su-hint-actions { gap: 4px; }
+  .su-hint-actions .su-btn { min-height: 30px; padding: 2px 7px; font-size: 12px; }
 }
 
 /* The game menu */
@@ -1122,6 +1230,43 @@ body.su-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .su-analysis.has-step > :not(.su-stepbox) { display: none; }
   .su-stepbox { flex: 1 1 0; min-height: 0; border-top: 0; }
   .su-step-list { display: inline-flex; }
+}
+/* Narrow or lower still: the tabs say what it is, beside the cross, and a step
+   has its words as large as there is room for. */
+@container (min-aspect-ratio: 23/20) and ((max-width: 610px) or (max-height: 290px)) {
+  .su-analysis.has-tabs h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .su-analysis-head { flex-wrap: nowrap; padding: 4px 4px 0 6px; }
+  .su-analysis:not(.has-tabs) .su-analysis-head { padding-left: 12px; }
+  .su-analysis-head .su-seg { order: 0; flex: 1 1 0; flex-wrap: nowrap; min-width: 0; margin: 0 2px 4px 0; }
+  .su-analysis-head .su-seg-btn { flex: 1 1 0; min-width: 0; min-height: 30px; padding: 2px 4px; font-size: 12px; line-height: 1.15; white-space: normal; }
+  .su-analysis-summary { padding: 0 10px 4px; font-size: 12.5px; }
+}
+@container ((min-aspect-ratio: 23/20) and ((max-width: 527px) or (max-height: 290px))) or (max-height: 400px) {
+  .su-stepbox { padding: 2px 8px 6px; }
+  .su-stepbox-head { margin: 0 -4px; }
+  .su-stepbox-head .su-iconbtn { width: 32px; height: 32px; }
+  .su-step-of { min-width: 0; font-size: 12.5px; white-space: nowrap; }
+  .su-step-list { min-height: 30px; padding: 0 8px; }
+  .su-step-list span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .su-step-words { margin-bottom: 4px; }
+  .su-step-words .su-hint-text { margin-top: 2px; }
+  .su-stepbox .su-hint-actions { flex-wrap: nowrap; }
+  .su-stepbox .su-hint-actions .su-btn { white-space: normal; }
+}
+@container (min-aspect-ratio: 23/20) and (max-width: 340px) {
+  .su-analysis-head .su-seg-btn { padding: 2px 0; font-size: 10.5px; }
+  .su-step-of { font-size: 11px; }
+}
+/* (under the board: what can be done with the step is in the line of its arrows) */
+@container (max-aspect-ratio: 23/20) and (max-height: 400px) {
+  .su-stepbox { display: grid; grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr); gap: 0 10px; }
+  .su-stepbox .su-hint-actions { grid-area: 1 / 2; justify-content: flex-end; align-items: center; margin: 0; }
+  .su-step-words { grid-area: 2 / 1 / 3 / 3; margin: 0; }
+}
+@container (min-aspect-ratio: 23/20) and (max-height: 215px) {
+  .su-analysis-head .su-iconbtn, .su-stepbox-head .su-iconbtn { width: 28px; height: 28px; }
+  .su-analysis-head .su-seg-btn { padding: 2px 0; font-size: 10.5px; }
+  .su-step-list { padding: 0 6px; }
 }
 
 /* Segmented tabs */
@@ -1287,7 +1432,7 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 .su-first .su-practice-say { min-height: 3em; margin: 12px 0 8px; }
 .su-first-foot { position: sticky; bottom: 0; z-index: 1; margin: auto 0 -12px; padding-bottom: 12px; background: var(--su-page); }
 .su-first-foot::before { content: ''; position: absolute; right: 0; bottom: 100%; left: 0; height: 8px; background: linear-gradient(to top, var(--su-page), transparent); pointer-events: none; }
-.su-first-acts { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.su-first-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 #su-first-next { margin-left: auto; }
 .su-key.is-noted { border-color: var(--su-sel-ring); background: var(--su-same); }
 /* A phone or a tablet upright: the board first, as large as the height
@@ -1332,6 +1477,23 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
   .su-lesson-board { --coord: 9px; }
   #su-lesson .su-lesson-board, .su-first .su-lesson-board { top: 12px; }
 }
+/* Half a phone's screen, hardly wider than it is high: two rows of keys. */
+@media (max-height: 460px) and (orientation: landscape) and (max-width: 430px) {
+  .su-lesson-side .su-pad-row { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .su-lesson-side .su-pad-row .su-key { height: 42px; }
+}
+/* There, and in a lower window (one zoomed), the keys and the way on of the
+   first steps leave room for the words over them, and at last stand after them. */
+@media (max-height: 300px) and (orientation: landscape), (max-height: 460px) and (orientation: landscape) and (max-width: 430px) {
+  .su-first-words h2 { font-size: 17px; }
+  .su-first-words p:last-child { font-size: 14px; line-height: 1.4; }
+  .su-first .su-practice-say { min-height: 1.5em; margin: 6px 0; }
+  .su-first .su-pad-row { gap: 4px; margin-top: 0; }
+  .su-first .su-pad-row .su-key { height: 36px; border-radius: 9px; font-size: calc(19px * var(--su-key-x, 1)); }
+  .su-first-acts { gap: 6px; margin-top: 6px; }
+  .su-first-acts .su-btn { min-height: 32px; padding: 0 8px; font-size: 13px; }
+}
+@media (max-height: 210px), (max-height: 310px) and (max-width: 360px) { .su-first-foot { position: static; } }
 
 /* ── Import ──────────────────────────────────────────────────────────── */
 
@@ -1422,10 +1584,22 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
   .su-corners-view { --rest: 74px; }
   .su-camera-say, .su-corners .su-lead { margin: 0; text-align: left; }
   .su-camera .su-row, .su-corners .su-row { flex-direction: column; align-items: stretch; margin: 0; }
+}
+/* (and the board as it was read, where that leaves room at its sides) */
+@media (max-height: 460px) and (min-aspect-ratio: 3/2) {
   .su-review { grid-template: "photo board tools" auto "verdict board tools" auto "acts board tools" 1fr / minmax(0, 1fr) calc(var(--h) - 74px) minmax(0, 1.4fr); gap: 0 16px; }
   .su-review-col { display: contents; }
   .su-review-photo { width: min(100%, var(--h) - 190px); }
   .su-review-tools .su-pad { grid-template-columns: repeat(5, 1fr); margin-top: 0; }
+  /* (the columns beside the board are narrow: a button has its words in two lines there) */
+  .su-review-tools .su-btn, .su-review-acts .su-btn, .su-review-verdict .su-btn { max-width: 100%; padding: 4px 10px; line-height: 1.25; white-space: normal; }
+}
+@media (max-height: 460px) and (min-aspect-ratio: 3/2) and (max-width: 780px) {
+  .su-review-verdict { flex-direction: column; align-items: start; gap: 10px; }
+}
+@media (max-height: 460px) and (min-aspect-ratio: 3/2) and (max-width: 540px) {
+  .su-review-tools .su-pad { grid-template-columns: repeat(3, 1fr); }
+  .su-review-tools .su-pad .su-key { height: 42px; }
 }
 
 /* ── Statistics ──────────────────────────────────────────────────────── */
@@ -1518,6 +1692,7 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 }
 .su-dialog > h2 { margin: 22px 20px 6px; font-size: 20px; }
 .su-dialog > p { margin: 0 20px 12px; color: var(--text-secondary); line-height: 1.5; }
+.su-dialog > .su-ask-wrong { color: var(--su-bad); }
 .su-dialog textarea { display: block; width: calc(100% - 40px); margin: 0 20px 10px; padding: 10px; border: 1px solid var(--input-border); border-radius: 10px; background: var(--input-bg); color: var(--input-text); font: 16px/1.4 var(--font-mono); box-sizing: border-box; resize: vertical; }
 .su-dialog-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 20px 20px; }
 .su-set { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--su-card-line); }
@@ -1584,12 +1759,14 @@ button.su-cal-day { width: 100%; padding: 0; border: 0; background: none; font: 
 .su-fig-board .su-board { height: auto; aspect-ratio: 1; box-shadow: none; }
 .su-fig-board .su-cell { cursor: default; }
 .su-fig-board:not(.is-band) { width: min(100%, 230px); }
-.su-fig-row:has(> .su-fig-board:not(.is-band)) { grid-template-columns: 230px minmax(0, 1fr); }
+.su-fig-row:has(> .su-fig-board:not(.is-band)) { grid-template-columns: 230px minmax(0, 1fr); gap: 16px; }
 /* a band of three boxes, with the thick lines over and under it */
 .su-fig-board.is-band .su-board { margin: calc(var(--band) * (2px - 100%) / 3) 0 calc((2 - var(--band)) * (2px - 100%) / 3); border-radius: 0; }
-@media (max-width: 620px) {
-  .su-fig-row, .su-fig-row:has(> .su-fig-board:not(.is-band)) { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-}
+/* (by the room that the sections have and not by the window's: their names may
+   stand beside them) */
+#su-help-parts { container-type: inline-size; }
+@container (max-width: 490px) { .su-fig-row { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+@container (max-width: 400px) { .su-fig-row:has(> .su-fig-board:not(.is-band)) { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 .su-help-body kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px solid var(--su-card-line); border-bottom-width: 2px; border-radius: 6px; background: var(--su-page); font: 12.5px var(--font-mono); text-align: center; }
 .su-help-body a { color: var(--link-color); }
 

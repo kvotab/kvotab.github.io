@@ -113,6 +113,22 @@ async def written(page):
     await until(page, f'(({KEPT}.games || {{}})[{GAME}.id] || {{}}).values === {GAME}.values', limit=20)
 
 
+# Of what the page fetches, by what stands after the "?" in its address: a file held back until __come() lets it
+# through (?held=index.json), or one that never comes (?lost=digits.json).
+FETCHED = """(() => {
+  const q = new URLSearchParams(location.search), held = q.get('held'), lost = q.get('lost'), was = window.fetch;
+  if (!held && !lost) return;
+  const gate = new Promise((r) => { window.__come = () => { r(); return true; }; });
+  window.fetch = async (u, ...a) => {
+    const s = String((u && u.url) || u);
+    if (held && s.includes(held)) await gate;
+    if (lost && s.includes(lost)) throw new TypeError('lost on the way');
+    return was(u, ...a);
+  };
+})();"""
+FULL = 'Every cell is filled already: there is nothing left to play.'
+
+
 # ── Parts ───────────────────────────────────────────────────────────────────
 
 async def part_carry(page):
@@ -236,6 +252,27 @@ async def part_clock(page):
     await press(page, cell(40))
     await frames(page, 3)
     check('with the setting off it is never asked for', await page.ev('window.__lock.asked'), 0)
+    # the board changed while the pause covers it: by a key, a tool or an item of the menu
+    await start(page, P1, level=2)
+    await put(page, 2, '4')
+    board = 'JSON.stringify([SU.inspect().game.values, SU.inspect().game.notes, SU.inspect().card, window.__toasts.length])'        # (or what is said of it)
+
+    async def again():
+        await menu(page, 'restart')
+        await answer(page, 'Yes')
+    unseen = []
+    for name, do in (('Undo', lambda: key(page, 'z', CTRL)), ('Redo', lambda: key(page, 'z', CTRL | SHIFT)), ('Erase', lambda: press(page, '#su-erase')),
+                     ('Fill in notes', lambda: press(page, '#su-fillnotes')), ('Clear all notes', lambda: menu(page, 'clearNotes')), ('Reveal this cell', lambda: menu(page, 'reveal')),
+                     ('Check the board', lambda: menu(page, 'check')), ('Start again', again), ('Place every single', lambda: menu(page, 'singles'))):
+        await key(page, 'p')
+        await need(page, 'SU.inspect().paused', f'the pause before {name}')
+        was = await page.ev(board)
+        await do()
+        got = [await until(page, f'{board} !== {json.dumps(was)}', limit=20), await page.ev("SU.inspect().paused || !document.getElementById('su-paused').hidden")]
+        if got != [True, False]:
+            unseen.append([name, *got])
+            await page.ev("(SU.inspect().paused && document.getElementById('su-resume').click(), true)")
+    check('paused, and the board changed all the same: the pause ends first, and what is done is seen', unseen, [])
 
 
 async def part_history(page):
@@ -618,6 +655,45 @@ async def part_mistakes(page):
     await press(page, '#su-hintbtn')
     check('with the setting, the whole step at once: its pattern and what comes of it',
           [await page.ev('SU.inspect().hint.level'), await page.ev("document.querySelectorAll('#su-hint-text br').length > 0"), await page.ev("document.getElementById('su-hint-more').hidden")], [4, True, True])
+    # a save point with a wrong digit in it, and the game begun again
+    await seed(page, None)
+    await start(page, P1, level=2)
+    await put(page, 2, '9')
+    await menu(page, 'save')
+    await press(page, cell(2))
+    await key(page, 'Backspace')
+    await menu(page, 'back')
+    check('back at a save point with a wrong digit in it: the digit is there, and is not counted once more', await page.ev(f'[{GAME}.values[2], {GAME}.mistakes]'), ['9', 1])
+    await key(page, 'n')
+    await need(page, "SU.inspect().mode === 'notes'", 'notes mode')
+    await menu(page, 'restart')
+    await answer(page, 'Yes')
+    check('Start again: nothing of the first time is left, not its save point either, nor its notes mode',
+          await page.ev(f"[{GAME}.values === {GAME}.givens, {GAME}.mistakes, {GAME}.save, SU.inspect().mode]"), [True, 0, False, 'pen'])
+    # every single at once: a few notes made by hand are not all there is for their cells
+    for i in (2, 18):       # the two cells of the first box that can have a 1
+        await press(page, cell(i))
+        await key(page, '1', SHIFT)
+    await need(page, f'{GAME}.notes[2] === 1 && {GAME}.notes[18] === 1', 'the two notes')
+    await menu(page, 'singles')
+    await until(page, f'{GAME}.done', limit=20)
+    off = f"[...{GAME}.values].filter((d, i) => d !== '.' && d !== {GAME}.solution[i]).length"
+    check('Place every single, with a digit noted in the two cells of a box that can have it: all that is placed is right, and the puzzle is solved', await page.ev(f'[{off}, {GAME}.mistakes, {GAME}.done]'), [0, 0, True])
+    # ...but notes in every cell count as they stand
+    await seed(page, None)
+    await start(page, library(5, 1)[0], level=5)
+    await press(page, '#su-fillnotes')
+    await menu(page, 'singles')
+    await frames(page, 3)
+    g = (await state(page))['game']
+    i = next(k for k in range(81) if g['values'][k] == '.' and g['notes'][k] != 1 << (int(g['solution'][k]) - 1))
+    await press(page, cell(i))
+    for d in '123456789':
+        if g['notes'][i] >> (int(d) - 1) & 1 and d != g['solution'][i]:
+            await key(page, d, SHIFT)
+    await need(page, f"{GAME}.values[{i}] === '.' && {GAME}.notes[{i}] === {1 << (int(g['solution'][i]) - 1)}", 'the one note left')
+    await menu(page, 'singles')
+    check('...with notes in every cell and all but one taken out of one of them, its digit is a single', [await settle(page, f'{GAME}.values[{i}]', g['solution'][i], limit=20), await page.ev(off)], [g['solution'][i], 0])
 
 
 async def part_path(page):
@@ -793,6 +869,19 @@ async def part_share(page):
     await page.ev('SU.test.solveAll()')
     await solved_card(page)
     check('solved in more: the time it was', await text_of(page, '#su-solved-beat'), 'The time to beat was 0:01.')
+    # links of a puzzle that lead to none
+    got, want = {}, {}
+    for part in ('#lib=3-20000', '#lib=3-0', '#lib=9-1', '#p=123', '#p='):
+        await load(page, URL + part)
+        got[part] = [await said(page, 'That link is cut short or changed, and cannot be opened.'), await page.ev(VIEW), await page.ev('location.href')]
+        want[part] = [True, 'home', URL]
+    check('a number that the level has not, a level there is not, a puzzle cut short: each is said to be a link that cannot be opened', got, want)
+    await load(page, f'{URL}#p={S1}')
+    await shows(page, 'create')
+    check('a link of a grid with a digit in every cell: said so, and it is where a puzzle is typed in', [await said(page, FULL), await page.ev('SU.inspect().create.values'), await page.ev(GAME)], [True, S1, None])
+    link = await page.ev("(() => { const n = [...'%s'].map(Number); return '#g=' + SU_RECORD.packPosition({ level: 0, n: 0, secs: 60, givens: n, values: n, notes: new Array(81).fill(0) }); })()" % S1)
+    await load(page, URL + link)
+    check('...and of a game of one', [await said(page, FULL), await page.ev(VIEW), await page.ev(GAME)], [True, 'home', None])
 
 
 async def part_lessons(page):
@@ -1006,6 +1095,27 @@ async def part_create(page):
     await key(page, 'Enter')
     await need(page, f'{VIEW} === "game"', 'the game')
     check('Enter: the puzzle is on the board', await page.ev(f'{GAME}.givens'), dots(p))
+    # a digit in every cell: nothing to play
+    await press(page, '#su-back')
+    await shows(page, 'create')
+    await paste(page, S1)
+    say = "document.getElementById('su-create-say').textContent"
+    check('a digit in every cell: said so, and it cannot be played', [await settle(page, say, FULL, limit=20), await page.ev("['play', 'path', 'solve'].map((x) => document.getElementById('su-create-' + x).disabled)")], [FULL, [True, True, True]])
+    await key(page, 'Enter')
+    await frames(page, 3)
+    check('...nor by Enter', await page.ev(VIEW), 'create')
+    # the box for text
+    box = "[document.getElementById('su-ask').open, document.getElementById('su-ask-input').value, document.activeElement.id]"
+    wrong = "document.getElementById('su-ask-wrong').hidden ? '' : document.getElementById('su-ask-wrong').textContent"
+    await press(page, '#su-create-paste')
+    await need(page, "document.getElementById('su-ask').open", 'the box for text')
+    await page.call('Input.insertText', {'text': P1[:80]}, session=page.sid)
+    await press(page, '#su-ask-foot .su-btn-go')
+    check('80 cells in the box for text: it says what is wrong, and stays, with what is in it', [await settle(page, wrong, 'That is not 81 cells. Found 80.', limit=20), await page.ev(box)], ['That is not 81 cells. Found 80.', [True, P1[:80], 'su-ask-input']])
+    await page.call('Input.insertText', {'text': P1[80]}, session=page.sid)
+    check('...the last one written: nothing is wrong any more', await settle(page, wrong, '', limit=20), '')
+    await press(page, '#su-ask-foot .su-btn-go')
+    check('...and the puzzle is in the grid', [await until(page, "!document.getElementById('su-ask').open", limit=20), await settle(page, f'{made}.values', dots(P1), limit=20)], [True, dots(P1)])
 
 
 # A page of a newspaper drawn in the browser, as a file: with a puzzle in it (its corners at GRID) or the words
@@ -1217,11 +1327,24 @@ async def part_pictures(page):
     await key(page, P1[4])
     check('...once more, and it is taken out', [(await state(page))['review']['digits'][4], (await page.ev(REVIEW))['more'][:15]], ['.', '29 digits read.'])
 
-    # on a phone, all that is needed at once
+    # on a phone, all that is needed at once (and the buttons under that, which may have to be scrolled to, as wide as there is room for)
+    cramped = """(() => { const board = document.getElementById('su-review-boardhost').getBoundingClientRect();
+      return [...document.querySelectorAll('#su-review button.su-btn')].filter((b) => b.offsetWidth).filter((b) => { const r = b.getBoundingClientRect();
+        return r.left < -0.5 || r.right > innerWidth + 0.5 || b.scrollWidth > b.clientWidth + 1 || (r.left < board.right - 0.5 && r.right > board.left + 0.5 && r.top < board.bottom - 0.5 && r.bottom > board.top + 0.5); }).map((b) => b.textContent); })()"""
+    cramp = {}
     for w, h in PHONES:
         got = await cut_off(page, w, h, '#su-review-photo', '#su-review-say', '#su-review-play', '#su-review-boardhost', '#su-review-pad')
+        cramp[f'{w} x {h}'] = await page.ev(cramped)
         cell = await page.ev("document.querySelector('#su-review-boardhost .su-cell').getBoundingClientRect().width")
         check(f'{w} x {h}: the picture, the verdict, Play, the board and the keys are whole in the window, and a cell can be pressed', [got, 'enough' if cell >= 24 else cell], [[], 'enough'])
+    # a phone on its side in a browser that leaves little, and the smallest there are
+    for w, h in ((667, 260), (568, 232), (480, 320)):
+        got = await cut_off(page, w, h, '#su-review-photo', '#su-review-say', '#su-review-play', '#su-review-boardhost', '#su-review-pad')
+        cramp[f'{w} x {h}'] = await page.ev(cramped)
+        check(f'{w} x {h}: the same are whole in the window', got, [])
+        over = await page.ev(HID % json.dumps(['#su-review-photo', '#su-review-say', '#su-review-play', '#su-review-boardhost'] + [f'#su-review-pad .su-key[data-d="{d}"]' for d in range(1, 10)]))
+        check('...and nothing lies over any of them', over, [])
+    check('at none of these sizes is a button wider than its column: its words are whole, beside the board', {k: v for k, v in cramp.items() if v}, {})
     await size(page, 1280, 1000)
 
     # no puzzle in it; no picture at all; and gone before it is read
@@ -1243,6 +1366,14 @@ async def part_pictures(page):
     await page.ev(CHOSEN % "new File(['no picture'], 'page.jpg', { type: 'image/jpeg' })")
     check('a file that is no picture: said so, back where another is chosen', [await said(page, 'This file could not be opened as a picture. Try a JPEG or PNG file.'),
                                                                              await page.ev("!!document.getElementById('su-import-start').offsetParent")], [True, True])
+    await page.ev(CHOSEN % """(async () => { const c = document.createElement('canvas'); c.width = 1; c.height = 4000; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1, 4000);
+      return new File([await new Promise((r) => c.toBlob(r, 'image/png'))], 'thin.png', { type: 'image/png' }); })()""")
+    r, v = await read('the thin picture, read')
+    check('a picture of one pixel by 4,000: there is no grid in it', ['No sudoku grid' in v['say'], v['play']], [True, False])
+    await page.ev(f"SU.test.review('{S1}', [])")
+    v = await page.ev(REVIEW)
+    check('a picture of a grid with a digit in every cell: said so, and it cannot be played', [v['say'], v['play']], [FULL, False])
+    await press(page, '#su-review-again')
     await page.ev('(window.__seen.length = 0, true)')
     await page.ev(CHOSEN % drawn(P1))
     await page.ev("(document.getElementById('su-review-again').click(), true)")
@@ -1365,6 +1496,18 @@ async def part_camera(page):
         await settle(page, f'[{given}.pop(), {stage}]', ['ended', 'import-start'], limit=20)
         ways.append([name, (await page.ev(given))[-1], await page.ev(stage), await page.ev(VIEW)])
     check('Cancel, Back and another tab let it go, and the ways to bring a puzzle in are there', ways, [[n, 'ended', 'import-start', 'import'] for n in ('Cancel', 'Back', 'another tab')])
+    # what reads the digits never comes
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': FETCHED}, session=page.sid)
+    await load(page, f'{URL}?lost=digits')
+    await page.ev(CAMERA % (drawn(None), drawn(P1)))
+    await press(page, '#su-tile-import')
+    await press(page, '#su-live')
+    await need(page, seen, 'the camera\'s picture')
+    await looks(2)
+    check('what reads the digits lost on the way: the camera looks all the same, and the page has no error', [await page.ev(stage), page.errors], ['camera', []])
+    await sees('puzzle')
+    await need(page, "!document.getElementById('su-review-retry').hidden && !!document.getElementById('su-review-retry').offsetParent", 'the way to try again', limit=90)
+    check('...and with the grid found, it is said, and can be tried again', [(await page.ev(REVIEW))['play'], page.errors], [False, []])
 
 
 # A file dropped on the page: whether the page took it (else the browser leaves the page for the file).
@@ -1409,6 +1552,19 @@ async def part_dropped(page):
     check('a file of another kind: said so', [took, await said(page, 'That file is not a progress file of this page.')], [True, True])
     took = await drop('%PDF-1.7', 'paper.pdf', 'application/pdf')
     check('...and one that is no picture; the page stays where it is', [took, await said(page, 'This file could not be opened as a picture. Try a JPEG or PNG file.'), await page.ev(VIEW), await page.ev('location.href')], [True, True, 'home', URL])
+    await paste(page, S1)
+    await shows(page, 'create')
+    check('a grid with a digit in every cell pasted: said so, and it is where a puzzle is typed in', [await said(page, FULL), await page.ev('SU.inspect().create.values')], [True, S1])
+    # chosen by the page's own button, where any file can be chosen
+    await press(page, '#su-back')
+    await press(page, '#su-tile-import')
+    await shows(page, 'import')
+    await page.ev('(window.__toasts.length = 0, true)')
+    await page.ev(CHOSEN % "new File(['%PDF-1.7'], 'paper.pdf', { type: 'application/pdf' })")
+    check('a file that is no picture, chosen where a picture is: said so', [await said(page, 'This file could not be opened as a picture. Try a JPEG or PNG file.'), await page.ev(VIEW)], [True, 'import'])
+    await page.ev(CHOSEN % f"new File([{json.dumps(other)}], 'puzzle.txt', {{ type: 'text/plain' }})")
+    await need(page, f'{VIEW} === "game"', 'the puzzle of the text')
+    check('...and a text with a puzzle in it is opened', await page.ev(f'{GAME}.givens'), dots(other))
 
 
 async def part_newgame(page):
@@ -1463,6 +1619,23 @@ async def part_newgame(page):
     await page.ev("(document.getElementById('su-lib-jump').value = '10001', true)")
     await press(page, '#su-lib-open')
     check('...and one there is not says what there is', [await said(page, 'The numbers go from 1 to 10,000.'), await page.ev(VIEW)], [True, 'library'])
+    # the list of the library slow to come: waited for, or gone from
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {'source': FETCHED}, session=page.sid)
+    word = "[!document.getElementById('su-toast').hidden, document.getElementById('su-toast').textContent]"
+    for goes in (False, True):
+        await seed(page, None, url=f'{URL}?held=index.json')
+        await press(page, '.su-level[data-level="3"]')
+        check('a level pressed while the library is on its way: the page says what it waits for', await settle(page, word, [True, 'Loading…'], limit=20), [True, 'Loading…'])
+        if goes:
+            await press(page, '#su-tile-create')
+            await shows(page, 'create')
+            check('...gone on to something else: it says so no more', await settle(page, f'{word}[0]', False, limit=20), False)
+            await page.ev('__come()')
+            await need(page, 'SU.test.lib() !== null && (window.__t = window.__t || performance.now()) && performance.now() - window.__t > 1000', 'the library, and a second more')
+            check('...and when the library comes, the page stays where the player is', [await page.ev(VIEW), await page.ev(GAME)], ['create', None])
+        else:
+            await page.ev('__come()')
+            check('...and the puzzle is opened when it comes', [await until(page, f'{VIEW} === "game" && {GAME}.level === 3', limit=30), await settle(page, f'{word}[0]', False, limit=20)], [True, False])
 
 
 # what is open over the board: the hint and its step, the path and its step, what can be done again; and the clock
@@ -1569,6 +1742,14 @@ TWICE = """((sel) => { const r = document.querySelector(sel).getBoundingClientRe
     e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })); return on ? on.id || on.className : ''; }); })(%s)"""
 
 
+# a point near the edge of the open box where there is nothing to press, one beside the box, and whether the first is the box itself and nothing that is in it
+EDGE = """(() => { const d = document.querySelector('dialog[open]'), r = d.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const at = [4, 8, 12].flatMap((k) => [[r.left + k, y], [r.right - k, y], [x, r.top + k], [x, r.bottom - k]]).map((p) => [p, document.elementFromPoint(...p)])
+    .filter(([, e]) => e && d.contains(e) && !e.closest('button, a, input, textarea, select, label, summary'));
+  const own = at.find(([, e]) => e === d), [p] = own || at[0];
+  return [p, [r.left - 30, p[1]], !!own]; })()"""
+
+
 async def part_dialogs(page):
     """The settings, longer than the window; where the keyboard starts on the card at the end of a game; that it keeps its place where choices are drawn again;
     and that the second of two quick taps presses nothing that the first one has brought."""
@@ -1661,6 +1842,61 @@ async def part_dialogs(page):
     await asyncio.sleep(0.45)
     check('...and tapped on and on it stays at its last step, which it does not do', [got, await page.ev(TWICE % json.dumps('#su-hint-more')), await page.ev('SU.inspect().hint.level'), await page.ev(f'{GAME}.values') == before],
           [['su-hint-more', 'su-hint-more'], ['su-hint-more', 'su-hint-more'], 4, True])
+    await press(page, '#su-hint-close')
+    await press(page, '#su-hintbtn')
+    got = await page.ev("""(() => { const b = document.getElementById('su-hint-more'), tap = () => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })); };
+      tap(); b.style.translate = '0 -25px'; tap(); b.style.translate = ''; return SU.inspect().hint.level; })()""")
+    check('...and tapped twice where the first tap has moved it a little: both count', got, 3)
+    # what closes a box: a press beside it, and none in it
+    await size(page, 1280, 800)
+    await seed(page, None)
+    await start(page, P1, level=2)
+    box = "((document.querySelector('dialog[open]') || {}).id || '')"
+    got = {}
+    for name in ('help', 'settings', 'print', 'share', 'solved'):
+        if name == 'solved':
+            await page.ev('SU.test.solveAll()')
+        else:
+            await menu(page, name)
+        await need(page, f"{box} === 'su-{name}'", name)
+        await frames(page, 3)
+        inside, beside, own = await page.ev(EDGE)
+        got[name] = [own]
+        # pressed at its edge (the card at the end has margins that are its own); marked in it, and let go of beside it; pressed beside it
+        for a, b in ((inside, inside), (inside, beside), (beside, beside)):
+            await drag(page, [a, b])
+            await frames(page, 2)
+            got[name].append(await page.ev(box))
+    check('a box stays when its margin is pressed and when what is marked in it is let go of beside it; a press beside it closes it', got, {n: [n == 'solved', f'su-{n}', f'su-{n}', ''] for n in got})
+    # the card at the end of a game, closed
+    card = "[document.getElementById('su-solved').innerText, SU.test.store().history.length]"
+    await menu(page, 'result')
+    await solved_card(page)
+    first = await page.ev(card)
+    await key(page, 'Escape')
+    await need(page, f"{box} === ''", 'the card closed')
+    await menu(page, 'result')
+    await solved_card(page)
+    check('the card at the end of a game, closed: Show the result, in the menu, brings it back as it was, and the game is counted once', [await page.ev(card) == first, first[1], first[0].split('\n')[0]], [True, 1, 'Solved!'])
+    await press(page, '#su-solved-home')
+    await shows(page, 'home')
+    # the box for text, with something in it
+    await press(page, '#su-tile-import')
+    await press(page, '#su-paste-text')
+    await need(page, f"{box} === 'su-ask'", 'the box for text')
+    inside, beside, own = await page.ev(EDGE)
+    await drag(page, [inside, inside])
+    await frames(page, 2)
+    check('the box for text stays when its own margin is pressed', [own, await page.ev(box)], [True, 'su-ask'])
+    await page.ev("(document.getElementById('su-ask-input').focus(), true)")
+    await page.call('Input.insertText', {'text': P1[:40]}, session=page.sid)
+    await drag(page, [beside, beside])
+    await frames(page, 2)
+    check('...with something written in it: a press beside it does not take that away', await page.ev(f"[{box}, document.getElementById('su-ask-input').value]"), ['su-ask', P1[:40]])
+    await page.ev("(document.getElementById('su-ask-input').value = '', true)")
+    await drag(page, [beside, beside])
+    check('...with nothing in it, it is closed', await settle(page, box, '', limit=20), '')
 
 
 RECTS = """(() => {
@@ -1682,6 +1918,15 @@ LAPS = """((a, b) => {
 })(%s, %s)"""
 SIZES = [('a laptop', 1280, 800, False), ('a phone', 390, 664, True), ('a small phone', 360, 560, True), ('a phone on its side', 844, 340, True),
          ('a tablet', 820, 1080, True), ('a tablet on its side', 1180, 746, True)]
+# a laptop's window at 300 % and at 400 %, a phone on its side with little left of its window, a narrow window beside another, a
+# phone that shares its screen, and a small window
+SMALL = [(427, 227, False), (320, 170, False), (480, 263, False), (568, 232, True), (412, 360, True), (412, 420, True), (320, 330, True), (540, 460, False), (540, 500, False)]
+# the tools and the keys that are shown: which of them are not whole in the window or have something over an edge, and how big the smallest is
+SMALL_KEYS = """(() => { const all = [...document.querySelectorAll('#su-tools .su-tool, #su-pad .su-key')].filter((e) => e.getClientRects().length), name = (e) => e.id || e.dataset.d;
+  const over = all.filter((e) => { const b = e.getBoundingClientRect(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+    return b.left < -0.5 || b.top < -0.5 || b.right > innerWidth + 0.5 || b.bottom > innerHeight + 0.5
+      || [[x, b.top + 2], [x, b.bottom - 2], [b.left + 2, y], [b.right - 2, y]].some((at) => { const hit = document.elementFromPoint(...at); return !(hit && (hit === e || e.contains(hit))); }); });
+  return [all.length, over.map(name), Math.floor(Math.min(...all.flatMap((e) => { const b = e.getBoundingClientRect(); return [b.width, b.height]; })))]; })()"""
 
 
 async def part_layout(page):
@@ -1754,6 +1999,39 @@ async def part_layout(page):
         over = [s for s in ('#su-board .su-board', '#su-keys') if await page.ev(LAPS % (json.dumps(s), json.dumps('#su-toast')))]
         check(f'{name}: a message covers neither the board nor the keys', over, ['#su-keys'] if name == 'a small phone' else [])
         check(f'{name}: ...and takes no press', await page.ev("(() => { const b = document.getElementById('su-toast').getBoundingClientRect(); const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!e && e.id !== 'su-toast' && b.left >= 0 && b.right <= innerWidth; })()"), True)
+    # windows with little room
+    for w, h, touch in SMALL:
+        go = tap if touch else press
+        await size(page, w, h, touch)
+        await start(page, library(4, 1, skip=300)[0], level=4)
+        await frames(page, 3)
+        n, over, small = await page.ev(SMALL_KEYS)
+        check(f'{w} x {h}: the board is whole in the window, and so are the tools and the keys, none under another and each big enough to press', [await page.ev(WHOLE), n, over, small >= 24 or small], [[], 14, [], True])
+        await go(page, '#su-hintbtn')
+        stood = {}
+        for k in range(1, 5):
+            await need(page, f'SU.inspect().hint && SU.inspect().hint.level === {k}', f'step {k} of the hint')
+            for b, x, y in await page.ev("[...document.querySelectorAll('#su-hint-actions button')].filter((b) => b.offsetWidth).map((b) => { const r = b.getBoundingClientRect(); return [b.id, Math.round(r.left), Math.round(r.top)]; })"):
+                stood.setdefault(b, set()).add((x, y))
+            if k < 4:
+                await go(page, '#su-hint-more')
+        if h > 200:         # (in the lowest one they are in several rows, and scrolled to)
+            check('...none of the hint\'s buttons moves another', {b: len(at) for b, at in stood.items()}, {'su-hint-lesson': 1, 'su-hint-more': 1, 'su-hint-apply': 1})
+        clear = [await page.ev(LAPS % ('"#su-board .su-board"', '"#su-hint"'))]
+        await spot(page, '#su-hint-apply')
+        await go(page, '#su-hint-close')
+        await page.ev("(document.getElementById('su-analysis').click(), true)")
+        await need(page, 'SU.inspect().path !== null', 'the path')
+        await frames(page)
+        clear.append(await page.ev(LAPS % ('"#su-board .su-board"', '"#su-analysis-panel"')))
+        await go(page, '#su-analysis-close')
+        check('...the hint and the solution path lie clear of the board, and can be closed', clear, [False, False])
+        small = await page.ev("!document.getElementById('su-menubtn').offsetParent")
+        await go(page, '#su-menubtn2' if small else '#su-menubtn')
+        await go(page, '#su-menu [data-act="settings"]')
+        await need(page, "document.getElementById('su-settings').open", 'the settings')
+        await go(page, '#su-settings [data-close]')
+        check('...the last item of the menu can be pressed, and the page is no wider than the window', [await until(page, "!document.getElementById('su-settings').open", limit=20), await page.ev(f'document.documentElement.scrollWidth <= {w}')], [True, True])
     # the keys on the other side
     for name, w, h, touch in (SIZES[0], SIZES[3], SIZES[5]):
         await size(page, w, h, touch)

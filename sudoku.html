@@ -116,7 +116,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./sudoku/css/sudoku.css?v=20261227">
+  <link rel="stylesheet" href="./sudoku/css/sudoku.css?v=20270102">
   <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see sudoku-icon.svg):
        a box of the grid with its centre cell raised. The 32 px PNG comes
@@ -563,6 +563,7 @@
 
 <!-- The game menu. -->
 <div class="su-menu" id="su-menu" role="menu" hidden>
+  <button type="button" role="menuitem" class="su-menu-item" data-act="result" data-icon="chart" hidden><span data-t="showResult">Show the result</span></button>
   <button type="button" role="menuitem" class="su-menu-item" data-act="newSame" data-icon="refresh"><span data-t="newSameLevel">New game, same level</span></button>
   <button type="button" role="menuitem" class="su-menu-item" data-act="redo" data-icon="redo"><span data-t="redo">Redo</span></button>
   <button type="button" role="menuitem" class="su-menu-item" data-act="fillNotes" data-icon="pencil"><span data-t="fillNotes">Fill in notes</span></button>
@@ -670,6 +671,7 @@
 <dialog class="su-dialog" id="su-ask" aria-labelledby="su-ask-title">
   <h2 id="su-ask-title"></h2>
   <p id="su-ask-text"></p>
+  <p class="su-ask-wrong" id="su-ask-wrong" role="alert" hidden></p>
   <textarea id="su-ask-input" rows="4" spellcheck="false" hidden></textarea>
   <input type="text" id="su-ask-line" maxlength="60" autocomplete="off" spellcheck="false" enterkeyhint="done" hidden>
   <div class="su-dialog-foot" id="su-ask-foot"></div>
@@ -706,7 +708,7 @@
 <script src="./sudoku/js/sudoku-lessons.js?v=20261129"></script>
 <script src="./sudoku/js/sudoku-steps.js?v=20261227"></script>
 <script src="./sudoku/js/sudoku-pace.js?v=20261227"></script>
-<script src="./sudoku/js/sudoku-words.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku-words.js?v=20270102"></script>
 <script src="./sudoku/js/sudoku-board.js?v=20261227"></script>
 <script src="./sudoku/js/sudoku-scan.js?v=20261223"></script>
 <script src="./sudoku/js/sudoku-record.js?v=20261227"></script>
@@ -715,7 +717,7 @@
 <script src="./sudoku/js/sudoku-moves.js?v=20261223"></script>
 <script src="./sudoku/js/sudoku-picks.js?v=20261223"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./sudoku/js/sudoku.js?v=20261227"></script>
+<script src="./sudoku/js/sudoku.js?v=20270102"></script>
 <script src="./family/js/family-merge.js?v=20261225"></script>
 <script src="./family/js/family-lock.js?v=20261225"></script>
 <script src="./family/js/family-sync.js?v=20261225"></script>

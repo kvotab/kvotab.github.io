@@ -254,7 +254,10 @@ when the page is opened anew.
     press that stays in its cell, a drag with a digit held, notes mode's own
     click on a note; no menu of the browser's on a right click.
   * menu: the game menu by the arrows, Home and End, round its ends and past
-    what cannot be used, closed by Esc with the keyboard back on its button.
+    what cannot be used, closed by Esc with the keyboard back on its button;
+    a phone turned with it open, which has it under its button there too; and
+    what there is in it for a solved game: its result, and nothing that changes
+    the board.
   * full: a board full but not solved said so on the hint card, the game going
     on.
   * card: the card at the end of a game: a level's first, a new best with
@@ -315,9 +318,11 @@ when the page is opened anew.
     comes: by its link, pasted, typed in, read off a picture or by its number;
     a link to one with many solutions opens where a puzzle is typed in.
   * clock: another game begins with its own time; the clock stands while a
-    dialog is open and while paused; the last moment of a game counts; and the
+    dialog is open and while paused; the last moment of a game counts; the
     screen is asked to stay on during a game, let go when it is paused, left,
-    solved or idle for ten minutes, and never asked for with the setting off.
+    solved or idle for ten minutes, and never asked for with the setting off; and
+    nothing changes the board under a pause: each tool, key and item of the menu
+    that does ends it first.
   * history: the browser's Back and Forward through home, the library, a game,
     a lesson and its practice, each where it was left; Back closing what is open
     first; a page loaded again; and links put in the address of the open page,
@@ -330,14 +335,17 @@ when the page is opened anew.
     keys, held and tapped, kept with the game, and all taken away in one move.
   * mistakes: Check the board, with the wrong digits taken away or the game
     taken back to before it went wrong; a hint about a wrong digit; the names in
-    a hint's words ringed on the board; and the setting for a hint's whole step
-    at once.
+    a hint's words ringed on the board; the setting for a hint's whole step at
+    once; a save point with a wrong digit in it, which is not counted once more; a
+    game begun again with nothing left of the first time; and every single placed
+    at once, where a few notes made by hand are not taken for all there is.
   * path: the solution path gone through on the board step by step, a game
     played from one of its steps, and every step there is now, one of them
     done; opening it in a game counted as a hint; a solved game's whole path.
   * share: the link and the QR code of a puzzle from its start and as it stands,
     opened on another device; the question when the puzzle is in progress there
-    too; and a time to beat, beaten and not.
+    too; a time to beat, beaten and not; and links that lead to no puzzle: cut
+    short, of a number there is not, or of a grid with a digit in every cell.
   * lessons: the lessons for you, after the hints asked for, and mixed practice,
     which tells the technique's name only when its step is found. At five sizes
     of a phone, upright and on its side: the example told step by step with the
@@ -348,23 +356,29 @@ when the page is opened anew.
   * create: digits typed in kept until another day, a puzzle's solution shown
     and hidden, opened with its solution path or by Enter, and one with several
     solutions told so; the board, the keys and the verdict in the window at the
-    five sizes.
+    five sizes; a grid with a digit in every cell, which cannot be played; and the
+    box for text, which says what is wrong and keeps what is written in it.
   * pictures: a puzzle read off a picture upright, on its side and upside down;
     what is shown while it is read, and what when the reading is certain, in
     doubt, or there is no puzzle in it; the picture turned; its corners put in
     by hand, with the finger beside them or by the arrow keys, crossed, and
     given up; each cell held against its piece of the picture; another picture
-    chosen before the first is read; the five sizes; and the language changed.
+    chosen before the first is read; a picture one pixel wide, and one of a grid
+    with a digit in every cell; the five sizes, and three of a phone on its side
+    with less room still, every button whole beside the board at each of them;
+    and the language changed.
   * camera: the live camera, which is a page drawn in the browser here: refused;
     allowed only after the player has gone elsewhere; the grid found, taken by
     itself and read; Capture; the camera let go of by Cancel, by Back and
-    behind another tab; and its picture large at the five sizes.
+    behind another tab; its picture large at the five sizes; and a digit reader
+    that never comes.
   * dropped: files dropped on the page (a picture, a text with a puzzle, a
     progress file, others) and a puzzle pasted, with a dialog open or not; the
-    browser never leaves the page for a file.
+    browser never leaves the page for a file; and the same where a picture is
+    chosen.
   * newgame: which puzzle a new game gives: one neither solved nor begun, in
-    order or any of the level by the setting; and a number typed in the
-    library.
+    order or any of the level by the setting; a number typed in the library; and a
+    level pressed while the library's list is on its way, waited for or gone from.
   * tabs: the page open in two tabs, neither undoing what is done in the
     other, nor closing the hint or the path that is open there; a game solved in
     one of them said to be so in the other, and not counted there once more.
@@ -372,13 +386,19 @@ when the page is opened anew.
     keyboard, whose ring shows only where the keyboard is used; the card at the
     end of a game, the keyboard on its next puzzle; the keyboard keeping its
     place where choices are drawn again; two quick taps in one place, of which
-    the second presses nothing that the first has brought there; and a hint's
-    Show more tapped on and on, which never does the step.
+    the second presses nothing that the first has brought there; a hint's Show more
+    tapped on and on, which never does the step; what closes a box (a press beside
+    it) and what does not (one in its margins, something marked in it and let go of
+    beside it, or anything once it has been written in); and the card brought back
+    by Show the result.
   * layout: at six sizes, nothing moves when a hint, the colours or the solution
     path open, none of it covers the board, every key can be pressed, and a
     message is clear of the board and the keys; no size is taken from the height
     of a window without the browser's bars, and no text is made larger on a
-    phone on its side.
+    phone on its side. At nine small sizes (a window at 300 % and at 400 %, beside
+    another one, a phone on its side or sharing its screen) the board, the tools
+    and the keys are whole, each 24 px or more and none under another, and the
+    hint and the solution path are clear of the board.
 
 `test-ui-app.py` has fourteen, on the page as somebody meets it:
 
@@ -387,8 +407,9 @@ when the page is opened anew.
   * steps: the first steps by the mouse and the keys: a wrong answer told why, a
     right one leading on, each shown when asked for, and a page loaded again at
     the step it was at.
-  * touch: the same with a finger at five sizes of a phone and a tablet: the
-    board, the words, the keys and the buttons in the window at every step.
+  * touch: the same with a finger at four sizes of a phone: the board, the words,
+    the keys and the buttons in the window at every step; and at four with little
+    room, where each key and button can be pressed.
   * home: the day's three puzzles, each at a press and with how far it has come;
     the week behind them; and the level that suits.
   * mine: puzzles typed in, pasted and opened from a link, kept with how far each
@@ -399,7 +420,7 @@ when the page is opened anew.
   * looks: the three boards and the large digits, and a device that asks for
     contrast or puts its own colours in.
   * idle: a game nobody touches, paused by itself, and its time given back when
-    somebody was there.
+    somebody was there; and the language changed during a pause.
   * back: how a solved game went: its longest stop, drawn and told, and the
     lesson of the technique that was the way on.
   * library: which puzzles are shown (all, not solved, begun, solved), page after
@@ -408,12 +429,16 @@ when the page is opened anew.
     the page's Back: pressed twice at once, pressed with something else at once,
     and in a browser that goes nowhere; and the short address with a `/` after it.
   * help: its sections, its search, its pictures and each of its buttons; that it
-    opens at what one is doing; and on a phone, in Swedish.
+    opens at what one is doing; room for the words beside its pictures at every
+    width; and on a phone, in Swedish.
   * print: one, two, four and six puzzles a page on A4 and on Letter, on as many
     sheets as that makes; a game as it stands; and the solutions on pages of
     their own.
   * keys: from the home page into a game, through it and back by the keys alone,
-    with the place that has them always to be seen.
+    with the place that has them always to be seen; Enter on a link, which follows
+    it whatever else Enter would do there; and digits whose key tells no place, as
+    on a screen's keyboard, or is told as an arrow, as with Shift and the number
+    pad on Windows.
 
 `test-ui-safe.py` has seven, on what the page does when something round it fails:
 

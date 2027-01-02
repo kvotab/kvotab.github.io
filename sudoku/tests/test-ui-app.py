@@ -71,6 +71,16 @@ async def media(page, **features):
     return True
 
 
+# A key as a keyboard sends it: with no code, as the keys on the screen of a tablet or a phone may come; or one of the
+# number pad with Shift held on Windows, where it is told without Num Lock and without Shift.
+NO_CODE = "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '%s', code: '', bubbles: true, cancelable: true })), true)"
+WINDOWS = """(() => { const e = new KeyboardEvent('keydown', { key: '%s', code: '%s', bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'getModifierState', { value: (k) => k === 'NumLock' }); document.activeElement.dispatchEvent(e); return true; })()"""
+# The links of the page that are followed, kept and not gone to; and the keyboard put on the first link there is.
+FOLLOWED = """(() => { window.__went = []; document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[href]'); if (a) { __went.push(a.getAttribute('href')); e.preventDefault(); } }, true); return true; })()"""
+ON_LINK = """(() => { for (const a of document.querySelectorAll('a[href]')) { if (!a.getClientRects().length || a.closest('dialog')) continue; a.focus(); if (document.activeElement === a) return a.getAttribute('href'); } return null; })()"""
+
+
 async def part_visit(page):
     """Somebody comes for the first time: a welcome with the rule, a level to begin with, and nothing that has the keyboard."""
     await open_tab(page, store=None)
@@ -223,6 +233,19 @@ async def part_touch(page):
             await page.ev("(document.getElementById('su-first-next').click(), true)")
             await frames(page, 2)
         check(f'{name}: Next has one place through all of them, and what is said is not under it', [max(places) - min(places) <= 3, under], [True, []])
+    # with little room: the keys and the buttons are there all the same, each where it can be pressed
+    for w, h in ((480, 320), (568, 232), (427, 227), (360, 330)):
+        await size(page, w, h, True)
+        await seed(page, None)
+        await tap(page, '#su-welcome-steps')
+        await first_at(page, 0)
+        await frames(page, 3)
+        out = await page.ev(IN_WINDOW % json.dumps(['#su-first-boardhost', '#su-first-next', '#su-first-show'] + [f'#su-first-pad .su-key[data-d="{d}"]' for d in range(1, 10)]))
+        check(f'{w} x {h}: the board, every key and the buttons are in the window, nothing over them', out, [])
+        await tap(page, '#su-first-pad .su-key[data-d="5"]')
+        await need(page, f'{AT}.done', 'the first step done by a finger')
+        await tap(page, '#su-first-next')
+        await first_at(page, 1)
 
 
 def entry(level, n, secs, days=0, **more):
@@ -494,6 +517,21 @@ async def part_idle(page):
     await page.ev('(SU.test.idle(300), true)')
     await asyncio.sleep(1.6)
     check('with the setting off, a game nobody touches runs on', (await state(page))['paused'], False)
+    # the language changed during a pause
+    names = "[SU.inspect().paused, ...['su-timer', 'su-timer2'].flatMap((id) => [document.getElementById(id).title, document.getElementById(id).getAttribute('aria-label')])]"
+    await press(page, '#su-timer')
+    await need(page, 'SU.inspect().paused', 'a pause')
+    told = [await page.ev(names)]
+    for lang in ('sv', 'en'):
+        await press(page, '#su-setbtn')
+        await press(page, f'#su-settings-body [data-set="lang"][data-value="{lang}"]')
+        await press(page, '#su-settings [data-close]')
+        told.append(await page.ev(names))
+        if lang == 'sv':
+            await press(page, '#su-resume')
+            told.append(await page.ev(names))
+            await press(page, '#su-timer')
+    check('the clock says what a press of it does, in the language chosen during the pause too', told, [[True] + ['Resume'] * 4, [True] + ['Fortsätt'] * 4, [False] + ['Pausa'] * 4, [True] + ['Resume'] * 4])
 
 
 async def part_back(page):
@@ -717,6 +755,17 @@ async def part_help(page):
     check('the ? key opens it at the keys', await page.ev(MARKED % 'su-help'), ['keys'])
     await key(page, 'Escape')
     await need(page, f'!{HELP_OPEN}', 'the Help closed by Esc')
+    # where its sections' names stand beside it, its pictures have less room: the words of each are beside it, or under it
+    await key(page, '?')
+    await need(page, HELP_OPEN, 'the Help once more')
+    room = {}
+    for w in (621, 680, 750, 800):
+        await size(page, w, 800)
+        room[w] = await page.ev("Math.min(...[...document.querySelectorAll('#su-help-body .su-fig-row p')].map((p) => p.getBoundingClientRect().width))")
+    check('the words of its pictures have room in windows of 621 to 800 pixels', [w for w, x in room.items() if x < 150], [])
+    await size(page, 1280, 800)
+    await key(page, 'Escape')
+    await need(page, f'!{HELP_OPEN}', 'the Help closed by Esc')
     # in Swedish, on a phone
     await page.ev("(document.getElementById('su-setbtn').click(), document.querySelector('[data-set=\"lang\"][data-value=\"sv\"]').click(), document.querySelector('#su-settings [data-close]').click(), true)")
     await size(page, 390, 664, True)
@@ -817,7 +866,71 @@ async def part_keys(page):
     await page.ev(VOICE)
     await page.ev("(SU.test.say('Something was done.', 0), true)")
     check('a message is said once, by the page\'s one voice', [await settle(page, '__voice', ['Something was done.']), await page.ev("[...document.querySelectorAll('#su-toast[role], #su-toast[aria-live]')].length")], [['Something was done.'], 0])
-    check('...which is empty again after a while, so that the next is heard', await settle(page, SAID, '', limit=12), '')
+    check('...which is empty again after a while, so that the next is heard', await settle(page, SAID, ''), '')
+
+    # Enter on a link follows it, whatever else Enter does there
+    async def hint():
+        await start(page, P1, level=2)
+        await press(page, '#su-hintbtn')
+
+    async def typing():
+        await go(page, '#su-tile-create', 'create')
+        await page.ev("(() => { const d = new DataTransfer(); d.setData('text/plain', '%s'); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return true; })()" % P1)
+        await need(page, "!document.getElementById('su-create-play').disabled", 'the puzzle checked')
+
+    async def reading():
+        await go(page, '#su-tile-import', 'import')
+        await page.ev(f"SU.test.review('{P1}')")
+        await need(page, "!document.getElementById('su-review-play').disabled", 'the puzzle read')
+
+    async def practice():
+        await go(page, '#su-tile-train', 'train')
+        await press(page, '[data-lesson="mixed3"]')
+        await need(page, 'SU.inspect().practice !== null', 'the practice')
+    there = "[SU.inspect().view, SU.inspect().hint && SU.inspect().hint.level, document.getElementById('su-practice-say').textContent]"
+    got, want = {}, {}
+    for name, come in (('a hint', hint), ('a puzzle typed in', typing), ('a puzzle read from a picture', reading), ('practice', practice)):
+        await load(page)
+        await come()
+        await page.ev(FOLLOWED)
+        was = await page.ev(there)
+        link = await page.ev(ON_LINK)
+        await key(page, 'Enter')
+        await frames(page, 3)
+        got[name], want[name] = [await page.ev('__went'), await page.ev(there)], [[link], was]
+    check('Enter on a link follows it, and does nothing else: with a hint open, a puzzle typed in or read, in practice', got, want)
+
+    # a digit whose key tells no place, and the number pad with Shift on Windows
+    got = {}
+    i, d = (await page.ev("(() => { const s = SU.test.practiceAnswer()[0]; return (s.place.length ? s.place : s.elim)[0]; })()"))[:2]
+    await press(page, f'#su-lesson-boardhost .su-cell[data-cell="{i}"]')
+    await need(page, f'SU.inspect().practice.sel === {i}', 'a cell picked')
+    was = await page.ev("JSON.stringify([SU.inspect().practice.removed, SU.inspect().practice.placed, document.getElementById('su-practice-say').textContent])")
+    await page.ev(NO_CODE % d)
+    got['practice'] = await until(page, f"JSON.stringify([SU.inspect().practice.removed, SU.inspect().practice.placed, document.getElementById('su-practice-say').textContent]) !== {json.dumps(was)}", limit=20)
+    await load(page)
+    await go(page, '#su-tile-create', 'create')
+    for k in '503':
+        await page.ev(NO_CODE % k)
+    got['typing in'] = await settle(page, 'SU.inspect().create.values.slice(0, 4)', '5.3.', limit=20)
+    await home(page)
+    await reading()
+    await press(page, '#su-review-boardhost .su-cell[data-cell="2"]')
+    await page.ev(NO_CODE % 4)
+    got['a picture'] = await settle(page, 'SU.inspect().review.digits[2]', '4', limit=20)
+    await load(page, f'{URL}#first')
+    await first_at(page, 0)
+    await page.ev(NO_CODE % 5)
+    got['the first steps'] = await until(page, f'{AT}.done', limit=20)
+    await start(page, P1, level=2)
+    await press(page, cell(2))
+    await page.ev(NO_CODE % 4)
+    got['a game'] = await settle(page, 'SU.inspect().game.values[2]', '4', limit=20)
+    check('a digit whose key tells no place counts everywhere', got, {'practice': True, 'typing in': '5.3.', 'a picture': '4', 'the first steps': True, 'a game': '4'})
+    await press(page, cell(3))
+    await page.ev(WINDOWS % ('ArrowDown', 'Numpad2'))
+    await frames(page, 2)
+    check('the number pad with Shift on Windows, which tells it as an arrow: the digit is noted, as with Shift and a digit', await page.ev('[SU.inspect().game.values[3], SU.inspect().game.notes[3], SU.inspect().sel]'), ['.', 2, 3])
 
 
 PARTS = {'visit': part_visit, 'steps': part_steps, 'touch': part_touch, 'home': part_home, 'mine': part_mine, 'settings': part_settings, 'looks': part_looks, 'idle': part_idle,

@@ -282,7 +282,8 @@ async def part_menu(page):
     await start(page, P1)
     await press(page, '#su-menubtn')
     await need(page, "!document.getElementById('su-menu').hidden", 'the menu')
-    items = await page.ev("[...document.querySelectorAll('#su-menu .su-menu-item:not(:disabled)')].map((b) => b.dataset.act)")
+    can = "[...document.querySelectorAll('#su-menu .su-menu-item:not(:disabled)')].filter((b) => b.getClientRects().length).map((b) => b.dataset.act)"
+    items = await page.ev(can)
     at = "document.activeElement.dataset.act"
     check('the menu opens on its first item', await settle(page, at, items[0]), items[0])
     await key(page, 'ArrowDown')
@@ -309,6 +310,29 @@ async def part_menu(page):
     await key(page, 'Enter')
     got = await settle(page, "[document.getElementById('su-menu').hidden, SU.inspect().game.notes.some((m) => m)]", [True, True])
     check('Enter on an item does what it says (Fill in notes)', got, [True, True])
+    # a phone turned with the menu open: under its button there too
+    under = """(() => { const m = document.getElementById('su-menu'), r = m.getBoundingClientRect(), on = ['su-menubtn', 'su-menubtn2'].map((id) => document.getElementById(id)).filter((b) => b.getClientRects().length), b = on[0].getBoundingClientRect();
+      return [m.hidden, r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, on.length, on[0].getAttribute('aria-expanded'), Math.round(r.top - b.bottom), Math.round(r.right - b.right) <= 0]; })()"""
+    for before, then in (((844, 340), (390, 664)), ((390, 664), (844, 340))):
+        await size(page, *before, True)
+        await tap(page, '#su-menubtn' if await page.ev("!!document.getElementById('su-menubtn').offsetParent") else '#su-menubtn2')
+        await need(page, "!document.getElementById('su-menu').hidden", 'the menu')
+        await size(page, *then, True)
+        want = [False, True, 1, 'true', 6, True]
+        check(f'turned with the menu open, from {before[0]} x {before[1]}: it is whole in the window, under its button', await settle(page, under, want, limit=20), want)
+        await key(page, 'Escape')
+        await need(page, "document.getElementById('su-menu').hidden", 'the menu closed')
+    # a game that is solved: what is left to do in it
+    await size(page, 1280, 800)
+    await page.ev('SU.test.solveAll()')
+    await solved_card(page)
+    await key(page, 'Escape')
+    await need(page, "!document.getElementById('su-solved').open", 'the card closed')
+    off = await page.ev("['su-undo', 'su-erase', 'su-notes', 'su-colour', 'su-hintbtn', 'su-fillnotes'].filter((id) => !document.getElementById(id).disabled)")
+    await press(page, '#su-menubtn')
+    await need(page, "!document.getElementById('su-menu').hidden", 'the menu')
+    check('a game that is solved: its menu has the result first, and nothing that changes the board; nor have the tools',
+          [await page.ev(can), await settle(page, at, 'result'), off], [['result', 'newSame', 'analysis', 'restart', 'share', 'copy', 'print', 'help', 'settings'], 'result', []])
 
 
 async def part_full(page):
@@ -642,7 +666,9 @@ async def part_stats(page):
     # the list
     rows = "[...document.querySelectorAll('#su-games-list .su-game-row')]"
     got = await page.ev(f"{rows}.map((r) => r.querySelector('b').textContent).slice(0, 2)")
-    check('the list starts with the latest game', got, ['Daily · 1 December', 'Your puzzle'])
+    # (a day of another year has its year)
+    day = '1 December' + ('' if await page.ev('new Date().getFullYear()') == 2026 else ' 2026')
+    check('the list starts with the latest game', got, [f'Daily · {day}', 'Your puzzle'])
     check('...twenty to begin with', await page.ev(f'{rows}.length'), 20)
     check('...a day\'s puzzle solved later says so, with its hints', '2 hints' in await page.ev(f"{rows}[0].textContent") and 'solved later' in await page.ev(f"{rows}[0].textContent"), True)
     await press(page, '#su-games-more')
