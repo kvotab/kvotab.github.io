@@ -232,8 +232,13 @@ check('the hint is the first letter and a line for the rest', [W.letters('dog', 
 check('a Spanish article is given in the hint', [W.letters('el perro', 'es'), W.letters('El perro', 'es')], [`el   ${tip('p____')}`, `El   ${tip('p____')}`]);
 check('but not another first word, and not an article that is the answer', [W.letters('buenos días', 'es'), W.letters('la', 'es')], [tip('b_____', 'd___'), tip('l_')]);
 check('the verb hint shows the base form and a start of each', W.hint(go), `go – ${tip('w___')} – ${tip('g___')}`);
-const leaks = ['en', 'es'].flatMap(l => all(l).filter(c => c.kind === 'word' && c.answer.length > 2 && W.normalize(W.hint(c)) === W.normalize(c.answer)).map(c => c.key));
+const leaks = ['en', 'es'].flatMap(l => all(l).filter(c => c.kind !== 'genus' && !W.hint(c).includes('_')).map(c => c.key));
 check('no hint is the whole answer', leaks, []);
+check('a number in figures is told by its word, and not with its figures', ['1', '20', '100'].map(n => W.hint(cards.en.siffror.fran.concat(cards.en.tal.fran).find(c => c.answer === n))),
+  [tip('e__'), tip('t____'), tip('h_____')]);
+check('an answer of one letter, or one sign, is not told at all', [W.letters('I', 'en'), W.letters('å', 'sv'), W.letters('!', 'en')], ['_', '_', '_']);
+check('a sign before the word is no letter of it: the first letter is there too', [W.letters('¿qué hora es?', 'es'), W.letters('¡feliz Navidad!', 'es'), W.letters('12:30', 'en')],
+  [tip('¿q__', 'h___', 'e_?'), tip('¡f____', 'N______!'), tip('1_:__')]);
 
 // --- four to choose from ----------------------------------------------------------------
 let seed = 1;
@@ -283,7 +288,7 @@ check('built in the right order it is the right answer, in every theme', ['en', 
 // --- lists of one's own ---------------------------------------------------------------------
 const parsed = W.parseList('# vecka 12\nhund = dog\nkatt - cat\nhäst – horse\nko\tcow\nfår; sheep\nget: goat\nmamma = mum / mom\n\nbara ett ord\n');
 check('a list as teachers write it', parsed.words, [['hund', 'dog'], ['katt', 'cat'], ['häst', 'horse'], ['ko', 'cow'], ['får', 'sheep'], ['get', 'goat'], ['mamma', 'mum|mom']]);
-check('a line without a pair is reported with its number', parsed.errors, [{ line: 10, text: 'bara ett ord' }]);
+check('a line without a pair is reported with its number', parsed.errors, [{ line: 10, text: 'bara ett ord', half: false }]);
 check('three answers that are all right, or more', W.parseList('mamma = mum / mom/mother /mam').words, [['mamma', 'mum|mom|mother|mam']]);
 check('a word of one letter is a word', ['å - river', 'ö: island', 'i; in', 'å = river'].map(W.pairOf), [['å', 'river'], ['ö', 'island'], ['i', 'in'], ['å', 'river']]);
 check('lines end as they do on any computer, and in none of it is a return left', [W.parseList('hund = dog\r\nkatt = cat\r\nko = cow').words.length, W.parseList('hund = dog\rkatt = cat\rko = cow').words.length,
@@ -291,7 +296,7 @@ check('lines end as they do on any computer, and in none of it is a return left'
 check('a hyphen inside a word is not a separator', W.parseList('t-shirt = t-shirt\nhej då - goodbye').words, [['t-shirt', 't-shirt'], ['hej då', 'goodbye']]);
 check('and back to text for editing, however many answers', W.listText([['mamma', 'mum|mom'], ['farmor|mormor|mommo', 'grandmother|grandma|granny']]), 'mamma = mum / mom\nfarmor / mormor / mommo = grandmother / grandma / granny');
 const long = W.parseList(Array.from({ length: 205 }, (_, i) => `ord${i} = word${i}`).join('\n'));
-check('at most 200 words, and it is told which lines were too many', [long.words.length, long.errors.length, long.errors[0]], [200, 5, { line: 201, text: 'fler än 200 ord' }]);
+check('at most 200 words, and it is told which lines were too many', [long.words.length, long.errors, long.over], [200, [], [201, 202, 203, 204, 205]]);
 const backwards = 'dog = hund\n# vecka 12\ncat - katt\nmum / mom = mamma\nbara ett ord\n\nan apple;ett äpple';
 check('a list written the other way round is turned, line by line, the rest left as it is',
   W.swapList(backwards), 'hund = dog\n# vecka 12\nkatt = cat\nmamma = mum / mom\nbara ett ord\n\nett äpple = an apple');
@@ -328,7 +333,8 @@ check('an = in it is taken out, since it would be', ['likhet\ta = b', 'likhet\ta
 check('the colon of a time or of an ordinal separates nothing', W.parseList('1:a = first\n12:30 – half past twelve\nkl. 12:30: half past twelve\n3:e: third\n20: twenty').words,
   [['1:a', 'first'], ['12:30', 'half past twelve'], ['kl. 12:30', 'half past twelve'], ['3:e', 'third'], ['20', 'twenty']]);
 check('a tab or an = goes before any other separator in the line', W.parseList('a - b = c\nett: två\tone: two').words, [['a - b', 'c'], ['ett: två', 'one: two']]);
-check('half a pair is no pair', W.parseList('= dog\nhund =\nhund = dog').errors, [{ line: 1, text: '= dog' }, { line: 2, text: 'hund =' }]);
+check('half a pair is no pair, and is told from a line with nothing between its words', W.parseList('= dog\nhund =\nhund = dog\nmamma = /\nkatt -\nbara ett ord').errors.map(e => [e.line, e.half]),
+  [[1, true], [2, true], [4, true], [5, true], [6, false]]);
 
 check('words with commas between: the pupil is asked, of short words only',
   ['hund = dog\nstor = big, large', 'ja tack = yes, please', 'big, large = stor', 'hej = hello, how are you my friend', '# stor = big, large', 'hund = dog'].map(W.commaExample),
@@ -391,6 +397,113 @@ check('missed, it starts again from the first box', rests(['2026-01-01', true], 
 check('how long is left, day by day', ['2026-01-01', '2026-01-04', '2026-01-08', '2026-02-01'].map(day => W.dueIn(W.nextStat(null, true, '2026-01-01'), day)), [7, 4, 0, 0]);
 check('across the change to summer time a day is a day', W.dueIn(W.nextStat(null, true, '2026-03-27'), '2026-04-02'), 1);
 check('what was known before the longer waits rests its week', W.dueIn({ n: 3, w: 0, box: 3, d: '2026-01-01' }, '2026-01-02'), 6);
+
+// --- right answers that are not to be refused ------------------------------------------------
+/* Typed as a child would, on the card of the theme: each is as right as the word that is shown. */
+const taken = (l, dir, rows) => rows.split('\n').map(r => r.trim()).filter(Boolean).flatMap((row) => {
+  const [front, more] = row.split(': '), of = Object.values(cards[l]).filter(t => !t.topic.kind).flatMap(t => t[dir]).filter(c => c.front.text === front);
+  return more.split(', ').filter(a => !of.some(c => { const res = W.judge(c, a); return res.verdict === 'right' && !/stavas|artikel/.test(res.note); })).map(a => `${front}: ${a}`);
+});
+check('the Swedish as it is also written, and the other word for it', taken('en', 'fran', `
+  today: i dag, idag
+  tomorrow: i morgon, imorgon
+  yesterday: i går, igår
+  goodbye: hej då, hejdå, adjö
+  good morning: god morgon, godmorgon
+  good night: god natt, godnatt
+  hello: hej, hallå
+  you're welcome: varsågod, var så god, ingen orsak
+  excuse me: ursäkta mig
+  like: tycka om, gilla
+  live: bo, leva
+  talk: prata, tala
+  go: gå, åka
+  play: spela, leka
+  doctor: läkare, doktor
+  shop: affär, butik
+  desk: bänk, skolbänk, skrivbord
+  rubber: suddgummi, sudd
+  break: rast, paus
+  homework: läxa, läxor
+  stairs: trappa, trappor
+  biscuit: kaka, småkaka, kex
+  sweets: godis, sötsaker
+  dinner: middag, kvällsmat
+  t-shirt: t-tröja
+  hat: mössa, hatt
+  computer game: datorspel, dataspel, tv-spel
+  easy: lätt, enkel
+  fast: snabb, fort
+  small: liten, små
+  good: bra, god
+  happy: glad, lycklig
+  surprised: förvånad, överraskad
+  mountain: berg, fjäll
+  river: flod, älv, å
+  singer: sångare, sångerska
+  scientist: forskare, vetenskapsman
+  present: present, julklapp, gåva
+  something: något, någonting
+  then: sedan, sen, då
+  it's one o'clock: klockan är ett, klockan är 1
+  half past four: halv fem, halv 5`), []);
+check('and the English', taken('en', 'till', `
+  lila: purple, violet
+  barn: child, children, a child
+  hals: neck, throat
+  middag: dinner, supper
+  lektion: lesson, class
+  polis: police officer, the police
+  ledsen: sad, unhappy
+  under: under, underneath
+  hej: hello, hey
+  förlåt: sorry, I'm sorry, I am sorry
+  jag är tolv år: I'm 12, I am 12 years old`), []);
+check('a word that is right in one of the languages only is so there: "el niño" is a boy, "a child" is not', [
+  ...taken('es', 'fran', 'el niño: barn, pojke\n la garganta: hals').map(x => x.split(':')[0]), ...taken('en', 'fran', 'child: pojke'), ...taken('es', 'fran', 'el gorro: hatt')],
+['la garganta', 'child: pojke', 'el gorro: hatt']);
+check('another word of the theme is still another word', taken('en', 'fran', 'cake: kaka\n sorry: ursäkta\n sea: sjö\n sad: arg'), ['cake: kaka', 'sorry: ursäkta', 'sea: sjö', 'sad: arg']);
+
+// --- a slash that belongs to the word, and answers that are signs --------------------------------
+const pairs = text => W.parseList(text).words;
+const own = (line, dir = 'till', l = 'en') => W.cardsFor({ id: 'l1', list: true, words: pairs(line) }, l, dir)[0];
+const ofList = (line, typed, dir) => W.judge(own(line, dir), typed).verdict;
+check('a slash stands between two answers, but not in a speed, a fraction or a date', pairs('mamma = mum/mom\nen/ett = a/an\nkm i timmen = km/h\nen halv = 1/2\njulafton = 24/12\noch/eller = and/or\nhalv = 1/2 / half'),
+  [['mamma', 'mum|mom'], ['en|ett', 'a|an'], ['km i timmen', 'km/h'], ['en halv', '1/2'], ['julafton', '24/12'], ['och/eller', 'and/or'], ['halv', '1/2|half']]);
+check('such a word is asked whole', [own('fart = km/h').answer, ofList('fart = km/h', 'km/h'), ofList('fart = km/h', 'km / h'), ofList('fart = km/h', 'km'), ofList('en halv = 1/2', '1/2')],
+  ['km/h', 'right', 'right', 'wrong', 'right']);
+check('and comes back out of the editor as it went in', ['fart = km/h', 'halv = 1/2 / half', 'mamma = mum / mom'].map(t => W.listText(pairs(t))), ['fart = km/h', 'halv = 1/2 / half', 'mamma = mum / mom']);
+const kmOrH = W.cardsFor({ id: 'l1', list: true, words: [['fart', 'km|h']] }, 'en', 'till')[0];
+check('several right answers with a slash between are right, and with a wrong one among them are not',
+  [['mum/mom'], ['mom / mum'], ['mum/dad'], ['mum/']].map(([t]) => ofList('mamma = mum / mom', t)).concat(W.judge(kmOrH, 'km/h').verdict), ['right', 'right', 'wrong', 'right', 'right']);
+check('so is the whole of a word with a slash in it', ['mormor / farmor', 'mormor/farmor', 'farmor'].map(t => W.judge(cards.en.familj.fran.find(c => c.answer === 'mormor / farmor'), t).verdict), ['right', 'right', 'right']);
+check('an alternative that is empty is none', [pairs('mamma = / mom\nhund / = dog'), own('mamma = / mom').answer, ofList('mamma = / mom', 'mom')], [[['mamma', 'mom'], ['hund', 'dog']], 'mom', 'right']);
+check('a semicolon between words in the answer stands between two answers, and in a sentence it does not', pairs('hund = dog; hound\nhund; dog; hound\nhej = hello there; how are you doing'),
+  [['hund', 'dog|hound'], ['hund', 'dog|hound'], ['hej', 'hello there; how are you doing']]);
+check('an answer that is a sign is read as it is', [['!', '!'], ['!', '?'], ['!', ' '], ['?!', '? !'], ['+', '+']].map(([x, t]) => ofList(`tecken = ${x}`, t)), ['right', 'wrong', 'empty', 'right', 'right']);
+check('but a sign is no answer to a word', ofList('hund = dog', '!'), 'empty');
+check('of four signs to choose from all four are there', W.options(own('a = !'), W.cardsFor({ id: 'l1', list: true, words: [['a', '!'], ['b', '?'], ['c', ';'], ['d', ':']] }, 'en', 'till'), rnd).sort(), ['!', ':', ';', '?']);
+check('a word is asked from its picture, whichever way is chosen', ['till', 'fran'].flatMap(dir => ['🐶 = dog', 'hund = 🐶', 'hund 🐶 = dog'].map(l => own(l, dir)).map(c => `${c.front.text}-${c.answer}`)),
+  ['🐶-dog', '🐶-hund', 'hund-dog', '🐶-dog', '🐶-hund', 'dog-hund']);
+const picturesOnly = W.wordbook([{ id: 'l1', list: true, words: [['hund', '🐶'], ['🐱', 'cat'], ['katt', 'cat']] }], 'en');
+check('and is found as the word it is', [picturesOnly.sv.get('katt').map(e => e.text), picturesOnly.x.get('cat').map(e => e.text)], [['cat'], ['🐱', 'katt']]);
+check('how a word is pronounced need not be written, and is not read out', ['dog', 'dog dɒg', 'cat'].map(t => ofList('hund = dog [dɒg]', t)).concat(own('hund = dog [dɒg]').say, W.hint(own('hund = dog [dɒg]'))),
+  ['right', 'right', 'wrong', 'dog', tip('d__')]);
+check('a gap written with three dots is a gap', ['my name is Kim', 'my name'].map(t => ofList('jag heter ... = my name is ...', t)), ['right', 'wrong']);
+
+// --- a colon in a word, and a numbered list turned round --------------------------------------------
+check('the colon of an ending does not split the line where something else can', pairs("EU:s flagga - the EU flag\nTV:n: the TV\nUSA:s president; the president of the US\nhund: dog"),
+  [['EU:s flagga', 'the EU flag'], ['TV:n', 'the TV'], ['USA:s president', 'the president of the US'], ['hund', 'dog']]);
+check('and does where nothing else can', pairs('hund:en'), [['hund', 'en']]);
+check('a numbered list turned round has no numbers among its words', W.swapList('1. dog = hund\n2. cat = katt\n\n3. cow = ko'), 'hund = dog\nkatt = cat\n\nko = cow');
+check('and figures that are no numbers of a list stay', W.swapList('3 apples = 3 äpplen\n5 bananas = 5 bananer'), '3 äpplen = 3 apples\n5 bananer = 5 bananas');
+
+// --- verbs as the card writes them ------------------------------------------------------------------
+const verb = (base, typed) => W.judge(cards.en.irr1.till.concat(cards.en.irr2.till, cards.en.irr3.till).find(c => c.base === base), typed).verdict;
+const several = ['irr1', 'irr2', 'irr3'].flatMap(id => cards.en[id].till).filter(c => c.past.length > 1 || c.part.length > 1);
+check('all the forms of a verb that has several, as its card writes them', [several.length > 2, several.filter(c => W.judge(c, c.full).verdict !== 'right' || W.judge(c, `${c.past.join('/')} ${c.part.join('/')}`).verdict !== 'right').map(c => c.base)], [true, []]);
+check('with a letter wrong it is nearly right, and the other way about it is wrong', [verb('be', 'was/were ben'), verb('go', 'gone went'), verb('go', 'went gone')], ['almost', 'wrong', 'right']);
+check('each row of a verb in six persons says which person it is', cards.es.konj1.till.slice(0, 6).map(c => c.who), ['jag', 'du', 'han / hon', 'vi', 'ni', 'de']);
 
 console.log(`\n${checks - failures.length} of ${checks} checks passed.`);
 process.exit(failures.length ? 1 : 0);

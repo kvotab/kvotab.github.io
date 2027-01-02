@@ -821,7 +821,9 @@ const FC_ROUND = (() => {
     $('fc-hint').hidden = false;
     P.sound('hint');
     renderActions();
-    if (typing(rc)) $('fc-input').focus({ preventScroll: true });
+    /* The tip is given once, and its button can be pressed no more: on to what answers. */
+    const on = typing(rc) ? $('fc-input') : rc.mode === 'valj' ? $('fc-choices').querySelector('button') : $('fc-flip');
+    on.focus({ preventScroll: true });
   }
 
   /* ── After the round ─────────────────────────────────────────────────── */

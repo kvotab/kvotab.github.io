@@ -205,5 +205,11 @@ const twiceSame = (text, n) => { const name = clean(stored({ p1: person(text) })
 check('a text that is cut at a space, or in the middle of an emoji, is whole and the same when it is looked at again', [`${'x'.repeat(29)} y`, `${'x'.repeat(29)}\u{1F600}`].map(s => twiceSame(s, 30)), Array(2).fill([true, true, true, false]));
 check('no word is missed more often than it is asked', clean(stored({ p1: person('x', { facts: { a: fact(2, 5, 1, '2026-12-01') } }) })).profiles.p1.facts.a.w, 2);
 
+check('an answer that is empty goes, and a pair with nothing left on one side',
+  clean(stored({ p1: person('Kim') }, { lists: [{ id: 'l1', name: 'V 1', lang: 'en', words: [['mamma', '|mom'], ['pappa | far', 'dad||father'], ['hund', '|'], [' ', 'cat'], ['ko', 7], ['get', 'goat']] }] })).lists[0].words,
+  [['mamma', 'mom'], ['pappa|far', 'dad|father'], ['get', 'goat']]);
+check('and pairs that go take no room from those that stay',
+  T.cleanList({ name: 'V 1', lang: 'en', words: [...Array.from({ length: 5 }, () => ['tom', '|']), ...Array.from({ length: 205 }, (_, i) => [`ord ${i}`, `word ${i}`])] }).words.map(w => w[0]).filter((_, i) => i % 199 === 0), ['ord 0', 'ord 199']);
+
 console.log(`\n${checks - failures.length} of ${checks} checks passed.`);
 process.exitCode = failures.length ? 1 : 0;

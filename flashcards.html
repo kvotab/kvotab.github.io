@@ -56,19 +56,19 @@
 <div class="content wk-scroll" id="fc-scroll">
 <main class="wk">
 
-  <!-- A list somebody shared: offered, never added unasked. -->
-  <div class="wk-panel fc-import" id="fc-import" hidden>
-    <p class="fc-import-text" id="fc-import-text"></p>
-    <details class="fc-import-words"><summary>Titta på orden</summary><ul id="fc-import-words"></ul></details>
-    <div class="fc-row">
-      <button type="button" class="wk-btn wk-btn-go" data-on-click="fc:importYes">Lägg till i Mina glosor</button>
-      <button type="button" class="wk-btn" id="fc-import-replace" data-on-click="fc:importReplace" hidden></button>
-      <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:importNo">Nej tack</button>
-    </div>
-  </div>
-
   <!-- ── Choosing the words ─────────────────────────────────────────────── -->
   <section id="fc-home" class="wk-view" aria-labelledby="fc-home-title" tabindex="-1">
+    <!-- A list somebody shared: offered, never added unasked. -->
+    <div class="wk-panel fc-import" id="fc-import" hidden>
+      <p class="fc-import-text" id="fc-import-text"></p>
+      <details class="fc-import-words"><summary>Titta på orden</summary><ul id="fc-import-words"></ul></details>
+      <div class="fc-row">
+        <button type="button" class="wk-btn wk-btn-go" data-on-click="fc:importYes">Lägg till i Mina glosor</button>
+        <button type="button" class="wk-btn" id="fc-import-replace" data-on-click="fc:importReplace" hidden></button>
+        <button type="button" class="wk-btn wk-btn-quiet" data-on-click="fc:importNo">Nej tack</button>
+      </div>
+    </div>
+
     <div class="wk-intro">
       <!-- The page bar. The kvot mark, the title and the theme switch stand in
            for the site's header and footer where those are not shown: on a
@@ -366,7 +366,8 @@
         <h3>Egna glosor</h3>
         <p>
           Har du fått glosor i skolan? Tryck på <i>Ny lista</i> och skriv eller klistra in dem, ett par på varje rad.
-          Duger två svar sätter du snedstreck mellan dem: <i>mamma = mum / mom</i>. En emoji på raden blir ordets bild.
+          Duger två svar sätter du snedstreck mellan dem: <i>mamma = mum / mom</i>. I <i>km/h</i> och <i>1/2</i> hör snedstrecket
+          till ordet. En emoji på raden blir ordets bild. En lista har plats för 200 ord.
           Slutar du innan du har sparat finns det du skrev kvar nästa gång.
         </p>
         <p>
@@ -603,19 +604,19 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
 <script src="./flashcards/js/flashcards-spell.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards-words.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-words.js?v=20270102"></script>
 <script src="./flashcards/js/flashcards-voices.js?v=20261222"></script>
 <script src="./winnetkakort/js/winnetkakort-sound.js?v=20260930c"></script>
 <script src="./winnetkakort/js/card-looks.js?v=20260930"></script>
-<script src="./flashcards/js/flashcards-store.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-store.js?v=20270102"></script>
 <script src="./flashcards/js/flashcards-photo.js?v=20261017"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./flashcards/js/flashcards-study.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-study.js?v=20270102"></script>
 <script src="./flashcards/js/flashcards-quiz.js?v=20261225"></script>
-<script src="./flashcards/js/flashcards-round.js?v=20261225"></script>
-<script src="./flashcards/js/flashcards-lists.js?v=20261225"></script>
-<script src="./flashcards/js/flashcards-print.js?v=20261222"></script>
-<script src="./flashcards/js/flashcards.js?v=20261225"></script>
+<script src="./flashcards/js/flashcards-round.js?v=20270102"></script>
+<script src="./flashcards/js/flashcards-lists.js?v=20270102"></script>
+<script src="./flashcards/js/flashcards-print.js?v=20270102"></script>
+<script src="./flashcards/js/flashcards.js?v=20270102"></script>
 <script src="./family/js/family-merge.js?v=20261225"></script>
 <script src="./family/js/family-lock.js?v=20261225"></script>
 <script src="./family/js/family-sync.js?v=20261225"></script>

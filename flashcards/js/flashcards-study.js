@@ -28,8 +28,9 @@ const FC_STUDY = (() => {
   const list = () => P.$('fc-study-list');
   const row = i => list().querySelector(`.fc-study-row[data-i="${i}"]`);
 
-  /* Swedish first, whichever way the cards ask. */
+  /* Swedish first, whichever way the cards ask. Of a verb in six persons each row says which it is: "vara (jag)". */
   function sides(c) {
+    if (c.who) return { sv: `${c.sub} (${c.who})`, x: c.say };
     if (c.kind !== 'word') return { sv: c.sub || c.front.text, x: c.kind === 'forms' ? c.full : c.kind === 'konj' && c.dir === 'plural' ? `${c.front.text} – ${c.answer}` : c.say };
     return c.dir === 'till' ? { sv: c.front.text, x: c.answer } : { sv: c.answer, x: c.front.text };
   }
@@ -67,6 +68,9 @@ const FC_STUDY = (() => {
     bar();
   }
 
+  /* What is read out of the Swedish side: of "mormor / farmor" and of "han / hon" the first. */
+  const aloud = c => (c.who ? `${c.who.split(' / ')[0]}, ${c.sub}` : sides(c).sv.split(' / ')[0]);
+
   function bar() {
     for (const b of document.querySelectorAll('#fc-study [data-cover]')) b.setAttribute('aria-pressed', String(b.dataset.cover === cover));
     const speaks = cards.some(c => P.canSpeak(c.lang));
@@ -98,6 +102,7 @@ const FC_STUDY = (() => {
     P.$('fc-study-title').textContent = `Titta på orden · ${title}`;
     draw();
     P.showView('study');
+    P.$('fc-study-title').focus({ preventScroll: true });
   }
 
   /* ── Pressing a row, and covering a side ─────────────────────────────── */
@@ -140,7 +145,7 @@ const FC_STUDY = (() => {
       for (const other of list().querySelectorAll('[data-reading]')) delete other.dataset.reading;
       if (li) { li.dataset.reading = ''; li.scrollIntoView({ block: 'nearest' }); }
       if (swedish) {
-        await read(sides(c).sv.split(' / ')[0], 'sv');
+        await read(aloud(c), 'sv');
         /* Time to say it oneself first: longer when the words are covered. */
         if (reading === run) await wait(cover ? 2200 : 700);
       }
@@ -170,10 +175,10 @@ const FC_STUDY = (() => {
     if (some.length) P.startRound(ids, { ...(gone || some.length < cards.length ? { pool: some } : {}), ...(gone ? { title } : {}) });
   }
 
-  /* The words ticked, as they are written in the editor. */
+  /* The words ticked, as they are written in the editor, each with the picture that its own list gave it. */
   function saveAsList() {
     stop();
-    const words = chosen().filter(c => c.kind === 'word').map(c => [c.word.sv, c.word[c.lang]]);
+    const words = chosen().filter(c => c.kind === 'word').map(c => [c.word.own ? `${c.word.sv} ${c.word.own}` : c.word.sv, c.word[c.lang]]);
     if (!words.length) return;
     P.showView('home');
     P.openEditor(null, words);

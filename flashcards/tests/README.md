@@ -13,7 +13,7 @@ tests them on both pages.
 
     node flashcards/tests/test-words.js
 
-No page and no browser; exits 0 when all 194 checks pass. It checks that:
+No page and no browser; exits 0 when all 222 checks pass. It checks that:
 
 - **The themes hold what they should.** There are five groups in each
   language, and the grammar belongs to its language: irregular verbs and
@@ -27,7 +27,14 @@ No page and no browser; exits 0 when all 194 checks pass. It checks that:
 - **An answer is judged the way a teacher would.**
   - Case, punctuation and apostrophes don't matter. "a", "the", "to", "en",
     "ett" and "att" may come along. Every alternative counts, and so does
-    each side of " / ". What stands in brackets may be left out.
+    each side of " / ", and several of them at once with a slash between
+    ("mum/mom"). What stands in brackets may be left out, as how a word is
+    pronounced ("dog [dɒg]").
+  - Every other way to write or say a word of the themes that a child could
+    be expected to use is right: *idag* for *i dag*, *gilla* for *tycka om*,
+    *doktor*, *throat*, *children*. A word that is right in one of the
+    languages only ("el niño" is a boy) is right there and not in the other.
+  - An answer that is a sign ("utropstecken = !") is read as it is.
   - "monday" is right, with a note on how Monday is written. A list out of
     a word processor may begin every word with a capital ("Hund = Dog"):
     there the note comes only for words that always have one. *color* for
@@ -44,17 +51,24 @@ No page and no browser; exits 0 when all 194 checks pass. It checks that:
   - A phrase with a gap ("jag heter …") takes the child's own name.
 - **Which letters were wrong** are found against the answer that is nearest.
 - **The grammar cards** accept the forms however they are typed ("went,
-  gone", "go went gone", "was/were been"). *El/la* accepts the article
+  gone", "go went gone", "was/were been"), also as the card writes them
+  where there are several ("showed – shown/showed"). *El/la* accepts the article
   alone or with its noun, and a verb form may come with its pronoun.
-- **Hints, choices and words to build.** No hint is the whole answer. In every
+- **Hints, choices and words to build.** No hint is the whole answer, not of a
+  number in figures or a word of one letter either, and a sign before a word
+  ("¿qué") does not count as its first letter. In every
   pile, exactly one of the four options is right, never two (*tú* and *tu*
   are never both there), and it may stand in any of the four places. A list
   of two words gets the others from the themes. Built in the right order, a
   word is its own right answer, in every theme.
 - **Lists of one's own are read the way teachers write them.** Any of
   `=`, `-`, `–`, `;`, `:` or a tab separates the words, and a line without
-  a pair is reported with its number. The colon of `12:30` or `1:a` separates
-  nothing. The numbers of a numbered list
+  a pair is reported with its number, and told from one that lacks a word. The
+  colon of `12:30` or `1:a` separates nothing, nor does that of `EU:s` where
+  something else can. A slash is between two answers, but not in `km/h`, `1/2`
+  or `and/or`, which come back out of the editor as they went in; an answer
+  that is empty is none; `dog; hound` is two. More than 200 words are not
+  taken, and it is told which lines they are on. The numbers of a numbered list
   (`1 `, `1.`, `1)`, `(1)`, `1:`, a number and a tab) are no part of the
   words, but a number that is the word stays (`20 = twenty`), and numbers
   that do not count one by one are words too. An assignment pasted from
@@ -62,9 +76,10 @@ No page and no browser; exits 0 when all 194 checks pass. It checks that:
   tells what to do and the numbers, and the week in the heading
   (`v 42`, `vecka 7`) names the list; above a list without numbers, a
   short line that is no pair stays (a pair with its separator missing). A
-  list written the other way round is turned line by line, and nothing in
-  the new first word reads as a separator. Words with a comma between them
-  are asked about. An emoji is the word's picture. A shared link carries the
+  list written the other way round is turned line by line, without the numbers
+  it may have, and nothing in the new first word reads as a separator. Words with a comma between them
+  are asked about. An emoji is the word's picture, and a word that is nothing
+  but a picture is the question, whichever way the cards ask. A shared link carries the
   list (åäö and ñ included) and nothing else: a hostile link is cut down to
   text of a sane size.
 - **Leitner's boxes.** A word right the first time is known (box 3), a
@@ -98,12 +113,13 @@ Spelling and voices, without a page; exits 0 when all 57 checks pass:
 
     node flashcards/tests/test-store.js
 
-What is kept, without a page; exits 0 when all 65 checks pass:
+What is kept, without a page; exits 0 when all 67 checks pass:
 
 - **On its way in** everything is checked: settings, people, words, days,
   lists, a list being written, and a round or a test to go on with, which is
   dropped when it does not add up. Of the tests that are marked it is known when
-  the last ten were begun. The maps have no prototype.
+  the last ten were begun. The maps have no prototype. An answer that is empty
+  goes, and a pair with nothing on one side, and take no room from the others.
 - **The days**: the last seven, and how many in a row, across New Year and the
   change to summer time.
 - **The copy in a file** comes back as it was. Put together with what is there,
@@ -173,7 +189,7 @@ run at once: six, or `FC_AT_ONCE`. The test waits for what is to happen and
 never for a length of time; on a machine at work `FC_PATIENCE=90` lets a thing
 take 90 s instead of 30. Speech is a stand-in with the voices a part wants, so
 nothing is heard. With `FC_SHOTS=<folder>` pictures and the printed PDFs are
-saved there. It exits 0 when all 5,057 checks pass. Every part also checks that
+saved there. It exits 0 when all 5,131 checks pass. Every part also checks that
 there were no script errors, nothing on the console and no box of the
 browser's own.
 
@@ -184,6 +200,7 @@ browser's own.
 | `search` | a word or a theme found from either language, read out, its theme chosen; nothing found; Escape |
 | `write`, `miss`, `due` | a round written, every word right; nearly right, another word, nothing like it, nothing at all; the missed ones again, and "Dags att repetera" |
 | `some-at-a-time` | a pile larger than a round: what needs practice first, and then what is left |
+| `tips` | the hint for a number in figures and for a question in Spanish, and where the keyboard is after it in each way to answer |
 | `helped`, `fair` | the hint, "Räkna som rätt", an answer added to a list; answers that are right though not the ones on the card |
 | `other-way`, `among-four`, `turn`, `listen`, `build` | from English to Swedish and mixed, and the four other ways to answer |
 | `moving` | a card that comes, turns and goes to its pile, held still on the way: the side that is up is the one that is seen |
@@ -194,9 +211,14 @@ browser's own.
 | `two-tabs` | the page open twice, as after a link with a list: neither tab puts back what the other has changed, not even one that was asleep and has not been told of it, and a name written for somebody who has been taken away is not given to somebody else |
 | `quiz`, `quiz-left` | a test: Enter and the arrows, a word without an answer, marking, practising what was missed; left and gone on with, also after another one that was only looked at |
 | `study`, `read-aloud`, `study-bar` | looking at the words first: covering a side, all of it read out, choosing some, a list made of them, and the bar that stays |
+| `persons` | verbs in six persons, each row with its own, on the screen and read out; a list made of a list, with the pictures that were its own |
 | `voices`, `no-voice` | which voice reads, choosing another; a browser that has none |
 | `lists`, `draft`, `paste` | writing, changing and removing a list; what is written kept while it is written, and thrown away by *Avbryt* alone; the example in an empty box in the language of the list; an assignment pasted in |
+| `odd-words` | a list with a slash, a sign, a picture or how a word is pronounced in it: each word answered, both ways round, and back in the editor as it was written |
+| `overfull` | a list of 213 words: what has no room is told, marked and not thrown away |
 | `share`, `hostile-link` | a list in a link and a QR code, opened by somebody else, in an open page, twice, or in place of one's own; a link made to do harm |
+| `offer-waits` | a list in a link that is not answered at once is not in the way of a round, and is there again afterwards; a link that a full stop has come along with |
+| `keys-go-on` | every button that is gone once it is pressed: where the keyboard is then |
 | `people`, `file`, `storage` | several who practise, and no field that Safari would take for one with a person's name, and offer a contact for; everything saved to a file and read in elsewhere; storage that is broken or not the page's own |
 | `printing` | cards (four A4 pages, the backs mirrored), a list, a test with its key; black from a dark look too; no sentence cut off, on the lower rows that an iPhone prints either; no line so thin that an iPhone leaves it out |
 | `printed-page` | the browser's own command, in each view: the page as it is, without what is only there to be pressed or the room that is kept for a phone's keyboard, and not the sheet that was made last; a double click on what is to be printed prints it once, and the sheet is there as long as a phone may be reading it |
@@ -279,7 +301,7 @@ less motion, a script that is there before the page, or an audio that runs
 (`two-tabs`, `printing`, `printed-page`, `full-window`, `viewport`, `sounds`,
 `sounds-each`).
 `FC_AT_ONCE` (three by default), `FC_PATIENCE` and `FC_SHOTS` are as for
-test-ui.py. It exits 0 when all 4,961 checks pass.
+test-ui.py. It exits 0 when all 5,034 checks pass.
 
 A picture taken there shows a card with its front up under its back, mirrored:
 that is how the engine takes pictures, and not what is seen.
@@ -338,7 +360,7 @@ would be. Exits 0 when all 57 checks pass. It checks that:
 
 The page reading pictures, with the same server and Chrome as test-ui.py
 (`FC_HTTP_PORT`, `FC_CDP_PORT`). It needs the network: the page fetches
-the reader from jsDelivr. Exits 0 when all 60 checks pass, in about a
+the reader from jsDelivr. Exits 0 when all 62 checks pass, in about a
 minute and a half. With `FC_SHOTS=<folder>` it saves screenshots and the pictures.
 
 The pictures are made by the test: thirteen sheets laid out the ways

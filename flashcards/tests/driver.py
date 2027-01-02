@@ -127,7 +127,10 @@ class Page:
         future = asyncio.get_event_loop().create_future()
         self.pending[i] = future
         await self.ws.send(json.dumps(msg))
-        reply = await asyncio.wait_for(future, ANSWERS)
+        try:
+            reply = await asyncio.wait_for(future, ANSWERS)
+        except asyncio.TimeoutError:
+            raise TimeoutError(f'{method} was not answered in {ANSWERS:.0f} s: {json.dumps(params)[:160]}') from None
         if 'error' in reply:
             raise RuntimeError(f"{method}: {reply['error'].get('message')}")
         return reply['result']
@@ -406,6 +409,14 @@ class Page:
         await self.view('summary')
 
     async def home(self):
+        """Back to the themes. A card that is answered may go on by itself at any moment, and the last one to the summary: then
+        the button is pressed in the page itself, or on a computer with much to do it is gone before the press gets there."""
+        if await self.ev("""(() => {
+          const { view, round } = FC.inspect();
+          if (view !== 'practice' || !round || round.phase !== 'feedback') return false;
+          document.querySelector('#fc-practice [data-on-click="fc:quit"]').click();
+          return true; })()"""):
+            return await self.view('home')
         await self.press({'practice': '#fc-practice [data-on-click="fc:quit"]', 'quiz': '#fc-quiz [data-on-click="fc:quit"]',
                           'study': '#fc-study [data-on-click="fc:home"]', 'summary': '#fc-sum-actions [data-on-click="fc:home"]'}[await self.state('view')])
         await self.view('home')

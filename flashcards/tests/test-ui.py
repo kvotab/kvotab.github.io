@@ -1032,7 +1032,7 @@ async def quiz_left(p, check):
     await p.choose('farger', 'husdjur', 'familj')
     await p.press('text=Förhör')
     await p.view('quiz')
-    of = await p.ev("['farger', 'husdjur', 'familj'].reduce((n, id) => n + FC_WORDS.topicsFor('en').flatMap(g => g.topics).find(t => t.id === id).words.length, 0)")
+    of = await p.ev("['farger', 'husdjur', 'familj'].reduce((n, id) => n + FC_WORDS.topicsFor('en').flatMap(g => g.topics).find(t => t.id === id).words.filter(w => w.en).length, 0)")
     check('at most forty at a time', [await p.text('#fc-quiz-meta'), await p.ev("document.querySelectorAll('.fc-quiz-in').length")], [f'40 av {of} ord', 40])
     await p.home()
     check('a test nothing was written in is not kept, and does not take the place of the one that was left', [await p.text('#fc-open-text'), (await p.ev(OPEN) or {}).get('typed')],
@@ -1330,6 +1330,9 @@ async def paste(p, check):
     check('English first is turned, and the page says so', [await p.ev(editor), (await p.notice() or '').split(',')[0]], [['fantastisk = amazing\nmästare = a champion\ntrevlig = pleasant', 'Vecka 41'], 'Engelska stod först'])
     await p.press('text=Byt plats på orden')
     check('Byt plats på orden turns it back', (await p.ev(editor))[0], 'amazing = fantastisk\na champion = mästare\npleasant = trevlig')
+    await p.write('#fc-list-text', '1. dog = hund\n2. cat = katt\n3. cow = ko')
+    await p.press('text=Byt plats på orden')
+    check('a numbered list typed in the box is turned without its numbers', (await p.ev(editor))[0], 'hund = dog\nkatt = cat\nko = cow')
 
 
 # A QR code read back: the picture as a camera would have it, for a browser that can read one.
@@ -1422,6 +1425,208 @@ async def hostile_link(p, check):
     check('a link with no list in it says so, and is dropped', [await p.shown('#fc-import'), await p.ev("location.hash"), await p.notice()], [False, '', 'Länken innehöll ingen lista som gick att läsa.'])
 
 
+# Where the keyboard is: the id of what has the focus, or which tile, button or choice it is; BODY when it is nowhere.
+FOCUS = "(e => e === document.body ? 'BODY' : e.id || e.dataset.set || (e.dataset.i !== undefined ? `no ${e.dataset.i}` : e.textContent.replace(/\\s+/g, ' ').trim()))(document.activeElement)"
+
+
+async def by_key(p, selector, key='Enter'):
+    """A button pressed by somebody who has no mouse. Gives back where the keyboard is then."""
+    await p.need(f'{selector} to press', f"(e => !!e && !e.disabled && e.checkVisibility())({driver.FIND}({json.dumps(selector)}))")
+    await p.ev(f"{driver.FIND}({json.dumps(selector)}).focus()")
+    await p.key(key)
+    return await p.ev(FOCUS)
+
+
+@part
+async def odd_words(p, check):
+    """Lists with words that have a slash, a sign, a picture or how they are pronounced in them."""
+    rows = [('fart', 'km/h'), ('halv', '1/2'), ('utropstecken', '!'), ('hund', 'dog [dɒg]'), ('mamma', '|mom'), ('katt', '🐱')]
+    await p.load(storage=store(lists=[words(*rows)]))
+    await p.begin('l1')
+    asked = {}
+    for _ in rows:
+        r = await p.state()
+        front, typed = await p.text('#fc-prompt .fc-prompt-text'), {'utropstecken': '!', 'hund': 'dog', '🐱': 'katt'}.get(r['front'])
+        said = await p.reply(typed or r['answer'])
+        asked[front] = [said['shown'], said['verdict'], said['feedback']]
+        await p.on(r['i'])
+    check('each can be answered right, whole, and the word is asked of its picture', asked,
+          {front: [shown, '✓ Rätt', 'Rätt!'] for front, shown in (('fart', 'km/h'), ('halv', '1/2'), ('utropstecken', '!'), ('hund', 'dog [dɒg]'), ('mamma', 'mom'), ('🐱', 'katt'))})
+    await p.view('summary')
+    await p.home()
+    await p.begin('l1', dir='fran')
+    keys = (await p.state())['keys']
+    check('the other way round too: from the picture to the word, and once', [len(keys), sum('|katt' in k for k in keys)], [6, 1])
+    await p.home()
+    await p.press('text=Ändra')
+    check('in the editor they are as they were written, without the slash that had nothing before it', await p.ev("document.getElementById('fc-list-text').value"),
+          'fart = km/h\nhalv = 1/2\nutropstecken = !\nhund = dog [dɒg]\nmamma = mom\nkatt = 🐱')
+    await p.write('#fc-list-text', 'EU:s flagga - the EU flag\nfart = km/h\nhund = dog; hound\nmamma = /')
+    check('what is read of them while they are written', await p.text('#fc-list-status'), '3 ord · rad 4 saknar ett av orden: ”mamma = /”')
+    await p.press('text=Spara listan')
+    check('and kept', await p.ev("FC.inspect().store.lists[0].words"), [['EU:s flagga', 'the EU flag'], ['fart', 'km/h'], ['hund', 'dog|hound']])
+    await p.set(dir='till', mode='skriv')
+    await p.press('#fc-start')
+    await p.phase('answer')
+    await p.until_card(lambda r: r['front'] == 'fart')
+    await p.reply('mph')
+    await p.press('#fc-count')
+    await p.press('#fc-add')
+    check('an answer added to a list', await p.ev("FC.inspect().store.lists[0].words[1]"), ['fart', 'km/h|mph'])
+    await p.load(storage=store(lists=[words(('i dag', 'today'), ('stor', 'big'), ('liten', 'small'), ('snö', 'snow'))], settings={'dir': 'fran', 'count': 0}))
+    await p.begin('tid')
+    await p.until_card(lambda r: r['front'] == 'today')
+    said = await p.reply('idag')
+    check('idag is as right as i dag', [said['verdict'], said['feedback']], ['✓ Rätt', 'Rätt!'])
+
+
+@part
+async def tips(p, check):
+    """Tips tells the beginning of an answer and never all of it, and the keyboard goes on from there."""
+    hint = "document.querySelector('#fc-hint:not([hidden]) .fc-hint-letters')?.textContent.replace(/\\u00a0/g, ' ')"
+    await p.load()
+    await p.begin('tal', dir='fran', count=0)
+    await p.until_card(lambda r: r['front'] == 'sixty')
+    await p.press('text=Tips')
+    check('a number in figures: the beginning of its word', [await p.ev(hint), await p.ev(FOCUS)], ['s _ _ _ _ _', 'fc-input'])
+    await p.home()
+    await p.load(storage=store(settings={'lang': 'es'}))
+    await p.begin('klockan')
+    await p.until_card(lambda r: r['answer'] == '¿qué hora es?')
+    await p.press('text=Tips')
+    check('a question in Spanish: the letter after its sign', await p.ev(hint), '¿ q _ _   h _ _ _   e _ ?')
+    await p.shot('tip-sign.png')
+    await p.load(storage=store(lists=[words(*FOUR)]))
+    await p.begin('l1', mode='valj')
+    check('among four: the keyboard goes on to the first of them', await by_key(p, 'text=Tips'), 'no 0')
+    await p.home()
+    await p.begin('l1', mode='vand')
+    check('a card to turn: to the button that turns it', await by_key(p, 'text=Tips'), 'fc-flip')
+    await p.key('Enter')
+    await p.phase('judge')
+
+
+@part
+async def overfull(p, check):
+    """A list of more words than there is room for."""
+    await p.load()
+    await p.press('text=＋ Ny lista')
+    await p.type('Hela boken')
+    lines = [f'ord{n} = word{n}' for n in range(1, 214)]
+    await p.write('#fc-list-text', '\n'.join(lines))
+    check('it says how many have no room, and from which line', await p.text('#fc-list-status'),
+          '200 ord · 13 ord får inte plats, från rad 201: en lista har högst 200. Lägg dem i en lista till.')
+    await p.shot('overfull.png')
+    await p.press('text=Spara listan')
+    box = "(e => [e.value.split('\\n').length, e.value.slice(e.selectionStart, e.selectionEnd)])(document.getElementById('fc-list-text'))"
+    check('it is not saved without them, and is told why', [await p.ev("FC.inspect().store.lists.length"), await p.shown('#fc-editor'), (await p.notice() or '').split(':')[0]], [0, True, 'Listan är inte sparad'])
+    check('and they are marked in the box, to be cut out', [await p.ev(box), await p.ev(FOCUS)], [[213, '\n'.join(lines[200:])], 'fc-list-text'])
+    await p.key('Backspace')
+    await p.need('them gone', "document.getElementById('fc-list-text').value.trim().split('\\n').length", 200)
+    check('then there is room', await p.text('#fc-list-status'), '200 ord')
+    await p.press('text=Spara listan')
+    check('and it is saved', await p.ev("FC.inspect().store.lists.map(l => l.words.length)"), [200])
+
+
+@part
+async def offer_waits(p, check):
+    """A list in a link that is not answered at once."""
+    await p.load()
+    link = await p.ev("'#glosor=' + FC_WORDS.encodeShare({ name: 'Vecka 12', lang: 'en', words: [['hund', 'dog'], ['katt', 'cat']] })")
+    small = {'width': 844, 'height': 390, 'touch': True}  # a phone on its side
+    await p.load(hash=link, **small)
+    check('it is offered', await p.shown('#fc-import'))
+    await p.begin('husdjur')
+    low = "(r => r.bottom <= innerHeight && r.top >= 0)(document.getElementById('fc-input').getBoundingClientRect())"
+    check('a round begun without an answer to it has the page to itself, the field in sight', [await p.shown('#fc-import'), await p.ev(low)], [False, True])
+    await p.shot('offer-in-a-round.png')
+    await p.home()
+    check('and it is there again when one comes back', [await p.shown('#fc-import'), await p.text('#fc-import-text')], [True, 'Någon har delat glosorna ”Vecka 12”: 2 ord på engelska.'])
+    for button, view in (('text=Titta först', 'study'), ('text=Förhör', 'quiz')):
+        await p.load(hash=link)
+        await p.choose('husdjur')
+        await p.press(button)
+        await p.view(view)
+        check(f'nor is it in the way in {view}', await p.shown('#fc-import'), False)
+    for after in ('.', ')', '%20', '%2C', '.)'):
+        await p.load(hash=link + after)
+        check(f'a link that {after} has come along with is read all the same', await p.text('#fc-import-text'), 'Någon har delat glosorna ”Vecka 12”: 2 ord på engelska.')
+    for broken in ('#glosor=', '#glosor=.', link[:40]):
+        await p.load(hash=broken)
+        check(f'one with no list left in it says so: {broken}', [await p.shown('#fc-import'), await p.ev('location.hash'), await p.notice()], [False, '', 'Länken innehöll ingen lista som gick att läsa.'])
+
+
+@part
+async def keys_go_on(p, check):
+    """What is pressed is gone afterwards, or cannot be pressed again: the keyboard goes on from where that leads."""
+    weeks = [words(*FOUR, name=f'Vecka {n}', id=f'l{n}') for n in range(1, 9)]
+    await p.load(storage=store(lists=weeks))
+    await p.choose('husdjur')
+    check('Rensa: to the tile that was chosen last', await by_key(p, '#fc-clear'), 'husdjur')
+    check('Visa alla listor: to the first that was not there', await by_key(p, 'text=Visa alla 8 listor'), 'l3')
+    await p.choose('l7')
+    await by_key(p, 'text=Ändra')
+    check('Avbryt: back to Ändra', [await by_key(p, '#fc-editor [data-on-click="fc:closeEditor"]'), await p.shown('#fc-editor')], ['Ändra', False])
+    await by_key(p, 'text=＋ Ny lista')
+    check('and to Ny lista', await by_key(p, '#fc-editor [data-on-click="fc:closeEditor"]'), '＋ Ny lista')
+    await by_key(p, 'text=＋ Ny lista')
+    await p.type('Vecka 9')
+    await p.write('#fc-list-text', 'stor = big, large')
+    check('Ja, byt kommatecknen: to Spara listan', await by_key(p, 'text=Ja, byt kommatecknen mot snedstreck'), 'fc-list-save')
+    await p.key('Enter')
+    check('Spara listan: to its tile', [await p.ev(FOCUS), await p.shown('#fc-editor')], ['l9', False])
+    await p.choose('l7')
+    await by_key(p, 'text=Ta bort')
+    check('Ta bort: to the list after it', [await by_key(p, 'text=Tryck igen för att ta bort'), await p.ev("FC.inspect().store.lists.length")], ['l6', 8])
+    await p.choose('husdjur')
+    check('Titta först: to the words', [await by_key(p, '#fc-study-btn'), await p.ev("FC.inspect().view")], ['fc-study-title', 'study'])
+    await p.home()
+    await p.load(storage=store(lists=[words(*FOUR)]))
+    await p.choose('l1')
+    await by_key(p, 'text=Ta bort')
+    check('the only list taken away: to Ny lista', await by_key(p, 'text=Tryck igen för att ta bort'), '＋ Ny lista')
+    link = await p.ev("'#glosor=' + FC_WORDS.encodeShare({ name: 'Vecka 12', lang: 'en', words: [['hund', 'dog']] })")
+    for button, goes in (('text=Lägg till i Mina glosor', 'l1'), ('text=Nej tack', 'fc-home')):
+        await p.load(hash=link)
+        check(f'{button[5:]}: to {goes}', await by_key(p, button), goes)
+    await p.load(storage=store(lists=[words(('hund', 'hound'))]), hash=link)
+    await by_key(p, '#fc-import-replace')
+    check('Byt ut min lista: to its tile', await by_key(p, '#fc-import-replace'), 'l1')
+    two = json.loads(store())
+    two['profiles']['p2'] = {**two['profiles']['p1'], 'name': 'Bo'}
+    await p.load(storage=json.dumps(two))
+    await p.ev("document.getElementById('fc-settings').open = true")
+    await by_key(p, '#fc-remove')
+    check('Ta bort somebody, and one is left: to Vem övar?', [await by_key(p, '#fc-remove'), await p.shown('#fc-remove')], ['fc-who', False])
+
+
+@part
+async def persons(p, check):
+    """Titta först with verbs in six persons, and with pictures of one's own."""
+    await p.load(storage=store(settings={'lang': 'es'}), voices="[...%s, { lang: 'sv-SE', name: 'Test Svenska', voiceURI: 'sv1' }]" % driver.VOICES)
+    await p.choose('konj1')
+    await p.press('text=Titta först')
+    rows = "[...document.querySelectorAll('.fc-study-row')].slice(0, 6).map(r => [r.querySelector('.fc-study-sv').textContent, r.querySelector('.fc-study-x').textContent])"
+    ser = list(zip(('jag', 'du', 'han / hon', 'vi', 'ni', 'de'), ('yo soy', 'tú eres', 'él es', 'nosotros somos', 'vosotros sois', 'ellos son')))
+    check('each row says which person it is', await p.ev(rows), [[f'vara ({who})', x] for who, x in ser])
+    await p.press('text=Täck spanska')
+    await p.shot('study-persons.png')
+    await p.press('text=▶ Läs upp alla')
+    check('and so it is read out', await p.until("window.__spoken.slice(0, 2).map(s => s.text)", ['jag, vara', 'yo soy']), ['jag, vara', 'yo soy'])
+    await p.press('text=■ Sluta läsa')
+    await p.load(storage=store(lists=[words(('pirat 🏴‍☠️', 'pirate'), ('hund', 'dog'), ('mamma|mor', 'mum 🦸'))]))
+    await p.choose('l1')
+    await p.press('text=Titta först')
+    await p.press('text=Välj ord')
+    await p.press('text=Spara som egen lista')
+    await p.view('home')
+    check("a list made of a list keeps the pictures that were its own, and a theme's needs none", await p.ev("document.getElementById('fc-list-text').value"), 'pirat 🏴‍☠️ = pirate\nhund = dog\nmamma / mor 🦸 = mum')
+    await p.press('text=Spara listan')
+    await p.choose('l2')
+    await p.press('text=Titta först')
+    check('so the words have them still', await p.ev("[...document.querySelectorAll('.fc-study-pic')].map(e => e.textContent)"), ['🏴‍☠️', '🐶', '🦸'])
+
+
 # ── Who practises, and what is kept ──────────────────────────────────────
 
 @part
@@ -1502,6 +1707,9 @@ async def file(p, check):
         names = "Object.values(FC.inspect().store.profiles).map(x => [x.name, Object.keys(x.facts).join()])"
         check('put together: both are there, and the list', [await p.ev(names), await p.ev("FC.inspect().store.lists.map(l => l.name)"), await p.notice()],
               [[['Kim', 'en|till|cat|katt'], ['Alva', 'en|till|dog|hund']], ['Vecka 12'], 'Filen är inläst: 1 person och 1 lista till.'])
+        check('the keyboard is where a file is chosen', await p.ev(FOCUS), 'fc-copy-file')
+        await p.files('#fc-copy-file', saved)
+        check('and so it is when nothing is to be done with one', await by_key(p, '#fc-copy-found [data-on-click="fc:copyNo"]'), 'fc-copy-file')
         writing = "[!document.getElementById('fc-editor').hidden, (FC.inspect().store.draft || {}).text]"
         check('and a list that is being written can be written on', await p.until(writing, [True, 'is = ice']), [True, 'is = ice'])
         await p.load(storage=there)
@@ -1547,12 +1755,14 @@ async def storage(p, check):
 
 # ── On paper ─────────────────────────────────────────────────────────────
 
-async def on_paper(p, how):
-    """What is printed, as the browser would print it: a PDF."""
+async def on_paper(p, how, pages=True):
+    """What is printed, as the browser would print it: a PDF, and how many pages of which sizes that is. Or only the sheet made."""
     await p.ev("window.__printed = 0; window.print = () => { window.__printed += 1; }")
     await p.press('text=Skriv ut …')
     await p.press(f'[data-print="{how}"]')
     await p.need('it printed', 'window.__printed', 1)
+    if not pages:
+        return None
     pdf = base64.b64decode((await p.call('Page.printToPDF', {'preferCSSPageSize': True, 'printBackground': False}))['data'])
     if SHOTS:
         with open(os.path.join(SHOTS, f'{how}.pdf'), 'wb') as f:
@@ -1604,6 +1814,14 @@ async def printing(p, check):
       return [out.length > 3, out.filter(([, w]) => w < 1)]; })()""")
     check('and no line thinner than a pixel, which an iPhone leaves out', thin, [True, []])
     await p.call('Emulation.setEmulatedMedia', {'media': ''})
+
+    await p.load(storage=store(lists=[words(('hund', '🐶'), ('🐱', 'cat'), ('fart', 'km/h'), ('mamma', 'mum|mom'))]))
+    await p.choose('l1', 'fraser')
+    await on_paper(p, 'lista', pages=False)
+    listed = dict(await p.ev("[...document.querySelectorAll('.fc-paper-list tbody tr')].map(tr => [...tr.children].map(td => td.textContent))"))
+    check('the list has the Swedish to the left where a word is asked from its picture too, and every right answer once, written one way',
+          [listed.get(k) for k in ('hund', '🐱', 'fart', 'mamma', 'jag är tolv år', 'förlåt')],
+          ['🐶', 'cat', 'km/h', 'mum / mom', "I'm twelve / I am twelve / I'm twelve years old / I am twelve years old", "sorry / I'm sorry / I am sorry"])
 
     # As long as a list takes them, one with a picture.
     long = (('Hur mår du i dag, min vän? Jag hoppas att allt är bra med dig och med familjen!', 'How are you feeling today, my friend? I hope that all is well with you and yours'),

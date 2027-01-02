@@ -91,7 +91,7 @@ const FC_WORDS = (() => {
           words: [
             w('röd', 'red', 'rojo', '#e53935'), w('blå', 'blue', 'azul', '#1e6fd9'), w('gul', 'yellow', 'amarillo', '#fdd835'),
             w('grön', 'green', 'verde', '#43a047'), w('svart', 'black', 'negro', '#212121'), w('vit', 'white', 'blanco', '#ffffff'),
-            w('rosa', 'pink', 'rosa', '#f48fb1'), w('lila', 'purple', 'morado|lila|violeta', '#8e44ad'),
+            w('rosa', 'pink', 'rosa', '#f48fb1'), w('lila', 'purple|violet', 'morado|lila|violeta', '#8e44ad'),
             w('orange', 'orange', 'naranja|anaranjado', '#fb8c00'), w('brun', 'brown', 'marrón|café', '#795548'),
             w('grå', 'grey|gray', 'gris', '#9e9e9e'),
           ],
@@ -102,7 +102,7 @@ const FC_WORDS = (() => {
           words: [
             w('hund', 'dog', 'el perro', '🐶'), w('katt', 'cat', 'el gato', '🐱'), w('häst', 'horse', 'el caballo', '🐴'),
             w('ko', 'cow', 'la vaca', '🐄'), w('gris', 'pig', 'el cerdo', '🐷'), w('får', 'sheep', 'la oveja', '🐑'),
-            w('höna', 'hen|chicken', 'la gallina', '🐔'), w('tupp', 'rooster|cock', 'el gallo', '🐓'), w('anka', 'duck', 'el pato', '🦆'),
+            w('höna', 'hen|chicken', 'la gallina', '🐔'), w('tupp', 'rooster|cock', 'el gallo', '🐓'), w('anka|and', 'duck', 'el pato', '🦆'),
             w('kanin', 'rabbit|bunny', 'el conejo', '🐰'), w('mus', 'mouse', 'el ratón', '🐭'), w('hamster', 'hamster', 'el hámster', '🐹'),
             w('fågel', 'bird', 'el pájaro', '🐦'), w('fisk', 'fish', 'el pez', '🐟'), w('get', 'goat', 'la cabra', '🐐'),
             w('sköldpadda', 'turtle|tortoise', 'la tortuga', '🐢'),
@@ -111,11 +111,12 @@ const FC_WORDS = (() => {
         {
           id: 'familj', title: 'Familjen',
           words: [
-            w('mamma', 'mum|mom|mother', 'la mamá|la madre', '👩'), w('pappa', 'dad|father', 'el papá|el padre', '👨'),
+            w('mamma|mor', 'mum|mom|mother|mummy|mommy', 'la mamá|la madre', '👩'), w('pappa|far', 'dad|father|daddy', 'el papá|el padre', '👨'),
             w('syster', 'sister', 'la hermana'), w('bror', 'brother', 'el hermano'),
             w('syskon', 'brothers and sisters|siblings', 'los hermanos'), w('mormor / farmor', 'grandmother|grandma|granny', 'la abuela', '👵'),
-            w('morfar / farfar', 'grandfather|grandpa', 'el abuelo', '👴'), w('föräldrar', 'parents', 'los padres'),
-            w('familj', 'family', 'la familia', '👪'), w('barn', 'child|kid', 'el niño|la niña', '🧒'), w('bebis', 'baby', 'el bebé', '👶'),
+            w('morfar / farfar', 'grandfather|grandpa|grandad|granddad', 'el abuelo', '👴'), w('föräldrar', 'parents', 'los padres'),
+            w('familj', 'family', 'la familia', '👪'), w('bebis|baby', 'baby', 'el bebé', '👶'),
+            w('barn', 'child|kid|children|kids', null, '🧒'), w('barn|pojke', null, 'el niño|la niña|los niños', '🧒'),
             w('kusin', 'cousin', 'el primo|la prima'), w('moster / faster', 'aunt', 'la tía'), w('morbror / farbror', 'uncle', 'el tío'),
             w('dotter', 'daughter', 'la hija'), w('son', 'son', 'el hijo'),
           ],
@@ -128,7 +129,7 @@ const FC_WORDS = (() => {
             w('hår', 'hair', 'el pelo|el cabello'), w('hand', 'hand', 'la mano', '✋'), w('arm', 'arm', 'el brazo', '💪'),
             w('ben', 'leg', 'la pierna', '🦵'), w('fot', 'foot', 'el pie', '🦶'), w('finger', 'finger', 'el dedo', '☝️'),
             w('knä', 'knee', 'la rodilla'), w('mage', 'stomach|tummy|belly', 'el estómago|la barriga|la tripa'),
-            w('rygg', 'back', 'la espalda'), w('hals', 'neck', 'el cuello'), w('axel', 'shoulder', 'el hombro'),
+            w('rygg', 'back', 'la espalda'), w('hals|nacke', 'neck|throat', 'el cuello|la garganta'), w('axel', 'shoulder', 'el hombro'),
             w('ansikte', 'face', 'la cara', '🙂'),
           ],
         },
@@ -137,10 +138,10 @@ const FC_WORDS = (() => {
           words: [
             w('tröja', 'sweater|jumper|pullover', 'el jersey|el suéter'), w('byxor', 'trousers|pants', 'los pantalones', '👖'),
             w('klänning', 'dress', 'el vestido', '👗'), w('kjol', 'skirt', 'la falda'), w('skor', 'shoes', 'los zapatos', '👞'),
-            w('strumpor', 'socks', 'los calcetines', '🧦'), w('mössa', 'hat|woolly hat|beanie', 'el gorro'),
+            w('strumpor', 'socks', 'los calcetines', '🧦'), w('mössa|hatt', 'hat|woolly hat|beanie', null), w('mössa', null, 'el gorro'),
             w('keps', 'cap', 'la gorra', '🧢'), w('jacka', 'jacket', 'la chaqueta', '🧥'),
-            w('vantar', 'mittens|gloves', 'las manoplas|los guantes', '🧤'), w('halsduk', 'scarf', 'la bufanda', '🧣'),
-            w('skjorta', 'shirt', 'la camisa', '👔'), w('t-shirt', 't-shirt|tee', 'la camiseta', '👕'),
+            w('vantar|handskar', 'mittens|gloves', 'las manoplas|los guantes', '🧤'), w('halsduk', 'scarf', 'la bufanda', '🧣'),
+            w('skjorta', 'shirt', 'la camisa', '👔'), w('t-shirt|t-tröja', 't-shirt|tee', 'la camiseta', '👕'),
             w('shorts', 'shorts', 'los pantalones cortos', '🩳'), w('stövlar', 'boots', 'las botas', '👢'),
             w('pyjamas', 'pyjamas|pajamas', 'el pijama'),
           ],
@@ -159,9 +160,9 @@ const FC_WORDS = (() => {
             w('ägg', 'egg', 'el huevo', '🥚'), w('kyckling', 'chicken', 'el pollo', '🍗'), w('kött', 'meat', 'la carne', '🥩'),
             w('ris', 'rice', 'el arroz', '🍚'), w('pasta', 'pasta', 'la pasta', '🍝'), w('soppa', 'soup', 'la sopa', '🍲'),
             w('glass', 'ice cream', 'el helado', '🍦'), w('tårta', 'cake', 'la tarta|el pastel', '🍰'),
-            w('kaka', 'biscuit|cookie', 'la galleta', '🍪'), w('godis', 'sweets|candy', 'los caramelos|los dulces|las golosinas', '🍬'),
+            w('kaka|kex|småkaka', 'biscuit|cookie', 'la galleta', '🍪'), w('godis|sötsaker|karameller', 'sweets|candy', 'los caramelos|los dulces|las golosinas', '🍬'),
             w('pizza', 'pizza', 'la pizza', '🍕'), w('frukost', 'breakfast', 'el desayuno'), w('lunch', 'lunch', 'el almuerzo|la comida'),
-            w('middag', 'dinner', 'la cena'), w('socker', 'sugar', 'el azúcar'), w('salt', 'salt', 'la sal', '🧂'),
+            w('middag|kvällsmat', 'dinner|supper', 'la cena'), w('socker', 'sugar', 'el azúcar'), w('salt', 'salt', 'la sal', '🧂'),
           ],
         },
         {
@@ -169,7 +170,7 @@ const FC_WORDS = (() => {
           words: [
             w('äpple', 'apple', 'la manzana', '🍎'), w('banan', 'banana', 'el plátano|la banana', '🍌'),
             w('apelsin', 'orange', 'la naranja', '🍊'), w('päron', 'pear', 'la pera', '🍐'), w('jordgubbe', 'strawberry', 'la fresa|la frutilla', '🍓'),
-            w('vindruva', 'grape', 'la uva', '🍇'), w('citron', 'lemon', 'el limón', '🍋'), w('melon', 'melon', 'el melón', '🍈'),
+            w('vindruva|druva', 'grape', 'la uva', '🍇'), w('citron', 'lemon', 'el limón', '🍋'), w('melon', 'melon', 'el melón', '🍈'),
             w('ananas', 'pineapple', 'la piña', '🍍'), w('körsbär', 'cherry', 'la cereza', '🍒'), w('tomat', 'tomato', 'el tomate', '🍅'),
             w('gurka', 'cucumber', 'el pepino', '🥒'), w('morot', 'carrot', 'la zanahoria', '🥕'), w('potatis', 'potato', 'la patata|la papa', '🥔'),
             w('lök', 'onion', 'la cebolla', '🧅'), w('sallad', 'lettuce|salad', 'la lechuga|la ensalada', '🥬'), w('majs', 'corn|maize', 'el maíz', '🌽'),
@@ -181,13 +182,13 @@ const FC_WORDS = (() => {
           words: [
             w('skola', 'school', 'la escuela|el colegio', '🏫'), w('lärare', 'teacher', 'el profesor|la profesora|el maestro|la maestra', '🧑‍🏫'),
             w('elev', 'pupil|student', 'el alumno|la alumna'), w('klassrum', 'classroom', 'la clase|el aula'),
-            w('blyertspenna', 'pencil', 'el lápiz', '✏️'), w('penna', 'pen', 'el bolígrafo|el boli', '🖊️'),
-            w('suddgummi', 'rubber|eraser', 'la goma|la goma de borrar'), w('linjal', 'ruler', 'la regla', '📏'),
+            w('blyertspenna', 'pencil', 'el lápiz', '✏️'), w('penna|kulspetspenna|bläckpenna', 'pen', 'el bolígrafo|el boli', '🖊️'),
+            w('suddgummi|sudd|radergummi', 'rubber|eraser', 'la goma|la goma de borrar'), w('linjal', 'ruler', 'la regla', '📏'),
             w('bok', 'book', 'el libro', '📕'), w('papper', 'paper', 'el papel', '📄'), w('sax', 'scissors', 'las tijeras', '✂️'),
             w('lim', 'glue', 'el pegamento'), w('ryggsäck / skolväska', 'backpack|schoolbag|rucksack|bag', 'la mochila', '🎒'),
-            w('bänk', 'desk', 'el pupitre|la mesa'), w('tavla', 'board|whiteboard|blackboard', 'la pizarra'),
-            w('dator', 'computer', 'el ordenador|la computadora', '💻'), w('rast', 'break|breaktime|recess|playtime', 'el recreo'),
-            w('läxa', 'homework', 'los deberes|la tarea'), w('lektion', 'lesson', 'la clase|la lección'),
+            w('bänk|skolbänk|skrivbord', 'desk', 'el pupitre|la mesa'), w('tavla', 'board|whiteboard|blackboard', 'la pizarra'),
+            w('dator', 'computer|PC', 'el ordenador|la computadora', '💻'), w('rast|paus', 'break|breaktime|recess|playtime', 'el recreo'),
+            w('läxa|läxor', 'homework', 'los deberes|la tarea'), w('lektion', 'lesson|class', 'la clase|la lección'),
           ],
         },
         {
@@ -198,9 +199,9 @@ const FC_WORDS = (() => {
             w('badrum', 'bathroom', 'el cuarto de baño|el baño', '🛁'), w('vardagsrum', 'living room|sitting room|lounge', 'el salón|la sala de estar'),
             w('dörr', 'door', 'la puerta', '🚪'), w('fönster', 'window', 'la ventana', '🪟'), w('bord', 'table', 'la mesa'),
             w('stol', 'chair', 'la silla', '🪑'), w('säng', 'bed', 'la cama', '🛏️'), w('soffa', 'sofa|couch', 'el sofá', '🛋️'),
-            w('lampa', 'lamp|light', 'la lámpara', '💡'), w('kylskåp', 'fridge|refrigerator', 'la nevera|el frigorífico|el refrigerador'),
-            w('trappa', 'stairs|staircase', 'la escalera'), w('golv', 'floor', 'el suelo'), w('tak', 'roof|ceiling', 'el techo|el tejado'),
-            w('toalett', 'toilet', 'el váter|el inodoro', '🚽'), w('trädgård', 'garden|yard', 'el jardín', '🌷'),
+            w('lampa', 'lamp|light', 'la lámpara', '💡'), w('kylskåp|kyl', 'fridge|refrigerator', 'la nevera|el frigorífico|el refrigerador'),
+            w('trappa|trappor', 'stairs|staircase', 'la escalera'), w('golv', 'floor', 'el suelo'), w('tak', 'roof|ceiling', 'el techo|el tejado'),
+            w('toalett|toa', 'toilet', 'el váter|el inodoro', '🚽'), w('trädgård', 'garden|yard', 'el jardín', '🌷'),
           ],
         },
         {
@@ -224,26 +225,26 @@ const FC_WORDS = (() => {
           id: 'tid', title: 'I dag, i morgon och ibland',
           words: [
             w('dag', 'day', 'el día'), w('vecka', 'week', 'la semana'), w('månad', 'month', 'el mes'), w('år', 'year', 'el año'),
-            w('timme', 'hour', 'la hora'), w('minut', 'minute', 'el minuto'), w('helg', 'weekend', 'el fin de semana'),
-            w('i dag', 'today', 'hoy'), w('i morgon', 'tomorrow', 'mañana'), w('i går', 'yesterday', 'ayer'),
+            w('timme|timma', 'hour', 'la hora'), w('minut', 'minute', 'el minuto'), w('helg|veckoslut', 'weekend', 'el fin de semana'),
+            w('i dag|idag', 'today', 'hoy'), w('i morgon|imorgon', 'tomorrow', 'mañana'), w('i går|igår', 'yesterday', 'ayer'),
             w('morgon', 'morning', 'la mañana', '🌅'), w('eftermiddag', 'afternoon', 'la tarde'), w('kväll', 'evening', 'la noche|la tarde'),
-            w('natt', 'night', 'la noche', '🌃'), w('nu', 'now', 'ahora'), w('sedan', 'then|later|afterwards', 'luego|después'),
-            w('snart', 'soon', 'pronto'), w('tidigt', 'early', 'temprano|pronto'), w('sent', 'late', 'tarde'), w('alltid', 'always', 'siempre'),
+            w('natt', 'night', 'la noche', '🌃'), w('nu', 'now', 'ahora'), w('sedan|sen|då', 'then|later|afterwards', 'luego|después'),
+            w('snart', 'soon', 'pronto'), w('tidigt', 'early', 'temprano|pronto'), w('sent|sen', 'late', 'tarde'), w('alltid', 'always', 'siempre'),
             w('ofta', 'often', 'a menudo|muchas veces'), w('ibland', 'sometimes', 'a veces'), w('aldrig', 'never', 'nunca|jamás'),
           ],
         },
         {
           id: 'klockan', title: 'Vad är klockan?',
           words: [
-            w('vad är klockan?', "what time is it?|what's the time?", '¿qué hora es?', '🕰️'),
-            w('klockan är ett', "it's one o'clock|it's one", 'es la una', '🕐'), w('klockan är tre', "it's three o'clock|it's three", 'son las tres', '🕒'),
-            w('halv fem', 'half past four', 'las cuatro y media', '🕟'), w('halv ett', 'half past twelve', 'las doce y media', '🕧'),
-            w('kvart över två', 'quarter past two|a quarter past two', 'las dos y cuarto'),
-            w('kvart i sex', 'quarter to six|a quarter to six', 'las seis menos cuarto'),
-            w('fem över sju', 'five past seven', 'las siete y cinco'), w('tio över åtta', 'ten past eight', 'las ocho y diez'),
-            w('tio i nio', 'ten to nine', 'las nueve menos diez'), w('tjugo i tre', 'twenty to three', 'las tres menos veinte'),
-            w('tjugo över elva', 'twenty past eleven', 'las once y veinte'),
-            w('åtta på morgonen', "eight o'clock in the morning|eight in the morning", 'las ocho de la mañana'),
+            w('vad är klockan?|hur mycket är klockan?', "what time is it?|what's the time?", '¿qué hora es?', '🕰️'),
+            w('klockan är ett|klockan är 1', "it's one o'clock|it's one", 'es la una', '🕐'), w('klockan är tre|klockan är 3', "it's three o'clock|it's three", 'son las tres', '🕒'),
+            w('halv fem|halv 5', 'half past four', 'las cuatro y media', '🕟'), w('halv ett|halv 1', 'half past twelve', 'las doce y media', '🕧'),
+            w('kvart över två|kvart över 2', 'quarter past two|a quarter past two', 'las dos y cuarto'),
+            w('kvart i sex|kvart i 6', 'quarter to six|a quarter to six', 'las seis menos cuarto'),
+            w('fem över sju|5 över 7', 'five past seven', 'las siete y cinco'), w('tio över åtta|10 över 8', 'ten past eight', 'las ocho y diez'),
+            w('tio i nio|10 i 9', 'ten to nine', 'las nueve menos diez'), w('tjugo i tre|20 i 3', 'twenty to three', 'las tres menos veinte'),
+            w('tjugo över elva|20 över 11', 'twenty past eleven', 'las once y veinte'),
+            w('åtta på morgonen|klockan åtta på morgonen|klockan 8 på morgonen|8 på morgonen', "eight o'clock in the morning|eight in the morning", 'las ocho de la mañana'),
             w('mitt på dagen', 'midday|noon', 'el mediodía|a mediodía'), w('midnatt', 'midnight', 'la medianoche'),
           ],
         },
@@ -251,7 +252,7 @@ const FC_WORDS = (() => {
           id: 'vader', title: 'Väder och årstider',
           words: [
             w('sol', 'sun', 'el sol', '☀️'), w('regn', 'rain', 'la lluvia', '🌧️'), w('snö', 'snow', 'la nieve', '❄️'),
-            w('vind', 'wind', 'el viento', '💨'), w('moln', 'cloud', 'la nube', '☁️'), w('åska', 'thunder|thunderstorm', 'el trueno|la tormenta', '⛈️'),
+            w('vind', 'wind', 'el viento', '💨'), w('moln', 'cloud', 'la nube', '☁️'), w('åska|åskväder', 'thunder|thunderstorm', 'el trueno|la tormenta', '⛈️'),
             w('dimma', 'fog|mist', 'la niebla', '🌫️'), w('regnbåge', 'rainbow', 'el arcoíris|el arco iris', '🌈'), w('is', 'ice', 'el hielo', '🧊'),
             w('vår', 'spring', 'la primavera', '🌸'), w('sommar', 'summer', 'el verano', '🏖️'), w('höst', 'autumn|fall', 'el otoño', '🍂'),
             w('vinter', 'winter', 'el invierno', '⛄'),
@@ -278,8 +279,8 @@ const FC_WORDS = (() => {
           id: 'natur', title: 'Naturen',
           words: [
             w('skog', 'forest|wood|woods', 'el bosque', '🌲'), w('träd', 'tree', 'el árbol', '🌳'), w('blomma', 'flower', 'la flor', '🌼'),
-            w('gräs', 'grass', 'la hierba|el césped'), w('löv / blad', 'leaf', 'la hoja', '🍃'), w('berg', 'mountain', 'la montaña', '⛰️'),
-            w('sjö', 'lake', 'el lago'), w('flod', 'river', 'el río'), w('hav', 'sea|ocean', 'el mar|el océano', '🌊'),
+            w('gräs', 'grass', 'la hierba|el césped'), w('löv / blad', 'leaf', 'la hoja', '🍃'), w('berg|fjäll', 'mountain', 'la montaña', '⛰️'),
+            w('sjö', 'lake', 'el lago'), w('flod|älv|å', 'river', 'el río'), w('hav|ocean', 'sea|ocean', 'el mar|el océano', '🌊'),
             w('strand', 'beach', 'la playa', '🏖️'), w('ö', 'island', 'la isla', '🏝️'), w('sten', 'stone|rock', 'la piedra', '🪨'),
             w('himmel', 'sky', 'el cielo'), w('stjärna', 'star', 'la estrella', '⭐'), w('måne', 'moon', 'la luna', '🌙'),
             w('jorden', 'the Earth|Earth', 'la Tierra', '🌍'), w('eld', 'fire', 'el fuego', '🔥'), w('luft', 'air', 'el aire'),
@@ -294,7 +295,7 @@ const FC_WORDS = (() => {
             w('ishockey', 'ice hockey|hockey', 'el hockey sobre hielo|el hockey', '🏒'), w('simning', 'swimming', 'la natación', '🏊'),
             w('ridning', 'riding|horse riding', 'la equitación', '🏇'), w('dans', 'dance|dancing', 'el baile|la danza', '💃'),
             w('musik', 'music', 'la música', '🎵'), w('film', 'film|movie', 'la película', '🎬'),
-            w('datorspel', 'computer game|video game', 'el videojuego', '🎮'), w('gitarr', 'guitar', 'la guitarra', '🎸'),
+            w('datorspel|dataspel|tv-spel|videospel', 'computer game|video game', 'el videojuego', '🎮'), w('gitarr', 'guitar', 'la guitarra', '🎸'),
             w('piano', 'piano', 'el piano', '🎹'), w('boll', 'ball', 'la pelota|el balón'), w('skidåkning', 'skiing', 'el esquí', '⛷️'),
           ],
         },
@@ -305,7 +306,7 @@ const FC_WORDS = (() => {
             w('cykel', 'bike|bicycle', 'la bicicleta|la bici', '🚲'), w('båt', 'boat', 'el barco', '⛵'),
             w('flygplan', 'plane|aeroplane|airplane', 'el avión', '✈️'), w('lastbil', 'lorry|truck', 'el camión', '🚚'),
             w('tunnelbana', 'underground|tube|subway|metro', 'el metro', '🚇'), w('gata', 'street', 'la calle'),
-            w('affär', 'shop|store', 'la tienda', '🏪'), w('sjukhus', 'hospital', 'el hospital', '🏥'), w('bibliotek', 'library', 'la biblioteca'),
+            w('affär|butik', 'shop|store', 'la tienda', '🏪'), w('sjukhus', 'hospital', 'el hospital', '🏥'), w('bibliotek', 'library', 'la biblioteca'),
             w('park', 'park', 'el parque', '🌳'), w('station', 'station', 'la estación', '🚉'), w('kyrka', 'church', 'la iglesia', '⛪'),
             w('restaurang', 'restaurant', 'el restaurante', '🍽️'), w('torg', 'square|market square', 'la plaza'), w('bro', 'bridge', 'el puente', '🌉'),
           ],
@@ -313,20 +314,20 @@ const FC_WORDS = (() => {
         {
           id: 'yrken', title: 'Yrken',
           words: [
-            w('jobb / arbete', 'job|work', 'el trabajo'), w('läkare', 'doctor', 'el médico|la médica|el doctor|la doctora', '🧑‍⚕️'),
-            w('sjuksköterska', 'nurse', 'la enfermera|el enfermero'), w('tandläkare', 'dentist', 'el dentista|la dentista'),
-            w('polis', 'police officer|policeman|policewoman', 'el policía|la policía', '👮'),
+            w('jobb / arbete', 'job|work', 'el trabajo'), w('läkare|doktor', 'doctor', 'el médico|la médica|el doctor|la doctora', '🧑‍⚕️'),
+            w('sjuksköterska|sjukskötare', 'nurse', 'la enfermera|el enfermero'), w('tandläkare', 'dentist', 'el dentista|la dentista'),
+            w('polis', 'police officer|policeman|policewoman|police', 'el policía|la policía', '👮'),
             w('brandman', 'firefighter|fireman', 'el bombero|la bombera', '🧑‍🚒'), w('kock', 'cook|chef', 'el cocinero|la cocinera', '🧑‍🍳'),
-            w('bagare', 'baker', 'el panadero|la panadera'), w('bonde', 'farmer', 'el granjero|la granjera|el agricultor|la agricultora', '🧑‍🌾'),
+            w('bagare', 'baker', 'el panadero|la panadera'), w('bonde|lantbrukare', 'farmer', 'el granjero|la granjera|el agricultor|la agricultora', '🧑‍🌾'),
             w('frisör', 'hairdresser', 'el peluquero|la peluquera'), w('snickare', 'carpenter', 'el carpintero|la carpintera'),
             w('bilmekaniker', 'mechanic|car mechanic', 'el mecánico|la mecánica', '🧑‍🔧'), w('pilot', 'pilot', 'el piloto|la piloto', '🧑‍✈️'),
-            w('busschaufför', 'bus driver', 'el conductor de autobús|la conductora de autobús'),
+            w('busschaufför|bussförare', 'bus driver', 'el conductor de autobús|la conductora de autobús'),
             w('servitör / servitris', 'waiter|waitress', 'el camarero|la camarera'),
-            w('expedit', 'shop assistant|sales assistant', 'el dependiente|la dependienta|el vendedor|la vendedora'),
-            w('sångare', 'singer', 'el cantante|la cantante', '🧑‍🎤'), w('skådespelare', 'actor|actress', 'el actor|la actriz'),
+            w('expedit|butiksbiträde|affärsbiträde|försäljare', 'shop assistant|sales assistant', 'el dependiente|la dependienta|el vendedor|la vendedora'),
+            w('sångare|sångerska', 'singer', 'el cantante|la cantante', '🧑‍🎤'), w('skådespelare|skådespelerska', 'actor|actress', 'el actor|la actriz'),
             w('författare', 'writer|author', 'el escritor|la escritora'), w('konstnär', 'artist', 'el artista|la artista', '🧑‍🎨'),
-            w('forskare', 'scientist|researcher', 'el científico|la científica', '🧑‍🔬'), w('advokat', 'lawyer', 'el abogado|la abogada'),
-            w('veterinär', 'vet|veterinarian', 'el veterinario|la veterinaria'), w('astronaut', 'astronaut', 'el astronauta|la astronauta', '🧑‍🚀'),
+            w('forskare|vetenskapsman|vetenskapskvinna', 'scientist|researcher', 'el científico|la científica', '🧑‍🔬'), w('advokat', 'lawyer', 'el abogado|la abogada'),
+            w('veterinär|djurläkare', 'vet|veterinarian', 'el veterinario|la veterinaria'), w('astronaut', 'astronaut', 'el astronauta|la astronauta', '🧑‍🚀'),
           ],
         },
         {
@@ -347,8 +348,8 @@ const FC_WORDS = (() => {
           id: 'hogtider', title: 'Jul, påsk och fest',
           words: [
             w('jul', 'Christmas', 'la Navidad'), w('julafton', 'Christmas Eve', 'la Nochebuena'), w('juldagen', 'Christmas Day', 'el día de Navidad'),
-            w('julgran', 'Christmas tree', 'el árbol de Navidad', '🎄'), w('jultomten', 'Santa Claus|Father Christmas|Santa', 'Papá Noel', '🎅'),
-            w('julklapp / present', 'present|gift|Christmas present', 'el regalo', '🎁'), w('ljus', 'candle', 'la vela', '🕯️'),
+            w('julgran', 'Christmas tree', 'el árbol de Navidad', '🎄'), w('jultomten|tomten|jultomte|tomte', 'Santa Claus|Father Christmas|Santa', 'Papá Noel', '🎅'),
+            w('julklapp / present|gåva', 'present|gift|Christmas present', 'el regalo', '🎁'), w('ljus', 'candle', 'la vela', '🕯️'),
             w('ängel', 'angel', 'el ángel', '👼'), w('snögubbe', 'snowman', 'el muñeco de nieve', '⛄'),
             w('god jul!', 'merry Christmas!|happy Christmas!', '¡feliz Navidad!'), w('nyårsafton', "New Year's Eve", 'la Nochevieja', '🎆'),
             w('gott nytt år!', 'happy New Year!', '¡feliz año nuevo!'), w('påsk', 'Easter', 'la Pascua|la Semana Santa', '🐣'),
@@ -361,12 +362,12 @@ const FC_WORDS = (() => {
         {
           id: 'kanslor', title: 'Känslor',
           words: [
-            w('glad', 'happy|glad', 'contento|contenta|feliz', '😊'), w('ledsen', 'sad', 'triste', '😢'),
-            w('arg', 'angry|cross|mad', 'enfadado|enfadada|enojado|enojada', '😠'), w('rädd', 'scared|afraid|frightened', 'asustado|asustada', '😨'),
+            w('glad|lycklig|nöjd', 'happy|glad|cheerful', 'contento|contenta|feliz', '😊'), w('ledsen|sorgsen', 'sad|unhappy|upset', 'triste', '😢'),
+            w('arg|ilsken', 'angry|cross|mad', 'enfadado|enfadada|enojado|enojada', '😠'), w('rädd|skrämd', 'scared|afraid|frightened', 'asustado|asustada', '😨'),
             w('trött', 'tired', 'cansado|cansada', '😴'), w('hungrig', 'hungry', null, '😋'), w('törstig', 'thirsty', null),
             w('sjuk', 'ill|sick', 'enfermo|enferma', '🤒'), w('nervös', 'nervous', 'nervioso|nerviosa', '😬'),
-            w('förvånad', 'surprised', 'sorprendido|sorprendida', '😲'), w('uttråkad', 'bored', 'aburrido|aburrida', '🥱'),
-            w('lugn', 'calm', 'tranquilo|tranquila', '😌'), w('stolt', 'proud', 'orgulloso|orgullosa'), w('kär', 'in love', 'enamorado|enamorada', '😍'),
+            w('förvånad|överraskad', 'surprised', 'sorprendido|sorprendida', '😲'), w('uttråkad', 'bored', 'aburrido|aburrida', '🥱'),
+            w('lugn', 'calm', 'tranquilo|tranquila', '😌'), w('stolt', 'proud', 'orgulloso|orgullosa'), w('kär|förälskad', 'in love', 'enamorado|enamorada', '😍'),
           ],
         },
         { id: 'tal', title: 'Tal 20–100', words: numbers([...Array(10).keys()].map(i => 20 + i).concat([30, 34, 40, 45, 50, 56, 60, 67, 70, 78, 80, 89, 90, 92, 100])) },
@@ -390,36 +391,36 @@ const FC_WORDS = (() => {
         {
           id: 'verb', title: 'Vanliga verb',
           words: [
-            w('vara', 'be', 'ser|estar'), w('ha', 'have', 'tener'), w('göra', 'do|make', 'hacer'), w('gå', 'go|walk', 'ir|andar|caminar'),
+            w('vara', 'be', 'ser|estar'), w('ha', 'have', 'tener'), w('göra', 'do|make', 'hacer'), w('gå|åka', 'go|walk', 'ir|andar|caminar'),
             w('komma', 'come', 'venir'), w('se', 'see', 'ver'), w('äta', 'eat', 'comer'), w('dricka', 'drink', 'beber|tomar'),
             w('sova', 'sleep', 'dormir'), w('springa', 'run', 'correr'), w('simma', 'swim', 'nadar'), w('läsa', 'read', 'leer'),
-            w('skriva', 'write', 'escribir'), w('prata', 'talk|speak', 'hablar'), w('lyssna', 'listen', 'escuchar'),
-            w('spela', 'play', 'jugar|tocar'), w('köpa', 'buy', 'comprar'), w('bo', 'live', 'vivir'), w('tycka om', 'like', 'gustar'),
+            w('skriva', 'write', 'escribir'), w('prata|tala', 'talk|speak', 'hablar'), w('lyssna', 'listen', 'escuchar'),
+            w('spela|leka', 'play', 'jugar|tocar'), w('köpa', 'buy', 'comprar'), w('bo|leva', 'live', 'vivir'), w('tycka om|gilla', 'like', 'gustar'),
             w('hjälpa', 'help', 'ayudar'), w('arbeta / jobba', 'work', 'trabajar'), w('sjunga', 'sing', 'cantar'), w('dansa', 'dance', 'bailar'),
-            w('rita', 'draw', 'dibujar'), w('öppna', 'open', 'abrir'), w('stänga', 'close|shut', 'cerrar'), w('ta', 'take', 'tomar|coger'),
+            w('rita|teckna', 'draw', 'dibujar'), w('öppna', 'open', 'abrir'), w('stänga', 'close|shut', 'cerrar'), w('ta', 'take', 'tomar|coger'),
             w('ge', 'give', 'dar'),
           ],
         },
         {
           id: 'motsatser', title: 'Motsatser',
           words: [
-            w('stor', 'big|large', 'grande'), w('liten', 'small|little', 'pequeño|pequeña'), w('lång', 'long|tall', 'largo|larga|alto|alta'),
+            w('stor', 'big|large', 'grande'), w('liten|små', 'small|little', 'pequeño|pequeña'), w('lång', 'long|tall', 'largo|larga|alto|alta'),
             w('kort', 'short', 'corto|corta|bajo|baja'), w('gammal', 'old', 'viejo|vieja|mayor'), w('ung', 'young', 'joven'),
             w('ny', 'new', 'nuevo|nueva'), w('varm', 'warm|hot', 'caliente|cálido|cálida'), w('kall', 'cold', 'frío|fría'),
-            w('snabb', 'fast|quick', 'rápido|rápida'), w('långsam', 'slow', 'lento|lenta'), w('lätt', 'easy|light', 'fácil|ligero|ligera'),
+            w('snabb|fort', 'fast|quick', 'rápido|rápida'), w('långsam', 'slow', 'lento|lenta'), w('lätt|enkel', 'easy|light|simple', 'fácil|ligero|ligera'),
             w('svår', 'difficult|hard', 'difícil'), w('tung', 'heavy', 'pesado|pesada'), w('ren', 'clean', 'limpio|limpia'),
             w('smutsig', 'dirty', 'sucio|sucia'), w('öppen', 'open', 'abierto|abierta'), w('stängd', 'closed|shut', 'cerrado|cerrada'),
             w('full', 'full', 'lleno|llena'), w('tom', 'empty', 'vacío|vacía'), w('dyr', 'expensive', 'caro|cara'),
             w('billig', 'cheap', 'barato|barata'), w('rik', 'rich', 'rico|rica'), w('fattig', 'poor', 'pobre'),
-            w('bra', 'good', 'bueno|buena|bien'), w('dålig', 'bad', 'malo|mala|mal'),
-            w('fin / vacker', 'beautiful|pretty|nice|lovely', 'bonito|bonita|hermoso|hermosa|guapo|guapa'), w('ful', 'ugly', 'feo|fea'),
+            w('bra|god', 'good', 'bueno|buena|bien'), w('dålig', 'bad', 'malo|mala|mal'),
+            w('fin / vacker|snygg|söt', 'beautiful|pretty|nice|lovely', 'bonito|bonita|hermoso|hermosa|guapo|guapa'), w('ful', 'ugly', 'feo|fea'),
           ],
         },
         {
           id: 'fragor', title: 'Frågeord',
           words: [
             w('vad', 'what', 'qué'), w('vem', 'who', 'quién'), w('var', 'where', 'dónde'), w('när', 'when', 'cuándo'),
-            w('varför', 'why', 'por qué'), w('hur', 'how', 'cómo'), w('vilken / vilket', 'which', 'cuál'),
+            w('varför', 'why', 'por qué'), w('hur', 'how', 'cómo'), w('vilken / vilket|vilka', 'which', 'cuál'),
             w('hur många', 'how many', 'cuántos|cuántas'), w('hur mycket', 'how much', 'cuánto|cuánta'), w('hur gammal', 'how old', null),
           ],
         },
@@ -428,33 +429,35 @@ const FC_WORDS = (() => {
           words: [
             w('jag', 'I', 'yo'), w('du', 'you', 'tú'), w('han', 'he', 'él'), w('hon', 'she', 'ella'), w('den / det', 'it', null),
             w('vi', 'we', 'nosotros|nosotras'), w('ni', 'you', 'vosotros|vosotras|ustedes'), w('de / dom', 'they', 'ellos|ellas'),
-            w('mig', 'me', null), w('honom', 'him', null), w('henne', 'her', null), w('oss', 'us', null), w('dem', 'them', null),
+            w('mig', 'me', null), w('honom', 'him', null), w('henne', 'her', null), w('oss', 'us', null), w('dem|dom', 'them', null),
             w('min / mitt / mina', 'my', 'mi|mis'), w('din / ditt / dina', 'your', 'tu|tus'), w('hans', 'his', 'su|sus'), w('hennes', 'her', 'su|sus'),
             w('vår / vårt / våra', 'our', 'nuestro|nuestra|nuestros|nuestras'), w('deras', 'their', 'su|sus'),
-            w('alla', 'everybody|everyone|all', 'todos|todas'), w('någon', 'somebody|someone', 'alguien'), w('något', 'something', 'algo'),
-            w('ingen', 'nobody|no one', 'nadie'), w('ingenting', 'nothing', 'nada'),
+            w('alla', 'everybody|everyone|all', 'todos|todas'), w('någon|nån', 'somebody|someone', 'alguien'), w('något|någonting|nåt|nånting', 'something', 'algo'),
+            w('ingen', 'nobody|no one', 'nadie'), w('ingenting|inget', 'nothing', 'nada'),
           ],
         },
         {
           id: 'smaord', title: 'Småord: var är det?',
           words: [
-            w('i', 'in', 'en'), w('på', 'on', 'en|sobre|encima de'), w('under', 'under|below', 'debajo de|bajo'),
-            w('bakom', 'behind', 'detrás de'), w('framför', 'in front of', 'delante de'), w('bredvid', 'next to|beside', 'al lado de'),
-            w('mellan', 'between', 'entre'), w('över', 'over|above', 'encima de|sobre'), w('med', 'with', 'con'), w('utan', 'without', 'sin'),
+            w('i', 'in', 'en'), w('på', 'on', 'en|sobre|encima de'), w('under', 'under|below|underneath|beneath', 'debajo de|bajo'),
+            w('bakom', 'behind', 'detrás de'), w('framför', 'in front of', 'delante de'), w('bredvid|intill', 'next to|beside', 'al lado de'),
+            w('mellan', 'between', 'entre'), w('över|ovanför', 'over|above', 'encima de|sobre'), w('med', 'with', 'con'), w('utan', 'without', 'sin'),
             w('från', 'from', 'de|desde'), w('till', 'to', 'a|hacia'),
           ],
         },
         {
           id: 'fraser', title: 'Fraser',
           words: [
-            w('hej', 'hello|hi', 'hola', '👋'), w('hej då', 'goodbye|bye|see you', 'adiós|hasta luego|chao'),
-            w('tack', 'thank you|thanks', 'gracias'), w('tack så mycket', 'thank you very much|thanks a lot', 'muchas gracias'),
-            w('varsågod', "you're welcome|here you are", 'de nada|aquí tienes'), w('förlåt', 'sorry', 'perdón|lo siento'),
-            w('ursäkta', 'excuse me', 'perdone|disculpe|perdona|disculpa'), w('ja', 'yes', 'sí'), w('nej', 'no', 'no'),
-            w('snälla', 'please', 'por favor'), w('god morgon', 'good morning', 'buenos días'), w('god natt', 'good night', 'buenas noches'),
+            w('hej|hallå|hejsan', 'hello|hi|hey', 'hola', '👋'), w('hej då|hejdå|adjö|vi ses', 'goodbye|bye|see you|bye-bye', 'adiós|hasta luego|chao'),
+            w('tack', 'thank you|thanks', 'gracias'), w('tack så mycket', 'thank you very much|thanks a lot|thank you so much', 'muchas gracias'),
+            w('varsågod|var så god|ingen orsak', "you're welcome|here you are", 'de nada|aquí tienes'), w('förlåt|förlåt mig|jag är ledsen', "sorry|I'm sorry|I am sorry", 'perdón|lo siento'),
+            w('ursäkta|ursäkta mig', 'excuse me', 'perdone|disculpe|perdona|disculpa'), w('ja', 'yes', 'sí'), w('nej', 'no', 'no'),
+            w('snälla', 'please', 'por favor'), w('god morgon|godmorgon', 'good morning', 'buenos días'), w('god natt|godnatt', 'good night', 'buenas noches'),
             w('vad heter du?', "what's your name?|what is your name?", '¿cómo te llamas?'), w('jag heter …', 'my name is …|I am called …|I\'m called …', 'me llamo …'),
-            w('hur mår du?', 'how are you?', '¿cómo estás?|¿qué tal?'), w('jag mår bra', "I'm fine|I am fine|I'm good|I am good|I'm OK", 'estoy bien|bien'),
-            w('hur gammal är du?', 'how old are you?', '¿cuántos años tienes?'), w('jag är tolv år', "I'm twelve|I am twelve|I'm twelve years old|I am twelve years old", 'tengo doce años'),
+            w('hur mår du?|hur är det?', 'how are you?', '¿cómo estás?|¿qué tal?'), w('jag mår bra|det är bra', "I'm fine|I am fine|I'm good|I am good|I'm OK", 'estoy bien|bien'),
+            w('hur gammal är du?', 'how old are you?', '¿cuántos años tienes?'),
+            w('jag är tolv år|jag är 12 år', "I'm twelve|I am twelve|I'm twelve years old|I am twelve years old|I'm 12|I am 12|I'm 12 years old|I am 12 years old",
+              'tengo doce años|tengo 12 años'),
             w('var bor du?', 'where do you live?', '¿dónde vives?'), w('jag bor i Sverige', 'I live in Sweden', 'vivo en Suecia'),
             w('jag förstår inte', "I don't understand|I do not understand", 'no entiendo|no comprendo'),
             w('jag är hungrig', "I'm hungry|I am hungry", 'tengo hambre'), w('jag är törstig', "I'm thirsty|I am thirsty", 'tengo sed'),
@@ -533,6 +536,7 @@ const FC_WORDS = (() => {
   /* Spanish verbs in the present tense, yo … ellos, and what happened
      (pretérito indefinido). Ser and ir are the same then: fui. */
   const PERSONS = ['yo', 'tú', 'él / ella', 'nosotros', 'vosotros', 'ellos / ellas'];
+  const PERSONS_SV = ['jag', 'du', 'han / hon', 'vi', 'ni', 'de'];
   const CONJ = {
     ser: { sv: 'vara', forms: ['soy', 'eres', 'es', 'somos', 'sois', 'son'] },
     estar: { sv: 'vara, befinna sig', forms: ['estoy', 'estás', 'está', 'estamos', 'estáis', 'están'] },
@@ -573,6 +577,9 @@ const FC_WORDS = (() => {
   }
 
   const shown = field => String(field).split('|')[0].trim();
+
+  /** A field without alternatives that are empty: "|mom" is "mom". */
+  const tidy = field => String(field).split('|').map(s => s.trim()).filter(Boolean).join('|');
 
   /* Diacritics, for the languages where a missing one is a spelling slip:
      é for e, ñ for n, ü for u. Never for Swedish, where å, ä and ö are
@@ -631,13 +638,22 @@ const FC_WORDS = (() => {
      letters on, two from ten. */
   const slack = s => (s.length >= 10 ? 2 : s.length >= 4 ? 1 : 0);
 
+  /* What stands in brackets, round or square. */
+  const BRACKETS = /\([^)]*\)?|\[[^\]]*\]?/g;
+
   /* The ways an answer in a list may be written: what stands in brackets may
      be left out or come along - "brother(s)" is brother or brothers, "walk
-     (till fots)" is walk. */
+     (till fots)" is walk, and "dog [dɒg]" is dog. */
   function writings(raw) {
-    if (!/[()]/.test(raw)) return [raw];
-    return [raw, raw.replace(/\([^)]*\)?/g, ' '), raw.replace(/[()]/g, '')].filter(form => normalize(form));
+    if (!/[()[\]]/.test(raw)) return [raw];
+    return [raw, raw.replace(BRACKETS, ' '), raw.replace(/[()[\]]/g, '')].filter(form => normalize(form));
   }
+
+  /* A slash as it is compared: "km / h" is "km/h". */
+  const closed = s => s.replace(/\s*\/\s*/g, '/');
+
+  /* A text with signs in it that normalize leaves out, as they are: "!", or an emoji. */
+  const signs = s => String(s ?? '').normalize('NFC').replace(/[\s\ufe0e\ufe0f]/g, '');
 
   /**
    * Judge a typed answer against the accepted ones.
@@ -656,8 +672,20 @@ const FC_WORDS = (() => {
    */
   function check(typed, accepted, opts = {}) {
     const lang = opts.lang || 'en';
-    const t = normalize(typed);
-    if (!t) return { ok: false, verdict: 'empty', best: accepted[0], note: '' };
+    const t = closed(normalize(typed));
+    if (!t) {
+      /* "utropstecken = !": where the answer is a sign, or a picture, the sign is read as it is. */
+      const marks = signs(typed) ? accepted.filter(raw => !normalize(raw)) : [];
+      const same = marks.find(raw => signs(raw) === signs(typed));
+      if (same) return { ok: true, verdict: 'right', best: same, note: '' };
+      return { ok: false, verdict: marks.length ? 'wrong' : 'empty', best: accepted[0], note: '' };
+    }
+    /* Several answers that are each right, with a slash between: "mum/mom". */
+    const sides = t.split('/').filter(Boolean);
+    if (sides.length && t.includes('/') && !accepted.some(raw => closed(normalize(raw)) === t)) {
+      const each = String(typed).split('/').filter(side => normalize(side)).map(side => check(side, accepted, opts));
+      if (each.every(res => res.ok)) return { ...each[0], note: (each.find(res => res.note) || each[0]).note };
+    }
     const accentsMatter = lang === 'es' && opts.accents === 'krav';
     const articleMatters = lang === 'es' && opts.article === 'krav';
     const foldable = lang !== 'sv';
@@ -672,11 +700,11 @@ const FC_WORDS = (() => {
     let alike = null;
 
     for (const raw of accepted) for (const form of writings(raw)) {
-      const a = normalize(form);
+      const a = closed(normalize(form));
       const aPlain = plain(form);
       if (t === a) return caseNote(typed, raw, lang === 'en' && opts.capitals !== false);
-      /* "jag heter …": the name is the child's own. */
-      if (raw.includes('…') && a && (t.startsWith(`${a} `) || tPlain.startsWith(`${aPlain} `))) {
+      /* "jag heter …": the name is the child's own. A gap may be written with three dots too. */
+      if (/…|\.{3}/.test(raw) && a && (t.startsWith(`${a} `) || tPlain.startsWith(`${aPlain} `))) {
         return { ok: true, verdict: 'right', best: raw, note: '' };
       }
       const aSplit = splitArticle(a, lang);
@@ -737,12 +765,10 @@ const FC_WORDS = (() => {
     const best = `${card.past[0]} – ${card.part[0]}`;
     if (!tokens.length) return { ok: false, verdict: 'empty', best, note: '' };
     if (tokens.length < 2) return { ok: false, verdict: 'wrong', best, note: 'Skriv båda formerna: dåtid och perfekt particip.' };
-    const last = tokens[tokens.length - 1], first = tokens.slice(0, -1);
-    const pastOk = first.every(x => past.includes(x));
-    const partOk = part.includes(last);
-    if (pastOk && partOk) return { ok: true, verdict: 'right', best, note: '' };
-    const near = (x, list) => list.some(y => levenshtein(x, y) <= slack(y));
-    if ((pastOk || first.every(x => near(x, past))) && (partOk || near(last, part))) {
+    /* Either of the two may have several forms, as the card writes them: "was/were – been", "showed – shown/showed". */
+    const each = same => tokens.some((_, i) => i && tokens.every((x, j) => (j < i ? past : part).some(y => same(x, y))));
+    if (each((x, y) => x === y)) return { ok: true, verdict: 'right', best, note: '' };
+    if (each((x, y) => levenshtein(x, y) <= slack(y))) {
       return { ok: false, verdict: 'almost', best, note: `Nästan! Det stavas ${card.base} – ${best}.` };
     }
     return { ok: false, verdict: 'wrong', best, note: '' };
@@ -791,10 +817,10 @@ const FC_WORDS = (() => {
       map.set(key, list);
     };
     for (const topic of topics) if (!topic.kind) for (const c of cardsFor(topic, lang, 'till')) {
-      const xs = c.accept, svs = alternatives(c.word.sv);
+      const xs = alternatives(c.word[lang]), svs = alternatives(c.word.sv);
       const xKeys = xs.map(a => wordKey(a, lang)), svKeys = svs.map(a => wordKey(a, 'sv'));
-      for (const key of xKeys) add(book.x, key, c.front.text, svKeys);
-      for (const key of svKeys) add(book.sv, key, c.answer, xKeys);
+      for (const key of xKeys) add(book.x, key, shown(c.word.sv), svKeys);
+      for (const key of svKeys) add(book.sv, key, shown(c.word[lang]), xKeys);
     }
     return book;
   }
@@ -890,6 +916,9 @@ const FC_WORDS = (() => {
     return lang === 'sv' ? c : stripAccents(c);
   }
 
+  /* A word without what says how it is pronounced: "dog" of "dog [dɒg]". */
+  const bareWord = text => text.replace(/\[[^\]]*\]?/g, ' ').replace(/\s+/g, ' ').trim() || text;
+
   /** One word, one way round. */
   function wordCard(word, lang, dir, topic) {
     const x = word[lang];
@@ -898,12 +927,12 @@ const FC_WORDS = (() => {
     if (dir === 'till') {
       return Object.assign(base, {
         key, front: { text: shown(word.sv), lang: 'sv' }, ask: LANGS[lang].name,
-        accept: alternatives(x), answer: shown(x), answerLang: lang, say: shown(x),
+        accept: alternatives(x), answer: shown(x), answerLang: lang, say: bareWord(shown(x)),
       });
     }
     return Object.assign(base, {
       key, front: { text: shown(x), lang }, ask: 'svenska',
-      accept: alternatives(word.sv), answer: shown(word.sv), answerLang: 'sv', say: shown(x),
+      accept: alternatives(word.sv), answer: shown(word.sv), answerLang: 'sv', say: bareWord(shown(x)),
     });
   }
 
@@ -946,7 +975,7 @@ const FC_WORDS = (() => {
       const forms = topic.past ? PAST[verb] : CONJ[verb].forms;
       return forms.map((form, i) => ({
         topic: topic.id, kind: 'konj', dir: 'konj', lang: 'es', key: `es|${topic.past ? 'pret' : 'konj'}|${verb}|${i}`,
-        front: { text: verb, lang: 'es' }, sub: CONJ[verb].sv, person: PERSONS[i],
+        front: { text: verb, lang: 'es' }, sub: CONJ[verb].sv, person: PERSONS[i], who: PERSONS_SV[i],
         ask: topic.past ? `${PERSONS[i]} … i preteritum` : `${PERSONS[i]} …`,
         accept: [form], answer: form, answerLang: 'es', say: `${PERSONS[i].split(' / ')[0]} ${form}`,
         others: forms.filter(f => f !== form),
@@ -989,13 +1018,22 @@ const FC_WORDS = (() => {
   }
 
   /* A pair of a list as a word: an emoji written beside either word is its
-     picture; without one, a pair that a theme has gets the theme's. */
+     picture (and its own, for a list made of the word to have too); without
+     one, a pair that a theme has gets the theme's. */
   function listWord([sv, x], lang) {
     const own = pictureOf(sv) || pictureOf(x);
     if (!own) return { sv, [lang]: x, pic: themePicture(sv, x, lang) };
     const words = [withoutPicture(sv), withoutPicture(x)];
     /* "🐶 = dog": the picture is the question, and not shown once more above it. */
-    return { sv: words[0] || sv, [lang]: words[1] || x, pic: words[0] && words[1] ? own : null };
+    return { sv: words[0] || sv, [lang]: words[1] || x, ...(words[0] && words[1] ? { pic: own, own } : { pic: null }) };
+  }
+
+  /* The way a word of a list is asked: nobody can be asked to write a picture,
+     so "🐶 = dog" goes from the picture to the word, whichever way is chosen. */
+  const drawn = field => !!pictureOf(field) && !withoutPicture(field);
+  function wayOf(word, lang, dir) {
+    const sides = [drawn(word.sv), drawn(word[lang])];
+    return sides[0] === sides[1] ? dir : sides[0] ? 'till' : 'fran';
   }
 
   /* A list out of a word processor often begins every word with a capital:
@@ -1034,27 +1072,41 @@ const FC_WORDS = (() => {
     if (!topic.list) return (topic.words || []).filter(word => word[lang]).map(word => wordCard(word, lang, dir, topic.id));
     const words = topic.words.map(pair => listWord(pair, lang));
     const meant = lang === 'en' ? capitalsMeant(words) : () => true;
-    return words.map(word => Object.assign(wordCard(word, lang, dir, topic.id), { capitals: meant(word) }));
+    return words.map(word => Object.assign(wordCard(word, lang, wayOf(word, lang, dir), topic.id), { capitals: meant(word) }));
   }
 
   /* ── Hints ───────────────────────────────────────────────────────────── */
 
   /**
-   * The first letter of each word and a line for every other letter:
-   * "d _ _", "i _ _   c _ _ _ _". A Spanish article is given as it is.
-   * A word is kept on one line.
+   * The first letter of each word and a line for every other letter, or
+   * figure: "d _ _", "i _ _   c _ _ _ _", "¿ q _ _ …". A Spanish article is
+   * given as it is. A word is kept on one line. Of an answer that would be
+   * told by this, "I" or "!", there are only the lines.
    */
   function letters(answer, lang) {
     const words = String(answer).split(' ');
     const given = lang === 'es' && words.length > 1 && ARTICLES.es.includes(words[0].toLowerCase()) ? 1 : 0;
-    return words.map((part, i) => (i < given ? part
-      : [...part].map((ch, j) => (j === 0 || !/\p{L}/u.test(ch) ? ch : '_')).join('\u00a0'))).join('   ');
+    const told = /[\p{L}\p{N}]/u;
+    const lines = first => words.map((part, i) => {
+      if (i < given) return part;
+      let seen = !first;
+      return [...part].map((ch) => {
+        if (!told.test(ch)) return ch;
+        const line = seen;
+        seen = true;
+        return line ? '_' : ch;
+      }).join('\u00a0');
+    }).join('   ');
+    const some = [lines(true), lines(false)].find(text => text.includes('_'));
+    return some || words.map(() => '_').join('   ');
   }
 
   function hint(card) {
     if (card.kind === 'genus') return 'Slutar ordet på -o är det oftast el, på -a oftast la – men inte alltid.';
     if (card.kind === 'forms') return `${card.base} – ${letters(card.past[0], 'en')} – ${letters(card.part[0], 'en')}`;
-    return letters(card.answer, card.answerLang);
+    /* A number in figures is told by its word: "s _ _ _ _ _" for 60. */
+    const figures = /^\d+$/.test(card.answer) && card.accept.find(a => /\p{L}/u.test(a));
+    return letters(figures || bareWord(card.answer), card.answerLang);
   }
 
   /* ── Building the word ───────────────────────────────────────────────── */
@@ -1068,7 +1120,7 @@ const FC_WORDS = (() => {
   function build(card) {
     if (card.kind === 'forms' || card.kind === 'genus') return null;
     const whole = card.answer.split(' / ')[0];
-    const target = whole.replace(/\([^)]*\)?/g, ' ').replace(/\s+/g, ' ').trim() || whole;
+    const target = whole.replace(BRACKETS, ' ').replace(/\s+/g, ' ').trim() || whole;
     if (/^[\d\s]+$/.test(target)) return null;
     const words = target.split(' ');
     const given = card.answerLang === 'es' && words.length > 1 && ARTICLES.es.includes(words[0].toLowerCase()) ? 1 : 0;
@@ -1089,7 +1141,8 @@ const FC_WORDS = (() => {
    */
   function options(card, pool, random, more = []) {
     if (card.options) return card.options.slice();
-    const right = card.answer, taken = new Set([normalize(right)]);
+    const name = s => normalize(s) || signs(s);
+    const right = card.answer, taken = new Set([name(right)]);
     /* Nothing that is right too: "leka" and "spela" are both "play", "la
        clase" is both a classroom and a lesson, and "tu" counts for "tú". */
     const asked = normalize(card.front.text);
@@ -1100,7 +1153,7 @@ const FC_WORDS = (() => {
       const shuffled = candidates.map(c => [random(), c]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
       for (const c of shuffled) {
         if (picked.length === 3) break;
-        const n = normalize(c);
+        const n = name(c);
         if (!n || taken.has(n) || judge(card, c).ok) continue;
         taken.add(n);
         picked.push(c);
@@ -1114,24 +1167,47 @@ const FC_WORDS = (() => {
 
   const LIMITS = Object.freeze({ words: 200, field: 80, name: 40, lists: 200 });
 
-  /**
-   * The two words of a line, or null: split at its first tab or =, or where
-   * it has neither at the first " - ", ";" or ":" - but not at the colon of
-   * a time ("kl. 12:30") or of an ordinal ("1:a", "3:e").
-   */
-  function pairOf(line) {
+  /* The colon in "kl. 12:30", in "1:a" and "3:e", and in "EU:s flagga - the EU
+     flag": the ending of a word, if there is something else to split at later. */
+  const COLON_OF_A_NUMBER = /^:(?:\d|[ae](?!\p{L}))/u;
+  const ENDING = /^:(?:s|n|t|en|et|ar|er|or|na|arna|erna|orna|ns|ts|ens|ets|ars|ers|arnas|ernas)(?!\p{L}).*(?:[;:]|\s[-–—]\s)/u;
+
+  /* The two sides of a line, either of which may be empty, or null: split at
+     its first tab or =, or where it has neither at the first " - ", ";" or ":". */
+  function sidesOf(line) {
     const s = String(line);
     let at = s.search(/[\t=]/), end = at + 1;
     if (at < 0) {
       for (let i = 1; i < s.length && at < 0; i++) {
-        const digit = /\d/.test(s[i - 1]);
-        if (s[i] === ';' || (s[i] === ':' && !(digit && /^:(?:\d|[ae](?!\p{L}))/u.test(s.slice(i))))) { at = i; end = i + 1; }
-        else if (/^\s[-–—]\s/.test(s.slice(i, i + 3))) { at = i; end = i + 3; }
+        const rest = s.slice(i);
+        const inWord = s[i] === ':' && ((/\d/.test(s[i - 1]) && COLON_OF_A_NUMBER.test(rest)) || (/\p{L}/u.test(s[i - 1]) && ENDING.test(rest)));
+        if (s[i] === ';' || (s[i] === ':' && !inWord)) { at = i; end = i + 1; }
+        else if (/^\s[-–—](?:\s|$)/.test(rest)) { at = i; end = i + 3; }
       }
     }
-    if (at < 0) return null;
-    const pair = [s.slice(0, at).trim(), s.slice(end).trim()];
-    return pair[0] && pair[1] ? pair : null;
+    return at < 0 ? null : [s.slice(0, at).trim(), s.slice(end).trim()];
+  }
+
+  /** The two words of a line, or null where it has not got both. */
+  function pairOf(line) {
+    const pair = sidesOf(line);
+    return pair && pair[0] && pair[1] ? pair : null;
+  }
+
+  /* What a slash belongs to: a fraction or a date, a speed or a price, and a few words that have one. */
+  const WITH_SLASH = new RegExp(`^[("”“']*(?:${[
+    '\\d+(?:[.,]\\d+)?(?:/\\d+(?:[.,]\\d+)?)+',
+    '(?:[kcdm]?m|mil|miles?|[kmc]?g|[cdm]?l|kr|ord|varv|slag|st)/(?:h|tim|min|s|sek|dag|dygn|år|m|km|mil|kg|hg|g|l|dl|st)',
+    'and/or|och/eller|y/o|w/o|w/e|c/o|n/a|a/c|ac/dc|i/o|a/s|hiv/aids',
+  ].join('|')})[)"”“'.,!?]*$`, 'iu');
+
+  /* One side of a pair as a list keeps it: "|" between answers that are all
+     right. In the text that is a slash, "mum / mom" or "mum/mom" - but not the
+     one in "km/h" or "1/2" - and between words also a semicolon, "dog; hound". */
+  function fieldOf(side) {
+    const pieces = side.split(';').map(s => s.trim());
+    const apart = pieces.length > 1 && pieces.every(s => s && s.split(/\s+/).length <= 3) ? pieces.join('|') : side;
+    return tidy(cut(apart.replace(/\s+\/\s*|\/\s+/g, '|').split(/([\s|]+)/).map(s => (WITH_SLASH.test(s) ? s : s.replace(/\//g, '|'))).join(''), LIMITS.field));
   }
 
   /* No longer than this, and never half an emoji at the end. */
@@ -1165,35 +1241,37 @@ const FC_WORDS = (() => {
    * A word list as a teacher writes it, one pair a line, Swedish first:
    *   hund = dog     hund - dog     hund – dog     hund<TAB>dog     hund; dog     hund: dog
    * Lines starting with # are comments; "/" separates answers that are all
-   * right. The numbers of a numbered list ("1 hund – dog", "2. katt = cat")
-   * are left out.
+   * right (fieldOf). The numbers of a numbered list ("1 hund – dog", "2. katt
+   * = cat") are left out.
    *
-   * @returns {{words: string[][], errors: {line: number, text: string}[]}}
+   * @returns {{words: string[][], errors: {line: number, text: string, half: boolean}[], over: number[]}}
+   *   errors: the lines that are no pair, half where one of the two words is
+   *   there; over: the lines of the pairs that a list has no room for
    */
   function parseList(text) {
-    const words = [], errors = [];
+    const words = [], errors = [], over = [];
     const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
     const inOrder = isNumbered(lines);
     lines.forEach((raw, i) => {
       let line = raw.trim();
       if (!line || line.startsWith('#')) return;
       if (inOrder) line = unnumbered(line);
-      const pair = pairOf(line);
-      if (!pair) { errors.push({ line: i + 1, text: line.slice(0, 60) }); return; }
-      if (words.length >= LIMITS.words) { errors.push({ line: i + 1, text: `fler än ${LIMITS.words} ord` }); return; }
-      const clean = s => cut(s.replace(/\s*\/\s*/g, '|'), LIMITS.field);
-      words.push(pair.map(clean));
+      const sides = sidesOf(line), pair = sides && sides.map(fieldOf);
+      if (!pair || !pair[0] || !pair[1]) errors.push({ line: i + 1, text: cut(line, 60), half: !!pair });
+      else if (words.length >= LIMITS.words) over.push(i + 1);
+      else words.push(pair);
     });
-    return { words, errors };
+    return { words, errors, over };
   }
 
   /**
    * The list with the two words of every pair changed round - for a list
-   * written the other language first. A line that is no pair stays as it
+   * written the other language first. The numbers of a numbered list go: they
+   * would end up in the middle of the line. A line that is no pair stays as it
    * is, and nothing in the new first word can be read as a separator.
    */
   function swapList(text) {
-    return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((raw) => {
+    return dropNumbers(text).replace(/\r\n?/g, '\n').split('\n').map((raw) => {
       const line = raw.trim();
       if (!line || line.startsWith('#')) return raw;
       const pair = pairOf(line);
@@ -1324,9 +1402,10 @@ const FC_WORDS = (() => {
       const data = JSON.parse(json);
       if (!data || typeof data !== 'object' || !Object.keys(LANGS).includes(data.l) || typeof data.n !== 'string' || !Array.isArray(data.w)) return null;
       const words = data.w
-        .filter(p => Array.isArray(p) && p.length === 2 && p.every(s => typeof s === 'string' && s.trim()))
-        .slice(0, LIMITS.words)
-        .map(pair => pair.map(s => cut(s.trim(), LIMITS.field)));
+        .filter(p => Array.isArray(p) && p.length === 2 && p.every(s => typeof s === 'string'))
+        .map(pair => pair.map(s => tidy(cut(s.trim(), LIMITS.field))))
+        .filter(pair => pair[0] && pair[1])
+        .slice(0, LIMITS.words);
       if (!words.length) return null;
       return { name: cut(data.n.trim(), LIMITS.name) || 'Delad lista', lang: data.l, words };
     } catch (e) {
@@ -1380,9 +1459,9 @@ const FC_WORDS = (() => {
 
   return {
     LANGS, GROUPS, IRREGULAR, CONJ, PERSONS, LIMITS,
-    numberWord, alternatives, shown, normalize, stripAccents, levenshtein,
+    numberWord, alternatives, shown, tidy, normalize, stripAccents, levenshtein,
     check, checkForms, checkGenus, checkKonj, judge, compare, wordKey, wordbook, topicsFor, cardsFor, hint, letters, ended, build, options,
-    WEEK, weekName, cut, pairOf, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
+    WEEK, weekName, cut, pairOf, fieldOf, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
     encodeShare, decodeShare, nextStat, dueIn, isDue, dayNumber, statusOf,
   };
 })();

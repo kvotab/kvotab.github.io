@@ -417,6 +417,14 @@ const FC = (() => {
     box.addEventListener('pointerdown', e => e.preventDefault());
   }
 
+  const tileOf = id => document.querySelector(`#fc-home .wk-tile[data-set="${CSS.escape(id)}"]`);
+
+  /* Where the keyboard goes on when the button that was pressed is there no
+     more: to this, or if that is not there either to the top of the view. */
+  function focusOn(el) {
+    (el && el.getClientRects().length && !el.disabled ? el : $('fc-home')).focus({ preventScroll: true });
+  }
+
   /* A button that does something for good asks for a second press. */
   function armed(button, text) {
     if (button.dataset.armed === '1') return true;
@@ -551,14 +559,12 @@ const FC = (() => {
 
   /* A card from the pile, as the direction setting will ask it. */
   function example(topic) {
-    const cards = topic.id === REPEAT ? dueCards() : cardsOf(topic, 'till');
+    const { dir } = settings();
+    const cards = topic.id === REPEAT ? dueCards() : cardsOf(topic, dir === 'fran' ? dir : 'till');
     const c = cards[Math.min(cards.length - 1, 2)];
     if (!c) return '';
     if (c.kind === 'konj') return c.dir === 'plural' ? `${c.front.text} → ${c.answer}` : `${c.front.text}: ${c.person.split(' / ')[0]} → ${c.answer}`;
-    if (c.kind !== 'word' || topic.id === REPEAT) return cardLine(c);
-    const dir = settings().dir;
-    if (dir === 'fran') return `${c.answer} → ${c.front.text}`;
-    return `${c.front.text} ${dir === 'blandat' ? '↔' : '→'} ${c.answer}`;
+    return c.kind === 'word' && topic.id !== REPEAT && dir === 'blandat' ? `${c.front.text} ↔ ${c.answer}` : cardLine(c);
   }
 
   function tileHtml(topic) {
@@ -586,6 +592,13 @@ const FC = (() => {
   /* A school year is forty lists: the newest are shown, and the rest when asked for. */
   const LISTS_SHOWN = 5;
   let everyList = false;
+
+  function showEveryList() {
+    const tiles = () => [...document.querySelectorAll('.fc-own .wk-tile')], were = tiles().map(el => el.dataset.set);
+    everyList = true;
+    renderGroups();
+    focusOn(tiles().find(el => !were.includes(el.dataset.set)));
+  }
 
   function ownHtml() {
     const lists = ownLists();
@@ -643,8 +656,11 @@ const FC = (() => {
     $('fc-clear').hidden = !ids.length;
   }
 
+  let lastChosen = '';
+
   function toggleTopic(id) {
     if (selected.has(id)) selected.delete(id); else selected.add(id);
+    lastChosen = id;
     const it = `#fc-home [data-set="${CSS.escape(id)}"]`;
     for (const el of document.querySelectorAll(it)) el.setAttribute('aria-pressed', String(selected.has(id)));
     /* An older list that a search has found has no tile until it is chosen. */
@@ -653,11 +669,19 @@ const FC = (() => {
     renderSelection();
   }
 
+  function clearChosen() {
+    selected.clear();
+    renderGroups();
+    renderSelection();
+    focusOn(tileOf(lastChosen));
+  }
+
   /** A list that was just saved or taken in: chosen, and in its language. */
   function showList(l) {
     if (l.lang !== lang()) setSetting('lang', l.lang);
     selected.add(l.id);
     renderHome();
+    focusOn(tileOf(l.id));
   }
 
   /* ── Looking for a word ──────────────────────────────────────────────── */
@@ -680,9 +704,9 @@ const FC = (() => {
     const plain = s => W.stripAccents(W.normalize(s));
     if (!topic.kind || topic.plurals) {
       return cardsOf(topic, 'till').map((c) => {
-        const x = topic.plurals ? `${c.front.text}, ${c.answer}` : c.answer;
-        const texts = [...W.alternatives(topic.plurals ? c.sub : c.word.sv).map(W.normalize), ...[...c.accept, topic.plurals ? c.front.text : ''].filter(Boolean).map(plain)];
-        return { sv: topic.plurals ? c.sub : c.front.text, x, texts, say: x };
+        const [svs, xs] = topic.plurals ? [c.sub, [c.front.text, ...c.accept]] : [c.word.sv, W.alternatives(c.word[c.lang])];
+        const x = topic.plurals ? `${c.front.text}, ${c.answer}` : W.shown(c.word[c.lang]);
+        return { sv: W.shown(svs), x, texts: [...W.alternatives(svs).map(W.normalize), ...xs.map(plain)], say: topic.plurals ? x : c.say };
       });
     }
     if (topic.kind !== 'forms') return [];
@@ -875,6 +899,7 @@ const FC = (() => {
     if (Object.keys(store.profiles).length < 2) return;
     delete store.profiles[store.current];
     changePerson(Object.keys(store.profiles)[0]);
+    focusOn($('fc-remove').hidden ? $('fc-who') : $('fc-remove'));
     notifyUser(`${p.name} är borttagen${everywhere()}.`, { tone: 'success' });
   }
 
@@ -1063,6 +1088,7 @@ const FC = (() => {
     if (all || !FC_LISTS.dirty()) FC_LISTS.close();
     renderHome();
     syncSound();
+    focusOn($('fc-copy-file'));
     notifyUser(text, { tone: 'success' });
   }
 
@@ -1200,7 +1226,7 @@ const FC = (() => {
   /* ── What the other files get of this one ────────────────────────────── */
 
   const page = {
-    $, esc, LANGS: W.LANGS, reduceMotion, shuffle, lengthClass, picHtml, marksHtml, cardLine, accentBar, armed, disarm,
+    $, esc, LANGS: W.LANGS, reduceMotion, shuffle, lengthClass, picHtml, marksHtml, cardLine, accentBar, armed, disarm, focusOn, tileOf,
     store: () => store, latest, saveStore, settings, lang, langName, today, mode: effectiveMode,
     statOf, putStat, record, keepOpen, testDone, judge, judgeOpts,
     speak, say, sayPressed, hush, canSpeak, sound: (name, delay) => WK_SOUND.play(name, delay),
@@ -1220,8 +1246,8 @@ const FC = (() => {
     'fc:resume': () => resume(),
     'fc:dropOpen': () => { keepOpen(null); renderOpen(); $('fc-home').focus({ preventScroll: true }); },
     'fc:toggle': (e, el) => toggleTopic(el.dataset.set),
-    'fc:clear': () => { selected.clear(); renderGroups(); renderSelection(); },
-    'fc:allLists': () => { everyList = true; renderGroups(); },
+    'fc:clear': () => clearChosen(),
+    'fc:allLists': () => showEveryList(),
     'fc:more': () => setMore($('fc-more-btn').getAttribute('aria-expanded') !== 'true'),
     'fc:openSettings': () => {
       const box = $('fc-settings');
@@ -1265,7 +1291,7 @@ const FC = (() => {
     'fc:copyFile': (e, el) => { const file = el.files && el.files[0]; el.value = ''; return readCopy(file); },
     'fc:copyMerge': () => takeCopy(false),
     'fc:copyReplace': (e, el) => { if (armed(el, `Tryck igen: ${everywhere() ? 'det som bara finns här' : 'allt som finns här'} försvinner`)) takeCopy(true); },
-    'fc:copyNo': () => closeCopy(),
+    'fc:copyNo': () => { closeCopy(); focusOn($('fc-copy-file')); },
   };
 
   function init() {

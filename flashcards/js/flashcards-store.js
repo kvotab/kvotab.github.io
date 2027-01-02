@@ -131,9 +131,10 @@ const FC_STORE = (() => {
   function cleanList(raw) {
     if (!isObject(raw) || !CHOICES.lang.includes(raw.lang) || !Array.isArray(raw.words)) return null;
     const words = raw.words
-      .filter(p => Array.isArray(p) && p.length === 2 && p.every(x => typeof x === 'string' && x.trim()))
-      .slice(0, W.LIMITS.words)
-      .map(([sv, x]) => [cleanText(sv, W.LIMITS.field), cleanText(x, W.LIMITS.field)]);
+      .filter(p => Array.isArray(p) && p.length === 2)
+      .map(pair => pair.map(x => W.tidy(cleanText(x, W.LIMITS.field))))
+      .filter(([sv, x]) => sv && x)
+      .slice(0, W.LIMITS.words);
     if (!words.length) return null;
     return { name: cleanText(raw.name, W.LIMITS.name) || 'Min lista', lang: raw.lang, words, ...(isDay(raw.day) ? { day: raw.day } : {}) };
   }

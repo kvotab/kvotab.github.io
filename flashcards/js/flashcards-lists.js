@@ -88,6 +88,15 @@ const FC_LISTS = (() => {
     renderStatus();
   }
 
+  const newButton = () => document.querySelector('.fc-newlist');
+
+  /* Back to the button it was opened with. */
+  function cancel() {
+    const id = editing;
+    close();
+    P.focusOn(document.querySelector(`.fc-lists [data-on-click="fc:editList"][data-list="${CSS.escape(id)}"]`) || P.tileOf(id) || newButton());
+  }
+
   function close() {
     editing = from = null;
     $('fc-editor').hidden = true;
@@ -134,19 +143,22 @@ const FC_LISTS = (() => {
     onTyped();
   }
 
+  const tooLong = ({ over }) => `${wordCount(over.length)} får inte plats, från rad ${over[0]}: en lista har högst ${W.LIMITS.words}. Lägg dem i en lista till.`;
+
   function renderStatus() {
     showExample();
     const text = $('fc-list-text').value;
     const parsed = W.parseList(text);
     const el = $('fc-list-status');
     let status = wordCount(parsed.words.length);
+    if (parsed.over.length) status += ` · ${tooLong(parsed)}`;
     if (parsed.errors.length) {
       const e = parsed.errors[0], more = parsed.errors.length - 1;
-      status += ` · rad ${e.line} har inget = eller - mellan orden: ”${e.text}”`;
+      status += ` · rad ${e.line} ${e.half ? 'saknar ett av orden' : 'har inget = eller - mellan orden'}: ”${e.text}”`;
       if (more) status += ` (och ${more === 1 ? 'en rad' : `${more} rader`} till)`;
     }
     el.textContent = status;
-    el.dataset.tone = parsed.errors.length ? 'ova' : '';
+    el.dataset.tone = parsed.errors.length || parsed.over.length ? 'ova' : '';
     $('fc-list-save').disabled = !parsed.words.length;
     $('fc-list-swap').hidden = !parsed.words.length;
     /* "big, large": the page cannot know whether that is one answer or two. */
@@ -179,6 +191,14 @@ const FC_LISTS = (() => {
   function save() {
     const parsed = W.parseList($('fc-list-text').value);
     if (!parsed.words.length) return;
+    /* What has no room is not thrown away: it is marked in the box, to be cut out and put in another list. */
+    if (parsed.over.length) {
+      const box = $('fc-list-text');
+      notifyUser(`Listan är inte sparad: ${tooLong(parsed)}`);
+      box.focus();
+      box.setSelectionRange(box.value.split('\n').slice(0, parsed.over[0] - 1).join('\n').length + 1, box.value.length);
+      return;
+    }
     const l = { name: W.cut($('fc-list-title').value.trim(), W.LIMITS.name) || 'Min lista', lang: editorLang(), words: parsed.words };
     let list = editing !== 'new' && find(editing);
     if (list) Object.assign(list, together(l, list));
@@ -195,10 +215,12 @@ const FC_LISTS = (() => {
   function remove(id) {
     const l = find(id);
     if (!l) return;
+    const tiles = [...document.querySelectorAll('.fc-own .wk-tile')].map(el => el.dataset.set), at = tiles.indexOf(id);
     P.store().lists = lists().filter(x => x !== l);
     P.saveStore();
     if (editing === id) close();
     P.renderHome();
+    P.focusOn(P.tileOf(tiles[at + 1] || tiles[at - 1] || '') || newButton());
     notifyUser(`Listan ${l.name} är borttagen${P.everywhere()}.`, { tone: 'success' });
   }
 
@@ -209,7 +231,7 @@ const FC_LISTS = (() => {
   function withAnswer(c, typed) {
     const l = find(c.topic);
     const pair = l && l.words.find(p => W.cardsFor({ id: l.id, list: true, words: [p] }, l.lang, c.dir)[0].key === c.key);
-    const word = String(typed).replace(/[|/=\t\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const word = W.fieldOf(String(typed).replace(/[|=\t\n]+/g, ' ').replace(/\s+/g, ' ').trim());
     if (!pair || !word) return null;
     const side = c.answerLang === 'sv' ? 0 : 1;
     const text = `${pair[side]}|${word}`;
@@ -224,7 +246,7 @@ const FC_LISTS = (() => {
     if (!a) return '';
     a.pair[a.side] = a.text;
     P.saveStore();
-    c.accept.push(a.word);
+    c.accept.push(...W.alternatives(a.word));
     return a.l.name;
   }
 
@@ -306,7 +328,8 @@ const FC_LISTS = (() => {
   let offered = null;
 
   function readShared() {
-    const m = /^#glosor=([A-Za-z0-9_-]+)$/.exec(location.hash);
+    /* What stands after the link where it was written - a full stop, a bracket - may have come along. */
+    const m = /^#glosor(?:=|%3D)([A-Za-z0-9_-]*)/i.exec(location.hash);
     if (!m) return;
     offered = W.decodeShare(m[1]);
     if (!offered) {
@@ -395,9 +418,12 @@ const FC_LISTS = (() => {
 
   /* 'busy' while reading; 'done' with words found; 'none' without. */
   function photoButtons(state) {
+    const at = document.activeElement;
     $('fc-photo-cancel').hidden = state !== 'busy';
     $('fc-photo-turn').hidden = state === 'busy';
     $('fc-photo-again').hidden = state === 'busy';
+    /* The one that was pressed is gone: on to the one that has come instead. */
+    if (at.hidden && at.closest('#fc-photo-result')) $(state === 'busy' ? 'fc-photo-cancel' : 'fc-photo-again').focus({ preventScroll: true });
   }
 
   function resetPhoto() {
@@ -644,7 +670,7 @@ const FC_LISTS = (() => {
     return {
       'fc:newList': () => open(null),
       'fc:editList': (e, el) => open(el.dataset.list),
-      'fc:closeEditor': () => close(),
+      'fc:closeEditor': () => cancel(),
       'fc:listTyped': () => onTyped(),
       'fc:saveList': () => save(),
       'fc:shareList': (e, el) => share(el.dataset.list),
@@ -653,6 +679,7 @@ const FC_LISTS = (() => {
       'fc:commas': () => {
         photo.added = photo.added ? W.commasToSlashes(photo.added) : '';
         setText(W.commasToSlashes($('fc-list-text').value));
+        $('fc-list-save').focus({ preventScroll: true });
       },
       /* For a list written the other language first, or turned round
          when it should not have been. */
@@ -695,7 +722,7 @@ const FC_LISTS = (() => {
       },
       'fc:importYes': () => importOffered(),
       'fc:importReplace': (e, el) => { if (P.armed(el, `Tryck igen för att byta ut ${offered.name}${P.everywhere()}`)) replaceMine(); },
-      'fc:importNo': () => dismiss(),
+      'fc:importNo': () => { dismiss(); P.focusOn(); },
     };
   }
 

@@ -536,8 +536,11 @@ async def main():
         await read_file(page, files['spanska-tabell'])
         wrong = await page.ev(BOX)
         await page.ev("document.querySelector('input[name=listlang][value=es]').click()")
+        await page.ev("document.getElementById('fc-photo-again').focus()")
         await page.click('#fc-photo-again')
+        on = await page.ev('document.activeElement.id')
         seen = await wait_reading(page)
+        check('Läs igen gives way to Avbryt läsningen and comes back, and the keyboard goes with them', [on, await page.ev('document.activeElement.id')], ['fc-photo-cancel', 'fc-photo-again'])
         box = await page.ev(BOX)
         check('read in English first, then again in Spanish: the Spanish replaces it',
               [any('svenska och spanska' in s for s in seen), score(box, SHEETS['spanska-tabell'])[0] >= len(ES_TABLE) - 1,
@@ -546,7 +549,9 @@ async def main():
         await open_editor(page)
         await choose_file(page, files['streck'])
         await settle(page, "!document.getElementById('fc-photo-cancel').hidden", True)
+        await page.ev("document.getElementById('fc-photo-cancel').focus()")
         await page.click('#fc-photo-cancel')
+        check('Avbryt läsningen is gone when it is pressed: the keyboard goes on to Läs igen', await page.ev('document.activeElement.id'), 'fc-photo-again')
         await asyncio.sleep(2.5)
         check('Avbryt stops the reading: nothing is added', [await page.ev(BOX), await page.ev(STATUS),
                                                           json.loads(await page.ev("JSON.stringify(FC.inspect().photo)"))['reading']],

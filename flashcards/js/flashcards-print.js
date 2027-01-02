@@ -98,14 +98,26 @@ const FC_PRINT = (() => {
 
   /* ── A list, and a test ──────────────────────────────────────────────── */
 
-  /* Every right answer, not only the one a card shows. */
+  /* Every right answer, not only the one a card shows - but not the same one
+     written another way, "i dag" and "idag" or "I'm twelve" and "I'm 12". */
+  function different(answers) {
+    const seen = new Set(), figures = /\d/.test(answers[0]);
+    return answers.filter((a) => {
+      const letters = FC_WORDS.normalize(a).replace(/ /g, '');
+      return (figures || !/\d/.test(a)) && !seen.has(letters) && seen.add(letters);
+    });
+  }
   const answersOf = c => (c.kind === 'forms' ? c.full : c.kind === 'konj' && c.dir !== 'plural' ? c.say
-    : c.kind === 'genus' ? c.say : (c.accept || [c.answer]).filter(a => !(c.answer.includes(' / ') && a !== c.answer)).join(' / '));
+    : c.kind === 'genus' ? c.say : c.answer.includes(' / ') ? c.answer : different(c.accept || [c.answer]).join(' / '));
   const questionOf = c => (c.kind === 'konj' ? `${c.front.text}: ${c.ask}` : c.front.text) + (c.kind !== 'word' && c.sub ? ` (${c.sub})` : '');
 
   function listHtml(cards, title) {
     const esc = P.esc;
-    const rows = cards.map(c => `<tr><td lang="sv">${esc(c.kind === 'word' ? c.front.text : questionOf(c))}</td><td lang="${esc(c.lang)}">${esc(answersOf(c))}</td></tr>`);
+    const rows = cards.map((c) => {
+      /* A word that is asked from its picture, whichever way is chosen, may have the Swedish on its back. */
+      const [sv, x] = c.kind === 'word' && c.dir === 'fran' ? [answersOf(c), c.front.text] : [c.kind === 'word' ? c.front.text : questionOf(c), answersOf(c)];
+      return `<tr><td lang="sv">${esc(sv)}</td><td lang="${esc(c.lang)}">${esc(x)}</td></tr>`;
+    });
     return `<section class="wk-sheet fc-paper"><h1>${esc(title)}</h1>
       <p class="fc-paper-note">Vik pappret bakåt längs linjen i mitten, så att den ena spalten göms. Skriv det du minns på ett annat papper och vik upp igen för att kolla.</p>
       <table class="fc-paper-list"><thead><tr><th>Svenska</th><th>${esc(P.LANGS[P.lang()].Name)}</th></tr></thead><tbody>${rows.join('')}</tbody></table></section>`;
