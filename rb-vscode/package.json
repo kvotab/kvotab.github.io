@@ -2,7 +2,7 @@
   "name": "hdf5-browser",
   "displayName": "Data Browser",
   "description": "Open HDF5, NetCDF, MATLAB, NumPy and Ecolego files, and tables in CSV, in VS Code with kvotab.se's Data Browser: walk the tree, see the values as charts and tables, compare files, and save charts and data to Excel.",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "publisher": "kvotab",
   "icon": "icon.png",
   "license": "MIT",

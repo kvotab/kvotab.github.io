@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.24
+
+Some forty faults found by a systematic search of the Data Browser, put right
+on the site and here.
+
+* Letters past ASCII come out right in HDF5 files that mark their texts as
+  ASCII, as many programs do: `Gävle` and `µg/m³` were `GÃ¤vle` and `Âµg/mÂ³`.
+  A file of 256 MB or more has them right too.
+* Two files with the same thing in different units, Bq and mBq or years and
+  days: the axes name every unit and each line has its own after its name. No
+  values are converted. *Ratio* allows for the prefixes, and is not offered
+  between two quantities.
+* A table of one column with decimal commas is one column of numbers, not two,
+  and the file's information says how it was read and what was left out.
+* Whole numbers past 2⁵³ in JSON, XML and tables keep all their digits, and
+  HDF5 whole numbers of 24, 40, 48, 56 and 128 bits are read. The longest are
+  shown as text.
+* The mean over realisations is of those that have a value, with a note of how
+  many have not.
+* Distributions that the file cuts off at a value are drawn cut off, and one
+  that cannot be drawn says why.
+* A chart's workbook has room for two million values and says what is not in
+  it; it was cut off without a word before. Infinity is written as text.
+* Opened now, and not before: HDF5 files named `.mat`, tables of more than 50
+  columns without names, what only the second of two files has, and times and
+  scales packed with LZF. Names in ZIP archives keep their letters.
+* NumPy records in Fortran order, compounds of mixed byte order, and the
+  comparison of 32-bit with 64-bit numbers are right.
+* Smaller: named datatypes stand in the tree; limits from 0 on a log axis; line
+  breaks in the legend of a `.fig`, and its images of three columns; the
+  integral over times in several units.
+
 ## 0.1.23
 
 * From the site: in a file that is read a piece at a time (from 256 MB, or as
