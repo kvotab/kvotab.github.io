@@ -13,6 +13,7 @@ here. test-ui-manylevels.py looks for it, first of all, in Safari's engine.
 """
 import re
 import sys
+import time
 
 import numpy as np
 import scipy.special._ufuncs as sc
@@ -36,19 +37,29 @@ FAMILY = [          # a function, its arguments, and what its values add up to
     ('chndtr', (X, 5.0, 2.0), 93.66353664447163),
     ('_ncx2_sf', (X, 5.0, 2.0), 406.3364633555284),
 ]
-FAMILY = [(getattr(sc, name), args, want) for name, args, want in FAMILY if hasattr(sc, name)]      # (another SciPy may lack one)
+# the functions themselves (another SciPy may lack one), and their arguments ten values at a time
+FAMILY = [(getattr(sc, name), [[a[k::50] if isinstance(a, np.ndarray) else a for a in args] for k in range(50)], want) for name, args, want in FAMILY if hasattr(sc, name)]
 
 
-def wrong():
-    """How many of the family do not give their known answer; each is used 500 times."""
-    return sum(not abs(f(*args).sum() - want) < 1e-9 * abs(want) for f, args, want in FAMILY)
+def wrong(patience=10.0):
+    """How many of the family do not give their known answer; each is used 500 times. One that has gone wrong may search
+    for 20 ms for each value: it is left, as wrong, when it has taken longer than `patience` (seconds)."""
+    n = 0
+    for f, parts, want in FAMILY:
+        total, end = 0.0, time.perf_counter() + patience
+        for args in parts:
+            total += f(*args).sum()
+            if time.perf_counter() > end:
+                break
+        n += not abs(total - want) < 1e-9 * abs(want)
+    return n
 
 
 def settle(most=40):
-    """Use the family until all of it is right twice over; whether that came."""
+    """Use the family until all of it is right twice over; whether that came. (A pause of the computer is one round more.)"""
     good = 0
     for _ in range(most):
-        good = 0 if wrong() else good + 1
+        good = 0 if wrong(0.05) else good + 1
         if good == 2:
             return True
     return False

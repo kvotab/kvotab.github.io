@@ -253,8 +253,11 @@ registry.still_right = lambda: stays.pop()
 check('an analysis is made again, of the same things, when the family had gone wrong in it, and not otherwise', [call('trial', marks=[1, 2]), call('trial', marks=[1, 2]), made], [{'made': 2}, {'made': 3}, [2, 2, 2]])
 registry.still_right = None
 del registry.API['trial']
-webkit.FAMILY = family + [(np.array, ([np.nan],), 1.0), (np.array, ([np.inf],), 1.0)]
+webkit.FAMILY = family + [(np.array, [([np.nan],)], 1.0), (np.array, [([np.inf],)], 1.0)]
 check('a NaN and an infinite value are seen', [webkit.wrong(), webkit.settle(3)], [2, False])
+slow = []
+webkit.FAMILY = [(lambda v: slow.append(v) or time.sleep(0.02) or np.ones(1), [(k,) for k in range(50)], 50.0)]
+check('one that takes long is left for the next round, but not after an analysis', [webkit.wrong(0.05), len(slow) < 5, webkit.wrong()], [1, True, 0])
 webkit.FAMILY = family
 
 
