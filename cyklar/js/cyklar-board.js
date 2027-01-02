@@ -7,6 +7,8 @@
 
      CY_BOARD.fit(canvas, cssSize)         size a canvas for the screen
      CY_BOARD.paint(canvas, strokes, colourOf, opts)
+     CY_BOARD.thin(lines, most)            lines with fewer points, looking
+                                           the same: `most` in all
      new CY_BOARD.View(canvas, opts)       a picture to look at again: one
                                            player's lines alone, or drawn
                                            once more, line by line
@@ -20,7 +22,8 @@ const CY_BOARD = (() => {
 
   const SIDE = 1000;
   const WIDTH = 14;   // a stroke's width, in board units
-  const DOT = 12;     // what starting a stroke costs (the rules' DOT)
+  const DOT = 12;     // what starting a stroke costs (the rules' DOT),
+  const LEAST = 1;    // and the ink that is none (their LEAST)
   const FAINT = 0.15; // how strong a line is that is there but not looked at
   const LIFT = 110;   // drawn again: what moving to the next line takes, as units of a line
   const SPEED = 0.9;  // and how fast it goes, in units a millisecond,
@@ -95,6 +98,28 @@ const CY_BOARD = (() => {
     let d = DOT;
     for (let i = 2; i + 1 < pts.length; i += 2) d += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
     return d;
+  }
+
+  // Lines (flat lists of points) with `most` points in all: nothing of them
+  // is cut off, but points close to the last one are left out, where need be
+  // ever farther from it. Each line keeps its two ends. (A line is drawn
+  // smooth between its points, so those left out are not missed; and they go
+  // evenly, as a corner with nothing near it would be rounded off.)
+  function thin(lines, most) {
+    const count = (list) => list.reduce((n, pts) => n + pts.length / 2, 0);
+    let out = lines;
+    for (let gap = 4; count(out) > most && gap < 2 * SIDE; gap *= 1.25) {
+      out = lines.map((pts) => {
+        const end = pts.length - 2;
+        const kept = [pts[0], pts[1]];
+        for (let i = 2; i < end; i += 2) {
+          if (Math.hypot(pts[i] - kept[kept.length - 2], pts[i + 1] - kept[kept.length - 1]) >= gap) kept.push(pts[i], pts[i + 1]);
+        }
+        if (end > 0) kept.push(pts[end], pts[end + 1]);
+        return kept;
+      });
+    }
+    return out;
   }
 
   /* ── A picture looked at again ───────────────────────────────────────── */
@@ -210,6 +235,11 @@ const CY_BOARD = (() => {
 
   /* ── A pad: strokes from a finger or a mouse ─────────────────────────── */
 
+  // The ink is reckoned as in the rules, which have only the points to go by:
+  // the last one of a line that the ink ends in stands on the nearest whole
+  // unit, and may be most of a unit short. Hence LEAST.
+  const orNone = (ink) => (ink < LEAST ? 0 : ink);
+
   // opts: canDraw() -> bool; ink() -> units left (Infinity for none);
   // onBegin(x, y), onMove(flat), onEnd(); onInk(left) after every change.
   // Points go out in batches every `every` ms while the finger moves.
@@ -252,7 +282,7 @@ const CY_BOARD = (() => {
       try { this.canvas.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
       const [x, y] = this.at(e);
       this.cur = [x, y];
-      this.left = Math.max(0, ink - DOT);
+      this.left = orNone(ink - DOT);
       if (this.o.onBegin) this.o.onBegin(x, y, this.cur);
       if (this.o.onInk) this.o.onInk(this.left);
     }
@@ -273,7 +303,7 @@ const CY_BOARD = (() => {
           x = Math.round(px + (x - px) * f);
           y = Math.round(py + (y - py) * f);
           this.left = 0;
-        } else this.left -= d;
+        } else this.left = orNone(this.left - d);
         this.cur.push(x, y);
         this.queue.push(x, y);
       }
@@ -308,7 +338,7 @@ const CY_BOARD = (() => {
     }
   }
 
-  return { SIDE, WIDTH, DOT, FAINT, fit, paint, trace, inkOf, againMs, drawnAt, View, Pad };
+  return { SIDE, WIDTH, DOT, FAINT, fit, paint, trace, thin, inkOf, againMs, drawnAt, View, Pad };
 })();
 
 if (typeof module !== 'undefined') module.exports = CY_BOARD;

@@ -285,7 +285,9 @@ class FakePeer {
 }
 
 async function later() {
+  check('a browser without WebRTC is known by it', N.canPair(), false);
   global.RTCPeerConnection = FakePeer;
+  check('... and one with it', N.canPair(), true);
   const host = new N.Host({ keep: 3, life: 1000 });
   const shown = [];
   host.onOffer = (e) => shown.push(e.num);
@@ -399,6 +401,89 @@ async function later() {
   near.close('again');
   await new Promise((r) => setTimeout(r, 5));
   check('one end closed: both closed, once each; nothing sent or delivered after', [whys, near.send({ t: 'x' }), far.send({ t: 'x' }), back, near.open, far.closed], [['near left', 'far left'], false, false, ['reply'], false, true]);
+
+  await giveUp();
+}
+
+/* ── A connection to the relay that does not come about ───────────────── */
+
+// A stand-in for WebSocket that never opens unless it is told to, as one
+// whose question was lost on the way.
+class DeafSocket {
+  constructor(address) { this.address = address; this.readyState = 0; this.closes = 0; this.said = []; }
+  open() { this.readyState = 1; this.onopen({}); }
+  tell(s) { this.onmessage({ data: s }); }
+  send(s) { this.said.push(s); }
+  close() { this.closes++; this.readyState = 3; }
+}
+
+async function giveUp() {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn) => { for (let n = 0; n < 400 && !fn(); n++) await wait(5); return !!fn(); };
+  const dialled = (opts) => {
+    const out = { sockets: [], states: [], at: [] };
+    opts.socket = (address) => { const s = new DeafSocket(address); out.sockets.push(s); out.at.push(Date.now()); return s; };
+    opts.onState = (s) => out.states.push(s);
+    opts.url = 'wss://relay.test';
+    return out;
+  };
+
+  {
+    const o = { openMs: 60 };
+    const d = dialled(o);
+    const links = [];
+    const guest = new N.RelayGuest('BCDF', Object.assign(o, { onLink: (l) => links.push(l) }));
+    guest.open();
+    await wait(20);
+    check('a phone whose connection does not come about waits for it a while', [d.sockets.length, guest.state], [1, 'connecting']);
+    check('... then gives it up, says so, and tries another', [await until(() => d.sockets.length === 2), d.sockets[0].closes, d.states], [true, 1, ['connecting', 'lost']]);
+    d.sockets[0].readyState = 1;
+    if (d.sockets[0].onopen) d.sockets[0].open();
+    check('... the first one, should it open after all, is no connection of its any more', [guest.ws === d.sockets[1], d.sockets[0].said], [true, []]);
+    d.sockets[1].open();
+    d.sockets[1].tell('~{"t":"in","host":true}');
+    await wait(150);
+    check('... and the one that comes about is kept, for as long as it likes', [d.sockets.length, links.length, guest.state, d.sockets[1].closes], [2, 1, 'open', 0]);
+    guest.close();
+  }
+  {
+    const o = { openMs: 20, giveUpMs: 60 };
+    const d = dialled(o);
+    let gone = '';
+    const guest = new N.RelayGuest('BCDF', Object.assign(o, { onGone: (why) => { gone = why; } }));
+    guest.open();
+    check('one that gets no contact at all in the time it has gives up in the end, and says why', [await until(() => gone), gone, guest.state], [true, 'no contact', 'gone']);
+    const n = d.sockets.length;
+    await wait(80);
+    check('... and tries no more', [d.sockets.length, d.sockets.every((s) => s.closes === 1)], [n, true]);
+  }
+  {
+    // (longer each time, for a network that is slow and not dead)
+    const o = { openMs: 40 };
+    const d = dialled(o);
+    const host = new N.RelayHost(o);
+    host.open();
+    await until(() => d.sockets.length === 2);
+    host.tries = 4;
+    const shut = [];
+    d.sockets[1].close = function () { shut.push(Date.now() - d.at[1]); this.readyState = 3; };
+    await until(() => d.sockets.length === 2 && shut.length === 1);
+    check("a game's connection is given up in the same way, and each has longer than the one before", [d.sockets[0].closes, d.states, shut[0] >= 55], [1, ['connecting', 'lost'], true]);
+    host.close();
+    check('... and once the game is closed nothing is left to give up', [host.ws, host.done], [null, true]);
+  }
+  {
+    const o = { openMs: 60000, nudgeMs: 40 };
+    const d = dialled(o);
+    const guest = new N.RelayGuest('BCDF', o);
+    guest.open();
+    guest.nudge();
+    check('the page looked at again: a connection just asked for is left to come about', [d.sockets.length, d.sockets[0].closes], [1, 0]);
+    await wait(60);
+    guest.nudge();
+    check('... one that has been on its way a while is not waited for: another is asked for soon', [d.sockets[0].closes, await until(() => d.sockets.length === 2)], [1, true]);
+    guest.close();
+  }
 }
 
 later().then(() => {

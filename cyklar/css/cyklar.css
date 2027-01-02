@@ -36,7 +36,9 @@
    does not zoom it. A pinned body leaves <html> zero high: <html> paints
    the background. */
 html { overflow: hidden; overscroll-behavior: none; touch-action: manipulation; background: var(--bg-primary); }
-body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
+/* (Here and below the four sides are written out: a television some years
+   old does not know "inset", and the page would have no height on it.) */
+body.cy-body { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; overscroll-behavior: none; }
 .cy-content { overflow: hidden; }
 
 .cy {
@@ -167,7 +169,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-sc, .cy-ph-standings li, .cy-pic-names .cy-chip { position: relative; }
 .cy-lines {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 1;
   padding: 0;
   border: 0;
@@ -227,7 +232,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 .cy-tv {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   background: var(--cy-bg);
@@ -375,6 +383,9 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    phone that types them. They are no steps, so no numbers; under them,
    the other way in. */
 .cy-join[data-way="room"] .cy-steptext b, .cy-door-body[data-way="room"] .cy-steptext b { display: none; }
+/* No way in for the phones, in a browser that has none of its own: what to do, and nothing to scan. */
+.cy-join[data-way="none"] .cy-steptext, .cy-join[data-way="none"] .cy-qr { display: none; }
+.cy-join[data-way="none"] .cy-qrnote { max-width: 26em; color: var(--text-primary); font-size: 1em; }
 .cy-roomaddr { color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere; }
 .cy-steptext > span { min-width: 0; }
 .cy-roomcode {
@@ -432,7 +443,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-camview video.cy-mirror { transform: scaleX(-1); }
 .cy-camframe {
   position: absolute;
-  inset: 14% 22%;
+  top: 14%;
+  right: 22%;
+  bottom: 14%;
+  left: 22%;
   border: 3px dashed rgba(255, 255, 255, 0.75);
   border-radius: 14px;
   pointer-events: none;
@@ -666,7 +680,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 /* Over the picture: the round's result at its foot, the match's end over
    all of it. */
-.cy-over { position: absolute; inset: 0; display: none; border-radius: 6px; }
+.cy-over { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: none; border-radius: 6px; }
 .cy-over-result { display: flex; align-items: flex-end; justify-content: center; padding: 4%; pointer-events: none; }
 .cy-over-result > * { pointer-events: auto; }
 /* (while the picture is looked at again, of the note over it only its button) */
@@ -872,7 +886,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 
 .cy-ph {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -940,7 +957,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-ph-body { position: relative; flex: 1; min-height: 0; }
 .cy-ph-screen {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -1102,7 +1122,10 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
    moment, so that a second without contact is not a flash. */
 .cy-ph-away {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 6;
   display: grid;
   place-items: center;
@@ -1553,7 +1576,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-seg legend, .cy-cats legend { padding: 0 0 6px; color: var(--text-secondary); font-size: 0.92em; }
 .cy-segopt { position: relative; display: inline-flex; margin: 0 6px 6px 0; }
 @media (max-width: 420px) { .cy-segopt { margin-right: 4px; } }
-.cy-segopt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.cy-segopt input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .cy-segopt span {
   display: inline-flex;
   align-items: center;
@@ -1718,7 +1741,7 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .cy-oops button:focus-visible { outline: 3px solid #1b5596; outline-offset: 2px; }
 .cy-body .failure-banner { display: none; }
 
-.cy-noscript { position: fixed; inset: 40% 16px auto; font-family: var(--font-sans); text-align: center; }
+.cy-noscript { position: fixed; top: 40%; right: 16px; left: 16px; font-family: var(--font-sans); text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
   .cy-ink-fill { transition: none; }
@@ -2144,4 +2167,25 @@ body.cy-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .cy-title .cy-bike, .cy-ph-title .cy-bike, .cy-sc.cy-now .cy-sc-name::after { animation: none; }
   .cy-btn { transition: none; }
   .cy-btn:active:not(:disabled) { transform: none; }
+}
+
+/* ── A contrast theme ────────────────────────────────────────────────── */
+
+/* With one of Windows' contrast themes the browser paints everything in the
+   few colours of the system. What tells the players apart keeps its own: the
+   colours to choose from, faces, dots and rings, the ink and the votes. And
+   what a ground or a shadow said (this one is chosen, this one's turn) is
+   said in the system's colours. */
+@media (forced-colors: active) {
+  .cy-face, .cy-react, .cy-ini, .cy-dot, .cy-ph-dot, .cy-whotag, .cy-swatch, .cy-ph-facecanvas, .cy-ink-fill, .cy-barfill,
+  .cy-votebtn.cy-chosen, .cy-segopt input:checked + span, #cy-pausebtn[aria-pressed="true"] { forced-color-adjust: none; }
+  .cy-dot, .cy-ph-dot { box-sizing: border-box; border: 1px solid CanvasText; }
+  .cy-swatch { border-color: Canvas; box-shadow: 0 0 0 1px CanvasText; }
+  .cy-swatch[aria-checked="true"] { box-shadow: 0 0 0 4px Highlight; }
+  .cy-swatch:disabled { background-image: linear-gradient(45deg, transparent 45%, Canvas 45%, Canvas 55%, transparent 55%); }
+  .cy-ink, .cy-barbox { box-sizing: border-box; border: 1px solid CanvasText; }
+  .cy-ink-fill, .cy-barfill { box-sizing: border-box; border-right: 2px solid CanvasText; }
+  .cy-order li.cy-order-now { outline: 2px solid Highlight; outline-offset: 2px; }
+  .cy-lines[aria-pressed="true"] { outline: 3px solid Highlight; outline-offset: -3px; }
+  .cy-votebtn.cy-chosen, .cy-segopt input:checked + span, #cy-pausebtn[aria-pressed="true"] { border-color: Highlight; background: Highlight; color: HighlightText; }
 }

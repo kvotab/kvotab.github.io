@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 /* What the picture is looked at again with (cyklar-board.js: one player's
-   lines alone, the picture drawn once more), and the sounds of the big
-   screen (cyklar-sound.js), in Node, with nothing else needed:
+   lines alone, the picture drawn once more), the sounds of the big screen
+   (cyklar-sound.js), and a word that the page's styles are to do without
+   (cyklar.css), in Node, with nothing else needed:
 
      node cyklar/tests/test-look.js
 
    The canvas, the clock, the frames and the loudspeaker are stand-ins that
    note what is asked of them: nothing is drawn and nothing is heard.
-   CY_BOARD=<path> and CY_SOUND=<path> run the checks on other copies. Exit
-   status 0 when every check passes. */
+   CY_BOARD=<path>, CY_SOUND=<path> and CY_CSS=<path> run the checks on other
+   copies. Exit status 0 when every check passes. */
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 
 let T = 0;                 // the clock, in ms
@@ -47,6 +49,41 @@ function paper() {
     stroke() { lines.push({ c: this.strokeStyle, a: this.globalAlpha, to: at.map((v) => Math.round(v)) }); },
   };
   return { width: 1000, height: 1000, style: {}, getContext: () => ctx, lines };
+}
+
+/* ── A face with fewer points ────────────────────────────────────────── */
+
+{
+  const count = (lines) => lines.reduce((n, pts) => n + pts.length / 2, 0);
+  // a finger round and round: `n` points some 5 units apart, as a phone's pad hands them over
+  const scrawl = (n, r) => {
+    const pts = [];
+    for (let k = 0; k < n; k++) pts.push(Math.round(500 + r * Math.cos((k * 5) / r) * Math.cos(k / 400)), Math.round(500 + r * Math.sin((k * 5) / r)));
+    return pts;
+  };
+  // how far a point of a line can be from the nearest one kept of it
+  const farthest = (pts, kept) => {
+    let worst = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      let least = Infinity;
+      for (let j = 0; j < kept.length; j += 2) least = Math.min(least, Math.hypot(pts[i] - kept[j], pts[i + 1] - kept[j + 1]));
+      worst = Math.max(worst, least);
+    }
+    return worst;
+  };
+  const few = [scrawl(700, 300), [5, 5]];
+  check('a face of few points stays as it is drawn', B.thin(few, 1600) === few, true);
+  const long = [scrawl(13000, 400), scrawl(4000, 120), [300, 400], [1, 1, 2, 2]];
+  const less = B.thin(long, 1600);
+  check('a long one (too long for the relay: 131,072 characters) has fewer points, and no fewer lines',
+    [count(long), JSON.stringify(long).length > 131072, count(less) <= 1600, count(less) > 1000, less.length], [17003, true, true, true, 4]);
+  check('... each line from where it began to where it ended', less.map((p) => [p.slice(0, 2), p.slice(-2)]), long.map((p) => [p.slice(0, 2), p.slice(-2)]));
+  check('... and along the same way: no point of it is 2 % of the board from one that is kept', long.every((p, k) => farthest(p, less[k]) < 20), true);
+  check('... what it was made from is left alone', count(long), 17003);
+  const dots = Array.from({ length: 800 }, (_, k) => [k, k, k + 1, k, k + 40, k]);
+  check('800 short lines: all of them, by their ends', [count(B.thin(dots, 1600)), B.thin(dots, 1600).length], [1600, 800]);
+  const longest = Array.from({ length: 800 }, () => Array.from({ length: 60 }, () => 1000));
+  check('... and the longest face there can be is a small message (the relay cuts off who sends more than 131,072 characters)', JSON.stringify(B.thin(longest, 1600)).length < 20000, true);
 }
 
 /* ── Drawn once more ─────────────────────────────────────────────────── */
@@ -176,6 +213,14 @@ const three = [line('a', 0, 100, 600), line('b', 0, 200, 300), line('a', 500, 30
   S.notes('tick')[0][1] = 1;
   check('what is asked for is a copy', S.notes('tick')[0][1] > 1, true);
   window.AudioContext = class { constructor() { throw new Error('no sound here'); } };
+}
+
+/* ── The styles, on a television some years old ───────────────────────── */
+{
+  const css = fs.readFileSync(process.env.CY_CSS || path.join(__dirname, '../css/cyklar.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  check('the styles are read', css.length > 50000, true);
+  // (Chrome before 87, as in televisions of 2021 and earlier, and Safari before 14.1)
+  check('nothing is put in its place by "inset", which their browsers do not know: the page would have no height there', css.match(/(?:^|[^-\w])inset(?:-(?:inline|block)(?:-(?:start|end))?)?\s*:[^;}]*/gm), null);
 }
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`);

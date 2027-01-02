@@ -411,6 +411,12 @@ const CY_NET = (() => {
     }
   }
 
+  // Whether this browser can connect to another by itself. (Some have that
+  // turned off, or left out.)
+  function canPair() {
+    return typeof RTCPeerConnection === 'function';
+  }
+
   function newPeer() {
     const pc = new RTCPeerConnection({ iceServers: [] });
     const dc = pc.createDataChannel('cy', { negotiated: true, id: 0, ordered: true });
@@ -681,6 +687,8 @@ const CY_NET = (() => {
   const RELAY_PING_MS = 5000;
   const RELAY_QUIET_MS = 14000;    // a phone unheard by the game for this long is taken for gone
   const RELAY_GIVE_UP_MS = 180000;
+  const RELAY_OPEN_MS = 10000;     // a connection that has not come about in this time is given up, and
+  const RELAY_NUDGE_MS = 2500;     // when the page is looked at again one that is silent or on its way this long
 
   function relayAddress() {
     if (typeof window !== 'undefined' && typeof window.__kvotRelay === 'string') return window.__kvotRelay.replace(/\/+$/, '');
@@ -772,6 +780,10 @@ const CY_NET = (() => {
   // again or the network is back. A ~p every five seconds; two unanswered
   // and the connection is taken for dead. (Two, since a page that has been
   // asleep can be shown its timer before the answers that were waiting.)
+  // One that does not come about is given up too, and another tried: a
+  // browser left to itself can wait minutes for an answer to a question
+  // that was lost, as when a phone goes from one network to another. (Each
+  // has a little longer than the last, for a network where it takes long.)
   class RelayEnd {
     constructor(opts) {
       const o = opts || {};
@@ -779,8 +791,12 @@ const CY_NET = (() => {
       this.socket = o.socket || ((address) => new WebSocket(address));
       this.onState = o.onState || null;
       this.pingMs = o.pingMs || RELAY_PING_MS;
+      this.openMs = o.openMs || RELAY_OPEN_MS;
+      this.nudgeMs = o.nudgeMs || RELAY_NUDGE_MS;
       this.state = 'off';
       this.ws = null;
+      this.since = 0;        // when the connection was asked for,
+      this.slow = null;      // and the timer that gives it up
       this.done = false;
       this.tries = 0;
       this.unanswered = 0;
@@ -803,11 +819,20 @@ const CY_NET = (() => {
       let ws;
       try { ws = this.socket(this.address()); } catch (e) { this.again(); return; }
       this.ws = ws;
-      ws.onopen = () => { if (ws === this.ws) this.beat(); };
+      this.since = Date.now();
+      clearTimeout(this.slow);
+      this.slow = setTimeout(() => { if (ws === this.ws && ws.readyState !== 1) this.cut(); }, this.openMs * (1 + Math.min(this.tries, 4) / 2));
+      if (this.slow.unref) this.slow.unref();
+      ws.onopen = () => {
+        if (ws !== this.ws) return;
+        clearTimeout(this.slow);
+        this.beat();
+      };
       ws.onerror = () => {};   // a close follows
       ws.onclose = (e) => {
         if (ws !== this.ws) return;
         this.ws = null;
+        clearTimeout(this.slow);
         clearInterval(this.timer);
         this.dropped((e && e.code) || 0);
       };
@@ -854,6 +879,7 @@ const CY_NET = (() => {
       const ws = this.ws;
       if (!ws) return;
       this.ws = null;
+      clearTimeout(this.slow);
       clearInterval(this.timer);
       ws.onclose = null;
       ws.onmessage = null;
@@ -870,7 +896,8 @@ const CY_NET = (() => {
       if (this.retry.unref) this.retry.unref();
     }
 
-    // No waiting for the next try, or for the next ~p to go unanswered.
+    // No waiting for the next try, for one that has been on its way a while,
+    // or for the next ~p to go unanswered.
     nudge() {
       if (this.done || this.state === 'off') return;
       if (!this.ws) {
@@ -878,17 +905,23 @@ const CY_NET = (() => {
         this.connect();
         return;
       }
-      if (this.ws.readyState !== 1) return;
+      if (this.ws.readyState !== 1) {
+        if (Date.now() - this.since < this.nudgeMs) return;
+        this.tries = 0;
+        this.cut();
+        return;
+      }
       const ws = this.ws;
       this.unanswered = 1;
       this.raw('~p');
-      const t = setTimeout(() => { if (ws === this.ws && this.unanswered) this.cut(); }, 2500);
+      const t = setTimeout(() => { if (ws === this.ws && this.unanswered) this.cut(); }, this.nudgeMs);
       if (t.unref) t.unref();
     }
 
     close() {
       this.done = true;
       clearTimeout(this.retry);
+      clearTimeout(this.slow);
       clearInterval(this.timer);
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.wake);
       if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('online', this.wake);
@@ -1116,7 +1149,7 @@ const CY_NET = (() => {
   }
 
   return {
-    parse, pack, unpack, sdp, carried, b64encode, b64decode, ipv6Bytes, ipv6Text, Host, Guest, Link, pair, PING_MS, DEAD_MS,
+    parse, pack, unpack, sdp, carried, b64encode, b64decode, ipv6Bytes, ipv6Text, canPair, Host, Guest, Link, pair, PING_MS, DEAD_MS,
     relayAddress, roomCode, roomTyped, RelayLink, RelayHost, RelayGuest, ROOM_LETTERS,
   };
 })();

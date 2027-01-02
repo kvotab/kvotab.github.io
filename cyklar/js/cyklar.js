@@ -262,6 +262,15 @@ const CY = (() => {
       needCat: 'Choose a category, or write some words of your own.',
       lockedInGame: 'The settings can be changed between games.',
       picture: 'The picture',
+      camera: 'The camera',
+      inkLeft: 'Ink left',
+      yourFace: 'Your drawn face',
+      faceFull: 'There is no room for more. Clear it to draw again.',
+      endsFew: 'There are too few players left for another round.',
+      endsWords: 'There are not enough words left for another round.',
+      earlyFew: 'The match ended early: too few players were left.',
+      earlyWords: 'The match ended early: there were no words left.',
+      noDirect: 'This browser has no way of its own to let phones in. Open the page in another one, such as Chrome, Edge, Firefox or Safari.',
       oops: 'Something went wrong in the page. If it does not go on, load it again.',
       oopsKept: 'Something went wrong in the page. If the game does not go on, load the page again and choose “Go on”: the game is kept.',
       oopsPhone: 'Something went wrong in the page. If it does not go on, load it again: you keep your place and your points.',
@@ -343,6 +352,7 @@ const CY = (() => {
       lostTextDoor: 'This phone lost contact with the game. To come back, scan a code on the phone of a player who is in (Let a player back in): you keep your place and your points.',
       badTitle: 'This link does not work',
       badText: 'Scan the game’s code again.',
+      badDirect: 'This browser can only come in by the four letters of a game, not by this code. Try another browser, or let the big screen show the letters.',
       and: '{a} and {b}',
       // joining without the big screen's camera
       noCam: 'No camera?',
@@ -654,6 +664,15 @@ const CY = (() => {
       needCat: 'Välj en kategori, eller skriv några egna ord.',
       lockedInGame: 'Inställningarna kan ändras mellan spelen.',
       picture: 'Bilden',
+      camera: 'Kameran',
+      inkLeft: 'Bläck kvar',
+      yourFace: 'Ditt ritade ansikte',
+      faceFull: 'Här får inget mer plats. Sudda för att rita om.',
+      endsFew: 'Det är för få spelare kvar för en runda till.',
+      endsWords: 'Orden räcker inte till en runda till.',
+      earlyFew: 'Matchen slutade i förtid: för få spelare var kvar.',
+      earlyWords: 'Matchen slutade i förtid: orden tog slut.',
+      noDirect: 'Den här webbläsaren kan inte släppa in telefoner på egen hand. Öppna sidan i en annan, till exempel Chrome, Edge, Firefox eller Safari.',
       oops: 'Något gick fel på sidan. Går den inte vidare: ladda om den.',
       oopsKept: 'Något gick fel på sidan. Går spelet inte vidare: ladda om sidan och välj ”Fortsätt”. Spelet är sparat.',
       oopsPhone: 'Något gick fel på sidan. Går den inte vidare: ladda om den. Du behåller din plats och dina poäng.',
@@ -734,6 +753,7 @@ const CY = (() => {
       lostTextDoor: 'Telefonen tappade kontakten med spelet. Skanna en kod på telefonen hos en spelare som är med (Släpp in en spelare igen) för att komma tillbaka: du behåller din plats och dina poäng.',
       badTitle: 'Länken fungerar inte',
       badText: 'Skanna spelets kod igen.',
+      badDirect: 'Den här webbläsaren kan bara komma in med ett spels fyra bokstäver, inte med den här koden. Prova en annan webbläsare, eller låt storskärmen visa bokstäverna.',
       and: '{a} och {b}',
       noCam: 'Ingen kamera?',
       noCamText: 'Tryck på ”Kopiera som länk” under koden på telefonen, få över länken till den här datorn (delat urklipp, ett meddelande till dig själv) och klistra in den här, eller öppna den i den här webbläsaren. Det räcker att en spelare kommer in: den spelaren kan sedan släppa in de andra från sin telefon.',
@@ -1261,6 +1281,13 @@ const CY = (() => {
     if (awake.lock) { awake.lock.release().catch(() => {}); awake.lock = null; }
   }
 
+  // The characters of a text as one sees them: a flag, or a face with a
+  // colour of its own, is one of them and several to JavaScript.
+  const seer = typeof Intl === 'object' && Intl.Segmenter ? new Intl.Segmenter() : null;
+  function lettersOf(text) {
+    return seer ? [...seer.segment(text)].map((s) => s.segment) : [...text];
+  }
+
   // A player's face: their drawing in their colour, or their initial.
   function face(p, avatars, size) {
     const box = el('span', { class: 'cy-face', style: `--c:${p.color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.5)}px` });
@@ -1270,7 +1297,7 @@ const CY = (() => {
       B.fit(c, size, size);
       B.paint(c, strokes, null, { colour: p.color, width: 34 });
       box.append(c);
-    } else box.append(el('span', { class: 'cy-initial', text: (p.name || '?').slice(0, 1).toUpperCase() }));
+    } else box.append(el('span', { class: 'cy-initial', text: lettersOf(p.name || '?')[0].toLocaleUpperCase() }));
     return box;
   }
 
@@ -1289,7 +1316,7 @@ const CY = (() => {
   // others', or if there is none (Kim and Kima) the first that is free.
   function initialsOf(players) {
     const out = new Map();
-    const letters = new Map(players.map((p) => [p.id, [...(p.name || '?').replace(/\s+/g, '')]]));
+    const letters = new Map(players.map((p) => [p.id, lettersOf((p.name || '?').replace(/\s+/g, ''))]));
     const first = (p) => letters.get(p.id)[0].toLocaleUpperCase();
     for (const p of players) {
       const like = players.filter((q) => q !== p && first(q) === first(p));
@@ -1467,8 +1494,8 @@ const CY = (() => {
       onWho: (id) => { showWho(byId('cy-whotag'), id && playerById(id)); syncLook(); },
     });
     tv.reader = new Reader(byId('cy-video'), { facing: 'user', onText: readCode });
-    tv.host.fresh();
-    tv.rotateTimer = setInterval(() => { if (tv.m.phase === 'lobby' || !byId('cy-rejoin').hidden) tv.host.fresh(); }, ROTATE_MS);
+    newOffer();
+    tv.rotateTimer = setInterval(() => { if (tv.m.phase === 'lobby' || !byId('cy-rejoin').hidden) newOffer(); }, ROTATE_MS);
     wireDialogs();
     wireTv();
     showWay();
@@ -1531,7 +1558,7 @@ const CY = (() => {
       id: tv.gameId,
       at: Date.now(),
       pocket: tv.pocket,
-      paused: tv.paused && !tv.backPause,
+      paused: halted(),
       wifi: [...tv.links.values()].some((l) => !l.relay && !l.local) || [...tv.held.values()].some((h) => !h.relay),
       room: tv.relay && tv.room ? { key: tv.relay.key, code: tv.relay.code } : null,
       match,
@@ -1683,6 +1710,12 @@ const CY = (() => {
 
   /* ── Offers and the QR code ──────────────────────────────────────────── */
 
+  // Another code to let a phone in by over the Wi-Fi. (Not every browser can
+  // connect to one by itself: where it can not, the room's code is the way.)
+  function newOffer() {
+    if (N.canPair()) tv.host.fresh();
+  }
+
   function showOffer(entry) {
     if (tv.pocket) return;
     tv.offerUrl = joinBase() + '#j=' + entry.packed;
@@ -1701,8 +1734,9 @@ const CY = (() => {
   }
 
   // The room where there is one, or will be in a moment, unless the Wi-Fi
-  // was chosen.
+  // was chosen; and the room alone in a browser that can do nothing else.
   function wayNow() {
+    if (tv.relay && !N.canPair()) return 'room';
     if (!tv.relay || tv.wantDirect) return 'direct';
     return roomOn() || tv.roomWait ? 'room' : 'direct';
   }
@@ -1745,6 +1779,7 @@ const CY = (() => {
   function showWay() {
     if (tv.pocket) return;
     const room = tv.way === 'room';
+    const none = !room && !N.canPair();   // (nothing to scan: only the line that says what to do)
     const on = roomOn();
     const url = room ? (on ? roomUrl() : '') : tv.offerUrl;
     tv.joinUrl = url;
@@ -1758,10 +1793,10 @@ const CY = (() => {
     }
     if (room) delete box.dataset.num;
     else if (tv.offerNum != null) box.dataset.num = tv.offerNum;
-    byId('cy-qrnote').textContent = !room ? (url ? t('qrNote') : '') : on ? '' : t(tv.relay.state === 'lost' ? 'roomLost' : 'roomOpening');
+    byId('cy-qrnote').textContent = none ? t('noDirect') : !room ? (url ? t('qrNote') : '') : on ? '' : t(tv.relay.state === 'lost' ? 'roomLost' : 'roomOpening');
     const code = on ? tv.room : '····';
-    byId('cy-join').dataset.way = tv.way;
-    byId('cy-step2').hidden = room;
+    byId('cy-join').dataset.way = none ? 'none' : tv.way;
+    byId('cy-step2').hidden = room || none;
     byId('cy-step-code').hidden = !room;
     orGoTo(byId('cy-roomtext'), 'roomOr');
     byId('cy-roomcode').textContent = code;
@@ -1770,7 +1805,7 @@ const CY = (() => {
     byId('cy-hereline').hidden = false;
     put('cy-herebtn', tv.relay ? 'joinHere' : 'toStart');
     // the other way
-    byId('cy-wayline').hidden = !tv.relay;
+    byId('cy-wayline').hidden = !tv.relay || !N.canPair();
     if (tv.relay) {
       const fell = !room && !tv.wantDirect;
       byId('cy-waytext').textContent = fell ? t('wayFell') : '';
@@ -1918,7 +1953,7 @@ const CY = (() => {
 
   // (by a room's code no camera is needed: it stays off)
   async function camStart() {
-    if (tv.pocket || tv.way === 'room' || tv.camState === 'on' || tv.camState === 'starting') return;
+    if (tv.pocket || tv.way === 'room' || !N.canPair() || tv.camState === 'on' || tv.camState === 'starting') return;
     tv.camState = 'starting';
     camNote(t('camStarting'));
     renderCam();
@@ -1934,7 +1969,7 @@ const CY = (() => {
     renderCam();
     // with the camera allowed, the browser offers its real address on the
     // network rather than a .local name: a new offer, easier to reach
-    tv.host.fresh();
+    newOffer();
     if (!await scanner() && tv.camState === 'on') {
       camNote(t('camNoReader'), 'bad');
       byId('cy-nocam').open = true;
@@ -2046,6 +2081,7 @@ const CY = (() => {
   // away and shows it again shows the one someone may just have scanned;
   // two at most are kept for a phone.
   async function doorOpen(link) {
+    if (!N.canPair()) return;
     link.door = true;
     link.spares = (link.spares || []).filter((e) => !e.used && tv.host.offers.get(e.num) === e);
     let e = link.spares[link.spares.length - 1];
@@ -2098,11 +2134,19 @@ const CY = (() => {
     };
   }
 
-  // One line a turn: a line that its phone was drawing when its contact
-  // went is taken back. The turn stays the player's (while their place is
+  // A line that its phone was drawing when its contact went. With one line a
+  // turn it is taken back: the turn stays the player's (while their place is
   // held, or when the phone is back on a new link), to draw the line anew.
+  // With ink it is a line as far as it came, and if it took the last of the
+  // ink the turn ends, as it does when the finger lifts.
   function lineCut(pid) {
-    if (!G.cutLine(tv.m, pid)) return;
+    const { m } = tv;
+    if (!G.cutLine(m, pid)) {
+      if (m.phase !== 'draw' || m.cur.who !== pid || !m.cur.drawing) return;
+      G.strokeEnd(m, pid, Date.now());
+      if (!m.cur.ink) inkOut(pid);
+      return;
+    }
     broadcast({ t: 'un', id: pid }, pid);
     paintSoon();
     turnSoon();
@@ -2213,6 +2257,7 @@ const CY = (() => {
         hold(pid, Math.max(HOLD_MS, tv.roomBackAt + BACK_ROOM_MS - Date.now()), h.relay);
       }
     }
+    // (a clock that someone stopped stays so: see setPause)
     const still = standing() || (m.phase === 'draw' && tv.held.has(m.cur.who));
     if (still && !tv.paused && m.cur.deadline != null) {
       stopClock();
@@ -2245,6 +2290,13 @@ const CY = (() => {
 
   function fromPhone(link, msg) {
     const m = tv.m;
+    // one who left while the phone was out of contact: said on its next link,
+    // and nothing else
+    if (msg.t === 'bye' && !link.pid && typeof msg.pid === 'string') {
+      takeOut(msg.pid.slice(0, 24));
+      link.close('removed');
+      return;
+    }
     if (msg.t === 'hi') {
       const pid = typeof msg.pid === 'string' ? msg.pid.slice(0, 24) : randomId();
       const old = tv.links.get(pid);
@@ -2261,14 +2313,16 @@ const CY = (() => {
       }
       link.pid = pid;
       tv.links.set(pid, link);
-      if (!r.back && msg.avatar) tv.avatars[pid] = G.player(m, pid).avatar;
-      else if (r.back && msg.avatar && !tv.avatars[pid]) tv.avatars[pid] = G.player(m, pid).avatar;
       const p = G.player(m, pid);
+      // (the face as it is now: one drawn while the phone had no contact comes with this)
+      const faced = !!tv.avatars[pid];
+      if (p.avatar) tv.avatars[pid] = p.avatar;
+      else delete tv.avatars[pid];
       if (!held) camNote(p.name ? t(r.back ? 'camBack' : 'camWelcome', { name: p.name }) : t('camPhoneIn'), 'good');
       link.send({ t: 'welcome', pid, back: r.back, named: !!p.name, colours: G.COLOURS });
       // the others' faces, and this one's to the others
       for (const [id, a] of Object.entries(tv.avatars)) if (id !== pid) link.send({ t: 'av', id, a });
-      if (tv.avatars[pid]) broadcast({ t: 'av', id: pid, a: tv.avatars[pid] }, pid);
+      if (p.avatar || faced) broadcast({ t: 'av', id: pid, a: p.avatar }, pid);
       if (m.cur) for (const msg of picMessages()) link.send(msg);
       // words of their own that the phone kept (its page was opened anew
       // in the waiting room): handed in again
@@ -2444,12 +2498,13 @@ const CY = (() => {
   function sendViews() {
     const now = Date.now();
     for (const [id, link] of tv.links) {
-      const v = G.phoneView(tv.m, id, now);
+      const v = G.phoneView(tv.m, id, now, asker());
       v.lang = lang;
       v.vip = isVip(id);
       v.lead = mayLead(link);
       v.mayDeal = v.lead && canDeal();
-      v.paused = tv.paused;
+      v.paused = halted();                                  // whether someone has stopped the clock,
+      v.held = tv.paused && tv.backPause;                   // or it stands still by itself;
       v.waits = tv.awaited.size ? [...tv.awaited] : null;   // whose phones are on their way back,
       v.still = standing();                                 // whether the game stands still for them,
       v.stand = tv.standAt ? { server: relayLost(), scan: scanBack(), go: v.lead } : null;   // and what to say of it
@@ -2548,7 +2603,7 @@ const CY = (() => {
   }
 
   function hadWord(word) {
-    tv.recent.push(G.fold(word));
+    tv.recent.push(G.wordKey(word));
     saveTv();
   }
 
@@ -2571,7 +2626,21 @@ const CY = (() => {
   function picker() {
     if (tv.practice) return tv.words;
     const s = tv.settings;
-    return W.picker(lang, s.cats, s.custom, tv.recent, G.fold, s.easy);
+    return W.picker(lang, s.cats, s.custom, tv.recent, G.wordKey, s.easy);
+  }
+
+  // The same for the rules to ask whether there is a word left for another
+  // round, which is said in every view that is sent: looked for once for
+  // each word played. (Practice has as many as it has rounds.)
+  const left = { m: null, key: '', word: null };
+  function asker() {
+    const { m } = tv;
+    if (tv.practice) return null;
+    return () => {
+      const key = [lang, m.deals, m.used.length].join();
+      if (left.m !== m || left.key !== key) Object.assign(left, { m, key, word: picker()(() => 0, m.used) });
+      return left.word;
+    };
   }
 
   // Whether a game can start: with players enough, and enough of them in
@@ -2587,6 +2656,10 @@ const CY = (() => {
   function tvStart() {
     const m = tv.m;
     if (m.phase !== 'lobby') return false;
+    // (the settings may be open on this screen as the first player starts
+    // from a phone: what is chosen there by now is what is played)
+    const choosing = byId('cy-settings').open;
+    if (choosing) readSettings();
     m.settings = Object.assign({}, tv.settings, { lang });
     tv.lobbyWhy = '';
     if (!canStart().ok) {
@@ -2602,6 +2675,7 @@ const CY = (() => {
       afterChange();
       return false;
     }
+    if (choosing) byId('cy-settings').close();
     camStop();
     afterChange();
     return true;
@@ -2641,9 +2715,7 @@ const CY = (() => {
   // someone does not know the word there is, or has seen another's card.
   function canDeal() {
     const m = tv.m;
-    if (!['reveal', 'draw', 'vote'].includes(m.phase)) return false;
-    const ids = m.players.filter((p) => p.online && (p.name || !p.late)).map((p) => p.id);
-    return ids.length >= G.MIN_PLAYERS && (!ownWords() || G.writers(m, ids).length >= G.OWN_WRITERS);
+    return ['reveal', 'draw', 'vote'].includes(m.phase) && !G.noRound(m, asker());
   }
 
   function tvDeal() {
@@ -2657,7 +2729,7 @@ const CY = (() => {
     tv.paused = false;
     afterChange();
     if (tv.pocket) return;
-    tv.host.fresh();
+    newOffer();
     camStart();
   }
 
@@ -2667,11 +2739,19 @@ const CY = (() => {
     afterChange();
   }
 
+  // Whether someone has stopped the clock: it can stand still by itself too,
+  // while the phone that draws, or too many of them, are out of contact
+  // (syncStand), which is no pause to those who play.
+  function halted() {
+    return tv.paused && !tv.backPause;
+  }
+
   function setPause(on) {
     const c = tv.m.cur;
-    if (on === tv.paused || !c || c.deadline == null) return;
-    if (on) stopClock();
-    else goClock();
+    if (on === halted() || !c || c.deadline == null) return;
+    if (!on) goClock();
+    else if (tv.paused) tv.backPause = false;   // (it stands still already: now until someone lets it go)
+    else stopClock();
     syncStand();
     sendViews();
     renderTv();
@@ -2756,7 +2836,7 @@ const CY = (() => {
     // (one of the last match's pictures, open as the next is begun from a phone)
     if (m.phase !== 'final' && byId('cy-pic').open) byId('cy-pic').close();
     byId('cy-pausebtn').hidden = !m.cur || m.cur.deadline == null || standing();
-    byId('cy-pausebtn').setAttribute('aria-pressed', tv.paused ? 'true' : 'false');
+    byId('cy-pausebtn').setAttribute('aria-pressed', halted() ? 'true' : 'false');
     byId('cy-soundbtn').setAttribute('aria-pressed', S.on ? 'true' : 'false');
     byId('cy-status').textContent = !inGame || m.phase === 'final' ? '' : roundText(m) + ' · ' + t('categoryIs', { cat: m.cur.cat });
     // a phone may come in, new or back, until the game is over
@@ -3232,8 +3312,20 @@ const CY = (() => {
     syncLook();
   }
 
+  // Why no other round follows, where there should have been one: after the
+  // round, and at the match's end. (With the players' own words there are as
+  // many rounds as the words last for: that end is no early one.)
+  function endsText(why) {
+    return why === 'few' ? t('endsFew') : why === 'words' ? t('endsWords') : '';
+  }
+
+  function earlyText(why, own) {
+    return why === 'few' ? t('earlyFew') : why === 'words' && !own ? t('earlyWords') : '';
+  }
+
   function resultNote(m, c) {
     const who = nameOf(c.cyclist);
+    const ends = G.endsBy(m, asker());
     return el('div', { class: 'cy-card cy-result', id: 'cy-result' },
       el('div', { class: 'cy-result-head' }, bikeIcon('cy-result-bike'), el('h2', { text: t(c.caught ? 'caughtTitle' : 'escapedTitle', { name: who }) })),
       el('p', { class: 'cy-result-word', text: t('theWord', { word: c.word }) }),
@@ -3243,7 +3335,8 @@ const CY = (() => {
         const p = playerById(id);
         return el('li', { style: `--c:${p.color}` }, dot(p.color), p.name, el('b', { text: ' +' + c.points[id] }));
       })),
-      el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-next', text: t(G.more(m) ? 'nextRound' : 'toFinal'), onclick: meant(tvNext) }));
+      endsText(ends) ? el('p', { class: 'cy-sub cy-result-ends', text: endsText(ends) }) : null,
+      el('button', { type: 'button', class: 'cy-btn cy-go', id: 'cy-next', text: t(ends ? 'toFinal' : 'nextRound'), onclick: meant(tvNext) }));
   }
 
   // The note with the result stands beside the picture, at the top of the
@@ -3269,8 +3362,10 @@ const CY = (() => {
     const st = G.standings(m);
     const top = st.filter((e) => e.place === 1);
     const wins = tellWins(st);
+    const early = earlyText(m.early, ownWords());
     return el('div', { class: 'cy-card cy-final' },
       el('h2', { text: top.length === 1 ? t('finalTitle', { name: top[0].name }) : t('finalShared', { names: listText(top.map((e) => e.name)) }) }),
+      early ? el('p', { class: 'cy-sub cy-final-early', text: early }) : null,
       el('ol', { class: 'cy-standings' }, st.map((e) => el('li', { style: `--c:${e.color}` }, el('span', { class: 'cy-place', text: String(e.place) }), face(playerById(e.id), tv.avatars, 36),
         el('span', { class: 'cy-st-name', text: e.name }), wins && e.wins ? el('span', { class: 'cy-wins', text: winsText(e.wins) }) : null,
         el('span', { class: 'cy-st-pts', text: pointsText(e.score) })))),
@@ -3495,7 +3590,7 @@ const CY = (() => {
     showWay();
     if (tv.way === 'room') return;   // the code and its letters: no camera
     byId('cy-cam-slot2').append(byId('cy-cam'));
-    tv.host.fresh();
+    newOffer();
     camStart();
   }
 
@@ -3515,7 +3610,7 @@ const CY = (() => {
     byId('cy-setbtn2').addEventListener('click', () => openSettings());
     byId('cy-helpbtn').addEventListener('click', () => openHelp());
     byId('cy-soundbtn').addEventListener('click', () => setSound(!S.on));
-    byId('cy-pausebtn').addEventListener('click', () => setPause(!tv.paused));
+    byId('cy-pausebtn').addEventListener('click', () => setPause(!halted()));
     byId('cy-letin').addEventListener('click', () => openRejoin());
     byId('cy-rejoin-close').addEventListener('click', () => closeRejoin());
     byId('cy-stand-code').addEventListener('click', () => openRejoin());
@@ -3609,9 +3704,17 @@ const CY = (() => {
     if (dialogsWired) return;
     dialogsWired = true;
     document.querySelectorAll('.cy-dialog').forEach((d) => {
+      // (a click beside them is pressed there too: a text marked with the
+      // mouse, as in a list of words, is often let go of outside the box)
+      const beside = (e) => {
+        const r = d.getBoundingClientRect();
+        return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+      };
+      let from = false;
+      d.addEventListener('pointerdown', (e) => { from = beside(e); });
       d.addEventListener('click', (e) => {
         if (e.target.closest('[data-close]')) d.close();
-        else if (e.target === d && !d.hasAttribute('data-firm')) d.close();
+        else if (from && beside(e) && !d.hasAttribute('data-firm')) d.close();
       });
       if (d.hasAttribute('data-firm')) d.addEventListener('cancel', (e) => e.preventDefault());
     });
@@ -3875,6 +3978,8 @@ const CY = (() => {
     pad: null,
     facePad: null,
     face: [],           // the drawn face being made
+    picked: '',         // the colour last chosen, until the game has answered
+    left: false,        // this player has left the game (leaveGame)
     ink: 0,
     turnKey: '',
     myStrokes: [],
@@ -3920,10 +4025,17 @@ const CY = (() => {
     const s = loadStore(PHONE_STORE);
     if (!s.pid) s.pid = randomId();
     s.name = typeof s.name === 'string' ? s.name.slice(0, 16) : '';
-    s.avatar = Array.isArray(s.avatar) ? s.avatar : null;
+    // (one kept by an earlier version of the page may be longer than the way to the game can take)
+    s.avatar = Array.isArray(s.avatar) && s.avatar.length ? slim(G.cleanStrokes(s.avatar, G.FACE_LINES, Infinity)) : null;
     s.words = s.words && typeof s.words.room === 'string' && Array.isArray(s.words.list) ? s.words : null;
     saveStore(PHONE_STORE, s);
     return s;
+  }
+
+  // A drawn face as it is kept and sent: none of its lines left out, nor the
+  // end of one, as the game would if it had more points than it takes.
+  function slim(lines) {
+    return B.thin(lines, G.FACE_POINTS);
   }
 
   function savePhone() {
@@ -3966,6 +4078,13 @@ const CY = (() => {
       show('bad');
       return;
     }
+    if (!N.canPair()) {
+      const say = byId('cy-ph-badtext');
+      say.setAttribute('data-t', 'badDirect');
+      say.textContent = t('badDirect');
+      show('bad');
+      return;
+    }
     ph.room = ph.guest.room;
     // the code scanned was on a phone: that phone reads the answer
     const dr = ph.guest.door;
@@ -4005,7 +4124,7 @@ const CY = (() => {
     const code = N.roomTyped(text);
     if (!code) {
       startChoice();
-      codeNote(t('codeBad'));
+      codeNote(noCode(text));
       return;
     }
     ph.code = code;
@@ -4049,6 +4168,12 @@ const CY = (() => {
   // the page when the game runs on this phone. A link through the relay
   // that goes is followed by another; any other is gone for good.
   function linked(link) {
+    // (this player has left, and the game has not heard it yet: it is all there is to say)
+    if (ph.left) {
+      link.send({ t: 'bye', pid: ph.me.pid });
+      hangUp(link);
+      return;
+    }
     const again = !!ph.link;
     ph.link = link;
     link.onmessage = (msg) => fromTv(msg);
@@ -4127,16 +4252,27 @@ const CY = (() => {
   }
 
   // This phone's player leaves, when they have said so: the others are told,
-  // and do not wait for them.
+  // and do not wait for them. A phone out of contact tells them when it has
+  // found its way back (linked), for which its end of the relay goes on
+  // trying as long as it does for one who plays.
   function leaveGame() {
     const { link } = ph;
     if (!link || ph.lost) return;
+    ph.left = true;
     link.send({ t: 'bye' });
     stopped('leftText');
-    // (the game closes the link; if it does not, this side does)
+    hangUp(link);
+  }
+
+  // The game closes the link of one who has left, once it has heard it. If
+  // not, the contact may be gone without showing it yet: it is asked after,
+  // and where there is one all the same, this side closes the link.
+  function hangUp(link) {
     setTimeout(() => {
-      if (ph.relay) ph.relay.close();
-      else if (!link.closed) link.close('left');
+      if (link.closed) return;
+      if (ph.relay) ph.relay.nudge();
+      else link.close('left');
+      setTimeout(() => { if (ph.relay && !link.closed) ph.relay.close(); }, 4000);
     }, 1500);
   }
 
@@ -4223,7 +4359,7 @@ const CY = (() => {
   // while the keyboard was elsewhere: said to one who does not see them.
   function tellPhone() {
     const v = ph.v || {};
-    const text = v.paused && !v.still ? t('paused') : ph.screen === 'vote' && v.ballot === 2 ? byId('cy-ph-votelead').textContent : ph.head;
+    const text = v.paused && !v.stand ? t('paused') : ph.screen === 'vote' && v.ballot === 2 ? byId('cy-ph-votelead').textContent : ph.head;
     if (text === ph.said) return;
     ph.said = text;
     byId('cy-ph-say').textContent = text;
@@ -4246,6 +4382,8 @@ const CY = (() => {
       case 'v':
         ph.v = msg.v;
         ph.vAt = performance.now();
+        // (the colour chosen is someone's: this player's, or that of one who was faster)
+        if (msg.v.players.some((p) => p.color === ph.picked)) ph.picked = '';
         if (msg.v.lang && msg.v.lang !== lang) { lang = msg.v.lang; applyWords(); }
         keepWords(msg.v);
         renderPhone();
@@ -4364,6 +4502,7 @@ const CY = (() => {
           type: 'button', class: 'cy-swatch', role: 'radio', 'aria-label': t(COLOUR_WORDS[c]), 'data-c': c, style: `--c:${c}`,
           onclick: () => {
             ph.me.color = c;
+            ph.picked = c;
             if (ph.link) ph.link.send({ t: 'me', color: c });
             renderColours();
             paintFace();
@@ -4373,8 +4512,7 @@ const CY = (() => {
     }
     // (the buttons stay as the others choose theirs: one may be pressed just then)
     const v = ph.v;
-    const mine = myPlayer();
-    const current = mine ? mine.color : ph.me.color;
+    const current = myColour();
     const taken = v ? v.players.filter((p) => p.id !== ph.me.pid).map((p) => p.color) : [];
     for (const b of box.querySelectorAll('button')) {
       b.disabled = taken.includes(b.dataset.c);
@@ -4389,9 +4527,11 @@ const CY = (() => {
     paintFace();
   }
 
+  // The colour this player has in the game, or has just chosen: the game's
+  // answer is a moment behind the finger, longer on a slow network.
   function myColour() {
     const p = myPlayer();
-    return (p && p.color) || ph.me.color || '#333';
+    return ph.picked || (p && p.color) || ph.me.color || '#333';
   }
 
   function paintFace() {
@@ -4401,7 +4541,7 @@ const CY = (() => {
   }
 
   function readyUp() {
-    const name = byId('cy-ph-nameinput').value.replace(/\s+/g, ' ').trim().slice(0, 16);
+    const name = typedName();
     if (!name) {
       byId('cy-ph-nameinput').focus();
       byId('cy-ph-waitnote').textContent = '';
@@ -4410,14 +4550,24 @@ const CY = (() => {
       return;
     }
     byId('cy-ph-nameinput').removeAttribute('aria-invalid');
-    ph.me.name = name;
-    ph.me.avatar = ph.face.length ? ph.face : null;
+    sayWho(name);
+    renderPhone();
+  }
+
+  // What this player has said of themselves, kept here and sent to the game.
+  // (Without a name they keep the one that the game knows them by.)
+  function sayWho(name) {
+    if (name) ph.me.name = name;
+    ph.me.avatar = ph.face.length ? slim(ph.face) : null;
     ph.me.color = myColour();
     savePhone();
     ph.profileDone = true;
-    if (ph.link) ph.link.send({ t: 'me', name, color: ph.me.color, avatar: ph.me.avatar, ready: true });
+    if (ph.link) ph.link.send({ t: 'me', name: name || undefined, color: ph.me.color, avatar: ph.me.avatar, ready: true });
     keepAwake();
-    renderPhone();
+  }
+
+  function typedName() {
+    return byId('cy-ph-nameinput').value.replace(/\s+/g, ' ').trim().slice(0, 16);
   }
 
   // My points in the top line: in full where the line has room for that,
@@ -4448,6 +4598,9 @@ const CY = (() => {
     if (!v || ph.lost) return;
     showStep(stepOf(v));
     const me = myPlayer();
+    // the game has begun, and they in it, while they were choosing a name:
+    // what they have written and drawn so far is theirs
+    if (!ph.profileDone && ph.screen === 'profile' && v.phase !== 'lobby' && me && !me.late) sayWho(typedName());
     // the top line: who I am and my points
     if (me) {
       byId('cy-ph-dot').style.setProperty('--c', me.color);
@@ -4721,9 +4874,13 @@ const CY = (() => {
     bar.querySelector('.cy-ink-fill').style.width = pct + '%';
     bar.setAttribute('aria-valuenow', String(Math.round(pct)));
     // (while the game stands still nothing is drawn: neither button would do anything)
-    const stands = !!(v.paused || v.still);
-    byId('cy-ph-undo').disabled = stands || !ph.myStrokes.length;
-    byId('cy-ph-done').disabled = stands;
+    byId('cy-ph-undo').disabled = stands(v) || !ph.myStrokes.length;
+    byId('cy-ph-done').disabled = stands(v);
+  }
+
+  // Whether the clock stands still, by someone's wish or by itself.
+  function stands(v) {
+    return !!(v.paused || v.held || v.still);
   }
 
   // The time that is left: of my turn beside the ink, of a vote, a guess or a
@@ -4735,13 +4892,14 @@ const CY = (() => {
     byId('cy-ph-time').textContent = '';
     if (!v || ph.lost || v.left == null) return;
     const box = byId(v.phase === 'draw' ? 'cy-ph-time' : 'cy-ph-info');
-    box.classList.toggle('cy-hurry', !v.paused && v.left <= 5000);
-    // (standing still by itself for a moment, it shows the second it stopped at)
-    if (v.paused && (!v.still || v.stand)) { box.textContent = t(v.still ? 'waitsShort' : 'paused'); return; }
-    const left = Math.max(0, v.left - (v.paused ? 0 : performance.now() - ph.vAt));
+    const stopped = stands(v);
+    box.classList.toggle('cy-hurry', !stopped && v.left <= 5000);
+    // (standing still by itself, it shows the second it stopped at until the screens say for whom they wait)
+    if (v.stand || v.paused) { box.textContent = t(v.stand ? 'waitsShort' : 'paused'); return; }
+    const left = Math.max(0, v.left - (stopped ? 0 : performance.now() - ph.vAt));
     const s = Math.ceil(left / 1000);
     box.textContent = t('timeLeft', { s });
-    if (v.paused) return;
+    if (stopped) return;
     box.classList.toggle('cy-hurry', s <= 5);
     if (left <= LAST_CALL_MS) lastCall();
     if (left > 0) ph.clockTimer = setTimeout(tickClock, 250);
@@ -4845,7 +5003,7 @@ const CY = (() => {
 
   function canDraw() {
     const v = ph.v;
-    if (!v || ph.lost || !myTurn(v) || v.paused || v.still) return false;
+    if (!v || ph.lost || !myTurn(v) || stands(v)) return false;
     return !(oneLine() && ph.myStrokes.length);   // one line a turn: it is drawn
   }
 
@@ -4977,8 +5135,9 @@ const CY = (() => {
     if (v.by === me) lines.push(t('wordByYou'));
     else if (writer) lines.push(t('wordBy', { name: writer.name }));
     if (v.guess) lines.push(t(v.right ? (v.exact ? 'guessRight' : 'guessCounted') : 'guessWrong', { name: cyclist ? cyclist.name : '?', guess: v.guess }));
-    if (pts == null) lines.push(t('lateNote'));
-    byId('cy-ph-restext').textContent = lines.join(' ');
+    if (pts == null && v.more) lines.push(t('lateNote'));
+    lines.push(endsText(v.ends));
+    byId('cy-ph-restext').textContent = lines.filter(Boolean).join(' ');
     // everyone's points, and whose lines are whose in the picture
     const board = byId('cy-ph-resboard');
     keepingFocus(board, () => {
@@ -5004,6 +5163,7 @@ const CY = (() => {
     const top = st.filter((e) => e.place === 1);
     byId('cy-ph-finh').textContent = mine && mine.place === 1 ? t('youWon') : (top.length === 1 ? t('finalTitle', { name: top[0].name }) : t('finalShared', { names: listText(top.map((e) => e.name)) }));
     byId('cy-ph-finplace').textContent = mine ? t('placeIs', { n: mine.place, of: st.length, s: mine.score === 1 ? t('pointsOne') : t('pointsMany', { n: mine.score }) }) : '';
+    byId('cy-ph-early').textContent = earlyText(v.early, ownWordsOn(v));
     const ol = byId('cy-ph-standings');
     ol.textContent = '';
     const wins = tellWins(st);
@@ -5312,7 +5472,7 @@ const CY = (() => {
     byId('cy-ph-newplayers').addEventListener('click', meant(() => askHost('lobby')));
     byId('cy-ph-ready').addEventListener('click', readyUp);
     byId('cy-ph-nameinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); readyUp(); } });
-    byId('cy-ph-faceclear').addEventListener('click', () => { ph.face = []; paintFace(); });
+    byId('cy-ph-faceclear').addEventListener('click', () => { ph.face = []; byId('cy-ph-facenote').hidden = true; paintFace(); });
     byId('cy-ph-edit').addEventListener('click', () => { ph.profileDone = false; toProfile(); });
     byId('cy-ph-start').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'start' }); keepAwake(); }));
     byId('cy-ph-next').addEventListener('click', meant(() => { if (ph.link) ph.link.send({ t: 'next' }); }));
@@ -5341,7 +5501,7 @@ const CY = (() => {
       if (!canDraw() || !ph.myStrokes.length) return;
       const s = ph.myStrokes.pop();
       for (let i = ph.pic.length - 1; i >= 0; i--) if (ph.pic[i].pts === s) { ph.pic.splice(i, 1); break; }
-      ph.ink = Math.min(ph.v.inkFull, ph.ink + B.inkOf(s));
+      ph.ink = G.inkLeft(ph.v.inkFull, ph.myStrokes);
       if (ph.link) ph.link.send({ t: 'undo' });
       renderInk();
       paintPhone();
@@ -5385,9 +5545,14 @@ const CY = (() => {
     // the drawn face
     ph.facePad = new B.Pad(byId('cy-ph-face'), {
       every: 1000000,
-      onBegin: (x, y, pts) => { if (ph.face.length < 40) ph.face.push(pts); paintFace(); },
+      canDraw: () => {
+        const room = ph.face.length < G.FACE_LINES;
+        byId('cy-ph-facenote').hidden = room;
+        return room;
+      },
+      onBegin: (x, y, pts) => { ph.face.push(pts); paintFace(); },
       onDraw: () => paintFace(),
-      onEnd: () => paintFace(),
+      onEnd: () => { ph.face = slim(ph.face); paintFace(); },
     });
     new ResizeObserver(() => { if (ph.screen === 'board') sizePhoneBoard(); }).observe(byId('cy-ph-boardbox'));
     new ResizeObserver(() => fitInfo()).observe(byId('cy-ph-top'));
@@ -5509,7 +5674,7 @@ const CY = (() => {
       const field = byId('cy-ph-code');
       const code = N.roomTyped(field.value);
       if (!code) {
-        codeNote(t('codeBad'));
+        codeNote(noCode(field.value));
         field.focus();
         return;
       }
@@ -5522,6 +5687,13 @@ const CY = (() => {
 
   function codeNote(text) {
     byId('cy-ph-codenote').textContent = text;
+  }
+
+  // What to say of a text that is no room's code. Four letters with one in
+  // them that no code has (a vowel, a Y) are a code misread.
+  function noCode(text) {
+    const code = String(text).toUpperCase().replace(/[^A-Z]/g, '');
+    return code.length === 4 ? t('codeNone', { code }) : t('codeBad');
   }
 
   // A phone's link opened in a browser (cyklar.html#a=...): its handshake

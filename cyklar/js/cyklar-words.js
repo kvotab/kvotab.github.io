@@ -64,7 +64,7 @@ const CY_WORDS = (() => {
       segelbåt|sailing boat/sailboat/yacht; cykel|bicycle/bike; motorcykel|motorbike/motorcycle; traktor|tractor;
       raket|rocket/spaceship; ubåt|submarine; ambulans|ambulance; brandbil|fire engine/fire truck; polisbil|police car;
       lastbil|lorry/truck; grävmaskin|digger/excavator; sparkcykel|scooter/kick scooter; snöskoter|snowmobile*;
-      luftluftballong|hot-air balloon/balloon; spårvagn|tram/streetcar*; taxi|taxi/cab*; barnvagn|pram/pushchair/stroller;
+      luftballong/varmluftsballong/ballong|hot-air balloon/balloon; spårvagn|tram/streetcar*; taxi|taxi/cab*; barnvagn|pram/pushchair/stroller;
       rullstol|wheelchair*; kanot|canoe/kayak*; kran|crane*; skepp|ship*; husvagn|caravan/trailer*; släde|sledge/sleigh/sled*;
       tunnelbana|underground/subway/metro*`],
     ['nature', 'Natur och väder', 'Nature and weather', `

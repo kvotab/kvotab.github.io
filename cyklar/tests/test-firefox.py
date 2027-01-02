@@ -45,7 +45,8 @@ import websockets.exceptions
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAM = os.environ.get('FIREFOX', '/Applications/Firefox.app/Contents/MacOS/firefox')
-SECTIONS = ['practice', 'look', 'words', 'line', 'keep', 'stand', 'leave', 'wayout', 'think', 'setup', 'faults', 'told', 'end']
+SECTIONS = ['practice', 'look', 'words', 'line', 'keep', 'stand', 'leave', 'wayout', 'think', 'setup', 'faults', 'told', 'end',
+            'spent', 'naming', 'faces', 'lastround', 'gap', 'nortc', 'oldtv', 'contrast_theme', 'corners']
 
 
 def load(name, file):
@@ -109,10 +110,17 @@ class Fox:
                                                          stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, env=env)
         self.address = asyncio.get_event_loop().create_future()
         self.reading = asyncio.ensure_future(self.read())
-        address = await asyncio.wait_for(self.address, 120)
-        self.ws = await websockets.connect(address + '/session', max_size=2 ** 26, ping_interval=None, open_timeout=60)
-        self.pumping = asyncio.ensure_future(self.pump())
-        await self.call('session.new', {'capabilities': {'alwaysMatch': {'unhandledPromptBehavior': {'default': 'accept', 'beforeUnload': 'accept'}}}})
+        # (on a computer that is busy with much else it takes minutes to begin; one that does not begin at all is not left running)
+        try:
+            address = await asyncio.wait_for(self.address, 240)
+            self.ws = await websockets.connect(address + '/session', max_size=2 ** 26, ping_interval=None, open_timeout=240)
+            self.pumping = asyncio.ensure_future(self.pump())
+            await self.call('session.new', {'capabilities': {'alwaysMatch': {'unhandledPromptBehavior': {'default': 'accept', 'beforeUnload': 'accept'}}}}, timeout=240)
+        except Exception:
+            self.proc.kill()
+            await self.proc.wait()
+            shutil.rmtree(self.folder, ignore_errors=True)
+            raise
         await self.call('session.subscribe', {'events': ['log.entryAdded', 'network.beforeRequestSent', 'browsingContext.userPromptOpened']})
 
     async def read(self):
@@ -124,7 +132,7 @@ class Fox:
             if m and not self.address.done():
                 self.address.set_result(m.group(1))
 
-    async def call(self, method, params=None, timeout=60):
+    async def call(self, method, params=None, timeout=180):   # (one more window can take over a minute on a busy computer)
         self.n += 1
         i = self.n
         fut = asyncio.get_event_loop().create_future()
@@ -240,9 +248,11 @@ class Page(T.Page):
                 await self.fox.call('network.addIntercept', {'phases': ['beforeRequestSent'], 'contexts': [self.tid], 'urlPatterns': [
                     {'type': 'pattern', 'pathname': f"/{folder}/js/{u.strip('*/')}"} for folder in ('cyklar', 'resources')]})
         elif method == 'Emulation.setEmulatedMedia':
-            for f in p.get('features', []):
-                if f['name'] == 'prefers-reduced-motion':   # (of all its pages at once)
+            for f in p.get('features', []):   # (of all its pages at once)
+                if f['name'] == 'prefers-reduced-motion':
                     await self.fox.set('ui.prefersReducedMotion', int(f['value'] == 'reduce'))
+                elif f['name'] == 'forced-colors':
+                    await self.fox.set('browser.display.document_color_use', 2 if f['value'] == 'active' else 0)
         elif method not in ('Runtime.enable', 'Page.enable', 'Network.enable', 'Emulation.setTouchEmulationEnabled', 'Emulation.setFocusEmulationEnabled'):
             raise RuntimeError(f'Firefox is not told how to do {method}')
         return {}

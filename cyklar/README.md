@@ -5,12 +5,12 @@ phone, with a big screen for the picture or with the phones only. Everyone but
 one knows the word; that one is out cycling (*ute och cyklar*). Take turns
 adding to one picture, with a little ink each or with one line each, then vote
 for who did not know.
-Play with the game's words or your own. The phones join by QR code. They talk
-to each other directly over the Wi-Fi, with no server, or, where the site has
-its relay set up ([relay/](relay/README.md)), through it: by a room code of
-four letters, from any network, a phone that loses contact finding its way
-back by itself. And whoever wants to see how it goes before the others come can
-practise alone, with three made-up players.
+Play with the game's words or your own, in any alphabet. The phones join by QR
+code. They talk to each other directly over the Wi-Fi, with no server, or,
+where the site has its relay set up ([relay/](relay/README.md)), through it: by
+a room code of four letters, from any network, a phone that loses contact
+finding its way back by itself. And whoever wants to see how it goes before the
+others come can practise alone, with three made-up players.
 
 **Page:** [`cyklar.html`](../cyklar.html) · **On the web:** <https://kvotab.se/cyklar.html>,
 or shorter, as a phone is told to type it, <https://kvotab.se/cyklar>
@@ -89,6 +89,13 @@ cyclist's guess and the judging of it have: half a minute to two minutes, or no
 end, which is how the game begins. When the time is up each phone sends what is
 chosen or written on it, and the game goes on with what it has got.
 
+**A match can end before its last round**, when fewer than three players are
+left for another, or when no word is left that the match has not had: a short
+list of one's own, or the words that the players wrote. That is known as a round
+ends. The button then leads to the standings, not to a next round, and a line
+over it says why; so do the standings, except where the players' own words were
+all played, which is how such a match is meant to end.
+
 **A press counts for the step it was meant for.** The game goes on by itself
 as often as by a press. So a button that ends something (a turn, the votes,
 the cyclist's guess, a result) counts only when its step has been on that
@@ -123,6 +130,16 @@ page anew: nothing, since the game is kept, and so is a player's place. A pictur
 that could not be saved says so on its button. And each thing that ends the game
 for a phone (left, taken out, full, open in another tab, the game gone) has its
 own words and a button that goes on from there.
+
+**Browsers of other kinds.** A browser may have no WebRTC: some leave it out or
+turn it off, as iPhones in Lockdown Mode are reported to do. The game then goes
+through the relay only. A big screen without it offers the room's code and no
+other way in, and where there is no relay either it says so; a phone without it
+that has scanned a code for the Wi-Fi is told to come in by the four letters.
+The styles keep to what the browser of a television some years old knows,
+wherever the page could not be used without it. And with one of Windows'
+contrast themes the players keep their colours, and whatever is chosen is marked
+in the theme's own.
 
 **Sounds and keys** are the big screen's. A bicycle bell begins a round;
 soft notes tell of the next one's turn, the last seconds, the vote and the

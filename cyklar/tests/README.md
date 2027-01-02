@@ -66,8 +66,9 @@ one round, and the number of rounds the words are enough for, at the least and
 at the most, is met at both ends over 400 matches. A word that two players
 wrote is played once, the words of a player who is away wait for them, and
 those not played wait for the next match. What each phone may know: its own
-words and how many the others have, and never who wrote a round's word before
-its result.
+words, and in the waiting room how many the others have; never who wrote a
+round's word before its result, nor, by a word of its own that goes from its
+list as the round is dealt, that another player wrote the same.
 
 Then what goes on around a round. A player who comes in during a game: looks
 on, is in no order, vote or judging and gets no points, is dealt a card in the
@@ -100,6 +101,18 @@ its settings and its players: longer for more of anything, never shorter. And
 a match written down before there was any of this is read all the same, but not
 with nonsense for it. The random matches have players leaving for good and
 times running out in them.
+
+Then what a search of the whole game found wrong in January 2027. The ink:
+1,500 turns drawn with the phones' own pad (cyklar-board.js) until it says that
+there is no ink left, with lines taken back and phones back in the middle of a
+turn, and every time the rules say so at the same moment. Words in other
+alphabets: a guess is right in other case and without its accents or points,
+another word is not, and each of the host's own words is played, once. A match
+that ends before its last round, for want of players or of words: that is said,
+with the reason, before the button is pressed, and at the end. A phone back
+after a while with no contact: the name, the colour and the face that it has now
+are heard, unless its player is still choosing them. And a drawn face is kept
+whole.
 
 Forty-three of the rules were broken on purpose, one at a time (`CY_GAME=<a
 copy of cyklar-game.js>` runs the checks on the copy), and a check failed each
@@ -158,7 +171,12 @@ at the end, at a press, and when one player is chosen meanwhile. The sounds
 (cyklar-sound.js): each of notes that can be heard, not too loud together,
 nothing opened before the first press or while the sound is off, nothing
 played or saved up while the browser holds the sound back, and each note begun
-in its turn and ended.
+in its turn and ended. A drawn face with more points than the game takes gets
+fewer: none of its lines is left out, each goes the same way from its one end to
+its other, and the longest there can be is a small message. And the page's
+styles do without `inset`, which the browser of a television of 2021 does not
+know, and without which nothing of the page would have a height there
+(`CY_CSS` names another file than the page's).
 
 What goes on around a round, the picture looked at again and the sounds had
 faults put into copies too, one at a time (`CY_BOARD` and `CY_SOUND` name a copy
@@ -193,7 +211,13 @@ not take). And the two ends of a link within one page, by which a phone that
 runs a game plays in it: what is sent arrives as a copy, after the call that
 sends it, and in the order sent, each in a task of its own, even when the
 first one's timer is held back longer than the next one's (as a browser holds
-back a timer set deep in nested timers); and one end closed closes both.
+back a timer set deep in nested timers); and one end closed closes both. A
+browser without WebRTC is known by it. And a connection to the relay that gets
+no answer, with a stand-in for the browser's WebSocket: given up after a while
+and another asked for, each with longer than the one before, by a phone and by a
+game, until the phone has tried for as long as it does; what comes of the first
+one after that is nobody's; and when the page is looked at again, one just asked
+for is left to come about and one that has been on its way a while is not.
 
 `test-relay.mjs`: the relay ([../relay/](../relay/README.md)), in three
 parts. The first speaks to a relay as a page would, one WebSocket at a time,
@@ -552,6 +576,44 @@ has to run while a phone's tab is in front. Its sections:
   heading is said; under a dialog it is said when that is closed; and the clock
   stopped and a second ballot, which change a screen that stays, are said.
 
+And the faults that the search in January 2027 found, each as it was found:
+
+- `spent`: the ink used up by lines as hands draw them, at any angle: the phone
+  says that the turn ends, and it does, six turns in a row; and so it does when
+  the contact goes as the last of the ink is drawn.
+- `naming`: who one is, said at a bad moment. The game begins as two are still
+  choosing a name and one is changing theirs: what they have written and drawn by
+  then is theirs, and their phones have the button for the game at the top. *I'm
+  ready* into a connection that is dead and not yet known to be: heard as soon as
+  there is contact. A colour chosen and *I'm ready* at once, on a slow
+  connection; the same with a colour that someone else took a moment ago. And a
+  name that begins with a picture has that, whole, for its sign.
+- `faces`: drawn faces of many lines, of many points and of more than a message to
+  the relay can hold, every line of them on the big screen from its one end to its
+  other; the same phone in again with the longest; one that was kept by an earlier
+  version of the page; and a face with no room for more lines, which says so.
+- `lastround`: the first player starts the game as the settings are open on the
+  big screen: what is chosen there counts. Then matches that end before their
+  last round, for two players who left and for want of words: the button says
+  where it leads, on the big screen and the phones, and the end says why. And a
+  word in Greek, guessed in capitals.
+- `gap`: one phone out of contact. Whoever draws: the clock waits, and nobody is
+  told that the game is paused, unless someone pauses it meanwhile, which then
+  holds when the phone is back. *Leave the game* pressed there, and pressed into a
+  connection that is dead: the game hears it as soon as there is contact. And a
+  relay that gives no answer at all at first: the phone asks anew by itself.
+- `nortc`: browsers without WebRTC, as the big screen, as phones and as the phone
+  that runs the game: a room, and no word of a fault; what is said where there is
+  no relay; and a phone that has scanned a code for the Wi-Fi.
+- `oldtv`: the page with its styles as the browser of a television of 2021 reads
+  them: what that does not know is given a name that no browser knows.
+- `contrast_theme`: with the colours forced, as by a contrast theme in Windows:
+  the ten colours to choose from are ten and the chosen one is marked, and the
+  players' rings, the ink, whose turn it is and a vote that is chosen can be seen.
+- `corners`: a Swedish phone's names for what is drawn, the ink and the cameras;
+  text marked with the mouse in a dialog and let go of beside it, which closes
+  nothing; and four letters of which one is in no room's code.
+
 A hundred and twenty-six faults were put into copies of the page on purpose,
 one at a time, for the sections from `keep` on and for what is new in `look`,
 `language`, `words` and `ten`, each section run first on an unharmed copy. They
@@ -563,7 +625,9 @@ for the sections from `stand` on and for what came with them in `room`,
 only since a check was added: the colour of a clock's last seconds, and that a
 stopped one has none; the keyboard at a button in the top line as the screen
 changes; a phone let go of in the waiting room just before the relay goes; a
-card that does not grow with its text.
+card that does not grow with its text. The sections from `spent` on were run
+on the page as it was before the search, where each of the faults fails at least
+one check of them, or of `test-game.js`.
 
 Every section ends by asking each page whether it asked for a text that does
 not exist. A phone that gets no contact stops its section with both sides'
@@ -576,13 +640,14 @@ sessions use ports too. `CY_HTTP_PORT` and `CY_CDP_PORT` choose others, and
 `test-ui.py lobby match` (the others are `rejoin language cameras nocamera
 pocket words layouts ten room look line keep keeptabs keepscan keepphone late
 again remote held soon end keys extras stand leave wayout think setup practice
-front faults told`). Several can run at once, each with a
-`CY_RELAY_PORT` of its own. The buttons that end something are pressed as a
-person presses them who has seen the step (`ENDS` in `test-ui.py`): they count
-only then. A wait gives up after three times what is written where it is asked
-for, so that a computer busy with other things fails nothing; `CY_PATIENCE` is
-another factor than three. `CY_THEME=light` or `dark` puts every page in that
-theme, whatever the computer's own is: for looking at screenshots.
+front faults told spent naming faces lastround gap nortc oldtv contrast_theme
+corners`). Several can run at once, each with a `CY_RELAY_PORT` of its own. The
+buttons that end something are pressed as a person presses them who has seen the
+step (`ENDS` in `test-ui.py`): they count only then. A wait gives up after three
+times what is written where it is asked for, so that a computer busy with other
+things fails nothing; `CY_PATIENCE` is another factor than three.
+`CY_THEME=light` or `dark` puts every page in that theme, whatever the computer's
+own is: for looking at screenshots.
 
 The seventh is an evening at random, with the same server and Chrome:
 

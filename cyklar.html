@@ -52,7 +52,7 @@
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20261226">
+  <link rel="stylesheet" href="./cyklar/css/cyklar.css?v=20270102">
   <link rel="icon" type="image/x-icon" href="./resources/images/favicon.ico">
   <link rel="apple-touch-icon" href="./resources/images/kvot-icon-180.png">
   <meta name="apple-mobile-web-app-title" content="Ute och cyklar">
@@ -118,7 +118,7 @@
             <p class="cy-steptext"><b>2</b> <span data-t="step2">Your phone then shows a code of its own: hold it up to this camera.</span></p>
             <div class="cy-cam" id="cy-cam">
               <div class="cy-camview" id="cy-camview">
-                <video id="cy-video" muted playsinline autoplay aria-label="The camera"></video>
+                <video id="cy-video" muted playsinline autoplay data-t-label="camera" aria-label="The camera"></video>
                 <div class="cy-camframe" aria-hidden="true"></div>
               </div>
               <button type="button" class="cy-btn" id="cy-camon" data-t="camOn">Turn on the camera</button>
@@ -282,7 +282,8 @@
         </div>
         <div class="cy-ph-face">
           <span class="cy-ph-sub" data-t="drawYou">Draw yourself (or skip it)</span>
-          <canvas class="cy-ph-facecanvas" id="cy-ph-face" role="img" aria-label="Your drawn face"></canvas>
+          <canvas class="cy-ph-facecanvas" id="cy-ph-face" role="img" data-t-label="yourFace" aria-label="Your drawn face"></canvas>
+          <p class="cy-ph-note" id="cy-ph-facenote" role="status" data-t="faceFull" hidden>There is no room for more. Clear it to draw again.</p>
           <button type="button" class="cy-linkbtn" id="cy-ph-faceclear" data-t="clear">Clear</button>
         </div>
         <button type="button" class="cy-btn cy-go" id="cy-ph-ready" data-t="ready">I’m ready</button>
@@ -329,10 +330,10 @@
       <div class="cy-ph-screen" data-screen="board">
         <p class="cy-ph-turn" id="cy-ph-turn" aria-live="polite"></p>
         <div class="cy-ph-boardbox" id="cy-ph-boardbox">
-          <canvas class="cy-ph-board" id="cy-ph-board" role="img" aria-label="The picture"></canvas>
+          <canvas class="cy-ph-board" id="cy-ph-board" role="img" data-t-label="picture" aria-label="The picture"></canvas>
         </div>
         <div class="cy-ph-tools" id="cy-ph-tools">
-          <div class="cy-ink" id="cy-ph-ink" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="Ink left"><span class="cy-ink-fill"></span></div>
+          <div class="cy-ink" id="cy-ph-ink" role="meter" aria-valuemin="0" aria-valuemax="100" data-t-label="inkLeft" aria-label="Ink left"><span class="cy-ink-fill"></span></div>
           <span class="cy-ph-linehint" id="cy-ph-linehint" data-t="lineHint" hidden>Lift your finger and the turn is over.</span>
           <span class="cy-ph-time" id="cy-ph-time"></span>
           <button type="button" class="cy-btn" id="cy-ph-undo" data-t="undo">Undo</button>
@@ -392,6 +393,7 @@
       <div class="cy-ph-screen" data-screen="final">
         <h2 class="cy-ph-h" id="cy-ph-finh"></h2>
         <p class="cy-ph-big" id="cy-ph-finplace"></p>
+        <p class="cy-ph-lead" id="cy-ph-early"></p>
         <ol class="cy-ph-standings" id="cy-ph-standings"></ol>
         <div class="cy-ph-finbtns">
           <button type="button" class="cy-btn cy-go" id="cy-ph-again" data-t="playAgain" hidden>Play again</button>
@@ -411,7 +413,7 @@
 
       <div class="cy-ph-screen" data-screen="bad">
         <h2 class="cy-ph-h" data-t="badTitle">This link does not work</h2>
-        <p class="cy-ph-lead" data-t="badText">Scan the game’s code again.</p>
+        <p class="cy-ph-lead" id="cy-ph-badtext" data-t="badText">Scan the game’s code again.</p>
         <button type="button" class="cy-btn cy-go" data-tostart data-t="toStart">To the start page</button>
       </div>
 
@@ -514,7 +516,7 @@
     <div class="cy-door-step" id="cy-door-camstep">
       <p class="cy-steptext"><b>2</b> <span data-t="doorStep2">Their phone then shows a code of its own: point this phone’s camera at it.</span></p>
       <div class="cy-camview cy-door-cam" id="cy-door-camview" hidden>
-        <video id="cy-door-video" muted playsinline autoplay aria-label="The camera"></video>
+        <video id="cy-door-video" muted playsinline autoplay data-t-label="camera" aria-label="The camera"></video>
         <div class="cy-camframe" aria-hidden="true"></div>
       </div>
       <button type="button" class="cy-btn" id="cy-door-camon" data-t="camOn" hidden>Turn on the camera</button>
@@ -599,13 +601,13 @@
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
-<script src="./cyklar/js/cyklar-net.js?v=20261220"></script>
-<script src="./cyklar/js/cyklar-words.js?v=20261226"></script>
-<script src="./cyklar/js/cyklar-game.js?v=20261226"></script>
-<script src="./cyklar/js/cyklar-board.js?v=20261222"></script>
+<script src="./cyklar/js/cyklar-net.js?v=20270103"></script>
+<script src="./cyklar/js/cyklar-words.js?v=20270102"></script>
+<script src="./cyklar/js/cyklar-game.js?v=20270102"></script>
+<script src="./cyklar/js/cyklar-board.js?v=20270102"></script>
 <script src="./cyklar/js/cyklar-sound.js?v=20261222"></script>
 <script src="./cyklar/js/cyklar-practice.js?v=20261226"></script>
-<script src="./cyklar/js/cyklar.js?v=20261227"></script>
+<script src="./cyklar/js/cyklar.js?v=20270102"></script>
 <script>
   // The game is started when all of its scripts are there; else the page says so. (Written so that a browser too old for
   // the scripts can read it.)
