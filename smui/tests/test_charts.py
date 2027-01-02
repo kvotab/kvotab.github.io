@@ -609,7 +609,8 @@ def bivariate_checks(check, run, np, pd, stats, call, table, data):
     labels = ['lo', 'mid', 'hi']
     everything = {'points': True, 'jitter': True, 'box': True, 'diamonds': True, 'meanLines': True, 'errorBars': True, 'sdLines': True, 'ciLines': True,
                   'grandMean': True, 'connect': True, 'labels': labels, 'width': 600, 'height': 380}
-    for weight, freq, block, circ in ((None, None, None, {'method': 'tukey'}), ('w', 'f', None, {'method': 'student'}), (None, 'f', None, {'method': 'dunnett', 'control': 'mid'}), (None, None, 'blk', None)):
+    for weight, freq, block, circ in ((None, None, None, {'method': 'tukey'}), ('w', 'f', None, {'method': 'student'}), (None, 'f', None, {'method': 'dunnett', 'control': 'mid'}), (None, None, 'blk', None),
+                                       ('w', None, None, {'method': 'tukey'}), ('w', 'f', None, {'method': 'dunnett', 'control': 'mid'}), ('w', 'f', None, {'method': 'hsu'})):
         tag = f'Oneway ({", ".join(v for v in (weight, freq) if v) or "unweighted"}{", block" if block else ""}{", circles " + circ["method"] if circ else ""})'
         plot = {**everything, 'circles': circ}
         r = call('bivariate.oneway', table=tid, y='y', x='grp', weight=weight, freq=freq, block=block, plot=plot, table_name='data')

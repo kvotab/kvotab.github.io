@@ -188,6 +188,30 @@ a1 = sm.stats.anova_lm(ref, typ=1)
 seq = rows_of(r['sequential'])
 check.near('Sequential Tests = anova_lm type I (fertilizer)', seq['fertilizer']['ss'], float(a1.loc['C(f, Sum)', 'sum_sq']), rel=1e-9)
 check.near('Sequential Tests (light*light)', seq['light*light']['ss'], float(a1.loc[f'I((l - {lm!r}) ** 2)', 'sum_sq']), rel=1e-9)
+# with the weights in them, and in the order of the model, a continuous effect before a categorical one: against the
+# fits with one effect more at a time (anova_lm's type I leaves the weights out, and takes the categorical ones first)
+rng_ = np.random.default_rng(1)
+xs_ = rng_.normal(size=(2, 60))
+xs_[1] += 0.5 * xs_[0]
+gs_ = rng_.integers(0, 3, 60)
+sq_ = {'y': xs_[0] - 0.5 * xs_[1] + 0.6 * gs_ + rng_.normal(size=60), 'x1': xs_[0], 'x2': xs_[1], 'g': [f'g{v}' for v in gs_], 'twin': 2 * xs_[0] - 3 * xs_[1],
+       'w': rng_.uniform(0.3, 3, 60), 'f': rng_.integers(1, 5, 60).astype(float)}
+tq_, sq_ = table({c: list(v) for c, v in sq_.items()}), pd.DataFrame(sq_)
+for w_, f_ in ((None, None), ('w', None), (None, 'f'), ('w', 'f')):
+    wt_ = (sq_[w_] if w_ else 1.0) * (sq_[f_] if f_ else pd.Series(1.0, index=sq_.index))
+    fits_ = [smf.wls('y ~ ' + v, sq_, weights=wt_).fit() for v in ('1', 'x1', 'x1 + C(g)', 'x1 + C(g) + x2', 'x1 + C(g) + x2 + x1:C(g)')]
+    dfe_ = (sq_[f_].sum() if f_ else 60) - 7
+    want_ = [v for a_, b_ in zip(fits_, fits_[1:]) for v in (b_.df_model - a_.df_model, a_.ssr - b_.ssr, (a_.ssr - b_.ssr) / (b_.df_model - a_.df_model) / (fits_[-1].ssr / dfe_))]
+    r_ = call('fitmodel.ls', table=tq_, y='y', effects=[['x1'], ['g'], ['x2'], ['x1', 'g']], weight=w_, freq=f_, sequential=True, center=False)
+    got_ = [v[c] for v in r_['sequential']['rows'] for c in ('df', 'ss', 'f')]
+    tag_ = ' and '.join(v for v, on in (('Weight', w_), ('Freq', f_)) if on)
+    check.near(f'Sequential Tests{" with " + tag_ if tag_ else ""}: DF, SS and F are those of the fits with one effect more at a time',
+               max(abs(a_ - b_) / max(1, abs(b_)) for a_, b_ in zip(got_, want_)) if len(got_) == len(want_) else 9.0, 0.0, abs_=1e-9)
+    check('  in the order of the model', [v['source'] for v in r_['sequential']['rows']], ['x1', 'g', 'x2', 'x1*g'])
+r_ = call('fitmodel.ls', table=tq_, y='y', effects=[['x1'], ['x2'], ['twin'], ['g']], weight='w', sequential=True)
+rows_ = r_['sequential']['rows']
+check('  an effect that is a combination of those before it takes nothing: no DF, no test', [(v['nparm'], v['df'], v['ss'], v['f'], v['p']) for v in rows_ if v['source'] == 'twin'], [(1, 0, 0.0, None, None)])
+check.near('  and the others add up to the model\'s sum of squares', sum(v['ss'] for v in rows_), next(v['ss'] for v in r_['anova']['rows'] if v['source'] == 'Model'), rel=1e-9)
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 vif = {x['term']: x['vif'] for x in r['estimates']['rows']}
 check.near('VIF of light', vif['light'], float(variance_inflation_factor(ref.model.exog, list(ref.params.index).index('l'))), rel=1e-9)

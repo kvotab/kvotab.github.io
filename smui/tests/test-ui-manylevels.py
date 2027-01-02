@@ -20,7 +20,11 @@ panels. Here:
   with a level for each row, whose fit has a column for each in statsmodels;
 - its comparisons of every two levels: 44,850 pairs of 300 levels, 1,124,250 of
   1500. The table shows 5,000 and has them all to sort, to copy and to make a
-  data table of; the numbers of every pair against what is counted here.
+  data table of; the numbers of every pair against what is counted here;
+- rank comparisons of 300 levels of 300 rows each, which the page counts for
+  Python (smui-differences.mjs), against all the differences of some pairs;
+- the Python under a Oneway of 1500 levels, run in the page: within seconds,
+  and with the numbers of the report.
 
 A page that stands still fails its check after LIMIT seconds, and ends the run.
 
@@ -32,6 +36,7 @@ README.md) on SMUI_HTTP_PORT and SMUI_CDP_PORT, then
 import asyncio
 import json
 import sys
+import time
 
 from cdp import BASE, Checks, open_page, wait_engine
 from test_charts import GRAPHS_JS, figures_from_outputs, strip_show
@@ -75,10 +80,10 @@ window.over = (p) => {
 // How wide and how high the narrowest panel is.
 window.least = (p) => { const f = p.box._fullLayout, k = Object.keys(f).filter(q => /^[xy]axis\d*$/.test(q)); return ['x', 'y'].map(w => Math.round(Math.min(...k.filter(q => q[0] === w).map(q => f[q]._length)))); };
 window.notes = () => _rep.body.innerText.split('\n').filter(s => /levels; /.test(s));
-// Oneway of log wage by a column: the report, how long until it was drawn, what it warns of, its analysis of variance and its tables of levels.
-window.oneway = async (x, options = {}) => {
+// Oneway of log wage (or another column, of another table) by a column: the report, how long until it was drawn, what it warns of, its analysis of variance and its tables of levels.
+window.oneway = async (x, options = {}, t = _rep.table, y = 'log wage') => {
   if (window._ow) SM.app.closeReport(_ow);
-  const t = _rep.table, t0 = performance.now(), rep = window._ow = SM.app.openReport(SM.platforms.get('bivariate'), { roles: { y: [t.col('log wage').id], x: [t.col(x).id] }, options }, t); await new Promise(r => rep.on('done', r));
+  const t0 = performance.now(), rep = window._ow = SM.app.openReport(SM.platforms.get('bivariate'), { roles: { y: [t.col(y).id], x: [t.col(x).id] }, options }, t); await new Promise(r => rep.on('done', r));
   for (let i = 0; i < 1000 && !rep.plots[0].drawn; i++) await new Promise(r => setTimeout(r, 20)); const ms = performance.now() - t0; await settle();
   const tables = [...rep.body.querySelectorAll('table.sm-rt')].map(q => [q.tHead, q.tBodies[0]].map(h => [...h.rows].map(r => [...r.cells].map(c => c.textContent))));
   return { rep, ms, say: [...rep.body.querySelectorAll('.sm-ob-warn, .sm-ob-error')].map(e => e.textContent), aov: (tables.find(([h]) => h[0].includes('F Ratio')) || [])[1], levels: tables.filter(([h]) => h[0][0] === 'Level').map(q => q[1]) };
@@ -95,8 +100,14 @@ window.item = async (tb, ...path) => {
   await settle(); return [...document.querySelectorAll('.sm-toast')].map(e => e.textContent).pop() || null;
 };
 // The values of each level of a column, level after level, and the median of the differences of two lists and its limits at 95 %.
-window.groups = (x, y = 'log wage') => { const t = _rep.table, X = t.col(x).values, Y = t.col(y).values, m = new Map(t.levels(t.col(x)).map(v => [v, []])); X.forEach((v, i) => m.get(v).push(Y[i])); return [...m.values()]; };
+window.groups = (x, y = 'log wage', t = _rep.table) => { const X = t.col(x).values, Y = t.col(y).values, m = new Map(t.levels(t.col(x)).map(v => [v, []])); X.forEach((v, i) => m.get(v).push(Y[i])); return [...m.values()]; };
 window.shiftOf = (a, b) => { const d = Float64Array.from(a.flatMap(u => b.map(v => u - v))).sort(), m = d.length, c = Math.floor(m / 2 - 1.959963984540054 * Math.sqrt(m * (a.length + b.length + 1) / 12)); return [(d[(m - 1) >> 1] + d[m >> 1]) / 2, c < 1 ? null : d[c - 1], c < 1 ? null : d[m - c]]; };
+// Of the table of pairs: difference, standard error, limits and p of some pairs of the k levels, each as its first level less its second.
+window.pairsAt = (want, k) => {
+  const at = new Map(want.map(([i, j], n) => [i * k + j, n])), out = [];
+  for (const q of [..._ow.body.querySelectorAll('table.sm-rt')].map(e => e._rt.rows).find(r => r.length && 'diff' in r[0])) { const a = at.get(q.i * k + q.j), b = at.get(q.j * k + q.i); if (a !== undefined) out[a] = [q.diff, q.se, q.lower, q.upper, q.p]; else if (b !== undefined) out[b] = [-q.diff, q.se, -q.upper, -q.lower, q.p]; }
+  return out;
+};
 window.panels = (p) => ({ n: Object.keys(p.userLayout).filter(k => /^xaxis\d*$/.test(k)).length, rows: new Set(p.rows.flat().filter(r => r != null)).size });
 '''
 
@@ -113,12 +124,16 @@ async def ev(page, js):
         raise Frozen(js[:160]) from None
 
 
-async def run_code(page, say):
-    """The Python under the graph, run in the page: what the expression `say` gives after it, or the error."""
-    code = await ev(page, 'return _rep.body.querySelector(".sm-code code").textContent;')
-    code = strip_show(code) + f'\nimport json as _json\nprint("SMUI-FIGURES " + _json.dumps({say}))\nplt.close("all")\n'
-    out = await page.ev(f'__gr.run({json.dumps(code)}, _rep.table)', timeout=90)
+async def python(page, code, say, table='_rep.table'):
+    """Python run in the page on a table of it: what the expression `say` gives after the code, or the error."""
+    code = strip_show(code) + f'\nimport json as _json\nprint("SMUI-FIGURES " + _json.dumps({say}))\n' + ('plt.close("all")\n' if 'plt' in code else '')
+    out = await page.ev(f'__gr.run({json.dumps(code)}, {table})', timeout=90)
     return figures_from_outputs(out.get('outputs')) if isinstance(out, dict) else (None, out)
+
+
+async def run_code(page, say):
+    """The Python under the graph, run in the page."""
+    return await python(page, await ev(page, 'return _rep.body.querySelector(".sm-code code").textContent;'), say)
 
 
 async def checks(page):
@@ -271,6 +286,8 @@ async def checks(page):
     check.near('... its F Ratio as counted here', r['f'], r['want'], 1e-4)
 
     await compared(page)
+    await large(page)
+    await shown(page)
 
 
 # A comparison, its option, and the rows of its longest table with 300 levels.
@@ -371,6 +388,59 @@ async def compared(page):
       const m = n * n, c = Math.floor(m / 2 - 1.959963984540054 * Math.sqrt(m * (2 * n + 1) / 12)), wins = m - (count(0, false) + count(0, true)) / 2, at = (d, place) => count(d, false) <= place && place < count(d, true);
       return { places: [at(q.hl, m / 2 - 1), at(q.hl, m / 2), at(q.lower, c - 1), at(q.upper, m - c)], ranks: Math.abs(q.diff - (wins / m - 0.5) * 2 * n) < 1e-6, low: q.lower < q.hl && q.hl < q.upper };''')
     check('two levels of 70,000 rows: the shift and its limits stand at their places among 4.9 billion differences', r, {'places': [True] * 4, 'ranks': True, 'low': True})
+
+
+async def large(page):
+    """Rank comparisons of 300 levels of 300 rows: the median of 90,000 differences, and its limits, for each of 44,850 pairs."""
+    await ev(page, '''let s = 12345; const u = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return (s >>> 1) / 2147483648; }, z = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(6.283185307179586 * u());
+      const make = (name, k, n) => { const g = [], y = []; for (let i = 0; i < k; i++) for (let j = 0; j < n; j++) { g.push('g' + String(i).padStart(4, '0')); y.push(z() + 0.02 * (i % 50)); }
+        const of = { y, rounded: y.map(v => Math.round(v * 100) / 100), answer: y.map(v => Math.max(1, Math.min(5, Math.round(3 + v)))) };
+        return SM.app.addUnique(new SM.Table({ name, columns: [...Object.entries(of).map(([name, values]) => new SM.Column({ name, dataType: 'numeric', values })), new SM.Column({ name: 'g', dataType: 'character', values: g })] })); };
+      window._large = make('large', 300, 300); window._wide = make('wide', 1500, 3);''')
+    for name, method, y in (('Wilcoxon Each Pair', 'wilcoxon', 'y'), ('Steel-Dwass', 'steel_dwass', 'y'), ('Wilcoxon Each Pair, values rounded to 0.01', 'wilcoxon', 'rounded'), ('Wilcoxon Each Pair, five answers', 'wilcoxon', 'answer')):
+        r = await ev(page, f'''const r = await oneway('g', {{ npmc: [{{ method: '{method}', control: null }}] }}, _large, '{y}'), rows = pairsOf()._rt.rows, G = groups('g', '{y}', _large); let n = 0, bad = 0;
+          for (let i = 0; i < rows.length; i += 431) {{ const q = rows[i], [mid, low, high] = shiftOf(G[q.i], G[q.j]); n++; if (q.hl !== mid || ('{method}' === 'wilcoxon' ? q.lower !== low || q.upper !== high : !(q.lower <= low && q.upper >= high))) bad++; }}
+          return {{ quick: r.ms < 8000, say: r.say, rows: rows.length, n, bad }};''')
+        check(f'{name}, 300 levels of 300 rows: 44,850 pairs within 8 seconds', (r['quick'], r['say'], r['rows']), (True, [], 44850))
+        check('... their shifts and limits, to the last bit, are those of all the differences (105 of the pairs)', (r['n'], r['bad']), (105, 0))
+    got, err = await python(page, 'import smui.multcomp as _m', '[_m.differences_at is _m._all_differences]')
+    check("... counted by the page's own function, and not by Python", (err, got), (None, [False]))
+
+
+# The Python under a Oneway: its option, the code that is meant, what it has after it, and the same of the report.
+EACH = 'lo, hi = dif - q*se, dif + q*se; every = range(0, len(dif), max(1, len(dif) // 100))\n'
+PAIRS = '[[int(i[v]), int(j[v]), float(dif[v]), float(se[v]), float(lo[v]), float(hi[v]), float(p[v])] for v in every]'
+SHOWN = [
+    ('the analysis of variance', {'anova': True}, 'Analysis of Variance', '', '[int(dfx), int(dfe), float(ssx), float(sse), float(F)]', None),
+    ('the graph with its diamonds', {'diamonds': True}, 'the means diamonds', '', '[[float(v) for v in q] for q in ci[::15]]', "_ow.plots[0].box.data.slice(1).filter((_, i) => i % 15 === 0).map(d => d.y.filter(v => v != null)).map(y => [Math.min(...y), Math.max(...y)])"),
+    ("Student's t", 'student', 'every pair, no adjustment', EACH, PAIRS, 'pairs'), ('Tukey HSD', 'tukey', 'Tukey-Kramer: every pair', EACH, PAIRS, 'pairs'), ('Games-Howell', 'gameshowell', 'Games-Howell: every pair', EACH, PAIRS, 'pairs'),
+    ('Dunnett', 'dunnett', '# |d|', EACH + 'i, j, p = np.arange(1, 1500), np.zeros(1500, int), tail(np.abs(dif) / se, dfe)\n', PAIRS, 'pairs'),
+    ('Hsu MCB', 'hsu', 'the largest of the others', '', '[[float(v) for v in q] for q in zip(M[::15], lower[::15], upper[::15], tail(t, dfe)[::15])]', 'pairsOf()._rt.rows.slice().sort((a, b) => a.index - b.index).filter((_, i) => i % 15 === 0).map(q => [q.mean, q.lower, q.upper, q.p])'),
+]
+
+
+async def shown(page):
+    """The Python under a Oneway with 1500 levels of three rows."""
+    for name, what, line, more, say, want in SHOWN:
+        options = what if isinstance(what, dict) else {'compare': [{'method': what, 'control': None}]}
+        r = await ev(page, f"const r = await oneway('g', {json.dumps(options)}, _wide, 'y'); return {{ aov: r.aov, code: [..._ow.body.querySelectorAll('.sm-code code')].map(e => e.textContent).filter(s => s.includes({json.dumps(line)})) }};")
+        if not check(f'the Python of {name}, 1500 levels: shown', len(r['code']), 1):
+            continue
+        t0 = time.monotonic()
+        got, err = await python(page, r['code'][0] + '\n' + more, say, '_wide')
+        check('... runs in the page within 12 seconds', (err, time.monotonic() - t0 < 12), (None, True))
+        if err:
+            continue
+        if want is None:                    # the report's table has its numbers as they are read
+            a, e = r['aov'][:2]
+            got, want = [f'{v:.4g}' for v in got], [f'{float(v):.4g}' for v in (a[1], e[1], a[2], e[2], a[4])]
+            check('... and has the numbers of the report', got, want)
+            continue
+        pairs = want == 'pairs'
+        want = await ev(page, f'return pairsAt({json.dumps([q[:2] for q in got])}, 1500);' if pairs else f'return {want};')
+        got = [q[2:] if pairs else q for q in got]
+        far = max((1 if None in (a, b) else abs(a - b) for p, q in zip(got, want) for a, b in zip(p, q)), default=1) if len(got) == len(want) else None      # (None: a number is missing)
+        check(f'... and has the numbers of the report ({len(got)} of them)', (len(got) >= 100, far is not None and far < 1e-7), (True, True))
 
 
 async def main():

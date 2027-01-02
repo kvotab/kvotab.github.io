@@ -53,6 +53,8 @@ MOST_PAIRS = 2_000_000       # pairs of levels compared, at most: those of 2000 
 MOST_IN_MATRIX = 100         # levels in a threshold matrix, at most: a row and a column for each
 MOST_LETTERS = 200           # connecting letters, at most: a column for each
 SIMULATED = 20               # levels up to which Dunnett's test and the Analysis of Means are scipy's, simulated; with more they are integrated (multcomp.py)
+FITTED = 100                 # levels up to which the code shown fits their means with statsmodels, by a matrix with a column for each; with more it is slow, and the code works from each level's sums
+PAIR_BY_PAIR = 6             # levels up to which the code shown for Games-Howell takes scipy's studentized range for each pair, some tenths of a second
 
 
 # ---- shared pieces -----------------------------------------------------------
@@ -1651,9 +1653,46 @@ class _OneWayFit:
 
 def _ow_code(G, table_name, where, imports=()):
     y, x, block, weight, freq = G.names
-    c = _head(table_name, where, imports, table=G.table, rows=G.given_rows)
-    c.append(f'd = df[[{", ".join(J(v) for v in (y, x, block, weight, freq) if v)}]].dropna()')
-    return c
+    return _head(table_name, where, imports, table=G.table, rows=G.given_rows) + _frame_code([y, x, block, weight, freq], weight, freq)
+
+
+def _sums_code(G, weight, freq, why="statsmodels\' fit has a column for each, and is slow"):
+    """The lines that give the weight n and the mean m of each level and the
+    pooled error, sse on dfe and mse, from the levels' sums: for more levels
+    than FITTED, with the Weight and Freq that the code still has to count."""
+    y, x = G.names[:2]
+    w, by = _wexpr(weight, freq), f'groupby(d[{J(x)}], observed=True)'
+    c = [f'# {G.k} levels: from the sums of each ({why})']
+    if not w:
+        return c + [f'g = d[{J(y)}].{by}; n, m = g.count(), g.mean()   # the number of rows and the mean of each level',
+                    f'sse = ((d[{J(y)}] - g.transform("mean"))**2).sum(); dfe = len(d) - len(n); mse = sse / dfe   # the pooled error']
+    return c + [f'w = {w}; n = w.{by}.sum(); m = (w * d[{J(y)}]).{by}.sum() / n   # the weight and the mean of each level',
+                f'sse = (w * (d[{J(y)}] - m.reindex(d[{J(x)}]).to_numpy())**2).sum(); dfe = {f"d[{J(freq)}].sum()" if freq else "len(d)"} - len(n); mse = sse / dfe   # the pooled error' + (' (Freq counts rows)' if freq else '')]
+
+
+def _typ(weighted):
+    """The sums of squares for anova_lm of a fit with one effect, where types 1
+    and 2 are the same: but those of type 1 leave the weights out."""
+    return 2 if weighted else 1
+
+
+def _pairs_code(se, q, p, says):
+    """The lines for the table of every two levels with the means m (a
+    Series): se, q and p are lines that find the standard error, the quantile
+    and the p-values of t, each pair's or one for all."""
+    return ['i, j = np.triu_indices(len(m), 1); dif = m.to_numpy()[i] - m.to_numpy()[j]', *se, 't = np.abs(dif) / se', *q, *p,
+            f'print(pd.DataFrame({{"a": m.index[i], "b": m.index[j], "dif": dif, "se": se, "lower": dif - q*se, "upper": dif + q*se, "p": p}}))   # {says}']
+
+
+_POOLED_SE = ['se = np.sqrt(mse * (1 / n.to_numpy(float)[i] + 1 / n.to_numpy(float)[j]))']
+
+
+def _fit_code(formula, weight, freq, name='res'):
+    """The line that fits a formula, Weight and Freq counted as the reports count them."""
+    w = _wexpr(weight, freq)
+    if not freq:
+        return f'{name} = smf.{"wls" if w else "ols"}({J(formula)}, d{", weights=" + w if w else ""}).fit()'
+    return f'mod = smf.wls({J(formula)}, d, weights={w}); mod.df_resid += d[{J(freq)}].sum() - len(d); {name} = mod.fit()   # Freq counts rows'
 
 
 def _level_stats(G, alpha):
@@ -1719,10 +1758,11 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
     need_raw = o('meanLines') or o('errorBars') or o('sdLines')
     need_cm = (diamonds and not block) or o('ciLines') or o('connect') or circ is not None
     need_ls = diamonds and block
+    fitted = k <= FITTED
     imports = []
     if need_raw:
         imports.append('from statsmodels.stats.weightstats import DescrStatsW')
-    if circ or need_ls:
+    if circ or need_ls or (need_cm and not fitted):
         imports.append('from scipy import stats')
     if circ:
         imports.append('from matplotlib.patches import Ellipse')
@@ -1740,16 +1780,21 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
     c.append(f'wf = ({we}).to_numpy()' if we else 'wf = np.ones(len(d))')
     c.append(f'pos = d[{J(x)}].map({{v: i for i, v in enumerate(levels)}}).to_numpy()   # each row\'s place on the axis')
     whole = freq is None or bool(np.all(np.abs(G.f - np.rint(G.f)) < 1e-9))
-    if need_q or (circ and circ['method'] == 'dunnett'):
+    own = circ is not None and bool(weight) and circ['method'] in ('tukey', 'dunnett')       # a comparison that takes no weights, beside means that do
+    if need_q or own or (circ and circ['method'] == 'dunnett'):
         c.append(f'e = d.loc[d.index.repeat(d[{J(freq)}].round().astype(int))]   # Freq: each row counted that many times' if freq and whole else 'e = d')
-    if need_cm:
+    if need_cm and not fitted:
+        c.append(f'sw = np.bincount(pos, wf); means = np.bincount(pos, wf * d[{J(y)}]) / sw   # the level means, from the sums of each: statsmodels\' fit has a column for each of the {k}, and is slow')
+        c.append(f'dfe = {f"d[{J(freq)}].sum()" if freq else "len(d)"} - len(levels); mse = (wf * (d[{J(y)}] - means[pos])**2).sum() / dfe   # the pooled error' + (' (Freq counts rows)' if freq else ''))
+        c.append(f'ci = means[:, None] + np.outer(np.sqrt(mse / sw), stats.t.ppf([{alpha / 2!r}, {1 - alpha / 2!r}], dfe))')
+    elif need_cm:
         c.append(f'X = pd.get_dummies(pd.Categorical(d[{J(x)}], categories=levels)).to_numpy(float)   # an indicator of each level')
         c.append(f'mod = sm.{"WLS" if we else "OLS"}(d[{J(y)}].to_numpy(), X{", weights=wf" if we else ""})')
         if freq:
             c.append(f'mod.df_resid = d[{J(freq)}].sum() - len(levels)   # Freq counts rows')
         c.append(f'cm = mod.fit(); means, ci = cm.params, cm.conf_int(alpha={alpha!r})   # the level means, with the pooled error')
     counts = f'd.groupby({J(x)})[{J(freq)}].sum().reindex(levels).to_numpy()' if freq else f'd[{J(x)}].value_counts().reindex(levels).to_numpy()'
-    if diamonds or circ:
+    if diamonds or (circ and circ['method'] == 'dunnett'):
         c.append(f'n = {counts}   # the rows of each level (Freq counted)')
     if need_ls:
         blocks = G.blocks
@@ -1761,11 +1806,19 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
         c.append(f'    t = res.t_test(L); ls.append([t.effect[0], *t.conf_int(alpha={alpha!r})[0]])')
         c.append('ls = np.array(ls); lsm, lci = ls[:, 0], ls[:, 1:]')
     if need_raw:
-        c.append(f'raw = [DescrStatsW(d.loc[d[{J(x)}] == v, {J(y)}], weights={"d.loc[d[" + J(x) + "] == v, " + J(freq) + "]" if freq else "None"}, ddof=1) for v in levels]   # each level\'s mean and standard deviation')
+        of = f'd.loc[d[{J(x)}] == v, {{}}]'
+        if not fitted:
+            c.append(f'own = dict(iter(d.groupby({J(x)})))   # the rows of each level')
+            of = 'own[v][{}]'
+        c.append(f'raw = [DescrStatsW({of.format(J(y))}, weights={of.format(J(freq)) if freq else "None"}, ddof=1) for v in levels]   # each level\'s mean and standard deviation')
         c.append('mr, sd, se = np.array([r.mean for r in raw]), np.array([r.std for r in raw]), np.array([r.std_mean for r in raw])')
     if need_q:
+        ev = f'e.loc[e[{J(x)}] == v, {J(y)}]'
+        if not fitted:
+            c.append(f'ey = dict(iter(e.groupby({J(x)})[{J(y)}]))   # the values of each level')
+            ev = 'ey[v]'
         if whole:
-            c.append(f'q = np.array([np.quantile(e.loc[e[{J(x)}] == v, {J(y)}], [0.25, 0.5, 0.75], method="weibull") for v in levels])   # JMP\'s quartiles')
+            c.append(f'q = np.array([np.quantile({ev}, [0.25, 0.5, 0.75], method="weibull") for v in levels])   # JMP\'s quartiles')
         else:
             if not need_raw:
                 imports.append('from statsmodels.stats.weightstats import DescrStatsW')
@@ -1773,7 +1826,7 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
             c.append(f'q = np.array([DescrStatsW(d.loc[d[{J(x)}] == v, {J(y)}], weights=d.loc[d[{J(x)}] == v, {J(freq)}]).quantile([0.25, 0.5, 0.75], return_pandas=False) for v in levels])   # weighted quartiles')
         c.append('boxes = []')
         c.append('for v, (q1, med, q3) in zip(levels, q):')
-        c.append(f'    ev = e.loc[e[{J(x)}] == v, {J(y)}]')
+        c.append(f'    ev = {ev}')
         c.append('    inside = ev[(ev >= q1 - 1.5 * (q3 - q1)) & (ev <= q3 + 1.5 * (q3 - q1))]   # the whiskers: the furthest values within 1.5 IQR')
         c.append('    boxes.append({"q1": q1, "med": med, "q3": q3, "whislo": inside.min(), "whishi": inside.max()})')
     width, height = float(plot.get('width') or 480), float(plot.get('height') or 380)
@@ -1791,7 +1844,13 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
         edge = f'{{"color": "{TEXT}", "linewidth": 0.7}}'
         c.append(f'ax.bxp(boxes, positions=range(len(levels)), widths=0.28, showfliers=False, patch_artist=True, manage_ticks=False, boxprops={{"facecolor": "#8fa9c22e", "edgecolor": "{TEXT}", "linewidth": 0.7}}, '
                  f'medianprops={edge}, whiskerprops={edge}, capprops={edge})   # Box Plots')
-    if diamonds:
+    if diamonds and not fitted and not block:
+        c += ['i, m, (lo, hi), none = np.arange(len(levels)), means, ci.T, np.full(len(levels), np.nan)   # the means diamonds: the mean, its confidence interval and the overlap marks; the width grows with the level\'s rows',
+              'w = 0.08 + 0.3 * n / n.max(); ov = (hi - m) / np.sqrt(2)',
+              'dx = np.array([i - w, i, i + w, i, i - w, none, i - w, i + w, none, i - 0.7 * w, i + 0.7 * w, none, i - 0.7 * w, i + 0.7 * w, none])',
+              'dy = np.array([m, hi, m, lo, m, none, m, m, none, m + ov, m + ov, none, m - ov, m - ov, none])',
+              f'ax.plot(dx.T.ravel(), dy.T.ravel(), color="{GREEN}", linewidth=1)   # all in one line, with gaps']
+    elif diamonds:
         c.append(f'for i, (m, (lo, hi)) in enumerate(zip({"lsm, lci" if block else "means, ci"})):   # the means diamonds: the mean, its confidence interval and the overlap marks; the width grows with the level\'s rows')
         c.append('    w = 0.08 + 0.3 * n[i] / n.max(); ov = (hi - m) / np.sqrt(2)')
         c.append(f'    ax.plot([i - w, i, i + w, i, i - w], [m, hi, m, lo, m], color="{GREEN}", linewidth=1)')
@@ -1818,14 +1877,21 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
     c += ['ax.set_xlim(-0.6, len(levels) - 0.4)', f'ax.set_xlabel({J(x)})', f'ax.set_ylabel({J(y)})']
     if circ:
         method = circ['method']
+        on, se = ('cm.df_resid', 'cm.bse') if fitted else ('dfe', 'np.sqrt(mse / sw)')
+        if own:
+            c.append(f'g = e.groupby({J(x)})[{J(y)}]; means, n = g.mean().reindex(levels).to_numpy(), g.count().reindex(levels).to_numpy()   # {"Dunnett" if method == "dunnett" else "Tukey"}\'s test takes no weights: the means without them')
+        if own or method == 'dunnett':
+            se = 'np.sqrt(mse / n)'
         if method == 'student':
-            c.append(f'q, mse = stats.t.ppf({1 - alpha / 2!r}, cm.df_resid), cm.mse_resid   # Student\'s t: each pair')
+            c.append(f'q = stats.t.ppf({1 - alpha / 2!r}, {on})   # Student\'s t: each pair')
         elif method == 'tukey':
-            c.append(f'q, mse = stats.studentized_range.ppf({1 - alpha!r}, len(levels), cm.df_resid) / np.sqrt(2), cm.mse_resid   # Tukey-Kramer HSD: all pairs')
+            if own:
+                c.append(f'mse = ((e[{J(y)}] - g.transform("mean")) ** 2).sum() / {on}')
+            c.append(f'q = stats.studentized_range.ppf({1 - alpha!r}, len(levels), {on}) / np.sqrt(2)   # Tukey-Kramer HSD: all pairs')
         elif method in ('hsu', 'hsu_min'):
             c.append('from scipy.integrate import quad')
             c += _MCB_CODE
-            c.append(f'q, mse = mcb_quantile(len(levels) - 1, cm.df_resid, {alpha!r}), cm.mse_resid   # Hsu\'s MCB: the one-sided Dunnett quantile')
+            c.append(f'q = mcb_quantile(len(levels) - 1, {on}, {alpha!r})   # Hsu\'s MCB: the one-sided Dunnett quantile')
         else:
             ctl = circ.get('control')
             ci_ = next((i for i, v in enumerate(G.levels) if ctl is not None and _lvtext(v) == _lvtext(ctl)), 0)
@@ -1841,9 +1907,9 @@ def _oneway_plot(G, out, plot, table, rows, where, table_name, alpha):
                 c.append(f'c0 = {ci_}; others, n0, dfe = np.delete(n, c0).astype(float), float(n[c0]), float(n.sum() - len(levels)){against}')
                 c.append(f'mse = ((e[{J(y)}] - e.groupby({J(x)})[{J(y)}].transform("mean")) ** 2).sum() / dfe')
                 c += _STUDENTIZED_CODE + _control_code('others', 'n0')
-                c.append(f'tail = studentized(known, dfe); q = np.exp(brentq(lambda v: tail(np.exp(v)) - {alpha!r}, -3, 12))   # the |d| of the intervals')
+                c.append(f'tail = studentized(known); q = quantile(tail, {alpha!r}, dfe)   # the |d| of the intervals')
         title = {'student': "Student's t", 'tukey': 'Tukey', 'dunnett': 'Dunnett', 'hsu': 'Hsu MCB', 'hsu_min': 'Hsu MCB'}[method]
-        c += ['r = q * np.sqrt(mse / n)   # the comparison circles: two means differ when their circles cross at less than a right angle',
+        c += [f'r = q * {se}   # the comparison circles: two means differ when their circles cross at less than a right angle',
               f'colors = {J(PALETTE)}',
               'circles = [Ellipse((0, m), 2 * ri, 2 * ri, fill=False, edgecolor=colors[i % len(colors)], linewidth=1) for i, (m, ri) in enumerate(zip(means, r))]',
               'for p_ in circles:', '    cx.add_patch(p_)',
@@ -1937,11 +2003,14 @@ def oneway(table, y, x, rows=None, weight=None, freq=None, block=None, alpha=0.0
                            'p': float(p), 'p_greater': float(stats.t.sf(t, dof)), 'p_less': float(stats.t.cdf(t, dof)), 'confidence': 1 - alpha}
         if weight:
             notes.append('The pooled t test uses Freq and not Weight (statsmodels\' CompareMeans counts weights as frequencies).')
-    c = _ow_code(G, table_name, where)
-    formula = f'{_q(y)} ~ C({_q(x)})' + (f' + C({_q(block)})' if block else '')
-    we = _wexpr(weight, freq)
-    c.append(f'res = smf.{"wls" if we else "ols"}({J(formula)}, d{", weights=" + we if we else ""}).fit()')
-    c.append(f'print(sm.stats.anova_lm(res, typ={3 if block else 1}))   # the Analysis of Variance')
+    if G.k > FITTED and not block:
+        c = _ow_code(G, table_name, where, ['from scipy import stats']) + _sums_code(G, weight, freq)
+        c.append('ssx = (n * (m - np.average(m, weights=n))**2).sum(); dfx = len(n) - 1; F = ssx / dfx / mse')
+        c.append(f'print(pd.DataFrame({{"df": [dfx, dfe], "sum_sq": [ssx, sse], "mean_sq": [ssx / dfx, mse], "F": [F, np.nan], "PR(>F)": [stats.f.sf(F, dfx, dfe), np.nan]}}, index=[{J(x)}, "Residual"]))   # the Analysis of Variance')
+    else:
+        c = _ow_code(G, table_name, where)
+        c.append(_fit_code(f'{_q(y)} ~ C({_q(x)})' + (f' + C({_q(block)})' if block else ''), weight, freq))
+        c.append(f'print(sm.stats.anova_lm(res, typ={3 if block else _typ(weight or freq)}))   # the Analysis of Variance')
     c.append(f'print(d.groupby({J(x)})[{J(y)}].agg(["count", "mean", "std"]))   # Means and Std Deviations')
     if G.k == 2 and not block:
         c.append(f'from scipy import stats; a, b = [g[{J(y)}] for _, g in d.groupby({J(x)})]; print(stats.ttest_ind(b, a))   # pooled t test, second level minus first')
@@ -2040,10 +2109,13 @@ def oneway_effect(table, y, x, rows=None, weight=None, freq=None, block=None, al
     c = _ow_code(G, table_name, where, ['from scipy import stats, optimize'])
     if freq:
         c.append(_repeat_code(freq))
-    formula = f'{_q(y)} ~ C({_q(x)})' + (f' + C({_q(block)})' if block else '')
-    c.append(f'res = smf.{"wls" if weight else "ols"}({J(formula)}, d{", weights=d[" + J(weight) + "]" if weight else ""}).fit(); a = sm.stats.anova_lm(res, typ={3 if block else 1})')
-    c.append(f'ss_x, df_x = a.loc[{J("C(" + _q(x) + ")")}, "sum_sq"], a.loc[{J("C(" + _q(x) + ")")}, "df"]; ss_e, df_e = res.ssr, res.df_resid; ms_e = ss_e / df_e')
-    c.append('print(ss_x / (ss_x + ss_e), (ss_x - df_x*ms_e) / (ss_x + ss_e), (ss_x - df_x*ms_e) / (ss_x + (res.nobs - df_x)*ms_e))   # η², ε², ω²' + (' (partial)' if block else ''))
+    if G.k > FITTED and not block:
+        c += _sums_code(G, weight, None)
+        c.append('ss_x, df_x, ss_e, df_e, ms_e = (n * (m - np.average(m, weights=n))**2).sum(), len(n) - 1, sse, dfe, mse')
+    else:
+        c.append(_fit_code(f'{_q(y)} ~ C({_q(x)})' + (f' + C({_q(block)})' if block else ''), weight, None) + f'; a = sm.stats.anova_lm(res, typ={3 if block else _typ(weight)})')
+        c.append(f'ss_x, df_x = a.loc[{J("C(" + _q(x) + ")")}, "sum_sq"], a.loc[{J("C(" + _q(x) + ")")}, "df"]; ss_e, df_e = res.ssr, res.df_resid; ms_e = ss_e / df_e')
+    c.append('print(ss_x / (ss_x + ss_e), (ss_x - df_x*ms_e) / (ss_x + ss_e), (ss_x - df_x*ms_e) / (ss_x + (len(d) - df_x)*ms_e))   # η², ε², ω²' + (' (partial)' if block else ''))
     c.append('F = ss_x / df_x / ms_e')
     c.append('def ncp(q):   # the noncentrality at which F is the q quantile of the noncentral F (0 when λ = 0 already puts it lower)')
     c.append('    g = lambda lam: stats.ncf.cdf(F, df_x, df_e, lam) - q')
@@ -2224,16 +2296,29 @@ def _cell_means_code(G):
             'res = mod.fit()   # the cell means, pooled error']
 
 
-# The distributions of Dunnett's test and the Analysis of Means for many
+# The distributions of the comparisons and the Analysis of Means for many
 # levels, as multcomp.py has them, for the code shown.
 _STUDENTIZED_CODE = [
     'from scipy import special; from scipy.interpolate import make_interp_spline; from scipy.optimize import brentq',
-    'def studentized(known, df):',
-    '    """The tail P(W/s > q) for an array q, from the tail known(w) = P(W > w) of W with the variance known; s² is chi-square(df)/df: a sum over log s."""',
-    '    h = min(0.02, 0.5 / np.sqrt(2 * df)); r = 42 / df; t = np.arange(-r - np.sqrt(r), min(np.sqrt(r), 2.5), h); f = np.exp(df * (t - np.expm1(2 * t) / 2))',
+    'def studentized(known):',
+    '    """The tail P(W/s > q) as a function of q (an array) and df, from the tail known(w) = P(W > w) of W with the variance known; s² is chi-square(df)/df: a sum over log s."""',
     '    x = np.arange(-3, 3, 0.02); g = make_interp_spline(x, np.log(-np.log1p(-np.clip(known(np.exp(x)), 1e-300, 1 - 1e-16))), k=5)   # smooth in log w',
-    '    return lambda q: -np.expm1(-np.exp(g(np.clip(np.log(np.maximum(q, 1e-9))[..., None] + t, x[0], x[-1])))) @ f / f.sum()',
+    '    def tail(q, df):',
+    '        h = min(0.02, 0.5 / np.sqrt(2 * df)); r = 42 / df; t = np.arange(-r - np.sqrt(r), min(np.sqrt(r), 2.5), h); f = np.exp(df * (t - np.expm1(2 * t) / 2))',
+    '        return -np.expm1(-np.exp(g(np.clip(np.log(np.maximum(q, 1e-9))[..., None] + t, x[0], x[-1])))) @ f / f.sum()',
+    '    return tail',
+    'def quantile(tail, p, df): return np.exp(brentq(lambda v: tail(np.exp(v), df) - p, -3, 30))   # the q with P(W/s > q) = p',
 ]
+
+
+def _range_code(k):
+    """tail(q, df) of the studentized range of k means."""
+    return _STUDENTIZED_CODE + [
+        'def known(w):',
+        f'    """P(the range of {k} standard normal variables > w): given the largest, z, the others are independent, and the sum is over z."""',
+        f'    z = np.arange(-9, 19, 0.05); lz = special.log_ndtr(z); f = 0.05 * {k} * np.exp(-z * z / 2 + {k - 1} * lz) / np.sqrt(2 * np.pi)',
+        f'    return -np.expm1({k - 1} * np.log1p(-np.exp(np.minimum(special.log_ndtr(z - w[:, None]) - lz, -2e-16)))) @ f',
+        'tail = studentized(known); x = np.log(np.maximum(np.sqrt(2) * t, 0.05)); v = np.arange(-3.2, x.max() + 0.2, 0.02)   # the tail at the points v of log q, and between them interpolated']
 
 
 def _control_code(n, n0):
@@ -2283,8 +2368,9 @@ def oneway_compare(table, y, x, method='student', control=None, rows=None, weigh
         return {'error': 'no variation within the levels'}
     if method in ('student', 'tukey', 'gameshowell') and _too_many(G.k):
         return _too_many(G.k)
+    # the error variance of a mean is mse / n: n is its level's weight, and where a comparison takes no weights its rows
     out = {'method': method, 'alpha': alpha, 'df': dfe, 'mse': mse, 'order': np.argsort(-cm.params, kind='stable'), 'means': cm.params,
-           'n': np.bincount(G.code, weights=G.f), 'levels': G.levels, 'notes': []}
+           'n': cm.sw, 'levels': G.levels, 'notes': []}
     code = compare(G, cm, out, control)
     if isinstance(code, dict):
         return code
@@ -2303,6 +2389,9 @@ def _student(G, cm, out, control):
     t = float(stats.t.ppf(1 - alpha / 2, dfe))
     out['quantile'] = {'label': 't', 'value': t}
     _ordered(out, cm.params, i, j, se, t, 2 * stats.t.sf(np.abs(cm.params[i] - cm.params[j]) / se, dfe), t * np.sqrt(2 * mse / cm.sw), alpha)
+    if G.k > FITTED:
+        out['imports'] = ['from scipy import stats']
+        return _sums_code(G, *G.names[3:]) + _pairs_code(_POOLED_SE, [f'q = stats.t.ppf({1 - alpha / 2!r}, dfe)'], ['p = 2 * stats.t.sf(t, dfe)'], 'every pair, no adjustment')
     return _cell_means_code(G) + ['print(res.t_test_pairwise(res.model.data.design_info.term_names[0]).result_frame)   # every pair, no adjustment']
 
 
@@ -2317,13 +2406,17 @@ def _tukey(G, cm, out, control):
     se = np.sqrt(mse * (1 / n[i] + 1 / n[j]))
     T = multcomp.Studentized(multcomp.range_tail(k))
     q = T.isf(alpha, dfe) / math.sqrt(2)
-    out.update({'quantile': {'label': 'q*', 'value': q}, 'df': dfe})
+    out.update({'quantile': {'label': 'q*', 'value': q}, 'df': dfe, 'mse': mse, 'means': means, 'n': n})
     _ordered(out, means, i, j, se, q, T.sf(np.abs(means[i] - means[j]) / se * math.sqrt(2), dfe), q * np.sqrt(2 * mse / n), alpha)
     if weight:
         out['notes'].append('pairwise_tukeyhsd takes no weights: Weight is not used here.')
     out['notes'].append('The differences and their standard errors are those of statsmodels\' pairwise_tukeyhsd; q* and the p-values are from the studentized range distribution, as scipy.stats.studentized_range gives it '
                         '(pairwise_tukeyhsd\'s own approximation keeps p-values between 0.001 and 0.9).')
     c = [_repeat_code(freq)] if freq else []
+    if k > SIMULATED:
+        return c + _sums_code(G, None, None, 'pairwise_tukeyhsd takes the pairs one by one, and is slow') + _pairs_code(
+            _POOLED_SE, _range_code(k) + [f'q = quantile(tail, {alpha!r}, dfe) / np.sqrt(2)   # q*'],
+            ['p = np.exp(make_interp_spline(v, np.log(tail(np.exp(v), dfe)), k=5)(x))'], 'Tukey-Kramer: every pair')
     return c + ['from statsmodels.stats.multicomp import pairwise_tukeyhsd',
                 f'tk = pairwise_tukeyhsd(d[{J(y)}], d[{J(x)}], alpha={alpha!r}); print(tk.summary())',
                 f'from scipy import stats; print(stats.studentized_range.ppf({1 - alpha!r}, {k}, {dfe:g}) / np.sqrt(2))   # q*',
@@ -2352,8 +2445,14 @@ def _games_howell(G, cm, out, control):
         out['notes'].append('Games-Howell uses each level\'s own variance and takes no weights: Weight is not used here.')
     out['notes'].append('Games-Howell: each difference over its own standard error √(s²ᵢ/nᵢ + s²ⱼ/nⱼ), with the Welch-Satterthwaite degrees of freedom of the pair; p-values and intervals from the studentized range distribution '
                         'of k levels on those degrees of freedom, as scipy.stats.studentized_range gives it. It does not assume equal variances.')
-    out['imports'] = ['from scipy import stats', 'import itertools']
     c = [_repeat_code(freq)] if freq else []
+    if k > PAIR_BY_PAIR:
+        return c + [f'g = d.groupby({J(x)}, observed=True)[{J(y)}]; m, v, n = g.mean(), g.var().to_numpy(), g.count().to_numpy(); u = v / n'] + _pairs_code(
+            ['se = np.sqrt(u[i] + u[j]); df_ = (u[i] + u[j])**2 / (u[i]**2 / (n[i] - 1) + u[j]**2 / (n[j] - 1))'],
+            _range_code(k) + ['from scipy.interpolate import RectBivariateSpline; at = np.arange(np.log(df_.min()) - 0.6, np.log(df_.max()) + 0.7, 0.1)   # and at some degrees of freedom, the pairs\' being between them',
+                              f'q = np.exp(make_interp_spline(at, [np.log(quantile(tail, {alpha!r}, np.exp(a))) for a in at], k=5)(np.log(df_))) / np.sqrt(2)   # each pair\'s own quantile'],
+            ['p = np.exp(RectBivariateSpline(at, v, [np.log(tail(np.exp(v), np.exp(a))) for a in at], kx=5, ky=5, s=0).ev(np.log(df_), x))'], 'Games-Howell: every pair')
+    out['imports'] = ['from scipy import stats', 'import itertools']
     return c + [f'g = d.groupby({J(x)}, observed=True)[{J(y)}]; m, v, n = g.mean(), g.var(), g.count(); k = len(m)',
                 'for i, j in itertools.combinations(m.index, 2):   # Games-Howell, each pair',
                 '    a, b = v[i]/n[i], v[j]/n[j]; se = np.sqrt(a + b); df_ = (a + b)**2 / (a**2/(n[i] - 1) + b**2/(n[j] - 1))',
@@ -2389,10 +2488,10 @@ def _dunnett(G, cm, out, control):
         c += ['n, n0 = np.array([len(v) for v in s.values()], float), len(ctrl); dfe = n.sum() + n0 - len(n) - 1',
               'mse = (sum(((v - v.mean())**2).sum() for v in s.values()) + ((ctrl - ctrl.mean())**2).sum()) / dfe; dif = np.array([v.mean() for v in s.values()]) - ctrl.mean(); se = np.sqrt(mse * (1/n + 1/n0))']
         c += _STUDENTIZED_CODE + _control_code('n', 'n0')
-        c += [f'tail = studentized(known, dfe); q = np.exp(brentq(lambda v: tail(np.exp(v)) - {alpha!r}, -3, 12))   # |d|',
-              'print(pd.DataFrame({"dif": dif, "se": se, "lower": dif - q*se, "upper": dif + q*se, "p": tail(np.abs(dif) / se)}, index=list(s)))']
+        c += [f'tail = studentized(known); q = quantile(tail, {alpha!r}, dfe)   # |d|',
+              'print(pd.DataFrame({"dif": dif, "se": se, "lower": dif - q*se, "upper": dif + q*se, "p": tail(np.abs(dif) / se, dfe)}, index=list(s)))']
     at = np.argsort(-d, kind='stable')
-    out.update({'quantile': {'label': '|d|', 'value': q}, 'control': c0, 'df': dfe, 'mse': mse,
+    out.update({'quantile': {'label': '|d|', 'value': q}, 'control': c0, 'df': dfe, 'mse': mse, 'means': means, 'n': n,
                 'pairs': Rows({'i': others[at], 'j': np.full(k - 1, c0), 'diff': d[at], 'se': se[at], 'lower': lower[at], 'upper': upper[at], 'p': p[at]}),
                 'matrix_control': Rows({'index': others, 'value': np.abs(d) - q * se})})
     return c
@@ -2427,6 +2526,16 @@ def _hsu(G, cm, out, control):
     out['notes'].append('Hsu\'s MCB: the quantile d is the one-sided Dunnett quantile of k − 1 comparisons with the correlations ½ that equal '
                         'group sizes give (computed by integrating the multivariate t, not simulated); with unequal sizes it approximates '
                         'the exact correlations. Each interval is the constrained one, [min(0, ·), max(0, ·)], of the mean less the best of the others.')
+    if k > SIMULATED:
+        ends = 'min' if vs_max else 'max'
+        out['imports'] = ['from scipy import special, stats']
+        return _sums_code(G, weight, freq) + _BEST_CODE + [
+            f'k = len(m); M, r = m.to_numpy(), 1 / n.to_numpy(float); tail = best(k - 1); dq = brentq(lambda c: tail(c, dfe) - {alpha!r}, 0, 20, xtol=1e-12); print("d", dq)',
+            'rows = []',
+            'for i in range(k):   # ' + ('each mean less the largest of the others' if vs_max else 'each mean less the smallest of the others'),
+            '    D, S = np.delete(M[i] - M, i), np.delete(np.sqrt(mse * (r[i] + r)), i)',
+            f'    rows.append([min(0, np.{ends}(D - dq * S)), max(0, np.{ends}(D + dq * S)), np.max({"-D" if vs_max else "D"} / S)])',
+            'lower, upper, t = np.transpose(rows); print(pd.DataFrame({"mean": M, "lower": lower, "upper": upper, "p": tail(t, dfe)}, index=m.index))']
     out['imports'] = ['from scipy import stats', 'from scipy.integrate import quad']
     wg = _wexpr(weight, freq, 'g')
     c = _cell_means_code(G) + ['m, mse, dfe = res.params.to_numpy(), res.mse_resid, res.df_resid',
@@ -2458,6 +2567,20 @@ _MCB_CODE = [
     '    """The one-sided Dunnett quantile of m comparisons (Hsu\'s MCB)."""',
     '    from scipy.optimize import brentq',
     '    return brentq(lambda c: max_t_cdf(c, m, df) - (1 - alpha), 0.0, 20.0, xtol=1e-10)',
+]
+
+
+# The same for an array: the p-values of many levels, each with many others.
+_BEST_CODE = [
+    'from scipy.interpolate import make_interp_spline; from scipy.optimize import brentq',
+    'def best(m):',
+    '    """The tail P(T > t), as a function of t (an array) and df, of the largest T of m t variables with correlations 1/2: given the part that they share, z, they are independent; a sum over z, and one over log s."""',
+    '    w = np.arange(-9, 20, 0.05); z = np.arange(-9, 24, 0.05); f = 0.05 * stats.norm.pdf(z)',
+    '    g = make_interp_spline(w, np.log(-np.expm1(m * special.log_ndtr(np.sqrt(2) * w[:, None] - z)) @ f), k=5)   # the variance known',
+    '    def tail(t, df):',
+    '        h = min(0.02, 0.5 / np.sqrt(2 * df)); r = 42 / df; u = np.arange(-r - np.sqrt(r), min(np.sqrt(r), 2.5), h); f = np.exp(df * (u - np.expm1(2 * u) / 2))',
+    '        return np.exp(g(np.clip(np.multiply.outer(t, np.exp(u)), w[0], w[-1]))) @ f / f.sum()',
+    '    return tail',
 ]
 
 
@@ -2869,7 +2992,7 @@ def _anom_h_code(alpha, df, n):
         c = c + _mean_code(multcomp.mean_tail(n).reach)
         if df is None:
             return c + [f'h = brentq(lambda v: known(np.array([v]))[0] - {alpha!r}, 0.1, 20, xtol=1e-12)   # P(max |Z| > h) = {alpha:g}']
-        return c + [f'tail = studentized(known, {df}); h = np.exp(brentq(lambda v: tail(np.exp(v)) - {alpha!r}, -3, 12))   # P(max |T| > h) = {alpha:g}']
+        return c + [f'h = quantile(studentized(known), {alpha!r}, {df})   # P(max |T| > h) = {alpha:g}']
     c = ['lam = np.sqrt(n / (N - n)); R = -np.outer(lam, lam); np.fill_diagonal(R, 1.0)',
          'R = R + 1e-8 * np.eye(k); R = R / np.sqrt(np.outer(np.diag(R), np.diag(R)))   # the correlations of the ANOM statistics (made regular)']
     if df is None:

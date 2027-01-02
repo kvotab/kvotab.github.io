@@ -1646,17 +1646,24 @@ def _ccpr(m):
 
 
 def _sequential(d, res):
-    import statsmodels.api as sm
-    try:
-        a1 = sm.stats.anova_lm(res, typ=1)
-    except Exception as e:  # e.g. a weighted fit that anova_lm cannot read
-        return {'error': str(e)}
-    rows = []
-    for term, r in a1.iterrows():
-        if term == 'Residual':
-            continue
-        label = next((e['label'] for e in d.effects if e.get('patsy') == term), term)
-        rows.append({'source': label, 'nparm': int(r['df']), 'df': int(r['df']), 'ss': float(r['sum_sq']), 'f': float(r['F']), 'p': float(r['PR(>F)'])})
+    """Type 1 tests: what each effect, in the order of the model, takes of the
+    sum of squares that the intercept and the effects before it leave, over the
+    error of the whole fit. (statsmodels' anova_lm(typ=1) leaves the weights
+    out, and takes the categorical effects before the continuous ones.)"""
+    names = list(res.model.exog_names)
+    kept = set(d.keep) if getattr(d, 'zeroed', None) else set(range(len(names)))       # of a singular design the columns that are no combination of those before them
+    own = [[names.index(c) for c in e.get('terms', []) if c in names] for e in d.effects]
+    first = [j for j in range(len(names)) if not any(j in v for v in own)]             # the intercept
+    parts = [[j for j in v if j in kept] for v in (first, *own)]
+    Q = np.linalg.qr(np.asarray(res.model.wexog, dtype=float)[:, [j for v in parts for j in v]])[0]
+    z2 = (Q.T @ np.asarray(res.model.wendog, dtype=float)) ** 2
+    mse, dfe = float(res.mse_resid), float(res.df_resid)
+    at, rows = len(parts[0]), []
+    for e, columns, v in zip(d.effects, own, parts[1:]):
+        q, ss = len(v), float(np.sum(z2[at:at + len(v)]))
+        at += q
+        f = ss / q / mse if q and dfe > 0 and mse > 0 else None
+        rows.append({'source': e['label'], 'nparm': len(columns), 'df': q, 'ss': ss, 'f': f, 'p': None if f is None else float(stats.f.sf(f, q, dfe))})
     return rtable([col('source', 'Source', 'text'), col('nparm', 'Nparm', 'int'), col('df', 'DF', 'int'), col('ss', 'Seq SS'),
                    col('f', 'F Ratio'), col('p', 'Prob > F', 'p')], rows)
 

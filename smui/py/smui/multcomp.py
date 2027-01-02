@@ -32,8 +32,6 @@ from scipy.interpolate import RectBivariateSpline, make_interp_spline
 from scipy.optimize import brentq
 
 BLOCK = 1 << 20        # numbers worked on at a time
-FEW = 30_000           # hodges_lehmann makes every difference of a pair with up to this many, and some of more
-HELD = 1 << 22         # ... and no more than this at a time
 
 
 # ---- the distributions --------------------------------------------------------
@@ -362,141 +360,38 @@ def hodges_lehmann(y, n, i, j, z):
     distribution's normal approximation gives at the normal quantile z, NaN
     where there are no such places."""
     n = np.asarray(n, np.int64)
-    if len(np.unique(j)) < len(np.unique(i)):               # all of them with one level: that one first
-        mid, low, high = hodges_lehmann(y, n, j, i, z)
-        return 0.0 - np.array([mid, high, low])
+    turn = n[i] < n[j]                                      # the larger level first
+    i, j = np.where(turn, j, i), np.where(turn, i, j)
     top = np.abs(y[np.isfinite(y)]).max(initial=0) or 1.0
+    part = 64.0 if top > 1e306 else 1.0                     # (that no difference of two is beyond the greatest number)
+    top, y = top / part, y / part
     y = np.clip(y, -4 * top, 4 * top)                       # an infinite value: farther off than any other
     m = n[i] * n[j]
     c = np.floor(m / 2 - z * np.sqrt(m * (n[i] + n[j] + 1) / 12)).astype(np.int64)
     none = c < 1
-    places = np.array([np.where(none, m // 2, c - 1), (m - 1) // 2, m // 2, np.where(none, m // 2, m - c)])
+    places = np.array([np.where(none, m // 2, c - 1), (m - 1) // 2, m // 2, np.where(none, m // 2, m - c)], float)
     found = np.empty(places.shape)
-    starts = np.cumsum(n) - n
-    few = m <= FEW
-    for way, which, by in ((_all_differences, few, n[i] * (n.max() + 1) + n[j]), (_some_differences, ~few, np.asarray(i))):
-        which = np.flatnonzero(which)
-        which = which[np.argsort(by[which], kind='stable')]
-        for p in np.split(which, np.flatnonzero(np.diff(by[which])) + 1):
-            if len(p):
-                found[:, p] = way(y, starts, n, i[p], j[p], places[:, p])
+    differences_at(y, *(v.astype(np.int32) for v in (np.cumsum(n) - n, n, i, j)), places, found)
+    found[:, turn] = -found[::-1, turn]
     found[0, none] = found[3, none] = np.nan
-    found = np.where(np.abs(found) > 2.5 * top, np.copysign(np.inf, found), found)
-    return np.array([0.5 * (found[1] + found[2]), found[0], found[3]])
+    found = np.where(np.abs(found) > 2.5 * top, np.copysign(np.inf, found), found + 0.0)      # (+ 0.0: no zero is negative)
+    return np.array([0.5 * (found[1] + found[2]), found[0], found[3]]) * part
 
 
-def _all_differences(y, starts, n, i, j, places):
-    """hodges_lehmann for pairs of one size, from every difference."""
-    a, b = int(n[i[0]]), int(n[j[0]])
-    at, step = places[:, 0], max(1, BLOCK // (a * b))
-    found = np.empty(places.shape)
-    for s in range(0, len(i), step):
-        p = slice(s, s + step)
-        left, right = y[starts[i[p], None] + np.arange(a)], y[starts[j[p], None] + np.arange(b)]
-        d = (left[:, :, None] - right[:, None, :]).reshape(len(left), a * b)
-        d.partition(np.unique(at), axis=1)
-        found[:, p] = d[:, at].T
-    return found
+def _all_differences(y, starts, n, i, j, places, found):
+    """What the page's function does, from every difference, sorted: for Python
+    without the page, as in the tests."""
+    for p, (a, b) in enumerate(zip(i, j)):
+        at = places[:, p].astype(np.int64)
+        d = np.subtract.outer(y[starts[a]:][:n[a]], y[starts[b]:][:n[b]]).ravel()
+        d.partition(at)
+        found[:, p] = d[at]
 
 
-def _some_differences(y, starts, n, i, j, places):
-    """hodges_lehmann for pairs of one level i with others, without making every
-    difference. Those of some values of each level, evenly spaced in its order,
-    tell between which two numbers a place should lie. The differences between
-    the two are made, those below them counted, and the count tells whether the
-    place is there: so the answer is that of every difference, to the last bit."""
-    own = y[starts[i[0]]:][:n[i[0]]]
-    a = len(own)
-    q = int(min(2.4 * a ** (4 / 7), 2000))
-    grid = (np.arange(q) + 0.5) / q
-    share = 2 / np.minimum(np.minimum(a, n[j]), q) ** 1.5   # how far off a place may be, as a part of all
-    step = max(1, int(2 * BLOCK / (q * q + np.max((1 + 2 * share * a) * n[j]))))
-    found = np.empty(places.shape)
-    for s in range(0, len(j), step):
-        p = slice(s, s + step)
-        size, m = n[j[p]].astype(np.intp), a * n[j[p]]
-        at = np.cumsum(size) - size
-        other = y[np.repeat(starts[j[p]] - at, size) + np.arange(size.sum())]
-        some = own[(grid * a).astype(int), None] - other[at[:, None] + (grid * size[:, None]).astype(int)][:, None, :]
-        some = some.reshape(len(size), q * q)
-        ends = [np.floor((places[[0, 1, 3], p] / m - share[p]) * q * q), np.ceil((places[[0, 2, 3], p] / m + share[p]) * q * q)]
-        ends = np.clip(ends, 0, q * q - 1).astype(int)
-        some.partition(np.unique(ends), axis=1)
-        for (one, two), low, high in zip(((0, 0), (1, 2), (3, 3)), *some[np.arange(len(some)), ends]):
-            first = _first(own, other, np.repeat(low, size))
-            number = _first(own, other, np.repeat(high, size), beyond=True) - first
-            below, within = (np.add.reduceat(v, at, dtype=np.int64) for v in (first, number))
-            f, g = places[one, p] - below, places[two, p] - below
-            there = (f >= 0) & (g < within)
-            equal = there & (low == high)
-            make = there & ~equal
-            make &= np.cumsum(np.where(make, within, 0)) <= HELD
-            u, v = found[one, p], found[two, p]
-            u[equal] = v[equal] = low[equal]
-            number[np.repeat(~make, size)] = 0
-            d = _between(own, other, first, number)
-            f, g, e = f.tolist(), g.tolist(), 0
-            for r in np.flatnonzero(make).tolist():
-                x = d[e:e + within[r]]
-                e += within[r]
-                x.partition((f[r], g[r]))
-                u[r], v[r] = x[f[r]], x[g[r]]
-            for r in np.flatnonzero(~make & ~equal).tolist():
-                u[r], v[r] = (_by_halving(own, other[at[r]:at[r] + size[r]], int(places[w, s + r])) for w in (one, two))
-    return found
-
-
-def _first(own, other, limit, beyond=False):
-    """For each of other, the place in own, which is in order, of the first value
-    whose difference from it is no less than the limit, or is beyond it. The
-    limit added to the other value is rounded, and so is the difference: where
-    the two disagree the place is found by the differences themselves."""
-    less = np.less_equal if beyond else np.less
-    at = np.searchsorted(own, other + limit, side='right' if beyond else 'left')
-    padded = np.concatenate([[-np.inf], own, [np.inf]])
-    wrong = np.flatnonzero(~less(padded[at] - other, limit) | less(padded[at + 1] - other, limit))
-    if len(wrong):
-        other, limit = other[wrong], np.broadcast_to(limit, at.shape)[wrong]
-        low, high = np.zeros(len(wrong), np.int64), np.full(len(wrong), len(own), np.int64)
-        while np.any(low < high):
-            mid = (low + high) // 2
-            up = less(padded[mid + 1] - other, limit)       # (never at the end of own: there it is infinite)
-            low, high = np.where(up, mid + 1, low), np.where(up, high, mid)
-        at[wrong] = low
-    return at
-
-
-def _between(own, other, first, number):
-    """For each of other, its differences from `number` of own, from the one at `first` on."""
-    ends = np.cumsum(number, dtype=np.int64)
-    number = number.astype(np.intp)
-    return own[np.repeat(first - (ends - number), number) + np.arange(ends[-1])] - np.repeat(other, number)
-
-
-def _by_halving(own, other, place):
-    """The difference of a value of own and one of other, both in order, at this
-    place in the order of size. For each of other, those of own from `first` to
-    `last` are left: one of their differences, at random, tells on which side
-    of it the place is."""
-    first, last = np.zeros(len(other), np.int64), np.full(len(other), len(own), np.int64)
-    rng = np.random.default_rng(0)
-    while True:
-        ends = np.cumsum(last - first)
-        if ends[-1] <= HELD:
-            d = _between(own, other, first, last - first)
-            d.partition(place - first.sum())
-            return d[place - first.sum()]
-        at = rng.integers(ends[-1])
-        r = np.searchsorted(ends, at, side='right')
-        one = own[last[r] - (ends[r] - at)] - other[r]
-        less = np.clip(_first(own, other, one), first, last)
-        upto = np.clip(_first(own, other, one, beyond=True), first, last)
-        if place < less.sum():
-            last = less
-        elif place >= upto.sum():
-            first = upto
-        else:
-            return one
+try:
+    from smui_differences import differences_at             # smui/js/smui-differences.mjs: it makes few of them
+except ImportError:
+    differences_at = _all_differences
 
 
 # ---- two Poisson rates ------------------------------------------------------------

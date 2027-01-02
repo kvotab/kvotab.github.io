@@ -202,31 +202,26 @@ check('every value the same: no difference, Z = 0', [d.tolist(), zs.tolist()], [
 
 
 # ---- the Hodges-Lehmann shifts -----------------------------------------------------------
-rng = np.random.default_rng(3)
+rng, MOST = np.random.default_rng(3), np.finfo(float).max
 def shifts(y, n, i, j, z):
-    """From every difference, sorted; two infinite values of one sign are equal."""
+    """From every difference, sorted; two infinite values of one sign are equal.
+    The values are halved, so that no difference is beyond the greatest number."""
     at, out = np.cumsum(n) - n, []
     for a, b in zip(i, j):
         with np.errstate(invalid='ignore'):
-            d = np.subtract.outer(y[at[a]:at[a] + n[a]], y[at[b]:at[b] + n[b]]).ravel()
+            d = np.subtract.outer(y[at[a]:at[a] + n[a]] / 2, y[at[b]:at[b] + n[b]] / 2).ravel()
         d = np.sort(np.where(np.isnan(d), 0, d))
         m = len(d)
         c = math.floor(m / 2 - z * math.sqrt(m * (n[a] + n[b] + 1) / 12))
-        out.append([(d[(m - 1) // 2] + d[m // 2]) / 2, *((d[c - 1], d[m - c]) if c >= 1 else (np.nan, np.nan))])
+        out.append([d[(m - 1) // 2] + d[m // 2], *((2 * d[c - 1], 2 * d[m - c]) if c >= 1 else (np.nan, np.nan))])
     return np.array(out).T
 
 
 def unlike(y, n, i, j):
     """How many of the shifts and limits are another number, be it in the last bit."""
-    got, want = multcomp.hodges_lehmann(y, n, i, j, 1.96), shifts(y, n, i, j, 1.96)
+    with np.errstate(over='ignore'):
+        got, want = multcomp.hodges_lehmann(y, n, i, j, 1.96), shifts(y, n, i, j, 1.96)
     return int(np.sum((got != want) & ~(np.isnan(got) & np.isnan(want))))
-
-
-def ways():
-    """Every difference, also of few pairs at a time; some of them, by a bracket, also for few pairs at a time; halving, with room for 300 and for one."""
-    for multcomp.FEW, multcomp.HELD, multcomp.BLOCK in ((30_000, 1 << 22, 1 << 20), (30_000, 1 << 22, 50), (0, 1 << 22, 1 << 20), (0, 1 << 22, 4000), (0, 300, 1 << 20), (0, 1, 1 << 20)):
-        yield
-    multcomp.FEW, multcomp.HELD, multcomp.BLOCK = 30_000, 1 << 22, 1 << 20
 
 
 KINDS = {
@@ -235,35 +230,17 @@ KINDS = {
     'two humps': lambda s: rng.normal(size=s) + 100 * rng.integers(0, 2, s), 'all equal': lambda s: np.full(s, 0.3), 'evenly spaced': lambda s: np.linspace(0, 1, s), 'far from zero': lambda s: 1e8 + np.round(rng.normal(size=s), 2),
     'some infinite': lambda s: np.where(rng.random(s) < 0.15, INF * rng.choice([-1, 1], s), rng.normal(size=s)),
     'quarters beside 2 to the power 54': lambda s: np.where(rng.random(s) < 0.4, 2.0 ** 54 + 4.0 * rng.integers(0, 50, s), rng.integers(0, 200, s) / 4),
+    'the greatest numbers': lambda s: MOST * rng.uniform(-1, 1, s), 'values with -1.8e308 for a missing one': lambda s: np.where(rng.random(s) < 0.3, -MOST, rng.normal(size=s)),
+    'the greatest numbers and infinite ones': lambda s: np.where(rng.random(s) < 0.15, INF * rng.choice([-1, 1], s), MOST * rng.uniform(-1, 1, s)),
 }
-assert [multcomp.FEW, multcomp.HELD, multcomp.BLOCK] == [30_000, 1 << 22, 1 << 20]
 for kind, make in KINDS.items():
     wrong = 0
-    for _ in ways():
-        for sizes, control in (((1, 2, 5, 9, 30, 9, 5), None), ((240, 31, 7, 150), None), ((40, 90, 15, 120), 2), ((300, 210), None)):
-            n = np.array(sizes)
-            y = np.concatenate([np.sort(make(s) + 0.2 * v) for v, s in enumerate(n)])
-            i, j = np.triu_indices(len(n), 1) if control is None else (np.delete(np.arange(len(n)), control), np.full(len(n) - 1, control))
-            wrong += unlike(y, n, i, j)
-    check(f'the shifts of {kind}, by each of the ways, are those of every difference, to the last bit', wrong, 0)
-# steps that fool a sample of evenly spaced values: each just before, or just after, the value that is taken
-wrong, multcomp.FEW = 0, 0
-for q in range(40, 90):
-    at = ((np.arange(q) + 0.5) * 320 / q).astype(int)
-    y = np.r_[np.searchsorted(at, np.arange(320), side='right'), np.searchsorted(at, np.arange(320), side='left')].astype(float)
-    n, i, j = np.array([320, 320]), np.array([0]), np.array([1])
-    wrong += unlike(y, n, i, j) + unlike(np.where(y < q // 2, y, y + 2.0 ** 54), n, i, j)
-multcomp.FEW = 30_000
-check('steps made to mislead the sample that brackets are taken from: the shifts are right all the same', wrong, 0)
-y, n = np.concatenate([np.sort(rng.normal(size=60_000)), np.sort(rng.normal(0.1, 1, 50_000))]), np.array([60_000, 50_000])
-t0 = time.perf_counter()
-got = multcomp.hodges_lehmann(y, n, np.array([0]), np.array([1]), 1.96)[:, 0]
-t0 = time.perf_counter() - t0
-m = 60_000 * 50_000
-c = math.floor(m / 2 - 1.96 * math.sqrt(m * 110_001 / 12))
-below = [int(np.searchsorted(y[:60_000], y[60_000:] + v, side='left').sum()) for v in got]
-check('60,000 values and 50,000: three billion differences within 2 seconds', t0 < 2)
-check('  as many of them lie below the median and below each limit as should', [abs(a - b) <= 2 for a, b in zip(below, (m // 2, c - 1, m - c))], [True] * 3)
+    for sizes, control in (((1, 2, 5, 9, 30, 9, 5), None), ((240, 31, 7, 150), None), ((40, 90, 15, 120), 2), ((300, 210), None)):
+        n = np.array(sizes)
+        y = np.concatenate([np.sort(make(s) + 0.2 * v) for v, s in enumerate(n)])
+        i, j = np.triu_indices(len(n), 1) if control is None else (np.delete(np.arange(len(n)), control), np.full(len(n) - 1, control))
+        wrong += unlike(y, n, i, j)
+    check(f'the shifts of {kind} are those of every difference, to the last bit', wrong, 0)
 y = np.array([-INF, 0.0, 1.0, 2.0, INF, 0.5, 1.5, 2.5, 3.5, INF])
 got = multcomp.hodges_lehmann(y, np.array([5, 5]), np.array([0]), np.array([1]), 1.96)[:, 0]
 check('infinite values: farther off than any other, and equal to each other', got.tolist(), [-1.5, -INF, INF])
@@ -328,9 +305,9 @@ many = table(cols)
 means = np.bincount(g, y) / size
 for fn, kw in (('compare', {'method': 'student'}), ('compare', {'method': 'tukey'}), ('compare', {'method': 'gameshowell'}), ('nonpar_mc', {'method': 'wilcoxon'}), ('nonpar_mc', {'method': 'steel_dwass'}),
                ('nonpar_mc', {'method': 'dunn_all'}), ('equivalence', {'delta': 1.0}), ('brunner', {}), ('brunner', {'tost': {'low': 0.3, 'upp': 0.7}}), ('rates', {'exposure': 'e'})):
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     r = call_packed(f'bivariate.oneway_{fn}', table=many, y='n' if fn == 'rates' else 'y', x='g', **kw)
-    t0 = time.perf_counter() - t0
+    t0 = time.process_time() - t0
     pairs = r['tost']['pairs'] if 'tost' in kw else r['pairs']
     c = columns(pairs)
     label = ' '.join([fn, *(str(v) for v in kw.values())])
@@ -397,11 +374,11 @@ cols = {'y': np.round(rng.normal(0.05 * g, 1), 2), 'g': [f'lv{v:02d}' for v in g
 small = table(cols)
 
 
-def run(code, label):
-    """Run a result's code on a CSV export of the table: its variables, and what it printed (the values)."""
+def run(code, label, of=None):
+    """Run a result's code on a CSV export of the table (its columns): its variables, and what it printed (the values)."""
     said, here = [], os.getcwd()
     with tempfile.TemporaryDirectory() as tmp:
-        pd.DataFrame(cols).to_csv(os.path.join(tmp, 'data.csv'), index=False)
+        pd.DataFrame(cols if of is None else of).to_csv(os.path.join(tmp, 'data.csv'), index=False)
         os.chdir(tmp)
         ns = {'print': lambda *a, **k: said.append(a)}
         try:
@@ -435,5 +412,129 @@ for freq in (None, 'f'):
     within(f'Analysis of Means for Proportions{tag}: its code gives h', run(r['code'], 'anomp')[0]['h'], r['h'], 1e-8)
     N = sum(v['n'] for v in r['levels'])
     within('  which is the 5 % point with the variance known', multcomp.Studentized(multcomp.mean_tail([v['n'] for v in r['levels']])).sf(np.array([r['h']])), [0.05], 1e-8)
+
+
+# ---- and that of a Oneway, its graph and its comparisons of every two levels, Weight and Freq or not --
+def layout(k, per, seed):
+    """k levels of some rows with a spread in each, a Weight and a Freq, a few of them zero or missing, and a Block."""
+    rng = np.random.default_rng(seed)
+    g = np.repeat(np.arange(k), rng.integers(per - 2, per + 4, k))
+    n = len(g)
+    y = np.round(rng.normal(0, 1, n) * (1 + 0.5 * (g % 3)) + 0.25 * (g % 7), 2)
+    y[np.unique(g, return_index=True)[1]] += 0.37
+    w, f = np.round(rng.uniform(0.5, 2, n), 3), rng.integers(1, 4, n).astype(float)
+    w[n // 3], f[n // 2], w[n - 1] = 0, 0, np.nan
+    of = rng.permutation(n)
+    return {'y': y[of], 'g': [f'lv{v:04d}' for v in g[of]], 'w': w[of], 'f': f[of], 'b': [f'b{v}' for v in rng.integers(0, 3, n)]}
+
+
+def arrays(t):
+    """A table's columns as numbers, nan for none."""
+    return {c: np.array([np.nan if r[c] is None else r[c] for r in t], float) for c in t[0]}
+
+
+def against(F, r, levels):
+    """The table of every two levels that a code made, put in the order and the direction of the report's pairs: the two side by side."""
+    at = {v: a for a, v in enumerate(levels)}
+    a, b = np.array([at[v] for v in F['a']]), np.array([at[v] for v in F['b']])
+    v, k = F[['dif', 'se', 'lower', 'upper', 'p']].to_numpy(float).copy(), len(levels)
+    p = arrays(r['pairs'])
+    i, j = p['i'].astype(int), p['j'].astype(int)
+    row = np.empty(k * k, int)
+    row[a * k + b] = row[b * k + a] = np.arange(len(F))
+    v, turned = v[row[i * k + j]], a[row[i * k + j]] != i
+    v[turned] = v[turned][:, [0, 1, 3, 2, 4]] * [-1, 1, -1, -1, 1]
+    return v, np.column_stack([p[c] for c in ('diff', 'se', 'lower', 'upper', 'p')])
+
+
+def strokes(code, label, of):
+    """Every stroke of the lines that a graph's code draws (from, to, colour and width), in whichever lines they are, and the circles: their centres, their radii."""
+    from matplotlib import pyplot as plt
+    from matplotlib.colors import to_hex
+    ns, _ = run(code, label, of)
+    out = []
+    for line in ns['ax'].lines:
+        x, y = np.asarray(line.get_xdata(), float), np.asarray(line.get_ydata(), float)
+        at = np.column_stack([x[:-1], y[:-1], x[1:], y[1:]])
+        out.append(np.column_stack([at, np.full((len(at), 2), [int(to_hex(line.get_color())[1:], 16), line.get_linewidth()])])[np.isfinite(at).all(axis=1)])
+    plt.close('all')
+    out = np.round(np.concatenate(out), 9) if out else np.zeros((0, 6))
+    return out[np.lexsort(out.T)], np.array([ns['means'], ns['r']]) if 'r' in ns else np.zeros(0)
+
+
+def circles(r):
+    """The circles of a comparison as the page draws them: their centres, their radii."""
+    return np.array([r['means'], r['quantile']['value'] * np.sqrt(r['mse'] / np.array(r['n'], float))])
+
+
+few, some, many = layout(5, 9, 3), layout(26, 6, 4), layout(104, 6, 5)
+for of, tid in ((few, table(few)), (some, table(some)), (many, table(many))):
+    k = len(set(of['g']))
+    for weight, freq in ((None, None), ('w', None), (None, 'f'), ('w', 'f')):
+        kw = dict(table=tid, x='g', y='y', weight=weight, freq=freq, table_name='data')
+        tag = f'{k} levels' + (', Weight' if weight else '') + (', Freq' if freq else '')
+        r = call('bivariate.oneway', **kw)
+        F = run(r['code'], 'report', of)[1][0][0]
+        a, e = r['anova']['rows'][:2]
+        within(f'{tag}: the code gives the analysis of variance', [*F['df'], *F['sum_sq'], F['F'].iloc[0], F['PR(>F)'].iloc[0]], [a['df'], e['df'], a['ss'], e['ss'], a['f'], a['p']], 1e-9)
+        r = call('bivariate.oneway_effect', **kw)
+        within('  the effect sizes', run(r['code'], 'effect', of)[1][0], [v['estimate'] for v in r['table']['rows'][:3]], 1e-9)
+        round_ = {m: call('bivariate.oneway_compare', method=m, control='lv0001', **kw) for m in ('student', 'tukey', 'dunnett', 'hsu')}
+        wrong = []
+        for m, r in round_.items():
+            centre, radius = circles(r)
+            if m == 'hsu':                                   # (its matrix, in the row of the largest mean)
+                i, j, mean = r['order'][:1], r['order'][1:100], arrays(r['mcb'])['mean']
+                diff = mean[i] - mean[j]
+                half = np.array(r['mcb_matrix'][0][1:]) - diff
+            else:
+                p = arrays(r['pairs'])
+                i, j, diff, half = p['i'].astype(int), p['j'].astype(int), p['diff'], p['upper'] - p['diff']
+            wrong.append(max(off(np.hypot(radius[i], radius[j]), half), float(np.abs(centre[i] - centre[j] - diff).max())))
+        check(f'  the circles of each comparison: of the means that it compares, and two cross at a right angle where its limit is 0 (off by {max(wrong):.0e})', max(wrong) < 1e-9)
+        if k == 5:
+            r = call('bivariate.oneway', block='b', **kw)
+            F = run(r['code'], 'block', of)[1][0][0].loc[['C(g)', 'C(b)', 'Residual']]
+            within('  with a Block', [*F['df'], *F['sum_sq'], *F['F'][:2]], [v[c] for c, rows in (('df', 3), ('ss', 3), ('f', 2)) for v in r['anova']['rows'][:rows]], 1e-8)
+            continue
+        for m, tol in (('student', 1e-9), ('tukey', 1e-7), ('gameshowell', 1e-7)):
+            r = call('bivariate.oneway_compare', method=m, **kw)
+            code = r['code']
+            if m == 'student' and k <= bivariate.FITTED:
+                check('  Student\'s t of 26 levels is statsmodels\' own', 't_test_pairwise' in code)
+                continue
+            got, want = against(run(code, m, of)[1][-1][0], r, r['levels'])
+            near(f'  {m}, {len(got):,} pairs: differences, standard errors, limits and p', got, want, tol)
+        for m in ('hsu', 'hsu_min'):
+            r = call('bivariate.oneway_compare', method=m, **kw)
+            said, mcb = run(r['code'], m, of)[1], arrays(r['mcb'])
+            near(f'  {m}: d, and each level\'s mean, limits and p', np.r_[said[0][1], said[1][0][['mean', 'lower', 'upper', 'p']].to_numpy()[mcb['index'].astype(int)].ravel()],
+                 np.r_[r['quantile']['value'], np.column_stack([mcb[c] for c in ('mean', 'lower', 'upper', 'p')]).ravel()], 1e-9)
+        if k > bivariate.FITTED:
+            wrong, same, drawn = [], [], []
+            for plot in ({'diamonds': True}, {'box': True, 'errorBars': True, 'sdLines': True, 'meanLines': True}, {'ciLines': True, 'connect': True}, *({'circles': {'method': m, 'control': 'lv0001'}} for m in round_)):
+                plot = {'points': True, 'width': 480, 'height': 380, **plot}
+                new, most = call('bivariate.oneway', plot=plot, **kw)['plot_code'], bivariate.FITTED
+                bivariate.FITTED = 10 ** 6
+                old, bivariate.FITTED = call('bivariate.oneway', plot=plot, **kw)['plot_code'], most
+                (a, ra), (b, rb) = strokes(new, 'graph', of), strokes(old, 'graph', of)
+                same += [new == old]
+                wrong += [a.shape != b.shape or off(ra, rb) > 1e-9 or float(np.abs(a - b).max(initial=0)) > 1e-8]
+                drawn += [ra] * ('circles' in plot)
+            check('  its seven graphs: every stroke and circle where the fit by a matrix has them', [any(wrong), any(same)], [False, False])
+            within('  the circles are the page\'s', drawn, [circles(r) for r in round_.values()], 1e-9)
+
+of = layout(1500, 4, 6)
+kw = dict(table=table(of), x='g', y='y', table_name='data')
+slow = []
+for name, what in [('bivariate.oneway', {}), ('bivariate.oneway', {'plot': {'points': True, 'diamonds': True, 'width': 480, 'height': 380}}), ('bivariate.oneway_effect', {})] + \
+        [('bivariate.oneway_compare', {'method': m, 'control': 'lv0001'}) for m in ('student', 'tukey', 'gameshowell', 'dunnett', 'hsu')]:
+    r = call(name, **what, **kw)
+    t0 = time.process_time()
+    run(r['plot_code' if 'plot' in what else 'code'], name, of)
+    t0 = time.process_time() - t0
+    if t0 > 6:
+        slow.append((name, what, round(t0, 1)))
+check('1,500 levels: each of the eight codes, those of 1,124,250 pairs too, ends within 6 seconds of processor time', slow, [])
 
 sys.exit(check.done())

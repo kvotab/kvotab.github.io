@@ -47,6 +47,8 @@ const post = (m) => self.postMessage(m);
 
 async function boot(base, version) {
   post({ type: 'status', stage: 'runtime', text: 'Loading the Python runtime (Pyodide)…' });
+  // (the analyses run without it: smui/py/smui/multcomp.py)
+  const helper = import(`./smui-differences.mjs?v=${encodeURIComponent(version)}`).catch((e) => ({ error: lastLine(e) }));
   py = await loadPyodide({
     indexURL: PYODIDE,
     stdout: (text) => post({ type: 'log', stream: 'stdout', text }),
@@ -76,6 +78,17 @@ async function boot(base, version) {
   // said only "module 'smui' has no attribute 'names'".)
   const core = ['__init__.py', 'registry.py', 'util.py', 'data.py'].filter((f) => missing.has(f));
   if (core.length) throw new Error(`the analysis package did not load: ${core.map((f) => `smui/py/smui/${f} (HTTP ${status[f]})`).join(', ')}`);
+  // What NumPy is too slow for, as a module of Python's: its arguments are
+  // NumPy arrays, which are read, and the last one filled, where they lie.
+  const { differencesAt, error } = await helper;
+  if (differencesAt) {
+    py.registerJsModule('smui_differences', {
+      differences_at(...arrays) {
+        const held = arrays.map((a) => a.getBuffer());
+        try { differencesAt(...held.map((b) => b.data)); } finally { for (const b of held) b.release(); }
+      },
+    });
+  } else post({ type: 'log', stream: 'stderr', text: `smui/js/smui-differences.mjs did not load${error ? ` (${error})` : ''}: rank comparisons of many levels take longer` });
   py.runPython("import sys\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')\nimport smui");
   const failed = [];
   for (const m of manifest.modules) {
