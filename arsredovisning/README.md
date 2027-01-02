@@ -19,6 +19,8 @@ Swedish.
 - An iXBRL report checked, also one that another program has written, and its
   tags listed, searched and saved as CSV.
 - The work kept in the browser, a draft for each company and year, or in a file.
+  No draft is written over by another: one opened from a file sets the browser's
+  own aside, and where nothing can be kept the page asks before work is left.
 - A company that does not exist, to try it with.
 
 **Page:** [`arsredovisning.html`](../arsredovisning.html) · **On the web:** <https://kvotab.se/arsredovisning.html>
@@ -66,7 +68,7 @@ folder.
 | `js/arsred-lasare.js` | an annual report read, from iXBRL, Word or PDF, and what of it the page has a field for |
 | `js/arsred-kontroll.js` | the checks of an iXBRL report |
 | `js/arsred-export.js` | the report as Word and PDF, made from the finished iXBRL |
-| `js/arsred-sida.js` | what the parts of the page share: files chosen and dropped, the menus, the row of steps, the preview |
+| `js/arsred-sida.js` | what the parts of the page share: files chosen and dropped, the menus, the row of steps, the preview, and the page's own box for a question |
 | `js/arsred-kalla.js` | where each value comes from, and the word beside its field that says so |
 | `js/arsred-bygg-ui.js` | part A of the page, from the books to the document |
 | `js/arsred-noter-ui.js` | the change in equity and the notes on the page, and correcting them |

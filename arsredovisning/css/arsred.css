@@ -139,6 +139,14 @@ header   { position: fixed; top: 0; left: 0; right: 0; z-index: 20; background: 
 .ar-lank { background: none; border: 0; padding: 0; font: inherit; color: var(--link-color); text-decoration: underline; cursor: pointer; }
 .ar-lank:hover { color: var(--text-primary); }
 
+/* Frågan innan något byts ut. */
+.ar-fraga { box-sizing: border-box; width: min(30rem, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--border-color);
+            border-radius: var(--radius); background: var(--modal-bg); color: var(--text-primary); box-shadow: 0 6px 24px var(--shadow-color);
+            font: .92rem/1.5 var(--font-sans); }
+.ar-fraga::backdrop { background: var(--overlay-bg); }
+.ar-fraga h2 { margin: 0 0 6px; font-size: 1.05rem; overflow-wrap: anywhere; }
+.ar-fraga p { margin: 0 0 16px; color: var(--text-secondary); overflow-wrap: anywhere; }
+
 .ar-meny { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 190px; border: 1px solid var(--border-color);
            border-radius: var(--radius); background: var(--modal-bg); box-shadow: 0 6px 24px var(--shadow-color); }
 .ar-menyval { display: flex; justify-content: space-between; gap: 24px; width: 100%; padding: 8px 12px; border: 0;

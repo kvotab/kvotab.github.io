@@ -40,7 +40,15 @@ const KVOT_ARSRED_RAD = (() => {
     return forsta.toISOString().slice(0, 10);
   }
 
-  const dagEfter = (iso) => new Date(Date.parse(iso + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  const skiftDag = (iso, steg) => new Date(Date.parse(iso + 'T00:00:00Z') + steg * 86400000).toISOString().slice(0, 10);
+  const dagEfter = (iso) => skiftDag(iso, 1);
+
+  /** Den sista dag ett räkenskapsår kan ha: det får vara högst 18 månader. */
+  function langst(from) {
+    const dag = flytta(from, 18);
+    /* Fanns dagen inte i månaden är dess sista redan inom tiden. */
+    return dag.slice(8) < from.slice(8) ? dag : skiftDag(dag, -1);
+  }
 
   /**
    * Dagarna som följer av räkenskapsårets slut och av stämman.
@@ -98,6 +106,11 @@ const KVOT_ARSRED_RAD = (() => {
       ut.push({ text: 'Räkningarna går inte ihop. Något konto saknar post, eller har fel post.',
                 id: 'bygg-uppstallning' });
     }
+    /* Året före skrivs ut det också, och granskas på samma sätt. */
+    if (m.foregaende && m.avvikelserFg && m.avvikelserFg.length) {
+      ut.push({ text: 'Räkningarna för året före går inte ihop. Något konto saknar post, eller så fattas saldon för det året '
+        + 'i filen. Exportera då bokföringen igen med båda åren.', id: 'bygg-uppstallning' });
+    }
     kravs(m.foretagsnamn, 'bygg-foretagsnamn', 'Företagets namn saknas.');
     kravs(/^\d{6}-\d{4}$/.test(B.orgnummer(m.orgnr)), 'bygg-orgnr',
           m.orgnr ? 'Organisationsnumret ska ha tio siffror.' : 'Organisationsnummer saknas.');
@@ -107,6 +120,15 @@ const KVOT_ARSRED_RAD = (() => {
     kravs(ar.tom, 'bygg-ar-tom', 'Räkenskapsårets sista dag saknas.');
     if (ar.from && ar.tom && ar.from >= ar.tom) {
       ut.push({ text: 'Räkenskapsåret slutar innan det börjar.', id: 'bygg-ar-tom' });
+    }
+    if (m.foregaende && m.foregaende.from >= m.foregaende.tom) {
+      ut.push({ text: 'Det föregående året slutar innan det börjar.', id: 'bygg-fg-tom' });
+    }
+    for (const year of m.tidigareAr || []) {
+      if (year.from >= year.tom) ut.push({ text: `Året i flerårsöversikten som slutar ${year.tom} slutar innan det börjar.`, id: `${year.falt}-tom` });
+    }
+    for (const id of m.aldreUtanDagar || []) {
+      ut.push({ text: `Ett år i flerårsöversikten har siffror, men dess ${/from$/.test(id) ? 'första' : 'sista'} dag saknas.`, id });
     }
     if (!m.foregaende && [...m.bsFg.values(), ...m.isFg.values()].some(Boolean)) {
       ut.push({ text: 'Bokföringen har ett föregående år, men dess första och sista dag saknas.',
@@ -130,7 +152,7 @@ const KVOT_ARSRED_RAD = (() => {
     }
 
     kravs(m.redovisningsprinciper, 'bygg-principer', 'Redovisningsprinciperna saknas.');
-    if (!Number.isFinite(m.medelantalAnstallda)) {
+    if (!Number.isFinite(m.medelantalAnstallda) && !(m.olasliga || []).some(({ id }) => id === 'bygg-anstallda')) {
       ut.push({ text: 'Medelantalet anställda saknas. Det ska stå i en not, också när det är 0.',
                 id: 'bygg-anstallda' });
     }
@@ -148,12 +170,15 @@ const KVOT_ARSRED_RAD = (() => {
 
     kravs(m.ort, 'bygg-ort', 'Ort för underskriften saknas.');
     kravs(m.datum, 'bygg-datum', 'Datum för underskriften saknas.');
-    if (!(m.underskrifter || []).some(person => person.efternamn)) {
+    if ((m.utanEfternamn || []).length) {
+      ut.push({ text: `Efternamn saknas på ${m.utanEfternamn.filter(Boolean).join(' och ') || 'den'} som skriver under.`, id: 'bygg-underskrifter' });
+    } else if (!(m.underskrifter || []).some(person => person.efternamn)) {
       ut.push({ text: 'Minst en underskrift behövs.', id: 'bygg-underskrifter' });
     }
     const intyg = m.faststallelseintyg;
     if (intyg) {
-      kravs(intyg.efternamn, 'bygg-intyg-efternamn', 'Namnet på den som skriver under fastställelseintyget saknas.');
+      kravs(intyg.tilltalsnamn, 'bygg-intyg-tilltalsnamn', 'Tilltalsnamnet på den som skriver under fastställelseintyget saknas.');
+      kravs(intyg.efternamn, 'bygg-intyg-efternamn', 'Efternamnet på den som skriver under fastställelseintyget saknas.');
       kravs(intyg.roll, 'bygg-intyg-roll', 'Rollen för den som skriver under fastställelseintyget saknas.');
       if (intyg.godkant === false) {
         kravs(intyg.beslut, 'bygg-intyg-beslut', 'Vad stämman beslutade i stället för styrelsens förslag saknas.');
@@ -203,12 +228,18 @@ const KVOT_ARSRED_RAD = (() => {
 
     // ── Åren ──
     if (arDatum(ar.from) && arDatum(ar.tom)) {
-      if (ar.tom > flytta(ar.from, 18)) sag('Räkenskapsåret är längre än 18 månader.', 'bygg-ar-from');
+      if (ar.tom > langst(ar.from)) sag('Räkenskapsåret är längre än 18 månader.', 'bygg-ar-from');
       if (ar.tom >= idag) sag(`Räkenskapsåret är inte slut än. Det slutar ${ar.tom}.`, 'bygg-ar-tom');
       const fg = m.foregaende;
       if (fg && arDatum(fg.tom) && dagEfter(fg.tom) !== ar.from) {
         sag(`Föregående år slutar ${fg.tom}, men räkenskapsåret börjar ${ar.from}.`, 'bygg-fg-tom');
       }
+      (m.tidigareAr || []).forEach((year, i) => {
+        const nasta = i ? m.tidigareAr[i - 1] : fg;
+        if (!arDatum(year.tom) || !arDatum(nasta.from) || dagEfter(year.tom) === nasta.from) return;
+        sag(`Åren i flerårsöversikten ${year.tom >= nasta.from ? 'går in i varandra' : 'följer inte på varandra'}: ett slutar `
+          + `${year.tom}, och nästa börjar ${nasta.from}.`, `${year.falt}-tom`);
+      });
     }
 
     // ── Bokföringen ──
@@ -272,9 +303,10 @@ const KVOT_ARSRED_RAD = (() => {
       sag('Föreslås en utdelning ska styrelsen yttra sig om att den är försvarlig '
         + '(18 kap. 4 § aktiebolagslagen).', 'bygg-yttrande');
     }
-    if (bs('Aktiekapital') > 0 && bs('EgetKapital') < bs('Aktiekapital') / 2) {
-      sag(`Eget kapital är ${B.fmt(bs('EgetKapital'))} kr, mindre än hälften av aktiekapitalet. Då ska styrelsen `
-        + 'genast upprätta en kontrollbalansräkning (25 kap. 13 § aktiebolagslagen).', 'bygg-uppstallning');
+    const eget = B.justeratEgetKapital(m.bs);
+    if (bs('Aktiekapital') > 0 && eget < bs('Aktiekapital') / 2) {
+      sag(`Eget kapital är ${B.fmt(eget)} kr${bs('ObeskattadeReserver') ? ' med de obeskattade reservernas del' : ''}, mindre än hälften `
+        + 'av aktiekapitalet. Då ska styrelsen genast upprätta en kontrollbalansräkning (25 kap. 13 § aktiebolagslagen).', 'bygg-uppstallning');
     }
 
     // ── Noterna ──
@@ -337,7 +369,31 @@ const KVOT_ARSRED_RAD = (() => {
         sag('Fastställelseintyget är daterat före årsstämman.', 'bygg-intyg-datum');
       }
     }
-    const roller = (m.underskrifter || []).map(person => person.roll || '').join('|');
+    const folk = m.underskrifter || [];
+    for (const person of folk) {
+      if (!arDatum(person.datum)) continue;
+      const vem = `${person.tilltalsnamn} ${person.efternamn}`.trim();
+      if (arDatum(m.klartDatum) && person.datum < m.klartDatum) {
+        sag(`${vem} skrev enligt fälten under ${person.datum}, innan innehållet var bestämt ${m.klartDatum}.`, 'bygg-underskrifter');
+      } else if (intyg && arDatum(intyg.datumArsstamma) && person.datum > intyg.datumArsstamma) {
+        sag(`${vem} skrev enligt fälten under ${person.datum}, efter årsstämman ${intyg.datumArsstamma}.`, 'bygg-underskrifter');
+      }
+    }
+    /* Det som inte har hänt än går inte att intyga. Är inte året slut än är
+       det sagt ovan. */
+    const framtid = ar.tom >= idag ? [] : [
+      [m.klartDatum !== m.datum && m.klartDatum, 'Dagen då innehållet bestämdes', 'bygg-klart-datum'],
+      [m.datum, 'Dagen för underskriften', 'bygg-datum'],
+      ...folk.map(person => [person.datum, `Dagen då ${`${person.tilltalsnamn} ${person.efternamn}`.trim()} skrev under`, 'bygg-underskrifter']),
+      ...(intyg ? [[intyg.datumArsstamma, 'Dagen för årsstämman', 'bygg-intyg-arsstamma'],
+        [intyg.datum !== intyg.datumArsstamma && intyg.datum, 'Dagen för fastställelseintyget', 'bygg-intyg-datum']] : []),
+    ].filter(([dag]) => arDatum(dag) && dag > idag);
+    for (const [dag, vad, id] of framtid) sag(`${vad}, ${dag}, har inte varit än.`, id);
+    for (const [del, vad] of [['tilltalsnamn', 'Tilltalsnamn'], ['roll', 'Roll']]) {
+      const utanDet = folk.filter(person => !person[del]);
+      if (utanDet.length) sag(`${vad} saknas för ${utanDet.map(person => person.efternamn).join(' och ')}, som skriver under.`, 'bygg-underskrifter');
+    }
+    const roller = folk.map(person => person.roll || '').join('|');
     if (m.avgivande === 'vd' && roller && !/verkställande|\bvd\b/i.test(roller)) {
       sag('Årsredovisningen avges av styrelsen och verkställande direktören, men ingen av dem som skriver '
         + 'under är VD.', 'bygg-underskrifter');
@@ -347,7 +403,7 @@ const KVOT_ARSRED_RAD = (() => {
     return ut;
   }
 
-  return { brister, rad, datum, flytta, luhn };
+  return { brister, rad, datum, flytta, langst, luhn };
 })();
 
 /* Så att samma kod kan köras i Node för test. */

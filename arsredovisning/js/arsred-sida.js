@@ -1,8 +1,8 @@
 /* ==========================================================================
    arsred-sida.js — det som sidans delar delar på
 
-   Ytorna man släpper filer på, menyerna, stegraden överst, förhandsvisningen
-   och skript som hämtas först när de behövs. Ingenting här vet något om
+   Ytorna man släpper filer på, frågerutan, menyerna, stegraden överst,
+   förhandsvisningen och skript som hämtas först när de behövs. Ingenting här vet något om
    årsredovisningar.
    ========================================================================== */
 
@@ -91,6 +91,17 @@ const KVOT_ARSRED_SIDA = (() => {
     });
   }
 
+  /**
+   * Filen som läses där bara en kan läsas åt gången. Är de flera sägs det.
+   *
+   * @param {File[]} filer
+   * @returns {File}
+   */
+  function enda(filer) {
+    if (filer.length > 1) notifyUser(`Här läses en fil i taget. Av de ${filer.length} läses ${filer[0].name}.`);
+    return filer[0];
+  }
+
   /* En fil som hamnar bredvid ytan får inte öppnas i sidans ställe: då är allt
      som skrivits borta. */
   function fangaSlapp() {
@@ -134,6 +145,36 @@ const KVOT_ARSRED_SIDA = (() => {
       }));
     }
     return hamtade.get(src);
+  }
+
+  // ── Frågan ────────────────────────────────────────────────────────────────
+
+  /**
+   * Fråga innan något som inte går att få tillbaka.
+   *
+   * @param {string} rubrik
+   * @param {string} text
+   * @param {Array<string[]>} svar - [vad svaret heter här, vad som står på
+   *   knappen]. Det första är det förvalda
+   * @returns {Promise<string>} svaret, och tomt när frågan stängs utan
+   */
+  function fraga(rubrik, text, svar) {
+    const ruta = $('ar-fraga');
+    $('ar-fraga-rubrik').textContent = rubrik;
+    $('ar-fraga-text').textContent = text;
+    $('ar-fraga-svar').replaceChildren(...svar.map(([varde, namn], i) => {
+      const knapp = document.createElement('button');
+      knapp.type = 'button';
+      knapp.className = `ar-btn${i ? '' : ' primary'}`;
+      knapp.textContent = namn;
+      knapp.addEventListener('click', () => ruta.close(varde));
+      return knapp;
+    }));
+    return new Promise(klart => {
+      ruta.returnValue = '';
+      ruta.addEventListener('close', () => klart(ruta.returnValue), { once: true });
+      ruta.showModal();
+    });
   }
 
   // ── Menyerna ──────────────────────────────────────────────────────────────
@@ -381,5 +422,5 @@ const KVOT_ARSRED_SIDA = (() => {
     snart();
   }
 
-  return { init, handlingar, forStor, slappyta, spara, skript, kvar, tillFalt, markeraSteg, visning };
+  return { init, handlingar, forStor, slappyta, enda, fraga, spara, skript, kvar, tillFalt, markeraSteg, visning };
 })();

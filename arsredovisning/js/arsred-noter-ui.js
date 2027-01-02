@@ -32,9 +32,11 @@ const KVOT_ARSRED_NOTER_UI = (() => {
     `<button type="button" class="ar-btn liten" data-on-click="${handling}" ${data}>${text}</button>`;
   const cell = (v) => `<td class="belopp">${v === undefined ? '' : B.fmt(v)}</td>`;
 
+  /* Det som inte gick att läsa står kvar när tabellen ritas om. Annars stod det
+     gamla beloppet där, medan sidan klagade på något som inte syns. */
   const beloppfalt = (id, varde, etikett, handling, data) => `<input type="text" class="ar-belopp" id="${id}"
-    value="${varde ? (varde < 0 ? '-' : '') + B.belopp(varde) : ''}" aria-label="${esc(etikett)}" autocomplete="off"
-    data-on-input="${handling}" ${data}>`;
+    value="${state.olasliga.has(id) ? esc(state.olasliga.get(id).skrivet) : varde ? (varde < 0 ? '-' : '') + B.belopp(varde) : ''}"
+    aria-label="${esc(etikett)}" autocomplete="off" data-on-input="${handling}" ${data}>`;
 
   /** Läs ett belopp ur en tabell. Går det inte att läsa står det gamla kvar, och fältet säger till. */
   function las(falt, satt) {
@@ -43,7 +45,7 @@ const KVOT_ARSRED_NOTER_UI = (() => {
     falt.classList.toggle('saknas', olasligt);
     if (olasligt) {
       falt.setAttribute('aria-invalid', 'true');
-      state.olasliga.set(falt.id, `”${falt.value.trim()}” går inte att läsa som ett tal (${falt.getAttribute('aria-label')}).`);
+      state.olasliga.set(falt.id, { skrivet: falt.value, text: `”${falt.value.trim()}” går inte att läsa som ett tal (${falt.getAttribute('aria-label')}).` });
       return;
     }
     falt.removeAttribute('aria-invalid');
@@ -268,6 +270,8 @@ const KVOT_ARSRED_NOTER_UI = (() => {
     ritaAvskrivningar();
     ritaOvriga();
     K.ritaAlla();
+    /* Ett fält som inte finns längre har ingen att klaga hos. */
+    for (const id of [...state.olasliga.keys()]) if (!$(id)) state.olasliga.delete(id);
     /* En not som bara skrivs när den behövs visas öppen när den är ifylld. */
     for (const ruta of document.querySelectorAll('#bygg-fler-noter details')) {
       if ([...ruta.querySelectorAll('input:not([type=checkbox]), textarea')].some(el => el.value.trim())) ruta.open = true;

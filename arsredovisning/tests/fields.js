@@ -17,6 +17,7 @@ const older = Object.fromEntries(Object.keys(FIELDS).filter((id) => /^bygg-ar[23
 
 const WORKSHOP = Object.freeze({
   ...FIELDS, 'bygg-orgnr': '559999-9991', 'bygg-ar-from': '2025-01-01', 'bygg-ar-tom': '2025-12-31', 'bygg-fg-from': '2024-01-01', 'bygg-fg-tom': '2024-12-31',
+  'bygg-ar2-from': '2023-01-01', 'bygg-ar2-tom': '2023-12-31', 'bygg-ar3-from': '2022-01-01', 'bygg-ar3-tom': '2022-12-31',
   'bygg-datum': '2026-02-20', 'bygg-intyg-arsstamma': '2026-05-10',
 });
 

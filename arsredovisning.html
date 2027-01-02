@@ -28,7 +28,7 @@
   <meta property="og:url" content="https://kvotab.se/arsredovisning.html">
   <meta property="og:image" content="https://kvotab.se/resources/images/kvot-logotype.png">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="./arsredovisning/css/arsred.css?v=20261222">
+  <link rel="stylesheet" href="./arsredovisning/css/arsred.css?v=20270102">
 </head>
 <body>
 <header></header>
@@ -120,7 +120,8 @@
       <p>Det du gör sparas i den här webbläsaren, ett utkast per bolag och räkenskapsår. Läser du in
         samma bolags bokföring igen står allt du skrivit kvar. Läser du in nästa års bokföring
         följer det med som brukar vara likadant från år till år. Ett utkast som sparats till en fil
-        går att öppna på en annan dator.</p>
+        går att öppna på en annan dator. Finns det redan ett annat för samma bolag och år läggs det
+        undan, och står kvar i listan.</p>
     </details>
 
     <div id="bygg-kalla" hidden></div>
@@ -776,6 +777,12 @@ Soliditet (%): Justerat eget kapital (eget kapital och obeskattade reserver med 
 </main>
 </div>
 
+<dialog id="ar-fraga" class="ar-fraga" aria-labelledby="ar-fraga-rubrik" aria-describedby="ar-fraga-text">
+  <h2 id="ar-fraga-rubrik"></h2>
+  <p id="ar-fraga-text"></p>
+  <div id="ar-fraga-svar" class="ar-btn-grupp"></div>
+</dialog>
+
 <div id="kvotmap"></div>
 
 <footer></footer>
@@ -785,22 +792,22 @@ Soliditet (%): Justerat eget kapital (eget kapital och obeskattade reserver med 
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
-<script src="./arsredovisning/js/arsred-taxonomi.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-bygg.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-noter.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-lasare.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-modell.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-rad.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-sida.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-kalla.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-export.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-kontroll.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-bygg-ui.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-noter-ui.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-tidigare.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-utkast.js?v=20261222"></script>
-<script src="./arsredovisning/js/arsred-exempel.js?v=20261222"></script>
+<script src="./arsredovisning/js/arsred-taxonomi.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-bygg.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-noter.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-lasare.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-modell.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-rad.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-sida.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-kalla.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-export.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-kontroll.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-bygg-ui.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-noter-ui.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-tidigare.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-utkast.js?v=20270102"></script>
+<script src="./arsredovisning/js/arsred-exempel.js?v=20270102"></script>
 <script>
   KVOT.renderHeader('Digital årsredovisning');
   KVOT.renderNav('arsredovisning.html');

@@ -153,6 +153,18 @@ const KVOT_ARSRED_BYGG = (() => {
       : '';
   }
 
+  /**
+   * Ett belopp i en SIE-fil. Formatet har decimalpunkt, men några program
+   * skriver komma.
+   *
+   * @param {string} value
+   * @returns {number} NaN för det som inte är ett tal
+   */
+  function sieBelopp(value) {
+    const amount = Number(value || NaN);
+    return Number.isNaN(amount) ? tal(value) ?? NaN : amount;
+  }
+
   /** En tom bokföringsmodell. */
   function tomBok(kalla) {
     return {
@@ -201,6 +213,7 @@ const KVOT_ARSRED_BYGG = (() => {
     let foretagstyp = '';
     let valuta = '';
     let omfattning = '';
+    const olasta = [];         // rader vars belopp inte är ett tal
 
     for (const rawLine of text.split(/\r?\n|\r/)) {
       const line = rawLine.trim();
@@ -249,8 +262,9 @@ const KVOT_ARSRED_BYGG = (() => {
         case '#UB': case '#IB': case '#RES': {
           const year = aret(fields[1]);
           const konto = fields[2];
-          const amount = Number(fields[3]);
-          if (!year || !konto || !fields[3] || !Number.isFinite(amount)) break;
+          const amount = sieBelopp(fields[3]);
+          if (!year || !konto) break;
+          if (!Number.isFinite(amount)) { olasta.push(line); break; }
           if (tag === '#RES') year.res.set(konto, amount);
           else if (tag === '#UB') year.ub.set(konto, amount);
           else if (fields[1] === '0') book.ib.set(konto, amount);
@@ -263,8 +277,9 @@ const KVOT_ARSRED_BYGG = (() => {
         /* #RTRANS följs alltid av samma rad som #TRANS, och #BTRANS är struken.
            Bara #TRANS räknas. */
         case '#TRANS': {
-          const amount = Number(/^\{/.test(fields[2] || '') ? fields[3] : fields[2]);
-          if (ver && fields[1] && Number.isFinite(amount)) ver.rader.push([fields[1], amount]);
+          const amount = sieBelopp(/^\{/.test(fields[2] || '') ? fields[3] : fields[2]);
+          if (Number.isFinite(amount)) { if (fields[1]) ver.rader.push([fields[1], amount]); }
+          else if (arAnlaggning(fields[1])) olasta.push(line);
           break;
         }
         default:
@@ -310,7 +325,33 @@ const KVOT_ARSRED_BYGG = (() => {
       book.varningar.push(`Filen omfattar bokföringen till och med ${omfattning}, men `
         + `räkenskapsåret slutar ${book.rakenskapsar.tom}. Exportera den igen när hela året är bokfört.`);
     }
+    if (olasta.length) {
+      book.varningar.push(`${olasta.length === 1 ? 'En rad har ett belopp' : `${olasta.length} rader har belopp`} som inte går att `
+        + `läsa, och är inte med: ${olasta.slice(0, 3).map(line => line.slice(0, 80)).join(' och ')}${olasta.length > 3 ? ' med flera' : ''}.`);
+    }
     return book;
+  }
+
+  /** Ett bolags namn så att det går att jämföra: utan AB, skiljetecken och versaler. */
+  const bolagsnamn = (namn) => String(namn || '').normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u)
+    .filter(ord => ord && !/^(ab|aktiebolag|aktiebolaget|publ)$/.test(ord)).join(' ');
+
+  /**
+   * Gäller två böcker samma bolag?
+   *
+   * Organisationsnumret avgör när båda har ett. En SIE-fil behöver inte ha
+   * något, och då avgör namnen.
+   *
+   * @param {Object} a - { orgnr, foretagsnamn }
+   * @param {Object} b
+   * @returns {boolean|undefined} undefined när det inte går att säga
+   */
+  function sammaBolag(a, b) {
+    const siffror = (book) => String(book.orgnr || '').replace(/\D/g, '').slice(-10);
+    for (const det of [siffror, (book) => bolagsnamn(book.foretagsnamn)]) {
+      if (det(a) && det(b)) return det(a) === det(b);
+    }
+    return undefined;
   }
 
   /** Årets data som ett år bland andra. */
@@ -326,20 +367,24 @@ const KVOT_ARSRED_BYGG = (() => {
    * från två år tillbaka fyller resten. Den nyare boken är den årsredovisningen
    * gäller; den äldre fyller bara i år som den nyare saknar.
    *
+   * Har den nyare ett års saldon är de hela året. Ett konto som bara den äldre
+   * har är flyttat eller bokat om sedan dess, och hör inte dit: då räknades det
+   * två gånger.
+   *
+   * Ingen av de två böckerna ändras.
+   *
    * @param {Object} a
    * @param {Object} b
    * @returns {{book: Object, text: string}} boken, och vad som hände i ord
    */
   function laggSamman(a, b) {
-    const siffror = (book) => book.orgnr.replace(/\D/g, '').slice(-10);
     const slut = (book) => (book.rakenskapsar ? book.rakenskapsar.tom : '');
-    if (siffror(a) && siffror(b) && siffror(a) !== siffror(b)) {
-      return { book: b, text: '', annat: true };
-    }
+    if (sammaBolag(a, b) === false) return { book: b, text: '', annat: true };
     if (!slut(a) || !slut(b)) return { book: b, text: '', annat: false };
     /* Samma år en gång till är en ny export av samma bok: den senaste gäller,
        och åren den inte bär finns kvar från den förra. */
-    const [ny, gammal] = slut(a) > slut(b) ? [a, b] : [b, a];
+    const [nyare, gammal] = slut(a) > slut(b) ? [a, b] : [b, a];
+    const ny = { ...nyare, aldre: [...nyare.aldre], kontonamn: new Map(nyare.kontonamn) };
     const kandidater = [arUr(gammal, 0), arUr(gammal, -1), ...gammal.aldre]
       .filter(year => year && (year.ub.size || year.res.size) && year.tom < slut(ny));
     const nya = [];
@@ -347,14 +392,17 @@ const KVOT_ARSRED_BYGG = (() => {
       const fg = ny.foregaende;
       if (!fg || year.tom === fg.tom) {
         if (!fg) ny.foregaende = { from: year.from, tom: year.tom };
-        if (!ny.resFg.size && year.res.size) { ny.resFg = year.res; nya.push(year); }
-        for (const [konto, amount] of year.ub) if (!ny.ubFg.has(konto)) ny.ubFg.set(konto, amount);
+        const fattas = [['resFg', 'res'], ['ubFg', 'ub']].filter(([har, far]) => !ny[har].size && year[far].size);
+        for (const [har, far] of fattas) ny[har] = new Map(year[far]);
+        if (fattas.length) nya.push(year);
       } else if (year.tom < fg.tom && !ny.aldre.some(x => x.tom === year.tom)) {
         ny.aldre.push(year);
         nya.push(year);
       }
     }
     ny.aldre.sort((x, y) => (x.tom < y.tom ? 1 : -1));
+    /* Året börjar med det som det förra slutade på. */
+    if (!ny.ib.size) ny.ib = new Map(ny.ubFg);
     for (const [konto, namn] of gammal.kontonamn) if (!ny.kontonamn.has(konto)) ny.kontonamn.set(konto, namn);
     if (slut(a) === slut(b)) return { book: ny, annat: false, text: '' };
     return { book: ny, annat: false, text: nya.length
@@ -371,18 +419,21 @@ const KVOT_ARSRED_BYGG = (() => {
    * företagsnamn, organisationsnummer och de två perioderna.
    *
    * Balansräkningen och resultaträkningen exporteras var för sig, så två
-   * filer läses in i tur och ordning och slås ihop.
+   * filer läses in i tur och ordning och slås ihop. Den halva som läses byts
+   * hel: ett konto som inte längre står i den finns inte kvar. Den andra
+   * halvan är som den var.
    *
    * @param {string} text
-   * @param {Object} [into] - Föregående modell att komplettera
+   * @param {Object} [into] - boken med den andra halvan, som inte ändras
    * @returns {Object}
    */
   function parseSpirisCsv(text, into) {
-    const book = into || tomBok('Spiris CSV');
-    book.kalla = book.kalla === 'SIE' ? 'SIE + Spiris CSV' : 'Spiris CSV';
-
     const lines = text.replace(/^﻿/, '').split(/\r?\n/);
     const resultat = /resultatr/i.test(lines[0] || '');
+    const tom = tomBok('Spiris CSV');
+    const book = into ? { ...into, kontonamn: new Map(into.kontonamn), varningar: [...into.varningar],
+      ...Object.fromEntries((resultat ? ['res', 'resFg'] : ['ub', 'ubFg', 'ib']).map(namn => [namn, tom[namn]])) } : tom;
+    if (into && into.kalla === 'SIE') book.kalla = 'SIE + Spiris CSV';
 
     for (const line of lines) {
       const period = /Avser perioden\s+(\d{4}-\d{2}-\d{2})\s*-\s*(\d{4}-\d{2}-\d{2})/.exec(line);
@@ -891,6 +942,10 @@ const KVOT_ARSRED_BYGG = (() => {
     visas('AretsResultat', nu.is, fg.is);
     visas('Tillgangar', nu.bs, fg.bs);
     visas('EgetKapitalSkulder', nu.bs, fg.bs);
+    /* En balansräkning har två sidor, också när den ena slutar på noll. */
+    for (const { bs } of [nu, fg]) {
+      if (bs.size) for (const rot of ['Tillgangar', 'EgetKapitalSkulder']) if (!bs.has(rot)) bs.set(rot, 0);
+    }
 
     const noteringar = [...nu.noteringar, ...fg.noteringar];
     const resultatrad = rows.filter(row => arResultatrad(row.konto) && !row.element);
@@ -910,20 +965,28 @@ const KVOT_ARSRED_BYGG = (() => {
   const SKATTESATS = 0.206;
 
   /**
-   * Soliditet, i procent med en decimal.
+   * Eget kapital med de obeskattade reserverna.
    *
-   * Obeskattade reserver räknas som eget kapital efter avdrag för den
-   * uppskjutna skatt de bär, alltså till 79,4 procent.
+   * De räknas som eget kapital efter avdrag för den uppskjutna skatt de bär,
+   * alltså till 79,4 procent, både i soliditeten och när hälften av
+   * aktiekapitalet är förbrukat (25 kap. 14 § aktiebolagslagen).
+   *
+   * @param {Map} bs
+   * @returns {number}
+   */
+  function justeratEgetKapital(bs) {
+    return (bs.get('EgetKapital') || 0) + (bs.get('ObeskattadeReserver') || 0) * (1 - SKATTESATS);
+  }
+
+  /**
+   * Soliditet, i procent med en decimal.
    *
    * @param {Map} bs
    * @returns {number|undefined}
    */
   function soliditet(bs) {
-    const eget = bs.get('EgetKapital') || 0;
-    const reserver = bs.get('ObeskattadeReserver') || 0;
     const summa = bs.get('Tillgangar') || 0;
-    if (!summa) return undefined;
-    return Math.round(((eget + reserver * (1 - SKATTESATS)) / summa) * 1000) / 10;
+    return summa ? Math.round((justeratEgetKapital(bs) / summa) * 1000) / 10 : undefined;
   }
 
   /**
@@ -984,9 +1047,9 @@ const KVOT_ARSRED_BYGG = (() => {
   // ── Publikt ───────────────────────────────────────────────────────────────
 
   return {
-    decodeSie, sieFields, parseSie, parseSpirisCsv, laggSamman,
+    decodeSie, sieFields, parseSie, parseSpirisCsv, sammaBolag, bolagsnamn, laggSamman,
     forslag, defaultElement, accounts, reclassify, postFor, arResultatrad,
-    aggregate, computeTotals, statements, soliditet, nyckeltal,
+    aggregate, computeTotals, statements, soliditet, justeratEgetKapital, nyckeltal,
     labelOf, fmt, tal, ore, helKrona,
     BALANCE, LABEL, POSTER,
   };

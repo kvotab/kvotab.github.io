@@ -45,6 +45,8 @@ const KVOT_ARSRED_EXEMPEL = (() => {
     const svar = await fetch(FIL);
     if (!svar.ok) throw new Error(`${FIL}: ${svar.status}`);
     const { text, encoding } = B.decodeSie(new Uint8Array(await svar.arrayBuffer()));
+    /* Den som läst in sin egen bokföring under tiden ska ha den kvar. */
+    if (UI.state.book) return;
     const book = B.parseSie(text);
     book.kodning = encoding;
     UI.tom();

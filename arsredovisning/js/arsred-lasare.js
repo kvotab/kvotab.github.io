@@ -163,6 +163,26 @@ const KVOT_ARSRED_LASARE = (() => {
   }
 
   /**
+   * Talet i ett taggat belopp, utan sin skala och sitt tecken.
+   *
+   * Texten är skriven för en läsare, 7 773 000 eller 1,234.50. Formatet säger
+   * vilket tecken som är decimaltecken.
+   *
+   * @param {string} text
+   * @param {string} format - taggens format
+   * @returns {number} NaN när texten inte är ett tal
+   */
+  function skrivetTal(text, format) {
+    const slag = lokalt(format).toLowerCase().replace(/-/g, '');
+    let ren = String(text || '').replace(/[\s\u00a0\u202f\u2009']/g, '').replace(/[\u2212\u2013\u2014]/g, '-');
+    if (/^(fixedzero|zerodash|numdash)$/.test(slag)) ren = '0';
+    else if (/comma(decimal)?$/.test(slag)) ren = ren.replace(/\./g, '').replace(',', '.');
+    else if (/dot(decimal)?$/.test(slag)) ren = ren.replace(/,/g, '');
+    else ren = ren.lastIndexOf(',') > ren.lastIndexOf('.') ? ren.replace(/\./g, '').replace(',', '.') : ren.replace(/,/g, '');
+    return /^-?\d+(\.\d+)?$/.test(ren) ? Number(ren) : NaN;
+  }
+
+  /**
    * De taggade uppgifterna i en iXBRL-handling.
    *
    * @param {Document} doc
@@ -179,7 +199,9 @@ const KVOT_ARSRED_LASARE = (() => {
         const text = faktatext(el, fortsattningar);
         let varde;
         if (el.localName === 'nonFraction') {
-          varde = B.tal(text.replace(/^[-–\u2212(]\s*|\)$/g, ''));
+          const ren = text.replace(/^[-–\u2212(]\s*|\)$/g, '');
+          varde = skrivetTal(ren, el.getAttribute('format'));
+          if (Number.isNaN(varde)) varde = B.tal(ren);
           if (/^[-–]?$/.test(text)) varde = 0;
           if (varde !== undefined && !Number.isNaN(varde)) {
             varde *= 10 ** Number(el.getAttribute('scale') || 0) * (el.getAttribute('sign') === '-' ? -1 : 1);
@@ -310,6 +332,7 @@ const KVOT_ARSRED_LASARE = (() => {
     + '|Resultatdisposition|Förslag till|Förvaltningsberättelse|Allmänna upplysningar'
     + '|Nyckeltalsdefinitioner|(?:Företaget|Bolaget) har sitt säte|Väsentliga händelser'
     + '|(?:Företagets|Bolagets) resultat och ställning|Avskrivning'
+    + '|Tjänste- och entreprenaduppdrag|Bristande jämförbarhet'
     + '|[A-ZÅÄÖ][a-zåäöA-ZÅÄÖ\\- ]{1,30} (?:den )?\\d{1,4}[ -]'
     + '))|\\n[^\\n]*\\t|\\n\\s*\\n');
 
@@ -341,6 +364,27 @@ const KVOT_ARSRED_LASARE = (() => {
   }
 
   const celler = (text) => text.split('\n').map(rad => rad.split('\t').map(cell => cell.trim()));
+
+  /** Stycket under tabellen med avskrivningstider, som inte har någon egen rubrik. */
+  function underAvskrivningarna(text) {
+    const rader = text.split('\n');
+    let i = rader.findIndex(rad => /^Tillämpade avskrivningstider\s*:?\s*$/i.test(rad)) + 1;
+    if (!i) return '';
+    while (i < rader.length && (!rader[i].trim() || rader[i].includes('\t') || /^(År|Procent per år)$/i.test(rader[i].trim()))) i++;
+    const resten = '\n' + rader.slice(i).join('\n');
+    const slut = AVSNITTSSLUT.exec(resten);
+    return (slut ? resten.slice(0, slut.index) : resten).replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * Organisationsnumren i en text, i den ordning de står.
+   *
+   * Ett personnummer har samma form, men en månad där ett bolag har minst 20.
+   */
+  function orgnummerI(text) {
+    return [...new Set([...text.matchAll(/(^|[^\d-])(\d{2}[2-9]\d{3})\s?[-–\u2011]\s?(\d{4})(?![\d-])/g)].map(([, , a, b]) => `${a}-${b}`))]
+      .filter(nummer => KVOT_ARSRED_RAD.luhn(nummer));
+  }
 
   /**
    * Antalet aktier ur utdelningen och utdelningen per aktie.
@@ -449,6 +493,8 @@ const KVOT_ARSRED_LASARE = (() => {
       || avsnitt(text, 'Redovisnings- och värderingsprinciper|Redovisningsprinciper', 'Nyckeltalsdefinitioner'),
     'bygg-nyckeltal': (text) => avsnitt(text, 'Nyckeltalsdefinitioner|Definition(?:er)? av nyckeltal'),
     'bygg-yttrande': (text) => stycketFran(text, 'Styrelsen anser att förslaget är förenligt'),
+    'bygg-avskrivning-kommentar': underAvskrivningarna,
+    'bygg-moderforetag': (text) => avsnitt(text, 'Uppgift(?:er)? om moderföretag(?:et)?'),
     'bygg-ort': (text) => undertecknat(text).ort,
   };
 
@@ -470,10 +516,10 @@ const KVOT_ARSRED_LASARE = (() => {
    *
    * @param {Object} handling - från las()
    * @param {Object} mal - vad sidan behöver:
-   *   { orgnr, fg: {from, tom}, aldre: [{ index, from, tom }], avskrivning: [{ post, rubrik }] }
-   * @returns {{rader: Object[], noteringar: string[], ar: Object|null, annat: boolean}}
+   *   { orgnr, foretagsnamn, fg: {from, tom}, aldre: [{ index, from, tom }], avskrivning: [{ post, rubrik }] }
+   * @returns {{rader: Object[], noteringar: string[], ar: Object|null, annat: boolean, osaker: boolean}}
    *   rader: { id, label, varde, kalla, exakt } eller, för underskrifterna, med personer;
-   *   annat: filen gäller ett annat bolag
+   *   annat: filen gäller ett annat bolag; osaker: det går inte att säga vilket bolag den gäller
    */
   function foresla(handling, mal) {
     const { text, fakta, perioder } = handling;
@@ -490,13 +536,7 @@ const KVOT_ARSRED_LASARE = (() => {
       && (!tom || (perioder.get(f.kontext) || {}).tom === tom));
     const faktum = (namn) => alla(namn, ar && ar.tom)[0] || alla(namn)[0];
 
-    const nummer = faktum('Organisationsnummer');
-    const eget = String(mal.orgnr || '').replace(/\D/g, '').slice(-10);
-    const annat = !!nummer && !!eget && nummer.text.replace(/\D/g, '').slice(-10) !== eget;
-    if (annat) {
-      const namn = faktum('ForetagetsNamn');
-      noteringar.push(`Filen gäller ${[namn && namn.text, nummer.text].filter(Boolean).join(', ')}, och inte bolaget i bokföringen.`);
-    }
+    const { annat, osaker } = vems();
     if (ar && mal.fg && mal.fg.tom && ar.tom < mal.fg.tom) {
       noteringar.push(`Filen gäller räkenskapsåret som slutade ${ar.tom}. Förra året slutade ${mal.fg.tom}.`);
     }
@@ -522,7 +562,39 @@ const KVOT_ARSRED_LASARE = (() => {
     anstallda();
     avskrivningstider();
     personer();
-    return { rader, noteringar, ar, annat };
+    return { rader, noteringar, ar, annat, osaker };
+
+    /**
+     * Gäller filen bolaget i bokföringen? Numret i taggarna avgör, och annars
+     * namnet där. Saknas taggar söks båda i texten. Det första numret är
+     * handlingens eget: en not om ett moder- eller dotterföretag har också ett.
+     */
+    function vems() {
+      const siffror = (nummer) => String(nummer || '').replace(/\D/g, '').slice(-10);
+      const eget = siffror(mal.orgnr);
+      const namn = B.bolagsnamn(mal.foretagsnamn);
+      const [nummer, kallas] = [faktum('Organisationsnummer'), faktum('ForetagetsNamn')].map(f => (f ? f.text : ''));
+      const annans = (...vem) => {
+        noteringar.push(`Filen gäller ${vem.filter(Boolean).join(', ')}, och inte bolaget i bokföringen.`);
+        return { annat: true, osaker: false };
+      };
+      const oklart = (vad) => {
+        noteringar.push(`${vad} Kontrollera att det är bolagets egen årsredovisning.`);
+        return { annat: false, osaker: true };
+      };
+      const ratt = { annat: false, osaker: false };
+      if (nummer && eget) return siffror(nummer) === eget ? ratt : annans(kallas, nummer);
+      if (kallas && namn) return B.bolagsnamn(kallas) === namn ? ratt : annans(kallas, nummer);
+
+      const numren = orgnummerI(text);
+      const namnet = !!namn && ` ${B.bolagsnamn(text)} `.includes(` ${namn} `);
+      if (eget && numren.length) {
+        if (siffror(numren[0]) === eget) return ratt;
+        if (numren.some(n => siffror(n) === eget)) return oklart(`Filen nämner ${numren[0]} före bolagets eget organisationsnummer.`);
+        return namnet ? oklart(`Filen har organisationsnumret ${numren[0]}, och bolaget i bokföringen ${B.orgnummer(mal.orgnr)}.`) : annans(numren[0]);
+      }
+      return !namn || namnet ? ratt : oklart('Filen nämner inte bolaget i bokföringen.');
+    }
 
     function flerar() {
       const behovs = (mal.aldre || []).filter(year => year.tom);
@@ -715,7 +787,7 @@ const KVOT_ARSRED_LASARE = (() => {
     return { antal, olika };
   }
 
-  return { Lasfel, las, foresla, jamfor, iProcent, zipfiler, faktaUr, textFromDocx, textFromIxbrl, textFromPdf, raderUr,
+  return { Lasfel, las, foresla, jamfor, iProcent, skrivetTal, zipfiler, faktaUr, textFromDocx, textFromIxbrl, textFromPdf, raderUr,
            handlingensAr, antalAktier, underskrifter, delaNamn, avsnitt };
 })();
 

@@ -101,6 +101,14 @@ same('a line in fields: quotes, an escaped quote, a backslash that is only that,
     '#VER A 2 20240301 "Året före"', '{', '#TRANS 1220 {} 1', '}', '#VER A 3 20260101 "Året efter"', '{', '#TRANS 1220 {} 1', '}');
   same('of a voucher only #TRANS counts, with an object, an empty list of them or none, and only this year\'s vouchers', vouchers.verifikationer.map((v) => v.rader), [[['1220', 100], ['1220', 5], ['1220', 3]]]);
   same('a balance that is no number is left out', [...lines('#RAR 0 20250101 20251231', '#UB 0 1930 abc', '#UB 0 1931 ""', '#UB 0 1932 5').ub], [['1932', 5]]);
+  const comma = lines('#RAR 0 20250101 20251231', '#IB 0 1220 1000,25', '#UB 0 1220 1500,75', '#UB 0 1930 "-1 234,50"', '#UB 0 1510 12.500', '#RES 0 3041 -99,90', '#VER A 1 20250301 "Köp"', '{', '#TRANS 1220 {} 500,50', '#TRANS 1930 {} -500,50', '}');
+  same('an amount with a decimal comma is read, and a point is always the decimal point', [[...comma.ib], [...comma.ub], [...comma.res], comma.verifikationer.map((v) => v.rader)],
+    [[['1220', 1000.25]], [['1220', 1500.75], ['1930', -1234.5], ['1510', 12.5]], [['3041', -99.9]], [[['1220', 500.5]]]]);
+  const unread = (...rows) => lines('#RAR 0 20250101 20251231', '#ORGNR 5599999991', '#UB 0 1932 5', '#RES 0 3041 -5', ...rows).varningar.map(plain);
+  same('a row whose amount cannot be read is said to be left out, with the row; one of a voucher only where its account is kept', [unread('#UB 0 1930 12x'), unread('#UB 0 1930', '#IB 0 1510 x', '#RES -1 3041 y', '#UB 0 1940 z'),
+    unread('#VER A 1 20250301 "Köp"', '{', '#TRANS 1220 {} x', '#TRANS 1930 {} x', '}'), unread()],
+  [['En rad har ett belopp som inte går att läsa, och är inte med: #UB 0 1930 12x.'], ['4 rader har belopp som inte går att läsa, och är inte med: #UB 0 1930 och #IB 0 1510 x och #RES -1 3041 y med flera.'],
+    ['En rad har ett belopp som inte går att läsa, och är inte med: #TRANS 1220 {} x.'], []]);
 }
 {
   const head = ['Exempelkonsult i Uppsala AB', '559999-9983', 'Avser perioden 2025-07-01 - 2026-06-30', 'Period fg år: 2024-07-01 - 2025-06-30'];
@@ -112,6 +120,13 @@ same('a line in fields: quotes, an escaped quote, a backslash that is only that,
     ['Exempelkonsult i Uppsala AB', '559999-9983', { from: '2025-07-01', tom: '2026-06-30' }, { from: '2024-07-01', tom: '2025-06-30' },
       [['1930', 1500.5], ['2081', -50000]], [['1930', 1000.5], ['2081', -50000]], [['1930', 1000.5], ['2081', -50000]]]);
   same('its results are turned to SIE\'s signs, where an income is negative', [[...two.res], [...two.resFg]], [[['3041', -900.25], ['5010', 400]], [['3041', -800], ['5010', 300]]]);
+  const kept = JSON.stringify([[...two.ub], [...two.ubFg], [...two.ib], [...two.res], [...two.resFg]]);
+  const again = B.parseSpirisCsv(['Balansräkning', ...head, '1920 Plusgiro;0,00;700,00;700,00;0,00', '2081 Aktiekapital;-50 000,00;0,00;-50 000,00;-50 000,00'].join('\r\n'), two);
+  same('one half read again takes the place of that half: an account that is gone is gone, and the other half is as it was', [[...again.ub], [...again.ubFg], [...again.ib], [...again.res], [...again.resFg]],
+    [[['1920', 700], ['2081', -50000]], [['1920', 0], ['2081', -50000]], [['1920', 0], ['2081', -50000]], [...two.res], [...two.resFg]].map((l) => l.map((r) => [...r])));
+  same('  and the book it was read into is not touched', JSON.stringify([[...two.ub], [...two.ubFg], [...two.ib], [...two.res], [...two.resFg]]), kept);
+  const cost = B.parseSpirisCsv(['Resultaträkning', ...head, '3041 Försäljning;900,25;800,00;900,25;800,00'].join('\r\n'), two);
+  same('  the income statement\'s half too', [[...cost.res], [...cost.ub]], [[['3041', -900.25]], [...two.ub]]);
 }
 {
   const books = consultant();
@@ -127,6 +142,32 @@ same('a line in fields: quotes, an escaped quote, a backslash that is only that,
   const year = (last) => read(books, { years: 1, last });
   same('and years that come one at a time, the oldest first, stand newest first', B.laggSamman(B.laggSamman(read(books), year(0)).book, year(1)).book.aldre.map((y) => y.tom), ['2024-06-30', '2023-06-30']);
   check('another company\'s file is not mixed in', B.laggSamman(read(consultant()), read(workshop())).annat === true);
+}
+{
+  /* An account that was moved to another before the newer file was written: the newer file's last year is whole without it. */
+  const rows = (year, tom, ...more) => lines(`#RAR 0 ${year}0101 ${year}1231`, `#RAR -1 ${year - 1}0101 ${year - 1}1231`, '#ORGNR 5599999991', '#FNAMN X', ...more);
+  const older = () => rows(2024, 0, '#UB 0 1510 900', '#UB 0 1930 100', '#UB 0 2081 -1000', '#RES 0 3041 -50', '#UB -1 1930 1000', '#UB -1 2081 -1000', '#RES -1 3041 -40');
+  const newer = (...more) => rows(2025, 0, '#UB 0 1511 900', '#UB 0 1930 100', '#UB 0 2081 -1000', '#RES 0 3041 -60', ...more);
+  const last = ['#UB -1 1511 900', '#UB -1 1930 100', '#UB -1 2081 -1000'];
+  const sorted = (map) => [...map].sort();
+  const whole = B.laggSamman(newer(...last), older()).book;
+  same('the newer file\'s last year is its own: an account only the older file has is not added to it', [sorted(whole.ubFg), [...whole.ubFg.values()].reduce((a, b) => a + b, 0)], [[['1511', 900], ['1930', 100], ['2081', -1000]], 0]);
+  same('  what it lacks altogether is still fetched: that year\'s results, and the year before', [sorted(whole.resFg), whole.aldre.map((y) => y.tom)], [[['3041', -50]], ['2023-12-31']]);
+  const bare = B.laggSamman(newer(), older());
+  same('a newer file with neither opening balances nor last year\'s has both from the older one, so that no account is said to have changed between them', [sorted(bare.book.ubFg), sorted(bare.book.ib)], Array(2).fill([['1510', 900], ['1930', 100], ['2081', -1000]]));
+  check('  and it is said that the year was fetched', /2024-12-31/.test(bare.text), bare.text);
+  const [a, b] = [newer(), older()];
+  const before = JSON.stringify([a, b].map((x) => [[...x.ubFg], [...x.ib], [...x.resFg], x.aldre.length, x.kontonamn.size]));
+  B.laggSamman(a, b);
+  same('the two books put together are as they were', JSON.stringify([a, b].map((x) => [[...x.ubFg], [...x.ib], [...x.resFg], x.aldre.length, x.kontonamn.size])), before);
+}
+{
+  const who = (foretagsnamn, orgnr = '') => ({ foretagsnamn, orgnr });
+  same('two books are of one company by their numbers, and by their names where a number is missing', [
+    B.sammaBolag(who('A AB', '559999-9983'), who('B AB', '5599999983')), B.sammaBolag(who('A AB', '559999-9983'), who('A AB', '559999-9991')), B.sammaBolag(who('Räv & Co AB'), who('RÄV & CO  Aktiebolag (publ)', '559999-9983')),
+    B.sammaBolag(who('Räven AB'), who('Haren AB')), B.sammaBolag(who(''), who('Haren AB')), B.sammaBolag(who('AB'), who('AB'))], [true, false, true, false, undefined, undefined]);
+  const nameless = (name) => lines('#RAR 0 20250101 20251231', `#FNAMN "${name}"`, '#UB 0 1930 5', '#RES 0 3041 -5');
+  same('two companies\' files without numbers are not mixed either; the same company\'s are put together', [B.laggSamman(nameless('Räven AB'), nameless('Haren AB')).annat, B.laggSamman(nameless('Räven AB'), nameless('Räven AB')).annat], [true, false]);
 }
 
 /* ======================================================================
@@ -387,6 +428,15 @@ function byHand(rows, balance, field) {
   check('  carrying last year\'s result forward leaves no stray krona, in all but one company of a hundred', wrong.over <= tried / 100, `${wrong.over} of ${tried}`);
   check('  every note begins on last year\'s balance sheet, ends on this year\'s and adds up', wrong.noter.length === 0, few(wrong.noter));
 }
+{
+  const s = B.statements(B.accounts(lines('#RAR 0 20250101 20251231', '#UB 0 2440 -700', '#UB 0 2099 700', '#RES 0 6530 700', '#RES 0 8999 -700')), ['2025-12-31']);
+  same('a company with nothing left still has both sides of its balance sheet, at nought', [s.bs.get('Tillgangar'), s.bs.get('EgetKapitalSkulder'), s.bs.get('KortfristigaSkulder'), s.avvikelser, s.bsFg.size], [0, 0, 700, [], 0]);
+  const none = B.statements(B.accounts(lines('#RAR 0 20250101 20251231', '#RES 0 6530 0')), ['2025-12-31']);
+  same('  but not a balance sheet where there is none', none.bs.size, 0);
+  const reserves = new Map([['EgetKapital', 20000], ['ObeskattadeReserver', 100000], ['Tillgangar', 200000]]);
+  same('untaxed reserves are equity to 79.4 per cent, in the equity ratio and by themselves', [B.justeratEgetKapital(reserves), B.soliditet(reserves), B.justeratEgetKapital(new Map())], [99400, 49.7, 0]);
+}
+
 /* ======================================================================
    5. The change in equity
    ====================================================================== */
@@ -557,6 +607,7 @@ same('a day moved by years: the last of February stays the last', [M.skiftAr('20
   ['2024-02-29', '2023-02-28', '2026-06-30', '2023-12-31', '', '']);
 same('and by months, from a month\'s end to a month\'s end', [R.flytta('2025-12-31', 6, true), R.flytta('2025-08-31', 6, true), R.flytta('2026-02-28', 7, true), R.flytta('2026-01-31', 1), R.flytta('2025-11-15', 6)],
   ['2026-06-30', '2026-02-28', '2026-09-30', '2026-02-28', '2026-05-15']);
+same('the last day a financial year can have, eighteen months after its first', ['2025-01-01', '2025-07-01', '2024-09-01', '2025-08-31', '2025-08-15'].map(R.langst), ['2026-06-30', '2026-12-31', '2026-02-28', '2027-02-28', '2027-02-14']);
 same('a year\'s short name', [M.periodEtikett({ from: '2025-07-01', tom: '2026-06-30' }), M.periodEtikett({ from: '2025-01-01', tom: '2025-12-31' }), M.periodEtikett({ from: '', tom: '2025-12-31' }), M.periodEtikett({})], ['2025/26', '2025', '2025', '']);
 {
   const book = read(consultant(), { years: 4 });
@@ -570,6 +621,10 @@ same('a year\'s short name', [M.periodEtikett({ from: '2025-07-01', tom: '2026-0
     [['2023-07-01', '2024-06-30', '', '', '', false], ['2022-07-01', '2023-06-30', '', '', '', false]]);
   const gap = { ...book, aldre: book.aldre.slice(1) };
   same('a year the books lack is empty, and the one before it is still its own', M.aldreAr(gap, rows).map((y) => [y.tom, plain(y.netto), y.bokfort]), [['2024-06-30', '', false], ['2023-06-30', '812', true]]);
+  const days = (from, tom) => M.aldreAr({ ...two, foregaende: { from, tom } }, []).map((y) => [y.from, y.tom]);
+  same('where last year was longer or shorter than twelve months, the years before end the day before it began all the same, and are of twelve', [days('2023-07-01', '2024-12-31'), days('2024-07-01', '2024-12-31'), days('2024-03-01', '2025-02-28'), days('2025-03-01', '2026-02-28')],
+    [[['2022-07-01', '2023-06-30'], ['2021-07-01', '2022-06-30']], [['2023-07-01', '2024-06-30'], ['2022-07-01', '2023-06-30']],
+      [['2023-03-01', '2024-02-29'], ['2022-03-01', '2023-02-28']], [['2024-03-01', '2025-02-28'], ['2023-03-01', '2024-02-29']]]);
   same('a first year has none', M.aldreAr(read(newcomer()), []), []);
   const next = M.tillNastaAr({ 'bygg-sate': 'Uppsala', 'bygg-principer': 'P', 'bygg-handelser': 'H', 'bygg-datum': '2026-10-05', 'bygg-disp-utdelning': '1000', 'bygg-anstallda': '2', 'bygg-avskr-ar-ByggnaderMark': '50',
     'bygg-ar2-netto': '1 265', 'bygg-ar2-from': '2023-07-01', 'bygg-ar3-netto': '812', 'bygg-antal-aktier': '1000', 'bygg-ovrigt': 'x' });
@@ -607,6 +662,11 @@ for (const [what, change, id, says] of [
   ['the place', { 'bygg-ort': '' }, 'bygg-ort', /Ort/], ['the date', { 'bygg-datum': '' }, 'bygg-datum', /Datum/],
   ['who signs the certificate', { 'bygg-intyg-efternamn': '' }, 'bygg-intyg-efternamn', /fastställelseintyget/], ['that person\'s role', { 'bygg-intyg-roll': '' }, 'bygg-intyg-roll', /Rollen/],
   ['what the meeting decided instead', { 'bygg-intyg-godkant': 'nej' }, 'bygg-intyg-beslut', /beslutade i stället/],
+  ['the first name of who signs the certificate', { 'bygg-intyg-tilltalsnamn': ' ' }, 'bygg-intyg-tilltalsnamn', /Tilltalsnamnet.*fastställelseintyget/],
+  ['the right order of last year\'s two days', { 'bygg-fg-from': '2025-07-01' }, 'bygg-fg-tom', /föregående året slutar innan/],
+  ['the right order of an older year\'s', { 'bygg-ar2-from': '2024-07-01' }, 'bygg-ar2-tom', /2024-06-30 slutar innan/],
+  ['the first day of an older year with figures', { 'bygg-ar3-from': '' }, 'bygg-ar3-from', /första dag saknas/],
+  ['the last day of one', { 'bygg-ar2-tom': '' }, 'bygg-ar2-tom', /sista dag saknas/],
 ]) {
   const { missing } = model(change);
   check(`without ${what} just that is missing, and its field is named`, missing.length === 1 && missing[0].id === id && says.test(missing[0].text), text(missing));
@@ -618,6 +678,16 @@ for (const [what, change, id, says] of [
   same('no certificate, nothing asked of it', ids(model({ 'bygg-intyg-arsstamma': '', 'bygg-intyg-efternamn': '', 'bygg-intyg-roll': '' })), []);
   same('a dividend of more than there is, and one below nought', [model({ 'bygg-disp-utdelning': '1 348 056' }).missing, model({ 'bygg-disp-utdelning': '-5' }).missing].map((l) => l.map((b) => [b.id, /större|negativ/.test(b.text)])),
     [[['bygg-disp-utdelning', true]], [['bygg-disp-utdelning', true]]]);
+  same('a year\'s days with no figures are not asked about, and no year at all is', ids(model({ 'bygg-ar3-from': '', 'bygg-ar3-netto': '', 'bygg-ar3-resultat': '', 'bygg-ar3-soliditet': '' })), []);
+  const impossible = (change) => model(change).missing.map((b) => [b.id, plain(b.text)]);
+  same('a number nobody can have stops the document, and is not left out in silence', [impossible({ 'bygg-anstallda': '-1' }), impossible({ 'bygg-anstallda-fg': '-2' }), impossible({ 'bygg-antal-aktier': '0' }), impossible({ 'bygg-antal-aktier': '-500' }), impossible({ 'bygg-antal-aktier': '12,5' })], [
+    [['bygg-anstallda', '”-1” kan inte vara medelantalet anställda: det ska vara noll eller mer.']], [['bygg-anstallda-fg', '”-2” kan inte vara medelantalet anställda föregående år: det ska vara noll eller mer.']],
+    ...['0', '-500', '12,5'].map((v) => [['bygg-antal-aktier', `”${v}” kan inte vara antal aktier: det ska vara ett helt tal större än noll.`]])]);
+  const signing = (...people) => model({}, { people: people.map(([tilltalsnamn, efternamn, roll, datum = '']) => ({ tilltalsnamn, efternamn, roll, datum })) });
+  const half = signing(['Kim', 'Ek', 'Styrelseledamot'], ['Robin', '', 'Styrelseledamot'], ['', '', 'VD'], ['', '', '']);
+  same('one who signs without a surname stops the document, and is not left out of it in silence; an empty row is nobody', [half.missing.map((b) => [b.id, b.text]), ids(signing(['Kim', 'Ek', 'Styrelseledamot'], ['', '', '']))], [[['bygg-underskrifter', 'Efternamn saknas på Robin och VD som skriver under.']], []]);
+  same('a first name or a role that is missing is told of', signing(['', 'Ek', 'Styrelseledamot'], ['Robin', 'Ö', '']).advice.map((a) => [a.id, a.text]),
+    [['bygg-underskrifter', 'Tilltalsnamn saknas för Ek, som skriver under.'], ['bygg-underskrifter', 'Roll saknas för Ö, som skriver under.']]);
   same('all of it may be paid out', ids(model({ 'bygg-disp-utdelning': '1 348 054' })), []);
   const words = model({ 'bygg-disp-utdelning': 'tusen', 'bygg-ar2-netto': 'x' }).missing;
   check('what cannot be read as a number is said, field by field, and is not taken for nought', words.length === 2 && words.every((b) => /går inte att läsa/.test(b.text)) && words.map((b) => b.id).sort().join() === 'bygg-ar2-netto,bygg-disp-utdelning', text(words));
@@ -626,15 +696,33 @@ for (const [what, change, id, says] of [
   same('equity rows that do not add up stop the document; a krona of rounding does not, and is told', [ids(off(-500)), off(-1).missing, off(-1).advice.map((a) => [a.id, /avrundningen/.test(a.text)])], [['bygg-eget-kapital'], [], [['bygg-eget-kapital', true]]]);
   const note = N.tillEgen(model().k.noter[0]);
   note.anskaffning.ib += 10;
+  const lastYear = consultant();
+  lastYear.years[2].vouchers[0].rows[0][1] += 50000;
+  const askew = B.parseSie(lastYear.sie({ years: 4 }).split('\r\n').filter((row) => !/^#(UB -1 1930|IB 0 1930) /.test(row)).join('\n'));
+  const k2 = M.rakna(askew);
+  const now = M.modell(k2, FIELDS, PEOPLE);
+  check('last year\'s statements that do not go together stop the document as this year\'s do, for they are in it too', now.avvikelser.length === 0 && (now.avvikelserFg || []).length > 0
+    && R.brister(now).some((b) => b.id === 'bygg-uppstallning' && /året före går inte ihop/.test(b.text)), text([now.avvikelser, now.avvikelserFg, R.brister(now)]));
+  const one = M.rakna(read(consultant(), { years: 1 }));
+  same('  and a file of one year, with no results for the year before, is not stopped for it', R.brister(M.modell(one, FIELDS, PEOPLE)).filter((b) => b.id === 'bygg-uppstallning'), []);
   same('a note that does not end on the balance sheet', ids(model({}, { own: { egnaNoter: { InventarierVerktygInstallationer: note } } })), ['bygg-not-InventarierVerktygInstallationer']);
 }
 
 section('what is worth a look');
-for (const [what, change, opts, id, says] of [
+for (const [what, change, opts, id, says, other] of [
   ['an account with a balance and no item', {}, { own: { koppling: new Map([['1510', '']]) } }, 'bygg-koppling', /1510 Kundfordringar har saldo/],
   ['a wrong check digit', { 'bygg-orgnr': '559999-9984' }, {}, 'bygg-orgnr', /sista siffra/],
-  ['a year of more than eighteen months', { 'bygg-ar-from': '2024-07-01', 'bygg-fg-from': '2023-07-01', 'bygg-fg-tom': '2024-06-30' }, {}, 'bygg-ar-from', /18 månader/],
+  ['a year of more than eighteen months', { 'bygg-ar-from': '2024-07-01', 'bygg-fg-from': '2023-07-01', 'bygg-fg-tom': '2024-06-30', 'bygg-ar2-from': '2022-07-01', 'bygg-ar2-tom': '2023-06-30', 'bygg-ar3-from': '2021-07-01', 'bygg-ar3-tom': '2022-06-30' }, {}, 'bygg-ar-from', /18 månader/],
+  ['a year one day more than eighteen months', { 'bygg-ar-from': '2024-12-30', 'bygg-fg-from': '2024-01-01', 'bygg-fg-tom': '2024-12-29', 'bygg-ar2-from': '2023-01-01', 'bygg-ar2-tom': '2023-12-31', 'bygg-ar3-from': '2022-01-01', 'bygg-ar3-tom': '2022-12-31' }, {}, 'bygg-ar-from', /18 månader/],
   ['a year that has not ended', {}, { today: '2026-06-30' }, 'bygg-ar-tom', /inte slut än/],
+  ['years in the overview that overlap', { 'bygg-ar2-tom': '2024-12-31' }, {}, 'bygg-ar2-tom', /går in i varandra: ett slutar 2024-12-31, och nästa börjar 2024-07-01/],
+  ['a gap between them', { 'bygg-ar3-tom': '2023-05-31' }, {}, 'bygg-ar3-tom', /följer inte på varandra: ett slutar 2023-05-31, och nästa börjar 2023-07-01/],
+  ['a signing that has not been yet', {}, { today: '2026-10-04' }, 'bygg-datum', /^Dagen för underskriften, 2026-10-05, har inte varit än/, 'bygg-intyg-arsstamma'],
+  ['a meeting that has not', {}, { today: '2026-10-27' }, 'bygg-intyg-arsstamma', /^Dagen för årsstämman, 2026-10-28, har inte varit än/],
+  ['a certificate of a day to come', { 'bygg-intyg-datum': '2026-11-02' }, {}, 'bygg-intyg-datum', /^Dagen för fastställelseintyget, 2026-11-02, har inte/],
+  ['one signing on a day to come', { 'bygg-intyg-arsstamma': '' }, { people: [{ tilltalsnamn: 'Kim', efternamn: 'Ek', roll: 'Styrelseledamot', datum: '2026-11-02' }] }, 'bygg-underskrifter', /^Dagen då Kim Ek skrev under, 2026-11-02, har inte/],
+  ['one signing before it was written', {}, { people: [{ tilltalsnamn: 'Kim', efternamn: 'Ek', roll: 'Styrelseledamot', datum: '2026-10-04' }] }, 'bygg-underskrifter', /Kim Ek skrev enligt fälten under 2026-10-04, innan innehållet var bestämt 2026-10-05/],
+  ['one signing after the meeting', {}, { people: [{ tilltalsnamn: 'Kim', efternamn: 'Ek', roll: 'Styrelseledamot', datum: '2026-10-29' }] }, 'bygg-underskrifter', /Kim Ek skrev enligt fälten under 2026-10-29, efter årsstämman 2026-10-28/],
   ['a gap between the years', { 'bygg-fg-tom': '2025-05-31' }, {}, 'bygg-fg-tom', /slutar 2025-05-31/],
   ['two years only, when there were results before them', { 'bygg-ar2-netto': '', 'bygg-ar2-resultat': '', 'bygg-ar2-soliditet': '', 'bygg-ar3-netto': '', 'bygg-ar3-resultat': '', 'bygg-ar3-soliditet': '' }, {}, 'bygg-ar2-netto', /punkt 5\.5/],
   ['a turnover that leapt, with no comment', { 'bygg-kommentar-flerar': '' }, {}, 'bygg-kommentar-flerar', /30 procent 2024\/25 och 2023\/24/],
@@ -650,7 +738,7 @@ for (const [what, change, opts, id, says] of [
   ['wages and nought employees', { 'bygg-anstallda': '0' }, {}, 'bygg-anstallda', /personalkostnader/],
 ]) {
   const { advice } = model(change, opts);
-  check(`${what}: said, and nothing else`, advice.length === 1 && advice[0].id === id && says.test(plain(advice[0].text)), text(advice));
+  check(`${what}: said, and nothing else${other ? ' but what follows of it' : ''}`, advice.length === (other ? 2 : 1) && advice[0].id === id && says.test(plain(advice[0].text)) && (!other || advice[1].id === other), text(advice));
 }
 {
   const w = (change = {}) => {
@@ -670,6 +758,14 @@ for (const [what, change, opts, id, says] of [
   const k = M.rakna(read(newcomer()));
   const advice = R.rad(M.modell(k, NEWCOMER, PEOPLE), k, '2026-11-01');
   check('a loss of more than half the share capital asks for a balance sheet for liquidation purposes, and not for a tax', advice.some((a) => /25 kap\. 13 §/.test(a.text)) && !advice.some((a) => /skatt/.test(a.text)), text(advice));
+  const half = (reserve) => {
+    const c = new Books('X', '559999-9991').accounts({ 1930: 'Bank', 2081: 'Aktiekapital', 2099: 'Årets resultat', 2110: 'Periodiseringsfonder', 6530: 'Redovisning', 8811: 'Avsättning', 8999: 'Årets resultat' });
+    c.year('2025-01-01', '2025-12-31').book('2025-01-01', 'Start', [1930, 100000], [2081, -100000]).book('2025-06-01', 'Redovisning', [6530, 60000 - reserve], [1930, reserve - 60000]).book('2025-12-31', 'Fond', [8811, reserve], [2110, -reserve]).close('2025-12-31');
+    const x = M.rakna(read(c));
+    return R.rad(M.modell(x, { ...NEWCOMER, 'bygg-orgnr': '559999-9991', 'bygg-ar-from': '2025-01-01' }, PEOPLE), x, '2026-11-01').filter((a) => /25 kap/.test(a.text)).map((a) => plain(a.text));
+  };
+  same('half the share capital is reckoned with the equity part of untaxed reserves: 40,000 and a reserve of 20,000 is more than half of 100,000, a reserve of 10,000 is not', [20000, 10000, 0].map((reserve) => half(reserve).map((t) => t.split(', mindre än hälften')[0])),
+    [[], ['Eget kapital är 47 940 kr med de obeskattade reservernas del'], ['Eget kapital är 40 000 kr']]);
   const b = new Books('X', '559999-9991').accounts({ 1930: 'Bank', 1685: 'Lån till delägare', 1510: 'Kundfordringar', 2081: 'Aktiekapital', 2440: 'Leverantörsskulder', 3041: 'Sålt' });
   b.year('2025-01-01', '2025-12-31').book('2025-01-01', 'Start', [1930, 25000], [2081, -25000]).book('2025-02-01', 'Lån', [1685, 5000], [1930, -5000]).book('2025-02-01', 'Fel sida', [2440, 700], [1930, -700]).book('2025-02-01', 'Sålt', [1930, 9000], [3041, -9000]);
   const o = M.rakna(read(b));

@@ -43,6 +43,11 @@ const document = (sie, fields, people = PEOPLE, own) => B.buildIxbrl(M.modell(M.
   of['consultant-renamed.se'] = called('Exempelkonsult i Knivsta AB', known[1]);
   of['neighbour.se'] = called('Granne i Exempelby AB', '559666-6668');
 
+  /* Two companies whose program left their numbers out: only their names tell them apart. */
+  const numberless = (text) => text.replace(/^#ORGNR .*\r?\n/m, '');
+  of['consultant-numberless.se'] = numberless(books.sie());
+  of['neighbour-numberless.se'] = numberless(of['neighbour.se']);
+
   /* The consultant again after another invoice of 10 000 kronor. */
   const later = consultant();
   later.book('2026-06-30', 'Efterfakturering', [1510, 10000], [3041, -10000]);
@@ -73,6 +78,8 @@ const document = (sie, fields, people = PEOPLE, own) => B.buildIxbrl(M.modell(M.
   write('balance.csv', '\ufeff' + ['Balansräkning', ...head, '1930 Företagskonto;50 000,00;500,25;50 500,25;50 000,00',
     '2081 Aktiekapital;-50 000,00;0,00;-50 000,00;-50 000,00', '2099 Årets resultat;0,00;-500,25;-500,25;0,00'].join('\r\n'));
   write('result.csv', '\ufeff' + ['Resultaträkning', ...head, '3041 Försäljning;900,25;800,00;900,25;800,00', '5010 Lokalhyra;-400,00;-800,00;-400,00;-800,00'].join('\r\n'));
+  /* The income statement once more, after the rent has been moved to an account of its own. */
+  write('result-later.csv', '\ufeff' + ['Resultaträkning', ...head, '3041 Försäljning;900,25;800,00;900,25;800,00', '5020 El för belysning;-400,00;-800,00;-400,00;-800,00'].join('\r\n'));
   write('letter.txt', 'Hej!\r\n\r\nBokföringen kommer nästa vecka.\r\n');
 
   // ── What the page should write ────────────────────────────────────────────

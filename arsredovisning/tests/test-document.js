@@ -286,6 +286,7 @@ for (const [what, data, want, opts] of [
   ['the currency left out', changed(tag('RedovisningsvalutaHandlingList', 'period0'), ''), ['? Handlingen säger inte allt om sig själv: valutan saknas']],
   ['a script', changed('</body>', '<script>1</script></body>'), ['! Handlingen innehåller sådant som kör eller tar emot något']],
   ['a script in an attribute', changed('<body>', '<body onload="1">'), ['! Handlingen innehåller skript']],
+  ['a link that is a script', changed('</body>', '<p><a href=" java&#10;script:alert(1)">a</a></p></body>'), ['! Handlingen innehåller skript']],
   ['a picture from elsewhere', changed('</body>', '<p><img src="https://example.org/a.png" alt=""/></p></body>'), ['! Handlingen hämtar något utifrån']],
   ['a picture from elsewhere in an element\'s own style', changed('<body>', '<body style="background: url(https://example.org/a.png)">'), ['! Handlingen hämtar något utifrån']],
   ['a picture in the file, and a link in the text', changed('</body>', '<p><img src="data:image/png;base64,AA==" alt=""/><a href="https://example.org">a</a></p></body>'), []],
@@ -308,6 +309,11 @@ for (const [what, data, want, opts] of [
   ['a unit that is not there', attribute('Personalkostnader', 'period0', 'unitRef="SEK"', 'unitRef="EUR"'), ['! 1 belopp saknar enhet']],
   ['no word of how exact it is', attribute('Personalkostnader', 'period0', ' decimals="INF"', ''), ['! 1 belopp säger inte hur noggrant det är']],
   ['an id used twice', changed('<xbrli:unit id="procent">', '<xbrli:unit id="SEK">'), ['! 4 belopp saknar enhet', '! Samma id används mer än en gång']],
+  ['a year one day more than eighteen months', WHOLE.replaceAll('2025-07-01', '2024-12-30').replaceAll('2025-06-30', '2024-12-29'), ['! Räkenskapsåret är längre än 18 månader']],
+  ['one of eighteen months to the day', WHOLE.replaceAll('2025-07-01', '2025-01-01').replaceAll('2025-06-30', '2024-12-31'), []],
+  ['a period that ends before it begins', WHOLE.replace('<xbrli:startDate>2022-07-01<', '<xbrli:startDate>2023-07-01<'), ['! 1 period i filen slutar innan den börjar']],
+  ['years in the overview that overlap', WHOLE.replace('<xbrli:endDate>2023-06-30<', '<xbrli:endDate>2023-12-31<'), ['? Åren i flerårsöversikten går in i varandra']],
+  ['less than nought employees', attribute('MedelantaletAnstallda', 'period0', ' decimals=', ' sign="-" decimals='), ['! Medelantalet anställda är mindre än noll']],
   // the amounts
   ['a cost a hundred kronor off', attribute('Personalkostnader', 'period0', '>', '>9'), ['! Summa rörelsekostnader är inte summan av sina delar']],
   ['a total that differs from the other side', amount('Tillgangar', 'balans0', '1\u00a0527\u00a0688'), ['! Summa tillgångar är inte summan av sina delar', '! Balansräkningen går inte ihop']],
@@ -319,6 +325,10 @@ for (const [what, data, want, opts] of [
   ['nobody\'s name', WHOLE.replace(/<ix:nonNumeric[^>]*UnderskriftHandling[^>]*>[^<]*<\/ix:nonNumeric>/g, ''), ['? Inga underskrifter är taggade']],
   ['no date', changed(tag('UndertecknandeArsredovisningDatum', 'period0'), ''), ['? Årsredovisningens datum är inte taggat']],
   ['a date before the year has ended', amount('UndertecknandeArsredovisningDatum', 'period0', '2026-06-30'), ['! Årsredovisningen är daterad före räkenskapsårets slut']],
+  ['one signing with no first name', changed(tag('UnderskriftHandlingTilltalsnamn', 'period0'), ''), ['? Någon som skriver under saknar tilltalsnamn eller roll']],
+  ['one signing with an empty role', amount('UnderskriftHandlingRoll', 'period0', ' '), ['? Någon som skriver under saknar tilltalsnamn eller roll']],
+  ['one signing with a title instead', changed(tag('UnderskriftHandlingRoll', 'period0'), tag('UnderskriftHandlingRoll', 'period0').replace('HandlingRoll', 'HandlingTitel')), []],
+  ['a certificate without the first name of who signs it', changed(tag('UnderskriftFaststallelseintygForetradareTilltalsnamn', 'period0'), ''), ['? Fastställelseintyget säger inte allt om den som skriver under: tilltalsnamn saknas']],
   ['somebody signing before it was written', amount('UndertecknandeDatum', 'period0', '2026-10-04'), ['? Någon har skrivit under innan årsredovisningen var klar']],
   ['a word changed in the certificate', changed('har fastställts på årsstämma', 'fastställdes på årsstämma'), ['! Fel lydelse i fastställelseintyget: räkningarna är fastställda']],
   ['a meeting before the year has ended', amount('Arsstamma', 'balans0', '2026-06-30'), ['! Årsstämman är daterad före räkenskapsårets slut', '! Årsredovisningen är daterad efter årsstämman']],
@@ -341,6 +351,15 @@ for (const [what, data, want, opts] of [
   same(what, got, want);
 }
 
+{
+  const good = (data) => K.granska(K.oppna(bytes(data)), {}).filter((s) => s.niva === 'ok').map((s) => s.rubrik.replace(/\d+/g, '#'));
+  const whole = good(WHOLE);
+  const without = (data) => { const now = good(data); return whole.filter((s) => !now.includes(s)); };
+  same('what is told of is not also said to be in order: a certificate half signed, and a link that is a script', [without(changed(tag('UnderskriftFaststallelseintygForetradareForetradarroll', 'period0'), '')), without(changed('</body>', '<p><a href="vbscript:x">a</a></p></body>'))],
+    [['Fastställelseintyget är helt och har rätt lydelse'], ['Handlingen klarar sig själv']]);
+  const auditor = `<p><ix:tuple name="se-gen-base:UnderskriftRevisorspateckningRevisorTuple" tupleID="r1"/>${tag('UnderskriftHandlingEfternamn', 'period0').replace(/tupleRef="[^"]*"/, 'tupleRef="r1"')}</p>`;
+  same('an auditor who signs in the same file is not asked for a role', heads(remarks(changed('</body>', `${auditor}</body>`))), []);
+}
 {
   const read = (attributes, words = '') => { const el = parse(`<a ${attributes}>${words}</a>`).documentElement; return [K.belopp(el), K.osakerhet(el)]; };
   same('an amount by its format, its scale and its sign', [read('format="ixt:numdash"', '\u2013'), read('format="ixt:fixed-zero"', 'inga'), read('format="ixt:num-comma-decimal"', '1.234,5'), read('format="ixt4:num-dot-decimal"', '1,234.5'), read('format="ixt:numspacecomma"', '1\u00a0234,5'),
@@ -408,7 +427,7 @@ const NEED = {
   orgnr: '559999-9983', fg: { from: '2025-07-01', tom: '2026-06-30' }, avskrivning: [{ post: 'InventarierVerktygInstallationer', rubrik: 'Inventarier, verktyg och installationer' }],
   aldre: [{ index: 2, from: '2024-07-01', tom: '2025-06-30' }, { index: 3, from: '2023-07-01', tom: '2024-06-30' }],
 };
-const offered = (from, need = NEED) => { const { rader, noteringar, annat } = L.foresla(from, need); return { fields: Object.fromEntries(rader.map((r) => [r.id, plain(r.varde)])), how: Object.fromEntries(rader.map((r) => [r.id, r.kalla])), notes: noteringar.map(plain), annat, people: (rader.find((r) => r.id === 'underskrifter') || {}).personer }; };
+const offered = (from, need = NEED) => { const { rader, noteringar, annat, osaker } = L.foresla(from, need); return { fields: Object.fromEntries(rader.map((r) => [r.id, plain(r.varde)])), how: Object.fromEntries(rader.map((r) => [r.id, r.kalla])), notes: noteringar.map(plain), annat, osaker, people: (rader.find((r) => r.id === 'underskrifter') || {}).personer }; };
 const FROM_CONSULTANT = {
   'bygg-verksamhet': REAL['bygg-verksamhet'], 'bygg-sate': 'Uppsala', 'bygg-principer': REAL['bygg-principer'], 'bygg-nyckeltal': REAL['bygg-nyckeltal'], 'bygg-yttrande': REAL['bygg-yttrande'], 'bygg-ort': 'Uppsala',
   'bygg-antal-aktier': '1000', 'bygg-ar2-netto': '1 987', 'bygg-ar2-resultat': '599', 'bygg-ar2-soliditet': '95,9', 'bygg-ar3-netto': '1 265', 'bygg-ar3-resultat': '179', 'bygg-ar3-soliditet': '92,5',
@@ -618,8 +637,35 @@ const pdfSource = async (blob) => Buffer.from(await blob.arrayBuffer()).toString
     const times = async (name, data) => Object.fromEntries(Object.entries(offered(await L.las(file(name, data)), several).fields).filter(([id]) => /avskr-/.test(id)));
     const TIMES = Object.fromEntries(Object.entries({ ...ALL }).filter(([id]) => /^bygg-avskr-/.test(id)));
     same('the times of several kinds of assets are each kind\'s own, from tags and from text', [await times('a.xhtml', made.xhtml), await times('a.docx', await X.buildDocx(X.blocksFromIxbrl(made.xhtml)).arrayBuffer())].map((t) => text(Object.entries(t).sort())), Array(2).fill(text(Object.entries(TIMES).sort())));
+    /* Everything the page can write in the notes on principles, and the parent company. */
+    const NOTES = ['bygg-principer', 'bygg-nyckeltal', 'bygg-avskrivning-kommentar', 'bygg-moderforetag'];
+    const notes = (handling, fields = ALL) => { const { fields: f } = offered(handling, several); return NOTES.map((id) => f[id] === fields[id] || [id, f[id]]); };
+    const copies = async (fields) => {
+      const { xhtml: x } = write(workshop(), fields, { people: TWO });
+      const blocks = X.blocksFromIxbrl(x);
+      const pages = pdfText(await pdfSource(X.buildPdf(blocks))).map((p) => L.raderUr(p.texts).join('\n')).join('\n');
+      return [notes(await L.las(file('a.xhtml', x)), fields), notes(await L.las(file('a.docx', await X.buildDocx(blocks).arrayBuffer())), fields), notes({ slag: 'PDF', text: pages, fakta: [], perioder: new Map() }, fields)];
+    };
+    same('the texts of the notes, from tags, Word and PDF: the principles end where the next heading is, the comment under the depreciation times and the parent company are found', await copies(ALL), Array(3).fill([true, true, true, true]));
+    const plainer = { ...ALL, 'bygg-avskr-ar-HyresratterLiknandeRattigheter': '', 'bygg-avskr-ar-ByggnaderMark': '', 'bygg-avskr-procent-MaskinerAndraTekniskaAnlaggningar': '', 'bygg-avskr-ar-InventarierVerktygInstallationer': '', 'bygg-avskrivning-kommentar': '', 'bygg-nyckeltal': '' };
+    same('  with no depreciation between the principles and the next heading too, and nothing found where nothing is', (await copies(plainer)).map((r) => r.map((v, i) => (v === true ? v : [NOTES[i], (v[1] === undefined && !plainer[NOTES[i]])]))), Array(3).fill([true, ['bygg-nyckeltal', true], ['bygg-avskrivning-kommentar', true], true]));
+
     const other = offered(tagged, { ...NEED, orgnr: '559999-9991' });
     same('another company\'s is said to be that', [other.annat, other.notes], [true, ['Filen gäller Exempelkonsult i Uppsala AB, 559999-9983, och inte bolaget i bokföringen.']]);
+    const own = { ...NEED, foretagsnamn: 'Exempelkonsult i Uppsala AB' };
+    const verdict = (handling, need) => { const r = offered(handling, need); return [r.annat, r.osaker, r.notes]; };
+    const SURE = [false, false, []];
+    const UNSURE = 'Kontrollera att det är bolagets egen årsredovisning.';
+    same('a Word file of another company\'s is known by its number as an iXBRL file is', [verdict(word, { ...own, orgnr: '559999-9991', foretagsnamn: 'Verkstaden AB' }), verdict(word, own)],
+      [[true, false, ['Filen gäller 559999-9983, och inte bolaget i bokföringen.']], SURE]);
+    same('with the books\' name and another number it is not sure, and says so', verdict(word, { ...own, orgnr: '559999-9991' }), [false, true, [`Filen har organisationsnumret 559999-9983, och bolaget i bokföringen 559999-9991. ${UNSURE}`]]);
+    same('books without a number go by the name, in the tags and in the text', [verdict(tagged, { ...own, orgnr: '', foretagsnamn: 'Verkstaden AB' }), verdict(tagged, { ...own, orgnr: '', foretagsnamn: 'EXEMPELKONSULT I UPPSALA Aktiebolag' }), verdict(word, { ...own, orgnr: '' }), verdict(word, { ...own, orgnr: '', foretagsnamn: 'Verkstaden AB' }), verdict(word, { ...NEED, orgnr: '' })],
+      [[true, false, ['Filen gäller Exempelkonsult i Uppsala AB, 559999-9983, och inte bolaget i bokföringen.']], SURE, SURE, [false, true, [`Filen nämner inte bolaget i bokföringen. ${UNSURE}`]], SURE]);
+    const said = (...lines2) => verdict({ slag: 'Word', fakta: [], perioder: new Map(), text: lines2.join('\n') }, { ...own, aldre: [] });
+    same('the first number is the report\'s own: a parent\'s that names the company is not the company\'s, a parent named further down is no matter; nor is a signer\'s own number, a wrong one or a date', [
+      said('Moder AB', '559888-8880', 'Dotterbolag: Exempelkonsult i Uppsala AB, 559999-9983'), said('Exempelkonsult i Uppsala AB', '559999-9983', 'Moderföretag: Moder AB, 559888-8880'),
+      said('Exempelkonsult i Uppsala AB', 'Kim Ek 800101-1236', '559999-9984', '20250701-20260630'), said('En bokslutsfil')],
+    [[false, true, [`Filen nämner 559888-8880 före bolagets eget organisationsnummer. ${UNSURE}`]], SURE, SURE, [false, true, [`Filen nämner inte bolaget i bokföringen. ${UNSURE}`]]]);
     same('one of an older year too', offered(tagged, { ...NEED, fg: { from: '2026-07-01', tom: '2027-06-30' } }).notes, ['Filen gäller räkenskapsåret som slutade 2026-06-30. Förra året slutade 2027-06-30.']);
     same('years it does not have are said to be missing', offered(word, { ...NEED, aldre: [{ index: 2, from: '2019-07-01', tom: '2020-06-30' }] }).notes, ['Filens flerårsöversikt visar 2025/26, 2024/25, 2023/24, 2022/23. Inget av åren är 2019/20, som fattas här.']);
     const noughts = (s) => s.replace(/(<tr><td>(?:Nettoomsättning|Resultat efter finansiella poster|Soliditet \(%\))<\/td>)([\s\S]*?)(<\/tr>)/g, (all, a, b, c) => a + b.replace(/(contextRef="(?:period|balans)[23]"[^>]*>)[^<]*</g, '$10<') + c);
@@ -703,6 +749,10 @@ const pdfSource = async (blob) => Buffer.from(await blob.arrayBuffer()).toString
     same('an iXBRL report of another program\'s: texts in two pieces, this year\'s and not the first, thousands, a loss, a percentage, several depreciation times, and no auditor among the signers', [got2.fields, got2.people], [{
       'bygg-verksamhet': 'Bolaget säljer\nskor i Umeå.\nDet säljer kläder också.', 'bygg-sate': 'Umeå', 'bygg-ar2-netto': '1 200', 'bygg-ar2-resultat': '-80', 'bygg-ar2-soliditet': '45,5', 'bygg-anstallda-fg': '2,5',
       'bygg-avskr-ar-InventarierVerktygInstallationer': '3–10', underskrifter: 'Anna Ek (Styrelseledamot)' }, [{ tilltalsnamn: 'Anna', efternamn: 'Ek', roll: 'Styrelseledamot' }]]);
+    const written = (inner, more) => L.textFromIxbrl(`<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="${IX}"><head><title>T</title></head><body><p>${number('Nettoomsattning', 'p23', inner, more)}</p></body></html>`).fakta[0].varde;
+    same('an amount is read as its format says it is written', [written('1,234,567', 'format="ixt:numdotdecimal"'), written('1,234.50', 'format="ixt:num-dot-decimal"'), written('1.234', 'format="ixt:numdotdecimal"'), written('1.234.567', 'format="ixt:numcommadecimal"'),
+      written('1,234', 'format="ixt:numdotdecimal" sign="-" scale="3"'), written('ingen', 'format="ixt:fixed-zero"'), written('12.5'), written('1 234,5'), written('(80)', 'sign="-"'), written('–')],
+    [1234567, 1234.5, 1.234, 1234567, -1234000, 0, 12.5, 1234.5, -80, 0]);
     same('and a year with a dash for every figure is one nobody filled in', got2.notes, ['I filens flerårsöversikt har 2022 bara nollor. De hämtas inte.']);
     same('its year is the one its last day is in, wherever that stands among the periods', [L.handlingensAr(report2), L.handlingensAr({ ...report2, fakta: report2.fakta.filter((f) => f.namn !== 'RakenskapsarSistaDag') })], [{ from: '2024-01-01', tom: '2024-12-31' }, { from: '2024-01-01', tom: '2024-12-31' }]);
     /* Word files as other programs and hands make them. */

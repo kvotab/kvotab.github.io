@@ -25,6 +25,7 @@ const KVOT_ARSRED_TIDIGARE = (() => {
 
   let last = null;       // { namn, handling, forslag, lika, noteringar, annat, inlagt }
   let vantar = null;     // en fil som kom före bokföringen
+  let omgang = 0;        // en till för varje fil, och när sidan töms: ett svar på något äldre är för sent
 
   // ── Läsa ──────────────────────────────────────────────────────────────────
 
@@ -34,6 +35,7 @@ const KVOT_ARSRED_TIDIGARE = (() => {
     const period = (namn) => ({ from: varde(`bygg-${namn}-from`), tom: varde(`bygg-${namn}-tom`) });
     return {
       orgnr: varde('bygg-orgnr'),
+      foretagsnamn: varde('bygg-foretagsnamn'),
       fg: period('fg'),
       aldre: [2, 3].map(index => ({ index, ...period(`ar${index}`) })).filter(year => year.from && year.tom),
       avskrivning: N.skrivsAv(UI.state.noter).map(({ post, rubrik }) => ({ post, rubrik })),
@@ -56,11 +58,14 @@ const KVOT_ARSRED_TIDIGARE = (() => {
     ruta.hidden = false;
     ruta.innerHTML = `<p class="ar-note-inline">Läser ${esc(fil.name)} …</p>`;
     last = null;
+    const min = ++omgang;
     try {
       const handling = await L.las(fil);
+      if (min !== omgang) return;
       last = { namn: fil.name, handling };
       foresla();
     } catch (error) {
+      if (min !== omgang) return;
       if (!(error instanceof L.Lasfel)) reportFailure('arsred-tidigare.las', error, { userMessage: `${fil.name} gick inte att läsa.` });
       ruta.innerHTML = `<p class="ar-bad-mark">${esc(error instanceof L.Lasfel ? error.message : 'Filen gick inte att läsa.')}</p>`;
     }
@@ -86,18 +91,19 @@ const KVOT_ARSRED_TIDIGARE = (() => {
   const nu = (id) => ($(id) ? $(id).value : UI.state.minne[id] || '');
 
   function foresla() {
-    const { rader, noteringar, annat } = L.foresla(last.handling, mal());
+    const { rader, noteringar, annat, osaker } = L.foresla(last.handling, mal());
     const forslag = rader.map(rad => {
       if (rad.personer) {
         const egna = UI.personer().filter(p => p.efternamn.trim());
         const samma = egna.length === rad.personer.length && egna.every((p, i) => p.efternamn === rad.personer[i].efternamn
           && p.tilltalsnamn === rad.personer[i].tilltalsnamn && p.roll === rad.personer[i].roll);
-        return { ...rad, samma, vald: !egna.length };
+        return { ...rad, samma, vald: !annat && !osaker && !egna.length };
       }
       /* Det någon skrivit själv står kvar om inget annat sägs. Förvalet om
-         redovisningsprinciperna har den lydelse K2 anger. */
+         redovisningsprinciperna har den lydelse K2 anger. Ur ett annat bolags
+         årsredovisning är ingenting valt. */
       return { ...rad, samma: lika(nu(rad.id), rad.varde),
-               vald: K.kalla(rad.id) !== 'manuellt' && rad.id !== 'bygg-kommentar-eget-kapital'
+               vald: !annat && !osaker && K.kalla(rad.id) !== 'manuellt' && rad.id !== 'bygg-kommentar-eget-kapital'
                  && !(rad.id === 'bygg-principer' && K.kalla(rad.id) === 'forval') };
     });
     Object.assign(last, { forslag: forslag.filter(f => !f.samma), lika: forslag.filter(f => f.samma).length, noteringar, annat, inlagt: 0 });
@@ -193,13 +199,14 @@ const KVOT_ARSRED_TIDIGARE = (() => {
   });
 
   function tom() {
+    omgang++;
     last = null;
     vantar = null;
     rita();
   }
 
   function init() {
-    S.slappyta('tidigare-drop', 'tidigare-file-input', async (filer) => { for (const fil of filer.slice(0, 1)) await las(fil); });
+    S.slappyta('tidigare-drop', 'tidigare-file-input', (filer) => las(S.enda(filer)));
   }
 
   return { init, las, tom, bokenFinns, jamfor };

@@ -25,6 +25,7 @@ const KVOT_ARSRED = (() => {
   const TOM = () => ({ namn: '', ur: '', handling: null, summa: '', urval: 'alla', visad: false });
   const state = TOM();
   let visning = null;
+  let omgang = 0;      // en till för varje fil, och när den stängs: den som läses klart efter det är för sen
 
   // ── Läsa in ───────────────────────────────────────────────────────────────
 
@@ -61,6 +62,7 @@ const KVOT_ARSRED = (() => {
    */
   async function las(fil) {
     if (S.forStor(fil, 64)) return;
+    const min = ++omgang;
     let bytes = new Uint8Array(await fil.arrayBuffer());
     let ur = '';
     try {
@@ -73,11 +75,14 @@ const KVOT_ARSRED = (() => {
         throw new L.Lasfel('En PDF har inga taggar att granska. Välj årsredovisningens .xhtml-fil.');
       }
     } catch (error) {
+      if (min !== omgang) return;
       if (!(error instanceof L.Lasfel)) throw error;
       showFailureBanner(error.message, 'error');
       return;
     }
-    Object.assign(state, TOM(), { namn: fil.name, ur, handling: C.oppna(bytes), summa: await sha256(bytes) });
+    const summa = await sha256(bytes);
+    if (min !== omgang) return;
+    Object.assign(state, TOM(), { namn: fil.name, ur, handling: C.oppna(bytes), summa });
     visning.tom();
     $('fil-visning').open = false;
     rita();
@@ -225,6 +230,7 @@ const KVOT_ARSRED = (() => {
     'ar:pdf': () => exportera('pdf'),
     'ar:csv': csv,
     'ar:clear': () => {
+      omgang++;
       Object.assign(state, TOM());
       visning.tom();
       $('fil-visning').open = false;
@@ -253,7 +259,7 @@ const KVOT_ARSRED = (() => {
 
   function init() {
     visning = S.visning('fil-ram');
-    S.slappyta('drop-zone', 'file-input', async (filer) => { await las(filer[0]); });
+    S.slappyta('drop-zone', 'file-input', (filer) => las(S.enda(filer)));
     $('fil-visning').addEventListener('toggle', visaHandlingen);
     rita();
   }

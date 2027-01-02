@@ -50,6 +50,7 @@ const KVOT_ARSRED_KONTROLL = (() => {
     ['Arsstamma', 'årsstämmans datum'],
     ['IntygandeOriginalInnehall', 'intyget om att innehållet är originalets'],
   ]);
+  const INTYGARE = Object.freeze([['Tilltalsnamn', 'tilltalsnamn'], ['Efternamn', 'efternamn'], ['Foretradarroll', 'roll']]);
   /* Taxonomins eget namn är felstavat. Båda duger. */
   const INTYGSDATUM = ['UnderskriftFastallelseintygDatum', 'UnderskriftFaststallelseintygDatum'];
 
@@ -75,14 +76,7 @@ const KVOT_ARSRED_KONTROLL = (() => {
    * @returns {number} NaN när texten inte är ett tal
    */
   function belopp(el) {
-    const format = lokalt(el.getAttribute('format')).toLowerCase().replace(/-/g, '');
-    let text = (el.textContent || '').replace(/[\s\u00a0\u202f\u2009']/g, '').replace(/[\u2212\u2013\u2014]/g, '-');
-    if (/^(fixedzero|zerodash|numdash)$/.test(format)) text = '0';
-    else if (/comma(decimal)?$/.test(format)) text = text.replace(/\./g, '').replace(',', '.');
-    else if (/dot(decimal)?$/.test(format)) text = text.replace(/,/g, '');
-    else text = text.lastIndexOf(',') > text.lastIndexOf('.') ? text.replace(/\./g, '').replace(',', '.') : text.replace(/,/g, '');
-    if (!/^-?\d+(\.\d+)?$/.test(text)) return NaN;
-    const varde = Number(text) * 10 ** (Number(el.getAttribute('scale')) || 0);
+    const varde = L.skrivetTal(el.textContent, el.getAttribute('format')) * 10 ** (Number(el.getAttribute('scale')) || 0);
     return el.getAttribute('sign') === '-' ? -varde : varde;
   }
 
@@ -134,14 +128,14 @@ const KVOT_ARSRED_KONTROLL = (() => {
        procentsats. */
     const procent = new Set([...doc.getElementsByTagNameNS(NS.xbrli, 'unit')].filter(el => /(^|:)pure$/.test(el.textContent.trim()))
       .map(el => el.getAttribute('id')));
-    handling.fakta = fakta.filter(({ el }) => el.namespaceURI === handling.ns).map(({ el, text, tupel }, index) => {
+    handling.fakta = fakta.filter(({ el }) => el.namespaceURI === handling.ns).map(({ el, text, tupel, grupp }, index) => {
       const siffra = el.localName === 'nonFraction';
       const qname = el.getAttribute('name') || '';
       return {
         index, el, qname, namn: lokalt(qname), kontext: el.getAttribute('contextRef') || '',
         period: perioder.get(el.getAttribute('contextRef')) || null,
         text, siffra, varde: siffra ? belopp(el) : undefined, osakerhet: siffra ? osakerhet(el) : 0,
-        enhet: el.getAttribute('unitRef') || '', procent: siffra && procent.has(el.getAttribute('unitRef')), tupel,
+        enhet: el.getAttribute('unitRef') || '', procent: siffra && procent.has(el.getAttribute('unitRef')), tupel, grupp,
         nil: el.getAttributeNS(NS.xsi, 'nil') === 'true',
         dold: !!el.closest('*|hidden'),
       };
@@ -224,6 +218,7 @@ const KVOT_ARSRED_KONTROLL = (() => {
     const k2 = taxonomi();
     foretaget();
     const slut = rakenskapsar();
+    periodernas();
     doldaUppgifter();
     belopptaggar();
     referenser();
@@ -233,6 +228,7 @@ const KVOT_ARSRED_KONTROLL = (() => {
       omslutning();
       if (k2) { egetKapital(); disposition(); }
       underskrifter();
+      anstallda();
     }
     intyget();
     fristaende();
@@ -327,8 +323,7 @@ const KVOT_ARSRED_KONTROLL = (() => {
       }
       if (hela.some(p => p.from === from && p.tom === tom)) sag('ok', `Räkenskapsåret är ${from} – ${tom}`);
       else sag('error', 'Beloppen hör till ett annat år än det filen säger', `Räkenskapsåret är ${from} – ${tom}, men filens perioder är ${[...new Set(hela.map(periodtext))].join(', ') || 'inga'}.`);
-      const manader = (Date.parse(tom) - Date.parse(from)) / 86400000 / 30.44;
-      if (manader > 18.2) sag('error', 'Räkenskapsåret är längre än 18 månader', `${from} – ${tom}`);
+      if (tom > KVOT_ARSRED_RAD.langst(from)) sag('error', 'Räkenskapsåret är längre än 18 månader', `${from} – ${tom}`);
       const dagar = new Set([...perioder.values()].filter(p => !p.from).map(p => p.tom));
       if (!dagar.has(tom)) sag('error', 'Balansräkningen är inte daterad till årets sista dag', `Ingen balansdag i filen är ${tom}.`);
       const fore = [...perioder.values()].map(p => p.tom).filter(dag => dag < tom).sort();
@@ -336,6 +331,22 @@ const KVOT_ARSRED_KONTROLL = (() => {
       if (!fore.length) sag('info', 'Filen har inget jämförelseår', 'Det är rätt för ett bolags första räkenskapsår, och annars fel.');
       else if (!fore.includes(dagenFore)) sag('warn', 'Jämförelseåret slutar inte dagen före räkenskapsårets början', `Året börjar ${from}. Närmaste år före slutar ${fore.pop()}.`);
       return tom;
+    }
+
+    /** Filens perioder: ingen baklänges, och inga år i flerårsöversikten som går in i varandra. */
+    function periodernas() {
+      const bakvanda = [...perioder.values()].filter(p => p.from && p.from > p.tom);
+      if (bakvanda.length) {
+        sag('error', `${antal(bakvanda.length, 'period i filen slutar', 'perioder i filen slutar')} innan den börjar`, bakvanda.map(periodtext).join('\n'));
+        return;
+      }
+      const aren = [...new Map(['Nettoomsattning', 'ResultatEfterFinansiellaPoster'].flatMap(namn => har.get(namn) || [])
+        .filter(f => !f.tupel && f.period && f.period.from).map(f => [periodtext(f.period), f])).values()]
+        .sort((a, b) => (a.period.from < b.period.from ? -1 : 1));
+      const krock = aren.flatMap((f, i) => (i && f.period.from <= aren[i - 1].period.tom ? [[aren[i - 1], f]] : []));
+      if (krock.length) {
+        sag('warn', 'Åren i flerårsöversikten går in i varandra', krock.map(par => par.map(f => periodtext(f.period)).join(' och ')).join('\n'), krock.flat());
+      }
     }
 
     function doldaUppgifter() {
@@ -548,6 +559,20 @@ const KVOT_ARSRED_KONTROLL = (() => {
       else if (folk) sag('ok', `Årsredovisningen är undertecknad av ${folk} och daterad ${datum}`);
       const tidiga = (har.get('UndertecknandeDatum') || []).filter(f => arDatum(f.text) && arDatum(datum) && f.text < datum);
       if (tidiga.length) sag('warn', 'Någon har skrivit under innan årsredovisningen var klar', `Daterad ${datum}. Underskriven ${tidiga.map(f => f.text).join(', ')}.`, tidiga);
+      /* Revisorn skriver under med samma taggar, och har en titel i stället för en roll. */
+      const halva = [];
+      for (const f of har.get('UnderskriftHandlingEfternamn') || []) {
+        if (!f.tupel || /Revisor/i.test(f.grupp)) continue;
+        const fattas = [['tilltalsnamn', 'Tilltalsnamn'], ['roll', 'Roll', 'Titel']].filter(([, ...namnen]) =>
+          !namnen.some(namn => (har.get(`UnderskriftHandling${namn}`) || []).some(g => g.tupel === f.tupel && g.text))).map(([vad]) => vad);
+        if (fattas.length) halva.push([f, `${f.text}: ${fattas.join(' och ')} saknas`]);
+      }
+      if (halva.length) sag('warn', 'Någon som skriver under saknar tilltalsnamn eller roll', halva.map(([, vad]) => vad).join('\n'), halva.map(([f]) => f));
+    }
+
+    function anstallda() {
+      const negativa = (har.get('MedelantaletAnstallda') || []).filter(f => f.varde < 0);
+      if (negativa.length) sag('error', 'Medelantalet anställda är mindre än noll', negativa.map(f => `${periodtext(f.period)}: ${fmt(f.varde)}`).join('\n'), negativa);
     }
 
     function intyget() {
@@ -565,6 +590,8 @@ const KVOT_ARSRED_KONTROLL = (() => {
       } else if (saknas.length) {
         sag('error', `Fastställelseintyget är inte helt: ${saknas.join(', ')} saknas`);
       }
+      const namnlost = saknas.length > INTYG.length ? [] : INTYGARE.filter(([namn]) => !textFor(`UnderskriftFaststallelseintygForetradare${namn}`)).map(([, vad]) => vad);
+      if (namnlost.length) sag('warn', `Fastställelseintyget säger inte allt om den som skriver under: ${namnlost.join(', ')} saknas`);
 
       /* Intygets meningar står i taxonomin. En annan lydelse avvisas. */
       const rent = (t) => t.replace(/\s+/g, ' ').trim();
@@ -584,7 +611,7 @@ const KVOT_ARSRED_KONTROLL = (() => {
         const avgiven = textFor('UndertecknandeArsredovisningDatum');
         if (arDatum(avgiven) && avgiven > stamma) { fel++; sag('error', 'Årsredovisningen är daterad efter årsstämman', `Daterad ${avgiven}. Stämman: ${stamma}.`); }
       }
-      if (!saknas.length && !fel) sag('ok', 'Fastställelseintyget är helt och har rätt lydelse');
+      if (!saknas.length && !namnlost.length && !fel) sag('ok', 'Fastställelseintyget är helt och har rätt lydelse');
 
       if (typ === 'arsredovisning_komplett' && !revision) {
         sag('info', 'Filen har ingen revisionsberättelse', 'Det är rätt för ett bolag utan revisor. Kommer den i en egen fil, välj det ovan.');
@@ -601,11 +628,14 @@ const KVOT_ARSRED_KONTROLL = (() => {
         .map(([namn, n]) => `${n} <${namn}>`);
       const hamtar = new Set();
       let handelser = 0;
+      let skriptadresser = 0;
       for (const el of doc.getElementsByTagName('*')) {
         if (el.namespaceURI === NS.link) continue;
         if (el.namespaceURI === NS.xhtml && el.localName === 'meta' && /^refresh$/i.test(el.getAttribute('http-equiv') || '')) aktivt.push('<meta http-equiv="refresh">');
         for (const { name, value } of el.attributes) {
           if (/^on/i.test(name)) { handelser++; continue; }
+          /* En adress som själv är ett skript kör när någon klickar på den. Webbläsaren bryr sig inte om mellanrum i den. */
+          if (/^(href|xlink:href|src|action|formaction|data)$/i.test(name) && /^(javascript|vbscript):/i.test(value.replace(/[\u0000-\u0020]/g, ''))) { skriptadresser++; continue; }
           /* En länk i texten hämtar inget förrän någon klickar på den. */
           if (/^(src|href|xlink:href|data|poster)$/i.test(name) && !(el.localName === 'a' && name === 'href')
             && value.trim() && !/^(data:|#)/i.test(value.trim())) hamtar.add(`${el.localName}: ${value.trim()}`);
@@ -616,9 +646,12 @@ const KVOT_ARSRED_KONTROLL = (() => {
         for (const [, adress] of stil.textContent.matchAll(/(?:@import\s+(?:url\()?|url\()\s*["']?(?!data:|#)([^"')\s]+)/gi)) hamtar.add(`stilmall: ${adress}`);
       }
       if (aktivt.length) sag('error', 'Handlingen innehåller sådant som kör eller tar emot något', `${aktivt.join(', ')}\nEn inlämnad årsredovisning ska vara stilla, som ett papper.`);
-      if (handelser) sag('error', 'Handlingen innehåller skript', `${handelser} attribut som börjar på on.`);
+      if (handelser || skriptadresser) {
+        sag('error', 'Handlingen innehåller skript', [handelser && `${handelser} attribut som börjar på on.`,
+          skriptadresser && `${antal(skriptadresser, 'adress', 'adresser')} som är ett skript, javascript: eller vbscript:.`].filter(Boolean).join('\n'));
+      }
       if (hamtar.size) sag('error', 'Handlingen hämtar något utifrån', `${[...hamtar].slice(0, 10).join('\n')}${hamtar.size > 10 ? `\noch ${hamtar.size - 10} till` : ''}\nBilder och stilar ska ligga i filen.`);
-      if (!aktivt.length && !handelser && !hamtar.size) sag('ok', 'Handlingen klarar sig själv', 'Inga skript, och inget som hämtas utifrån.');
+      if (!aktivt.length && !handelser && !skriptadresser && !hamtar.size) sag('ok', 'Handlingen klarar sig själv', 'Inga skript, och inget som hämtas utifrån.');
     }
   }
 

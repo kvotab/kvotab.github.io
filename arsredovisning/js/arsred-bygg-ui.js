@@ -60,7 +60,8 @@ const KVOT_ARSRED_BYGG_UI = (() => {
   const nyckel = (book) => ({ orgnr: book.orgnr.replace(/\D/g, '').slice(-10),
                               tom: book.rakenskapsar ? book.rakenskapsar.tom : '' });
 
-  /** En fil med bokföring till en bok, eller ett fel att visa. */
+  /** En fil med bokföring till en bok, eller ett fel att visa. Är den andra
+      halvan av en bok som redan är läst är halva den boken. */
   async function tolka(fil, tidigare) {
     const bytes = new Uint8Array(await fil.arrayBuffer());
     if (/\.(se|si|sie)$/i.test(fil.name) || /^\s*#\w/.test(new TextDecoder('windows-1252').decode(bytes.subarray(0, 64)))) {
@@ -81,44 +82,71 @@ const KVOT_ARSRED_BYGG_UI = (() => {
         + 'balans- och resultaträkningar som CSV från Spiris.' };
     }
     const halva = tidigare.find(annan => annan && annan.kalla === 'Spiris CSV'
-      && nyckel(annan).tom === nyckel(book).tom && nyckel(annan).orgnr === nyckel(book).orgnr);
+      && nyckel(annan).tom === nyckel(book).tom && B.sammaBolag(annan, book) !== false);
     if (halva) book = B.parseSpirisCsv(text, halva);
     book.kodning = encoding;
-    return { book };
+    return { book, halva };
   }
 
+  let ko = Promise.resolve();      // filer läses i den ordning de kom
+  let omgang = 0;                  // en till när någon börjar om
+
   /**
-   * Läs filerna som släppts eller valts.
+   * Läs filerna som släppts eller valts, efter dem som redan läses. Den som
+   * börjar om under tiden vill inte ha dem.
    *
+   * @param {File[]} filer
+   * @param {File[]} [utkast] - de av dem som är utkast
+   */
+  function lasFiler(filer, utkast = filer.filter(fil => /\.json$/i.test(fil.name))) {
+    const min = omgang;
+    const galler = () => min === omgang;
+    const klar = ko.then(() => (galler() ? lasDem(filer, utkast, galler) : undefined));
+    ko = klar.catch(() => {});
+    /* En PDF kan ta lång tid. Nästa fil väntar inte på den. */
+    return klar.then(rapport => (rapport ? KVOT_ARSRED_TIDIGARE.las(rapport) : undefined));
+  }
+
+  const RAPPORT = /\.(xhtml|html?|xml|docx|pdf)$/i;
+
+  /**
    * Flera filer på en gång är ett bolags böcker för flera år, eller de två
    * halvorna av en CSV-export. Ett utkast och förra årets årsredovisning
-   * känns igen och lämnas till den som läser sådana.
+   * känns igen och lämnas till den som läser sådana. Utkastet öppnas först, så
+   * att böckerna läses in i det.
+   *
+   * @param {File[]} filer
+   * @param {File[]} utkast - de av dem som är utkast
+   * @param {Function} galler - vill någon fortfarande ha dem?
+   * @returns {Promise<File|undefined>} förra årets årsredovisning, när den är med
    */
-  async function lasFiler(filer) {
+  async function lasDem(filer, utkast, galler) {
     const texter = [];
+    const fel = (text) => { showFailureBanner(text, 'error'); return undefined; };
+    const rapporter = filer.filter(fil => RAPPORT.test(fil.name));
+    if (utkast.length > 1) return fel('Filerna är flera utkast. Öppna ett i taget. Inget av dem är öppnat, och inga andra filer är lästa.');
+    if (utkast.length) {
+      const besked = await KVOT_ARSRED_UTKAST.oppnaFil(utkast[0], filer.length > 1 ? 'De andra filerna är inte lästa.' : '');
+      if (besked === null || !galler()) return undefined;
+      if (besked) texter.push(besked);
+    }
     let ny = null;
     for (const fil of filer) {
-      if (/\.json$/i.test(fil.name)) return KVOT_ARSRED_UTKAST.oppnaFil(fil);
-    }
-    for (const fil of filer) {
-      if (/\.(xhtml|html?|xml|docx|pdf)$/i.test(fil.name)) continue;
+      if (utkast.includes(fil) || RAPPORT.test(fil.name)) continue;
       if (S.forStor(fil, 64)) return undefined;
-      const { book, fel } = await tolka(fil, [ny, state.exempel ? null : state.book]);
-      if (fel) { showFailureBanner(fel, 'error'); return undefined; }
-      if (!ny || ny === book) { ny = book; continue; }
+      const { book, fel: oklart, halva } = await tolka(fil, [ny, state.exempel ? null : state.book]);
+      if (!galler()) return undefined;
+      if (oklart) return fel(oklart);
+      if (!ny || ny === halva) { ny = book; continue; }
       const samman = B.laggSamman(ny, book);
-      if (samman.annat) {
-        showFailureBanner('Filerna hör till olika bolag. Läs in dem ett bolag i taget.', 'error');
-        return undefined;
-      }
+      if (samman.annat) return fel('Filerna hör till olika bolag. Läs in dem ett bolag i taget.');
       ny = samman.book;
       if (samman.text) texter.push(samman.text);
     }
+    if (rapporter.length > 1) texter.push(`Av årsredovisningarna läses ${rapporter[0].name}, och ingen annan.`);
     if (ny) await ta(ny, texter);
-    for (const fil of filer) {
-      if (/\.(xhtml|html?|xml|docx|pdf)$/i.test(fil.name)) await KVOT_ARSRED_TIDIGARE.las(fil);
-    }
-    return undefined;
+    else if (texter.length) notifyUser(texter.join(' '), { tone: 'success' });
+    return rapporter[0];
   }
 
   /**
@@ -127,22 +155,28 @@ const KVOT_ARSRED_BYGG_UI = (() => {
    * Samma bolag och år: siffrorna byts och allt som skrivits står kvar. En
    * äldre fil fyller i flerårsöversikten. Ett nyare år tar med sig det som
    * brukar vara likadant från år till år. Ett annat bolag börjar från början,
-   * och arbetet med det förra finns kvar bland utkasten.
+   * och arbetet med det förra finns kvar bland utkasten. Går det inte att spara
+   * dit frågas den som skrivit det först.
    */
   async function ta(ny, texter = []) {
     if (state.exempel) tom();
-    if (state.book) KVOT_ARSRED_UTKAST.spara();
     /* Finns bara förra årets utkast fortsätter arbetet från det. */
-    else if (!KVOT_ARSRED_UTKAST.finns(ny)) KVOT_ARSRED_UTKAST.oppnaForra(ny);
+    const urForra = !state.book && !KVOT_ARSRED_UTKAST.finns(ny) && KVOT_ARSRED_UTKAST.oppnaForra(ny);
     const forra = state.book;
-    let besked = texter.join(' ');
+    let besked = '';
     let nyttArbete = true;
     if (forra) {
       const { book, text, annat } = B.laggSamman(forra, ny);
       nyttArbete = annat || nyckel(book).tom !== nyckel(forra).tom;
+      let sparat = false;
+      if (nyttArbete && !urForra) {
+        const svar = await KVOT_ARSRED_UTKAST.lamna();
+        if (!svar) return;
+        sparat = svar === 'sparat';
+      } else if (!urForra) KVOT_ARSRED_UTKAST.spara();
       if (annat) {
         tom();
-        besked = `${ny.foretagsnamn || 'Bolaget'} är inläst. Arbetet med ${forra.foretagsnamn || 'det förra bolaget'} finns kvar bland utkasten.`;
+        besked = `${ny.foretagsnamn || 'Bolaget'} är inläst.${sparat ? ` Arbetet med ${forra.foretagsnamn || 'det förra bolaget'} finns kvar bland utkasten.` : ''}`;
       } else if (nyttArbete) {
         nastaAr();
         besked = `Räkenskapsåret som slutar ${nyckel(book).tom} är inläst. Texterna från året före följer med, och det som hör till året är tomt.`;
@@ -156,9 +190,10 @@ const KVOT_ARSRED_BYGG_UI = (() => {
     }
     efterBokforing({ ny: true });
     const fanns = nyttArbete ? KVOT_ARSRED_UTKAST.fortsatt(state.book) : '';
-    if (fanns || besked) notifyUser([fanns, fanns && nyttArbete && forra ? '' : besked].filter(Boolean).join(' '), { tone: 'success' });
+    const sags = [...texter, fanns, fanns && nyttArbete && forra ? '' : besked].filter(Boolean);
+    if (sags.length) notifyUser(sags.join(' '), { tone: 'success' });
     KVOT_ARSRED_UTKAST.sparaSnart();
-    await KVOT_ARSRED_TIDIGARE.bokenFinns();
+    KVOT_ARSRED_TIDIGARE.bokenFinns();
   }
 
   /** Det nya året börjar med det som brukar stå kvar från det förra. */
@@ -275,7 +310,7 @@ const KVOT_ARSRED_BYGG_UI = (() => {
   /** Något i formuläret har ändrats. */
   function efterFalt() {
     const m = M.modell(state, falt(), personer());
-    if (m) for (const [id, text] of state.olasliga) m.olasliga.push({ id, text });
+    if (m) for (const [id, { text }] of state.olasliga) m.olasliga.push({ id, text });
     state.modell = m;
     const saknas = R.brister(m);
     visaRaknat(m);
@@ -659,6 +694,7 @@ const KVOT_ARSRED_BYGG_UI = (() => {
       state.koppling.delete(konto);
       efterBokforing({ konto });
       document.querySelector(`#bygg-koppling select[data-konto="${CSS.escape(konto)}"]`).focus({ preventScroll: true });
+      KVOT_ARSRED_UTKAST.sparaSnart();
     },
     'bygg:visa': (event, knapp) => {
       state.visa = knapp.dataset.visa;
@@ -716,8 +752,9 @@ const KVOT_ARSRED_BYGG_UI = (() => {
       S.tillFalt('del-b', 'start');
     },
 
-    'bygg:rensa': () => {
-      if (!state.exempel) KVOT_ARSRED_UTKAST.spara();
+    'bygg:rensa': async () => {
+      if (!await KVOT_ARSRED_UTKAST.lamna()) return;
+      omgang++;
       tom();
       KVOT_ARSRED_UTKAST.ritaLista();
       $('bygg-drop').focus();
@@ -748,6 +785,11 @@ const KVOT_ARSRED_BYGG_UI = (() => {
   }
 
   // ── Utkast ────────────────────────────────────────────────────────────────
+
+  /** Har någon gjort något här som bokföringen inte ger tillbaka? */
+  const egetArbete = () => state.koppling.size > 0 || state.egnaRader.length > 0 || Object.keys(state.egnaNoter).length > 0
+    || Object.values(state.minne).some(Boolean) || personer().some(person => person.tilltalsnamn || person.efternamn)
+    || Object.values(K.alla()).some(kalla => !['bokforing', 'harlett', 'forval', 'exempel'].includes(kalla));
 
   /*
     Bokföringen och det som rättats i den står inte i fälten, så det är vad
@@ -818,5 +860,5 @@ const KVOT_ARSRED_BYGG_UI = (() => {
     efterBokforing();
   }
 
-  return { init, state, falt, personer, laggIn, tom, snapshot, restore, rattat, lasFiler, ta, efterBokforing, efterFalt };
+  return { init, state, falt, personer, laggIn, tom, egetArbete, snapshot, restore, rattat, lasFiler, ta, efterBokforing, efterFalt };
 })();

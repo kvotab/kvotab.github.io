@@ -123,9 +123,15 @@ const KVOT_ARSRED_MODELL = (() => {
       : `${from.slice(0, 4)}/${tom.slice(2, 4)}`;
   }
 
+  const dag = (iso, steg) => (iso ? new Date(Date.parse(iso + 'T00:00:00Z') + steg * 86400000).toISOString().slice(0, 10) : '');
+
   /**
    * Åren före de två som räkningarna visar: vad fälten ska innehålla enligt
    * bokföringen, i tusental kronor.
+   *
+   * Ett år som inte finns i bokföringen antas vara tolv månader långt och ta
+   * slut dagen innan nästa börjar. Det gäller också när nästa är förlängt eller
+   * förkortat.
    *
    * @param {Object} book
    * @param {Object[]} rows - från rakna(), för kopplingen
@@ -136,8 +142,8 @@ const KVOT_ARSRED_MODELL = (() => {
     const koppling = new Map(rows.map(row => [row.konto, row.element]));
     const ut = [];
     let nasta = book.foregaende.from;
-    for (const steg of [1, 2]) {
-      const dagenFore = nasta && new Date(Date.parse(nasta + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+    while (ut.length < 2) {
+      const dagenFore = dag(nasta, -1);
       const year = book.aldre.find(y => y.tom === dagenFore);
       if (year) {
         const matt = B.nyckeltal(year, koppling);
@@ -149,8 +155,7 @@ const KVOT_ARSRED_MODELL = (() => {
                   resultat: tkr(matt.ResultatEfterFinansiellaPoster),
                   soliditet: matt.Soliditet === undefined ? '' : String(matt.Soliditet).replace('.', ',') });
       } else {
-        ut.push({ from: skiftAr(book.foregaende.from, -steg), tom: skiftAr(book.foregaende.tom, -steg), bokfort: false,
-                  netto: '', resultat: '', soliditet: '' });
+        ut.push({ from: dag(skiftAr(dagenFore, -1), 1), tom: dagenFore, bokfort: false, netto: '', resultat: '', soliditet: '' });
       }
       nasta = ut[ut.length - 1].from;
     }
@@ -186,6 +191,13 @@ const KVOT_ARSRED_MODELL = (() => {
       olasliga.push({ id, text: `”${text(id)}” går inte att läsa som ett tal (${vad}).` });
       return undefined;
     };
+    /* Ett antal som ingen kan ha är inte heller något att räkna med. */
+    const antal = (id, vad, duger, krav) => {
+      const varde = tal(id, vad);
+      if (varde === undefined || duger(varde)) return varde;
+      olasliga.push({ id, text: `”${text(id)}” kan inte vara ${vad}: det ska vara ${krav}.` });
+      return undefined;
+    };
     const kronor = (id, vad) => {
       const varde = tal(id, vad);
       return varde === undefined ? undefined : Math.round(varde);
@@ -205,6 +217,7 @@ const KVOT_ARSRED_MODELL = (() => {
     });
     const flerarsoversikt = [{ ar: 0, rubrik: periodEtikett(ar), varden: matt(s.is, s.bs) }];
     const tidigareAr = [];
+    const utanDagar = [];
     if (fg) {
       flerarsoversikt.push({ ar: 1, rubrik: periodEtikett(fg), varden: matt(s.isFg, s.bsFg) });
       for (const index of [2, 3]) {
@@ -219,15 +232,17 @@ const KVOT_ARSRED_MODELL = (() => {
           Soliditet: tal(`bygg-ar${index}-soliditet`, 'soliditet i flerårsöversikten'),
         };
         /* Ett år utan siffror fanns inte, eller har inte fyllts i. */
-        if (!year || Object.values(varden).every(v => v === undefined)) continue;
+        if (Object.values(varden).every(v => v === undefined)) continue;
+        if (!year) { utanDagar.push(['from', 'tom'].map(del => `bygg-ar${index}-${del}`).find(id => !text(id))); continue; }
         flerarsoversikt.push({ ar: 2 + tidigareAr.length, rubrik: periodEtikett(year), varden });
-        tidigareAr.push(year);
+        tidigareAr.push({ ...year, falt: `bygg-ar${index}` });
       }
     }
 
     const bs = (name) => s.bs.get(name) || 0;
     const utdelning = kronor('bygg-disp-utdelning', 'föreslagen utdelning') || 0;
-    const antalAktier = tal('bygg-antal-aktier', 'antal aktier');
+    const antalAktier = antal('bygg-antal-aktier', 'antal aktier', v => v > 0 && Number.isInteger(v), 'ett helt tal större än noll');
+    const anstallda = (id, vad) => antal(id, vad, v => v >= 0, 'noll eller mer');
     const summa = bs('Overkursfond') + bs('BalanseratResultat') + bs('AretsResultatEgetKapital');
 
     const datum = text('bygg-datum');
@@ -241,6 +256,7 @@ const KVOT_ARSRED_MODELL = (() => {
       rakenskapsar: ar,
       foregaende: fg,
       tidigareAr,
+      aldreUtanDagar: utanDagar,
       avgivande: text('bygg-avgivande') || 'styrelsen',
       verksamhet: text('bygg-verksamhet'),
       vasentligaHandelser: text('bygg-handelser'),
@@ -252,13 +268,13 @@ const KVOT_ARSRED_MODELL = (() => {
         overkursfond: bs('Overkursfond'), balanserat: bs('BalanseratResultat'),
         aretsResultat: bs('AretsResultatEgetKapital'), summa,
         utdelning, balanserasINyRakning: summa - utdelning,
-        antalAktier: antalAktier > 0 ? antalAktier : undefined,
+        antalAktier,
       },
       yttrandeVinstutdelning: utdelning ? text('bygg-yttrande') : '',
       redovisningsprinciper: text('bygg-principer'),
       nyckeltalsdefinitioner: text('bygg-nyckeltal'),
-      medelantalAnstallda: tal('bygg-anstallda', 'medelantalet anställda'),
-      medelantalAnstalldaFg: fg ? tal('bygg-anstallda-fg', 'medelantalet anställda föregående år') : undefined,
+      medelantalAnstallda: anstallda('bygg-anstallda', 'medelantalet anställda'),
+      medelantalAnstalldaFg: fg ? anstallda('bygg-anstallda-fg', 'medelantalet anställda föregående år') : undefined,
       /* Årsredovisningen dateras med dagen då innehållet bestämdes, och det är
          senast när den skrivs under (2 kap. 7 § årsredovisningslagen). */
       klartDatum: text('bygg-klart-datum') || datum,
@@ -268,6 +284,10 @@ const KVOT_ARSRED_MODELL = (() => {
         tilltalsnamn: (person.tilltalsnamn || '').trim(), efternamn: person.efternamn.trim(),
         roll: (person.roll || '').trim(), datum: person.datum || '',
       })),
+      /* De som inte skrivs ut, för att efternamnet fattas. */
+      utanEfternamn: (personer || []).filter(person => !(person.efternamn || '').trim()
+        && ['tilltalsnamn', 'roll', 'datum'].some(del => (person[del] || '').trim()))
+        .map(person => (person.tilltalsnamn || '').trim() || (person.roll || '').trim()),
       faststallelseintyg: stamma ? {
         datumArsstamma: stamma,
         godkant,
@@ -280,6 +300,7 @@ const KVOT_ARSRED_MODELL = (() => {
       noter: noter(bok, falt, { text, tal, kronor }),
       is: s.is, isFg: s.isFg, bs: s.bs, bsFg: s.bsFg,
       avvikelser: s.avvikelser,
+      avvikelserFg: s.avvikelserFg,
       olasliga,
       programversion: '2',
     };

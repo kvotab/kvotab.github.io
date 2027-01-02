@@ -5,9 +5,9 @@ them; one drives the page in a headless Chrome.
 
 | Test | What it tests | Checks |
 |---|---|---|
-| `test-rules.js` | from an accounting program's file to the report's numbers: the file read, the accounts' items, the statements in whole kronor, the notes, what is missing and what is worth a look | 211 |
-| `test-document.js` | the documents: the iXBRL written, the checker, the copies in Word and PDF, last year's report read | 253 |
-| `test-ui.py` | `arsredovisning.html` in a browser | 236 |
+| `test-rules.js` | from an accounting program's file to the report's numbers: the file read, the accounts' items, the statements in whole kronor, the notes, what is missing and what is worth a look | 249 |
+| `test-document.js` | the documents: the iXBRL written, the checker, the copies in Word and PDF, last year's report read | 272 |
+| `test-ui.py` | `arsredovisning.html` in a browser | 304 |
 
 They share the rest of this folder:
 
@@ -78,7 +78,7 @@ hand, and works out a second time what can be worked out in two ways.
 | the change in equity | what the page makes of the accounts' movements, and what stands when rows are corrected and the books are read again |
 | the notes on fixed assets | bought, sold, traded in, written down, a project taken into use; with vouchers and without |
 | the years | leap days, months' ends, the years before, and what goes on to next year |
-| what is missing | everything filled in and then one thing taken away at a time: that thing is named, and nothing else |
+| what is missing | everything filled in and then one thing taken away, or made impossible, at a time: that thing is named, and nothing else |
 | what is worth a look | one oddity at a time: it is said, and nothing else |
 | the example | that the file of the page's example is what `books.js` writes |
 
@@ -144,6 +144,9 @@ the scripts write in Node from the same books and the same words.
 | `document` | what is missing and the way to it, the document written, the menu of copies, the preview, who signs, going on to part B |
 | `lastyear` | last year's report in its three formats: what it offers, what is ticked and filled in, amounts that differ, another company's |
 | `drafts` | work kept, opened, removed and brought back, in the browser and in a file; the next year's books; a browser that keeps nothing |
+| `swaps` | a draft opened from a file where the browser has another, and the one set aside brought back; no room for both; companies without a number |
+| `refused` | a browser that keeps nothing: what is written there is asked about before something else takes its place, and each answer |
+| `order` | several files at once, and files that are read slower than what is done meanwhile |
 | `check` | part B: a right document and one with faults, the list of tags, a document in a zip file, one that would run something |
 | `look` | that every text can be read against what it stands on, light and dark, every field has a name, nothing is wider than the window, and a phone |
 

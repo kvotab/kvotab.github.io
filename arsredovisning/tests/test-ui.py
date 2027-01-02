@@ -14,7 +14,7 @@ Usage, from the repository's root:
       --remote-debugging-port=9222 --no-first-run --user-data-dir=/tmp/arsred-test --disable-gpu about:blank
     python3 arsredovisning/tests/test-ui.py [part ...]
 
-Parts: start, books, accounts, corrections, document, lastyear, drafts, check, look. Each has a browser profile of its
+Parts: start, books, accounts, corrections, document, lastyear, drafts, swaps, refused, order, check, look. Each has a browser profile of its
 own (a browser context), so they run three at a time and none sees another's drafts. ARSRED_WORKERS says how many,
 ARSRED_HTTP_PORT and ARSRED_CDP_PORT which ports, ARSRED_PAGE another copy of the page (a path under the server's root),
 for faults planted on purpose, and ARSRED_STOP=1 ends a part at its first failed check, which is all such a run has to
@@ -70,6 +70,18 @@ STANDINS = r"""
     if (!this.download) { press.call(this); return; }
     window.__saved.push({ name: this.download, blob: blobs.get(this.href) });
   };
+  // A file, or an address, that is not let through until the test says so: as one on a slow disk or a slow line.
+  const held = new Map();
+  window.__hold = (name) => { let go; const until = new Promise((r) => { go = r; }); held.set(name, { until, go, asked: false }); };
+  window.__asked = (name) => held.get(name).asked;
+  window.__let = (name) => { held.get(name).go(); held.delete(name); };
+  const wait = async (name) => { const h = held.get(name); if (h) { h.asked = true; await h.until; } };
+  for (const way of ['arrayBuffer', 'text']) {
+    const bytes = Blob.prototype[way];
+    Blob.prototype[way] = async function () { await wait(this.name); return bytes.call(this); };
+  }
+  const get = window.fetch;
+  window.fetch = async (...of) => { await wait(String(of[0]).split('/').pop()); return get.apply(window, of); };
   // What the bar at the top has said, in order.
   window.__said = [];
   document.addEventListener('DOMContentLoaded', () => {
@@ -97,7 +109,7 @@ STANDINS = r"""
 """
 
 UI = 'KVOT_ARSRED_BYGG_UI.state'
-KEYS = {'Enter': (13, '\r'), ' ': (32, ' '), 'ArrowDown': (40, None), 'ArrowUp': (38, None), 'Home': (36, None), 'End': (35, None), 'Tab': (9, None)}
+KEYS = {'Enter': (13, '\r'), 'Escape': (27, None), ' ': (32, ' '), 'ArrowDown': (40, None), 'ArrowUp': (38, None), 'Home': (36, None), 'End': (35, None), 'Tab': (9, None)}
 
 
 class Browser:
@@ -326,6 +338,23 @@ class Page:
         """What the page puts off to its next moment has been done."""
         await self.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))')
 
+    async def hold(self, name, begin):
+        """Something begun that reads a file, and the file kept back from it."""
+        await self.ev(f'window.__hold({json.dumps(name)})')
+        await begin()
+        await self.need(f'window.__asked({json.dumps(name)})', f'the reading of {name}')
+
+    async def let(self, name):
+        """The file let through at last, and what comes of it given its turn."""
+        await self.ev(f'window.__let({json.dumps(name)})')
+        await self.turn()
+
+    async def turn(self):
+        """Before a check that nothing has come of something, which cannot be waited for: what the page would have done is
+        done here and waited for, a file read, a sum of bytes made and two frames drawn."""
+        await self.ev("""(async () => { for (let i = 0; i < 3; i++) { await new Blob(['x'.repeat(1e6)]).arrayBuffer(); await crypto.subtle.digest('SHA-256', new Uint8Array(1e6)); } })()""")
+        await self.frame()
+
     async def said(self, since):
         """What the bar says next, after its `since`-th line."""
         return await self.settle(f'window.__said[{since}] || null', lambda got: got is not None)
@@ -495,6 +524,8 @@ async def part_books(p):
     p.check('the balance sheet and the income statement of Spiris, chosen together, are one set of books that adds up',
             await p.ev(f"[__facts('#bygg-kalla')['Källa'], {NET}, !!document.querySelector('#bygg-uppstallning .ar-ok-mark'), __rows('#bygg-uppstallning').filter((r) => r[0] === 'Kassa och bank' && r.length > 1).map((r) => r.slice(1))]"),
             ['Spiris CSV UTF-8', ['900', '800'], True, [['50 500', '50 000']]])
+    await p.choose('#bygg-drop', 'result-later.csv')
+    await p.sees('  one of them exported again takes the place of the one it was, and leaves the other', f"[{LISTED}.map(([account]) => account), {NET}]", [['1930', '2081', '2099', '3041', '5020'], ['900', '800']])
 
 
 ACCOUNT = "[...document.querySelectorAll('#bygg-koppling tr[data-konto=\"6530\"] td')].map((c) => { const s = c.querySelector('select'); return __plain(s ? s.selectedOptions[0].textContent : c.textContent); })"
@@ -533,6 +564,12 @@ async def part_accounts(p):
     await p.do('bygg:forslaget', '[data-konto="6530"]')
     await p.sees('put back, all is as it was', f"[{ACCOUNT}.slice(4), ({ITEM})('Övriga externa kostnader'), __t('[data-visa=egna]'), __t('#bygg-omforingar'), document.activeElement.dataset.konto]",
                  [['Övriga externa kostnader', 'taxonomin'], ['-236 940', '-236 940'], 'Ändrade 0', '', '6530'])
+
+    koppling = "JSON.parse(localStorage.getItem('kvot-arsred-utkast:5599999983:2026-06-30') || '{}').bok?.koppling.map(([account, item]) => account + ' ' + item)"
+    await p.type(select, 'OvrigaRorelsekostnader')
+    await p.sees('the draft has the account that is moved', f"({koppling} || []).filter((k) => k.includes('Rorelsekostnader'))", ['6530 OvrigaRorelsekostnader'])
+    await p.do('bygg:forslaget', '[data-konto="6530"]')
+    await p.sees('  and that it is put back, without anything else being done', f"({koppling} || []).filter((k) => k.includes('Rorelsekostnader'))", [])
 
     # --- what is behind an item --------------------------------------------------------------------------------------------------
     await p.press('#bygg-uppstallning [data-post="OvrigaExternaKostnader"]')
@@ -617,6 +654,10 @@ async def part_corrections(p):
     await p.sees('what is no number is said to be none, by the field\'s name, and the field marked',
                  "[__all('#bygg-brister li').filter((t) => t.includes('15o')), document.activeElement.getAttribute('aria-invalid')]",
                  [['”15o ooo” går inte att läsa som ett tal (Utdelning, Balanserat resultat). Visa'], 'true'])
+    await p.type('#bygg-koppling select[data-konto="4010"]', 'OvrigaExternaKostnader')
+    await p.do('bygg:forslaget', '[data-konto="4010"]')
+    await p.sees('  and is still there, with what is said of it, when the page is drawn again after something else',
+                 f"[__v('ek-utdelning-BalanseratResultat'), __all('#bygg-brister li').filter((t) => t.includes('15o')).length]", ['15o ooo', 1])
     await p.type(field, '−200000')
     await p.sees('a minus and an amount typed otherwise are read', "[__t('#bygg-eget-kapital tr[data-nyckel=utdelning] [data-totalt]'), __t('#bygg-ek-skillnad'), document.activeElement.hasAttribute('aria-invalid')]", ['-200 000', '', False])
 
@@ -635,6 +676,11 @@ async def part_corrections(p):
     await p.do('ek:aterstall')
     await p.sees('worked out from the books again, all is as it was', f"[{equity}.find((r) => r[0] === 'Utdelning'), __t('#bygg-ek-skillnad'), {equity}.some((r) => /rättad/.test(r[0]))]",
                  [['Utdelning', '', '', '', '', '-200 000', '', '-200 000'], '', False])
+    await p.do('ek:ratta')
+    await p.type(field, '2oo')
+    await p.sees('an amount that cannot be read', "__all('#bygg-brister li').filter((t) => t.includes('2oo')).length", 1)
+    await p.do('ek:klar')
+    await p.sees('  is not complained of when its field is gone', f"[!!document.querySelector('{field}'), __all('#bygg-brister li').filter((t) => t.includes('2oo')).length]", [False, 0])
 
     # --- a note ----------------------------------------------------------------------------------------------------------------
     note = 'MaskinerAndraTekniskaAnlaggningar'
@@ -690,6 +736,12 @@ async def part_corrections(p):
     p.check('  nor is one that is open when new books are read: it is worked out from them', await p.ev(f"[{table}[1], {table}.slice(-1)[0], __t('#bygg-not-{note} .ar-note-inline'), __t('#bygg-not-{note} [data-skillnad]')]"),
             [['Inköp', '360 000'], ['Redovisat värde', '690 000'], 'Konto 1210, 1219', ''])
     p.check('  while the equity that was corrected still is', await p.ev(f"{equity}.filter((r) => /rättad/.test(r[0])).map((r) => r[0])"), ['Utdelning rättad'])
+    await p.do('ek:ratta')
+    await p.type('#ek-utdelning-Overkursfond', '3x0')
+    complained = "[!!document.getElementById('ek-utdelning-Overkursfond'), __all('#bygg-brister li').filter((t) => t.includes('3x0')).length]"
+    await p.sees('an amount that cannot be read, in a part of the equity', complained, [True, 1])
+    await p.type('#bygg-koppling select[data-konto="2097"]', 'BalanseratResultat')
+    await p.sees('  is not complained of when that part is gone, with its account moved to another', complained, [False, 0])
 
 
 MISSING = "__all('#bygg-brister li').map((t) => t.replace(/ Visa$/, ''))"
@@ -863,6 +915,9 @@ async def part_lastyear(p):
     await p.choose('#tidigare-drop', 'last-year.xhtml')
     await p.sees('another company\'s report is said to be that, and its amounts are not compared, though the years are the same', "[__all('#tidigare-resultat .ar-info-list li')[0], __t('#tidigare-jamforelse')]",
                  ['Filen gäller Exempelkonsult i Uppsala AB, 559999-9983, och inte bolaget i bokföringen.', ''])
+    await p.choose('#tidigare-drop', 'last-year.docx')
+    await p.sees('  so is its report in Word, and nothing of it is ticked beforehand', f"[__all('#tidigare-resultat .ar-info-list li')[0], {TICKED}.length > 5, {TICKED}.filter(([, on]) => on).length, document.querySelector('[data-on-click=\"tidigare:anvand\"]').disabled]",
+                 ['Filen gäller 559999-9983, och inte bolaget i bokföringen.', True, 0, True])
     for name, words in (('letter.txt', 'Sidan läser årsredovisningar som iXBRL (.xhtml), Word (.docx) och PDF.'), ('not-xhtml.xhtml', 'Filen går inte att läsa: den är inte giltig XHTML.')):
         await p.choose('#tidigare-drop', name)
         await p.sees(f'{name} is said to be none', "__t('#tidigare-resultat')", words)
@@ -976,6 +1031,233 @@ async def part_drafts(p):
     await p.sees('where the browser keeps nothing it is said, and a file is there instead', "__t('#utkast-status')", 'Arbetet sparas inte: webbläsaren tillåter inte lagring här. Spara utkastet till en fil.')
 
 
+ASKED = "[document.getElementById('ar-fraga').open, __t('#ar-fraga-rubrik'), __t('#ar-fraga-text'), __all('#ar-fraga-svar button'), document.activeElement.textContent]"
+DAY = r"replace(/\d{4}-\d\d-\d\d \d\d:\d\d/, 'DAY')"
+KEPT = f"__all('#utkast-lista .namn').map((t) => t.{DAY})"
+WRITTEN = "[__v('bygg-foretagsnamn'), __v('bygg-verksamhet'), __v('bygg-sate')]"
+ASIDE = '[data-nyckel*=":undan:"]'
+
+
+async def part_swaps(p):
+    """What is written on the page, or kept in the browser, when something else takes its place."""
+    await p.open()
+
+    # --- a draft from a file, where the browser has another ------------------------------------------------------------------------------
+    await p.read('consultant.se')
+    await p.type('#bygg-verksamhet', 'Skrivet här.')
+    await p.type('#bygg-sate', 'Knivsta')
+    await p.ev(KEEP)
+    await p.load()
+    mine, other = ['Exempelkonsult i Uppsala AB', 'Skrivet här.', 'Knivsta'], ['Exempelkonsult i Uppsala AB', 'Text ur ett gammalt utkast.', 'Uppsala']
+    since = await p.ev('window.__said.length')
+    await p.choose('[data-on-click="utkast:oppna"]', 'first-version.json')
+    p.check('a draft is opened from a file where the browser has another for the same company and year: it is said that the other is set aside',
+            [re.sub(r'\d{4}-\d\d-\d\d \d\d:\d\d', 'DAY', str((await p.said(since))[1])), await p.ev(WRITTEN)],
+            ['first-version.json är öppnad. Webbläsaren hade ett annat utkast för samma bolag och år, sparat DAY. Det är undanlagt och finns kvar bland utkasten.', other])
+    await p.do('bygg:rensa')
+    both = ['Exempelkonsult i Uppsala AB, 2026-06-30 sparat DAY', 'Exempelkonsult i Uppsala AB, 2026-06-30 sparat DAY, undanlagt för ett ur en fil']
+    await p.sees('  both are on the list, and which is which', f'{KEPT}.sort()', both)
+    p.check('  for a screen reader too', await p.ev(f"__plain(document.querySelector('{ASIDE}').getAttribute('aria-label')).{DAY}"), 'Fortsätt Exempelkonsult i Uppsala AB, 2026-06-30, undanlagt, sparat DAY')
+    for words in (mine, other, mine):
+        await p.do('utkast:aterta', ASIDE)
+        await p.sees(f'Fortsätt on the one set aside brings it back, and sets the other aside: {words[1]}', WRITTEN, words)
+        await p.ev(KEEP)
+        await p.do('bygg:rensa')
+        await p.sees('  and both are still there', f'{KEPT}.sort()', both)
+
+    await p.do('utkast:aterta', ':not([data-nyckel*=":undan:"])')
+    await p.sees('a draft that has its usual place is gone on with as before', WRITTEN, mine)
+    await p.do('utkast:till-fil')
+    _, data, _ = await p.saved()
+    with open(os.path.join(FILES, 'own.json'), 'wb') as f:
+        f.write(data)
+    await p.load()
+    since = await p.ev('window.__said.length')
+    await p.choose('[data-on-click="utkast:oppna"]', 'own.json')
+    p.check('a file that says what the browser\'s own draft does sets nothing aside', [await p.said(since), await p.ev(WRITTEN), await p.ev('__drafts().length')], [['success', 'own.json är öppnad.'], mine, 2])
+    await p.ev(f"Object.keys(localStorage).filter((k) => k.includes(':undan:')).forEach((k) => localStorage.removeItem(k))")
+
+    # --- no room for both ----------------------------------------------------------------------------------------------------------------
+    await p.ev(KEEP)
+    await p.load()
+    kept = await p.ev('__drafts().map((k) => [k, localStorage.getItem(k)])')
+    await p.ev("""(() => { const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, text) { if (key.includes(':undan:')) throw new DOMException('full', 'QuotaExceededError'); set.call(this, key, text); }; })()""")
+    since = await p.ev('window.__said.length')
+    await p.choose('[data-on-click="utkast:oppna"]', 'first-version.json')
+    p.check('where there is no room for both the file is not opened, and it is said what to do',
+            [await p.said(since), await p.ev(f'[!!{UI}.book, __drafts().map((k) => [k, localStorage.getItem(k)])]')],
+            [['error', 'first-version.json är inte öppnad. Webbläsaren har redan ett annat utkast för samma bolag och år, och inte plats för båda. Spara det till en fil, ta bort det och öppna filen igen.'], [False, kept]])
+    await p.load()
+    await p.choose('[data-on-click="utkast:oppna"]', 'first-version.json')
+    await p.need(f'!!{UI}.modell', 'the draft')
+    await p.do('bygg:rensa')
+    kept = await p.ev('__drafts().map((k) => localStorage.getItem(k)).sort()')
+    await p.ev("""(() => { const set = Storage.prototype.setItem; let n = 0;
+        Storage.prototype.setItem = function (key, text) { if (key.includes(':undan:') && !n++) throw new DOMException('full', 'QuotaExceededError'); set.call(this, key, text); }; })()""")
+    since = await p.ev('window.__said.length')
+    await p.do('utkast:aterta', ASIDE)
+    p.check('  nor is one that was set aside brought back at the cost of the other', [await p.said(since), await p.ev(f'[!!{UI}.book, __drafts().map((k) => localStorage.getItem(k)).sort()]')],
+            [['error', 'Webbläsaren har inte plats för båda utkasten för det året. Ta bort ett av dem eller något annat först.'], [False, kept]])
+
+    # --- companies without a number ------------------------------------------------------------------------------------------------------
+    await p.ev('localStorage.clear()')
+    await p.load()
+    await p.read('consultant-numberless.se')
+    await p.type('#bygg-verksamhet', 'Konsulten.')
+    said = await p.read('neighbour-numberless.se')
+    p.check('two companies without a number, with the same year: the second begins from the beginning', [said, await p.ev(WRITTEN)],
+            [[['success', 'Granne i Exempelby AB är inläst. Arbetet med Exempelkonsult i Uppsala AB finns kvar bland utkasten.']], ['Granne i Exempelby AB', '', '']])
+    await p.type('#bygg-verksamhet', 'Grannen.')
+    await p.read('consultant-numberless.se')
+    p.check('  and each has a draft of its own', [await p.ev("__v('bygg-verksamhet')"), await p.ev(f'{KEEP}.length')], ['Konsulten.', 2])
+    await p.do('bygg:rensa')
+    await p.ev("""(() => { const key = __drafts().find((k) => JSON.parse(localStorage.getItem(k)).falt['bygg-verksamhet'] === 'Grannen.');
+        localStorage.setItem('kvot-arsred-utkast::2026-06-30', localStorage.getItem(key)); localStorage.removeItem(key); })()""")
+    await p.load()
+    p.check('  one kept when they shared a place is given its own', await p.ev("[__drafts().includes('kvot-arsred-utkast::2026-06-30'), __all('#utkast-lista .namn b').sort()]"),
+            [False, ['Exempelkonsult i Uppsala AB, 2026-06-30', 'Granne i Exempelby AB, 2026-06-30']])
+    await p.read('neighbour-numberless.se')
+    p.check('  where its books find it', await p.ev("__v('bygg-verksamhet')"), 'Grannen.')
+
+
+async def part_refused(p):
+    """Where the browser keeps nothing: what is written is on the page and nowhere else, and is asked about before it goes."""
+    await p.open()
+    other = ['Exempelkonsult i Uppsala AB', 'Text ur ett gammalt utkast.', 'Uppsala']
+    await p.ev("(localStorage.clear(), Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); })")
+    await p.read('newcomer.se')
+    said = await p.read('workshop.se')
+    p.check('where the browser keeps nothing another company\'s books are read without a question when nothing is the person\'s own, and no draft is promised',
+            [said, await p.ev(ASKED + '[0]')], [[['success', 'Verkstaden i Exempelstad AB är inläst.']], False])
+    await p.type('#bygg-sate', 'Exempelstad')
+    workshop = ['Verkstaden i Exempelstad AB', '', 'Exempelstad']
+    question = [True, 'Arbetet är inte sparat', 'Webbläsaren kunde inte spara det du har skrivit för Verkstaden i Exempelstad AB. Går du vidare är det borta från sidan.',
+                ['Spara till en fil och gå vidare', 'Gå vidare utan att spara', 'Avbryt'], 'Spara till en fil och gå vidare']
+    since = await p.ev('window.__said.length')
+    await p.choose('#bygg-drop', 'newcomer.se')
+    await p.sees('  but what somebody has written is asked about first, with the keyboard on the answer that loses nothing', ASKED, question)
+    p.check('  while it still stands there', await p.ev(WRITTEN), workshop)
+    await p.press('#ar-fraga-svar button:last-child')
+    await p.turn()
+    await p.sees('  Avbryt leaves all as it was', f"[document.getElementById('ar-fraga').open, {WRITTEN}]", [False, workshop])
+    await p.choose('#bygg-drop', 'newcomer.se')
+    await p.sees('  the question comes again', ASKED, question)
+    await p.key('Escape')
+    await p.turn()
+    await p.sees('  Esc is Avbryt', f"[document.getElementById('ar-fraga').open, {WRITTEN}, window.__said.length]", [False, workshop, since])
+    files = await p.ev('window.__saved.length')
+    await p.choose('#bygg-drop', 'newcomer.se')
+    await p.sees('  and again', ASKED, question)
+    await p.key('Enter')
+    name, data, _ = await p.saved(files)
+    await p.sees('  saved to a file, and gone on with: the file has what was written', WRITTEN, ['Nystartat i Exempelby AB', '', ''])
+    p.check('    under the company\'s name and year', [name, json.loads(data)['falt']['bygg-sate'] if data else None], ['arsredovisning-utkast-verkstaden-i-exempelstad-ab-2025-12-31.json', 'Exempelstad'])
+    p.check('    and nothing is said to be among the drafts', await p.settle(f'window.__said.slice({since})', lambda got: bool(got)), [['success', 'Nystartat i Exempelby AB är inläst.']])
+
+    await p.type('#bygg-sate', 'Exempelby')
+    newcomer = ['Nystartat i Exempelby AB', '', 'Exempelby']
+    for what, begin, after in (('Börja om', lambda: p.do('bygg:rensa'), ['', '', '']),
+                               ('a draft from a file', lambda: p.choose('[data-on-click="utkast:oppna"]', 'first-version.json'), other)):
+        await begin()
+        await p.sees(f'{what} asks the same', f'{ASKED}.slice(0, 2)', question[:2])
+        await (p.press('#ar-fraga-svar button:last-child') if what == 'Börja om' else p.key('Escape'))      # Esc after another answer than Avbryt
+        await p.turn()
+        await p.sees('  Avbryt leaves it' if what == 'Börja om' else '  Esc leaves it, whatever was answered the last time', f"[document.getElementById('ar-fraga').open, {WRITTEN}]", [False, newcomer])
+        if what == 'Börja om':
+            await begin()
+            await p.sees('  asked again', ASKED + '[0]', True)
+            await p.press('#ar-fraga-svar button:nth-child(2)')
+            await p.sees('  Gå vidare utan att spara goes on', f"[document.getElementById('ar-fraga').open, {WRITTEN}]", [False, after])
+            await p.read('newcomer.se')
+            await p.type('#bygg-sate', 'Exempelby')
+    await p.choose('[data-on-click="utkast:oppna"]', 'first-version.json')
+    await p.sees('  asked again', ASKED + '[0]', True)
+    await p.press('#ar-fraga-svar button:nth-child(2)')
+    await p.sees('  Gå vidare utan att spara goes on', f"[document.getElementById('ar-fraga').open, {WRITTEN}]", [False, other])
+
+    await p.load()
+    await p.ev("(localStorage.clear(), Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); })")
+    await p.read('consultant-last.se')
+    await p.type('#bygg-handelser', 'Ny kund.')
+    await p.choose('#bygg-drop', 'consultant.se')
+    await p.sees('the next year\'s books ask too, since what is the year\'s own is not taken along', f'{ASKED}.slice(0, 2)', question[:2])
+    await p.press('#ar-fraga-svar button:last-child')
+    await p.turn()
+    await p.sees('  Avbryt leaves the year', "[document.getElementById('ar-fraga').open, __v('bygg-handelser'), __v('bygg-ar-tom')]", [False, 'Ny kund.', '2025-06-30'])
+
+
+async def part_order(p):
+    """Several files at once, and files that are read slower than what is done meanwhile."""
+    await p.open()
+    opened = 'first-version.json är öppnad.'
+    writes = "[__v('bygg-verksamhet'), " + NET + '[0]]'
+    since = await p.ev('window.__said.length')
+    await p.choose('#bygg-drop', 'consultant-changed.se', 'first-version.json')
+    p.check('a draft and books chosen together: the draft is opened, and the books are read into it, whichever comes first', [await p.said(since), await p.settle(writes, ['Text ur ett gammalt utkast.', '2 224 601'])],
+            [['success', f'{opened} Siffrorna är uppdaterade. Det du har skrivit står kvar.'], ['Text ur ett gammalt utkast.', '2 224 601']])
+    for names, words in ((('first-version.json', 'wrong.json', 'workshop.se'), 'Filerna är flera utkast. Öppna ett i taget. Inget av dem är öppnat, och inga andra filer är lästa.'),
+                         (('wrong.json', 'workshop.se'), 'Filen är inte ett utkast från den här sidan. De andra filerna är inte lästa.')):
+        since = await p.ev('window.__said.length')
+        await p.choose('#bygg-drop', *names)
+        p.check(f'{" and ".join(names)}: said in words, and what was there is left', [await p.said(since), await p.ev(writes)], [['error', words], ['Text ur ett gammalt utkast.', '2 224 601']])
+
+    await p.do('bygg:rensa')
+    since = await p.ev('window.__said.length')
+    await p.choose('#bygg-drop', 'last-year.xhtml', 'last-year-differs.xhtml', 'consultant.se')
+    read = "(__t('#tidigare-resultat .ar-note-inline') || '').split(',')[0]"
+    p.check('of several reports chosen with the books one is read, and it is said which', ['Av årsredovisningarna läses last-year.xhtml, och ingen annan.' in str(await p.said(since)), await p.settle(read, 'last-year.xhtml')], [True, 'last-year.xhtml'])
+    since = await p.ev('window.__said.length')
+    await p.drop('#tidigare-drop', 'last-year-differs.xhtml', 'last-year.xhtml')
+    p.check('two reports let go over their box', [await p.said(since), await p.settle(read, 'last-year-differs.xhtml')], [['info', 'Här läses en fil i taget. Av de 2 läses last-year-differs.xhtml.'], 'last-year-differs.xhtml'])
+    since = await p.ev('window.__said.length')
+    shown = "(__facts('#file-summary')['Fil'] || '').split(' ')[0]"
+    await p.drop('#drop-zone', 'expected-workshop.xhtml', 'expected-consultant.xhtml')
+    p.check('two documents let go in part B', [await p.said(since), await p.settle(shown, 'expected-workshop.xhtml')], [['info', 'Här läses en fil i taget. Av de 2 läses expected-workshop.xhtml.'], 'expected-workshop.xhtml'])
+
+    # --- answers that come late ------------------------------------------------------------------------------------------------------------
+    report = "[__shown('#tidigare-resultat'), document.querySelectorAll('#tidigare-resultat input').length]"
+    await p.hold('last-year.xhtml', lambda: p.choose('#tidigare-drop', 'last-year.xhtml'))
+    await p.do('bygg:rensa')
+    await p.read('workshop.se')
+    await p.let('last-year.xhtml')
+    p.check('last year\'s report read to its end after another company has come: nothing of it is offered', await p.ev(report), [False, 0])
+    await p.hold('last-year.xhtml', lambda: p.choose('#tidigare-drop', 'last-year.xhtml'))
+    await p.read('consultant.se')
+    await p.let('last-year.xhtml')
+    p.check('  nor when the books are changed straight from one company\'s to another\'s', await p.ev(report), [False, 0])
+    await p.hold('last-year.xhtml', lambda: p.choose('#tidigare-drop', 'last-year.xhtml'))
+    await p.choose('#tidigare-drop', 'last-year-differs.xhtml')
+    await p.settle(read, 'last-year-differs.xhtml')
+    await p.let('last-year.xhtml')
+    p.check('  of two reports the one chosen last is the one that is offered', await p.ev(read), 'last-year-differs.xhtml')
+
+    await p.hold('expected-consultant.xhtml', lambda: p.choose('#drop-zone', 'expected-consultant.xhtml'))
+    await p.choose('#drop-zone', 'faulty.xhtml')
+    await p.settle(shown, 'faulty.xhtml')
+    await p.let('expected-consultant.xhtml')
+    p.check('in part B too the document chosen last is the one that is shown', await p.ev(shown), 'faulty.xhtml')
+    await p.hold('expected-consultant.xhtml', lambda: p.choose('#drop-zone', 'expected-consultant.xhtml'))
+    await p.do('ar:clear')
+    await p.let('expected-consultant.xhtml')
+    p.check('  and after Rensa none is', await p.ev("__shown('#file-summary')"), False)
+
+    await p.hold('consultant-changed.se', lambda: p.choose('#bygg-drop', 'consultant-changed.se'))
+    await p.choose('#bygg-drop', 'consultant.se')
+    await p.let('consultant-changed.se')
+    await p.sees('books are read in the order they came, however long each takes: the last are those that count', f'{NET}[0]', '2 214 601')
+    await p.frame()
+    p.check('  and go on counting', await p.ev(f'{NET}[0]'), '2 214 601')
+    await p.hold('newcomer.se', lambda: p.choose('#bygg-drop', 'newcomer.se'))
+    await p.do('bygg:rensa')
+    await p.let('newcomer.se')
+    p.check('books that were being read when somebody began again are not put on the empty page', await p.ev(f"[!!{UI}.book, __shown('#del-a-steg')]"), [False, False])
+    await p.hold('exempelkonsult.se', lambda: p.press('#exempel-knapp'))
+    await p.read('newcomer.se')
+    await p.let('exempelkonsult.se')
+    p.check('the example, fetched slower than one\'s own books are read, does not take their place', await p.ev(f"[{UI}.exempel, __v('bygg-foretagsnamn'), __shown('#exempel-besked')]"), [False, 'Nystartat i Exempelby AB', False])
+
+
 STATE_OF_LIST = "__shown('#utkast-ruta')"
 FOUND = "[...document.querySelectorAll('#findings > .ar-finding')].map((f) => [f.className.replace('ar-finding ar-', ''), __plain(f.querySelector('.ar-finding-title').textContent)])"
 
@@ -1086,7 +1368,7 @@ PALE = r"""(() => {
   const over = (a, b) => a.slice(0, 3).map((v, i) => v * a[3] + b[i] * (1 - a[3]));
   const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const found = new Map();
-  const texts = document.createTreeWalker(document.getElementById('arsred'), NodeFilter.SHOW_TEXT);
+  const texts = document.createTreeWalker(document.querySelector('dialog[open]') || document.getElementById('arsred'), NodeFilter.SHOW_TEXT);
   while (texts.nextNode()) {
     const e = texts.currentNode.parentElement;
     if (!texts.currentNode.data.trim() || !e.getClientRects().length || e.closest('option, script, :disabled, .ar-dold')) continue;
@@ -1136,6 +1418,15 @@ async def part_look(p):
     await p.sees('on a phone nothing is wider than the screen but what scrolls in a frame of its own', WIDE, [])
     p.check('  no field is under 16 px, so that a tap does not zoom the page', await p.ev("[...document.querySelectorAll('#arsred input:not([type=checkbox]), #arsred select, #arsred textarea')].filter((e) => e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || e.className)"), [])
     p.check('  what is pressed is no lower than a fingertip needs, or has room around it', await p.ev("[...document.querySelectorAll('#arsred .ar-btn, #arsred .ar-val button, #arsred .ar-menyval, #ar-steg a')].filter((e) => e.getClientRects().length && e.getBoundingClientRect().height < 34).map((e) => e.textContent.trim().slice(0, 30))"), [])
+    await p.ev("""void KVOT_ARSRED_SIDA.fraga('Arbetet är inte sparat', 'Webbläsaren kunde inte spara det du har skrivit för ' + 'Exempelkonsultaktiebolaget'.repeat(4) + '.',
+        [['fil', 'Spara till en fil och gå vidare'], ['ja', 'Gå vidare utan att spara'], ['', 'Avbryt']])""")
+    for theme in ('dark', 'light'):
+        await p.ev(f"document.documentElement.setAttribute('data-theme', '{theme}')")
+        await p.sees(f'  a question can be read, {theme}', PALE, [])
+    p.check('  has room on the screen, and its answers are high enough for a fingertip', await p.ev("""(() => { const e = document.getElementById('ar-fraga'), r = e.getBoundingClientRect();
+        return [r.left >= 8 && r.right <= innerWidth - 8, r.top >= 0 && r.bottom <= innerHeight, e.scrollWidth <= e.clientWidth, [...e.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 34).length]; })()"""), [True, True, True, 0])
+    await p.key('Escape')
+    await p.sees('  and is gone when it is answered', "document.getElementById('ar-fraga').open", False)
     await p.press('#ar-steg a[href="#steg-a5"]')
     await p.sees('  the row of steps moves itself along, and not the page', "(() => { const a = document.querySelector('#ar-steg [aria-current]'), r = a && a.getBoundingClientRect(); return [a && __plain(a.textContent), r && r.left >= 0 && r.right <= innerWidth, scrollX]; })()", ['A5 Underskrifter', True, 0])
 
@@ -1146,7 +1437,7 @@ WIDE = """(() => { const w = document.documentElement.clientWidth; const out = [
 
 
 PARTS = {'start': part_start, 'books': part_books, 'accounts': part_accounts, 'corrections': part_corrections, 'document': part_document,
-         'lastyear': part_lastyear, 'drafts': part_drafts, 'check': part_check, 'look': part_look}
+         'lastyear': part_lastyear, 'drafts': part_drafts, 'swaps': part_swaps, 'refused': part_refused, 'order': part_order, 'check': part_check, 'look': part_look}
 
 
 async def main():
