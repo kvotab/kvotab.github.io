@@ -416,9 +416,10 @@ body.gr-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
 .gr-unknown { display: flex; flex-direction: column; gap: 9px; padding: 11px 12px 12px; border-radius: 14px; background: var(--gul-tint); }
 .gr-unknown > p { font-weight: 600; }
 .gr-unknown .gr-row { gap: 7px; }
-.gr-unknown .gr-btn-quiet, .gr-called .gr-btn { border-color: transparent; padding-inline: 10px; color: var(--gr-text); text-decoration: underline; text-underline-offset: 3px; }
+.gr-unknown .gr-btn-quiet, :is(.gr-called, .gr-read-day) .gr-btn { border-color: transparent; padding-inline: 10px; color: var(--gr-text); text-decoration: underline; text-underline-offset: 3px; }
 .gr-called { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; }
-.gr-called .gr-btn { flex: none; margin: -4px -6px -4px 0; }
+:is(.gr-called, .gr-read-day) .gr-btn { flex: none; margin: -4px -6px -4px 0; }
+.gr-read-day .gr-btn { margin-left: auto; }
 
 /* What was eaten that day. */
 .gr-harvest { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -633,7 +634,7 @@ button.gr-each-row { width: calc(100% + 8px); cursor: pointer; touch-action: man
 .gr-season { display: flex; flex-direction: column; gap: 7px; }
 .gr-months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; }
 .gr-months i { display: flex; align-items: center; justify-content: center; min-width: 0; height: 27px; border-radius: 7px; background: var(--gr-sunk); color: var(--gr-soft); font-style: normal; font-size: .84rem; font-weight: 600; }
-.gr-months .is-fresh { background: #4f9a3f; color: #fff; }
+.gr-months .is-fresh { background: #408235; color: #fff; }
 .gr-months .is-kept { background: var(--gron-tint); color: var(--gr-text); }
 .gr-months .is-now { box-shadow: 0 0 0 2px var(--gr-paper), 0 0 0 4px var(--gr-text); }
 .gr-fact { display: flex; flex-direction: column; gap: 6px; padding: 12px 15px 14px; border-radius: 18px; background: var(--tint); }
@@ -1072,6 +1073,9 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
 }
 /* The sound can be turned on and off among the settings too, and the words of the bingo need all the room there is. */
 @media screen and (max-width: 359px) {
+  .gr-chest { gap: 5px; }
+  .gr-drawer-front { padding-inline: 2px 3px; }
+  .gr-drawer-front > span:first-child { font-size: min(.88rem, 17.6cqi); }
   #gr-sound { display: none; }
   /* A day is as wide as a finger needs, and the number of the week gives way. */
   .gr-cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -1203,7 +1207,7 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-writing { align-self: stretch; display: flex; flex-direction: column; justify-content: space-evenly; padding-bottom: calc(2 * var(--mm)); }
   .gr-writing i { height: calc(7.6 * var(--mm)); box-sizing: border-box; border-bottom: 1px solid #a8a189; }
 
-  .gr-squares { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(2.4 * var(--mm)); }
+  .gr-squares { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(2.4 * var(--mm)); }
   .gr-squares > div { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(1.5 * var(--mm)); box-sizing: border-box; height: calc(47 * var(--mm)); padding: calc(2 * var(--mm)); border: 1.5px solid #a8a189; border-radius: calc(4 * var(--mm)); text-align: center; }
   .gr-squares > .is-done { background: #dcedc6; border-color: #57a046; }
   .gr-squares b { font-size: 11.5pt; font-weight: 600; line-height: 1.15; hyphens: manual; }
@@ -1211,6 +1215,7 @@ button.gr-given-text { cursor: pointer; touch-action: manipulation; }
   .gr-pp .gr-sign .gr-pic, .gr-pp .gr-sign .gr-clover svg { width: calc(23 * var(--mm)); height: calc(23 * var(--mm)); }
   .gr-pp .gr-sign > span > svg { width: calc(23 * var(--mm)); height: auto; }
   .gr-pp .gr-pair > img { width: 48%; max-width: calc(20 * var(--mm)); height: auto; aspect-ratio: 1; }
+  .gr-pp .gr-pair > img:first-child:nth-last-child(3), .gr-pp .gr-pair > img:first-child:nth-last-child(3) ~ img { width: 39%; }
   .gr-pp .gr-pair > * + * { margin-left: calc(-4 * var(--mm)); }
   .gr-pp .gr-ball { width: calc(19 * var(--mm)); height: calc(19 * var(--mm)); }
   .gr-pp .gr-starsign svg { width: calc(21 * var(--mm)); height: calc(21 * var(--mm)); }

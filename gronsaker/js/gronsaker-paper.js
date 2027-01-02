@@ -118,7 +118,7 @@
       one('bingo', 'Veckans bingo', `Brickan för vecka ${S.week(today).week}, att kryssa i med en penna.`, () => print([bingo()]), null, !G.card(app.all, S.week(today).key).cells.length),
       one('buy', 'Inköpslista', n ? `Det ${app.you('ni', 'du')} vill prova: ${n > 4 ? `${list.slice(0, 3).join(', ')} och ${n - 3} till` : names(list)}. Och tomma rader att fylla i.` : 'Tomma rader att fylla i. Tryck på stjärnan på en fröpåse, så står den med på listan.', () => print([buy()])),
       asksBack() ? h('p', { class: 'gr-dim' }, 'Säger surfplattan att sidan har blockerats från att skriva ut? Tryck på ', h('b', { text: 'Tillåt' }), '.') : null,
-    ]);
+    ], choose);
   }
 
   root.GR_PAPER = { build: a => { app = a; }, choose, clear, print: { week: (key, m = null) => print([week(key, m)]), bingo: () => print([bingo()]), buy: () => print([buy()]) } };

@@ -1,15 +1,19 @@
 /*
-  How well the field reads what families write: 1,369 everyday sentences, each
+  How well the field reads what families write: 2,801 everyday sentences, each
   with the reading that is wanted, in sentences.json. They are messages typed
   with a thumb, speech that a phone takes down, and all that somebody did not
   eat. Seven hundred of them were written, and read twice, by others than
-  whoever built the reader; the rest were written by its builder, and read
-  again by others, who did not see what was wanted. So this says how good the
-  reader is, where test-text.js says that it does what it was made to do.
+  whoever built the reader; nearly as many were written by its builder, and read
+  again by others, who did not see what was wanted. The last fourteen
+  hundred were written by whoever mended it, and read again by nobody. The others
+  say how good the reader is; these say, like test-text.js, that it does what
+  it was made to do.
 
   The reader has been mended by means of them, so nearly all of them go right.
   What it makes of a sentence that it has never seen is another matter: of three
-  hundred such it read 266 as they were meant, nearly nine in ten.
+  hundred such, written by others, it read 266 as they were meant, nearly nine
+  in ten. Of 347 that whoever had mended it wrote afterwards it read 309 so at
+  the first reading, and 18 wrongly.
 
   Run: node gronsaker/tests/test-sentences.js            does everything go right that did before?
        node gronsaker/tests/test-sentences.js --show     and what goes wrong, and how
@@ -24,6 +28,7 @@
       q      words that have to be asked about, in small letters
       n      notes that have to come: ["potatis"]
       day    the day that is spoken of, as read() gives it
+      when   ... or what says that it was another day, and not which: "i helgen"; wherever that is not here nobody may be asked for the day
       now    those who are ticked
       calls  how somebody is called: { "barnen": "Elsa Nils", "jag": "Mamma" }
       ok     other readings that are as good
@@ -33,7 +38,7 @@
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
 const V = require('../js/gronsaker-veg.js'), T = require('../js/gronsaker-text.js');
 
-const FAMILIES = { A: ['Mamma', 'Pappa', 'Elsa', 'Nils'], B: ['Mamma', 'Eva', 'Oliver'], C: ['Sara', 'Johan', 'Maja', 'Ebba', 'Vincent'], D: ['Karin'], E: ['Mormor', 'Olle', 'Alma'], F: ['Anna-Karin', 'Lasse', 'My', 'Bo'] };
+const FAMILIES = { A: ['Mamma', 'Pappa', 'Elsa', 'Nils'], B: ['Mamma', 'Eva', 'Oliver'], C: ['Sara', 'Johan', 'Maja', 'Ebba', 'Vincent'], D: ['Karin'], E: ['Mormor', 'Olle', 'Alma'], F: ['Anna-Karin', 'Lasse', 'My', 'Bo'], G: ['Mamma Eva', 'Mamma Lisa', 'Sixten'] };
 const LIST = JSON.parse(fs.readFileSync(path.join(__dirname, 'sentences.json'), 'utf8'));
 
 /*
@@ -42,13 +47,11 @@ const LIST = JSON.parse(fs.readFileSync(path.join(__dirname, 'sentences.json'), 
   reason. A wrong reading that looks right is the worst, so those are counted.
 */
 const KNOWN = [
-  'Vi var ute i skogen och plockade svamp',          // the mushrooms are the chanterelles that come after
-  'Det serverades fisk med ärtpuré på skolan',       // only those who go to that school were served
   'mellanmål på jobbet: morot o hummus',             // of Pappa nothing is known
   'Gurkan gick hem hos alla, tomaten bara hos',      // "hos Elsa" is where one was, but for this way of saying that it was liked
   'Nils klass var på bondgård',                      // asks who "de" are
 ];
-const MOST_WRONG = 3;
+const MOST_WRONG = 1;
 
 let n = 0;
 const ok = (value, message) => { n++; assert.ok(value, message); };
@@ -74,10 +77,10 @@ function judge(it) {
     return { extra: got.filter(x => !want.includes(x)), gone: want.filter(x => !got.includes(x)), needless: asked.filter(w => !ask.includes(w)), unasked: ask.filter(w => !asked.includes(w)) };
   });
   const cost = o => o.extra.length * 9 + o.gone.length * 3 + o.unasked.length * 3 + o.needless.length, best = readings.sort((a, b) => cost(a) - cost(b))[0];
-  const day = !it.day || JSON.stringify(r.days.map(({ past, ...d }) => d)) === JSON.stringify([it.day]), notes = (it.n || []).every(id => r.notes.some(x => x.id === id));
+  const day = !it.day || JSON.stringify(r.days.map(({ past, ...d }) => d)) === JSON.stringify([it.day]), notes = (it.n || []).every(id => r.notes.some(x => x.id === id)), when = (it.when || '') === (r.days.length ? '' : r.when.join());
   // wrong: somebody has what they did not have. lost: something is missing, and nothing is said of it. asks: it is asked about. nags: all is right, but for a needless question.
-  const how = best.extra.length ? 'wrong' : best.gone.length ? (asked.length ? 'asks' : 'lost') : best.unasked.length || !day || !notes ? 'lost' : best.needless.length ? 'nags' : 'right';
-  return { how, best, got, asked, day, notes };
+  const how = best.extra.length ? 'wrong' : best.gone.length ? (asked.length ? 'asks' : 'lost') : best.unasked.length || !day || !notes || !when ? 'lost' : best.needless.length ? 'nags' : 'right';
+  return { how, best, got, asked, day, notes, when };
 }
 
 // The sentences themselves are in order.
@@ -96,7 +99,7 @@ for (const it of LIST) {
   const r = judge(it), known = KNOWN.find(k => it.t.startsWith(k));
   n++; sum[r.how]++;
   if (known) used.add(known);
-  if (r.how !== 'right' && !known) worse.push(`${r.how}: ${JSON.stringify(it.t)}  ${[r.best.extra.length ? 'too much ' + r.best.extra.join(', ') : '', r.best.gone.length ? 'missing ' + r.best.gone.join(', ') : '', r.best.needless.length ? 'asks about ' + r.best.needless.join(', ') : '', r.best.unasked.length ? 'does not ask about ' + r.best.unasked.join(', ') : '', r.day ? '' : 'another day', r.notes ? '' : 'no note'].filter(Boolean).join('; ')}`);
+  if (r.how !== 'right' && !known) worse.push(`${r.how}: ${JSON.stringify(it.t)}  ${[r.best.extra.length ? 'too much ' + r.best.extra.join(', ') : '', r.best.gone.length ? 'missing ' + r.best.gone.join(', ') : '', r.best.needless.length ? 'asks about ' + r.best.needless.join(', ') : '', r.best.unasked.length ? 'does not ask about ' + r.best.unasked.join(', ') : '', r.day ? '' : 'another day', r.when ? '' : 'asks for the day, or does not', r.notes ? '' : 'no note'].filter(Boolean).join('; ')}`);
   if (r.how === 'right' && known) better.push(known);
   if (process.argv.includes('--show') && r.how !== 'right') console.log(`${r.how.padEnd(5)} ${it.f}${it.now ? ' (' + it.now + ')' : ''} ${JSON.stringify(it.t)}\n        too much: ${r.best.extra.join(', ') || '-'}   missing: ${r.best.gone.join(', ') || '-'}   needless questions: ${r.best.needless.join(', ') || '-'}`);
 }

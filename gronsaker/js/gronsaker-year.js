@@ -131,8 +131,9 @@
   // ── Another day ──────────────────────────────────────────────────────────
 
   const BACK = 400;                    // days: as far as the arrow beside the day's name goes
-  function choose() {
-    const { all } = app, today = app.today(), far = S.plus(today, -BACK), first = [oldest(), far].sort()[0], box = h('div', { class: 'gr-choose' }), to = d => { shut('sheet'); app.setDay(d); };
+  /** act is told of the day that is pressed; without it the page goes to that day. */
+  function choose(act = app.setDay) {
+    const { all } = app, today = app.today(), far = S.plus(today, -BACK), first = [oldest(), far].sort()[0], box = h('div', { class: 'gr-choose' }), to = d => { shut('sheet'); act(d); };
     let at = S.month(app.day);
     const draw = (focus = null) => {
       const last = at.days[at.days.length - 1], show = (d, focus) => { at = S.month(d); draw(focus); say(`${MONTHS[at.month - 1]} ${at.year}`); };
@@ -141,7 +142,7 @@
       if (focus) { const b = box.querySelector(`[data-day="${focus}"]`); for (const x of box.querySelectorAll('[data-day]')) x.tabIndex = x === b ? 0 : -1; aim(b); }
     };
     draw();
-    app.sheet('Välj dag', [box, h('p', { class: 'gr-dim', text: 'De gröna dagarna har något uppskrivet.' }), app.day === today ? null : h('div', { class: 'gr-row' }, button({ icon: 'sprout', label: 'Till i dag', act: () => to(today) }))]);
+    app.sheet('Välj dag', [box, h('p', { class: 'gr-dim', text: 'De gröna dagarna har något uppskrivet.' }), app.day === today ? null : h('div', { class: 'gr-row' }, button({ icon: 'sprout', label: 'Till i dag', act: () => to(today) }))], () => choose(act));
     aim(box.querySelector('[data-day][tabindex="0"]'));
   }
 

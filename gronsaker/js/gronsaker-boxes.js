@@ -37,6 +37,22 @@
     open(d);
   }
 
+  /**
+   * Two who are called the same: of "Elsa åt gurka" it has to be asked every time which one it is. It is said under their
+   * names while they are written, and they may be called so all the same. others: names that stand somewhere else.
+   */
+  function namesakes(list, others = []) {
+    const line = h('p', { class: 'gr-dim gr-namesakes', hidden: true }), look = aloud => {
+      const all = [...others, ...[...list.querySelectorAll('input')].map(f => S.tidy(f.value, 20))].filter(Boolean), two = all.find((n, i) => all.slice(0, i).some(x => fold(x) === fold(n))), text = two ? `Två heter ${two}. Med en bokstav till på den ena, som ${two} B, går de att skilja åt.` : '';
+      if (text === line.textContent) return;
+      line.textContent = text; line.hidden = !text;
+      if (aloud && text) say(text);
+    };
+    for (const on of ['input', 'change']) list.addEventListener(on, () => look(true));
+    look(false);
+    return line;
+  }
+
   // ── The first time ───────────────────────────────────────────────────────
 
   /**
@@ -99,7 +115,7 @@
     $('hello-body').replaceChildren(...[cast, h('h2', { text: 'Hur många sorter äter ni?' }),
       h('p', { text: 'Grönsaker, frukt, bär, nötter och frön: tryck på det ni har ätit, så växer det i landet. En av er kan skriva upp för hela familjen.' }), kept,
       h('div', { class: 'gr-row gr-hello-look' }, button({ icon: 'look', label: 'Titta på ett exempel', small: true, act: () => app.example(true) })), home, other,
-      h('form', { class: 'gr-form', on: { submit: e => e.preventDefault() } }, h('h3', { text: 'Vilka är ni?' }), list, h('div', { class: 'gr-row' }, more),
+      h('form', { class: 'gr-form', on: { submit: e => e.preventDefault() } }, h('h3', { text: 'Vilka är ni?' }), list, namesakes(list), h('div', { class: 'gr-row' }, more),
         h('div', { class: 'gr-hello-off', role: 'group', 'aria-labelledby': 'gr-hello-off' }, h('p', { id: 'gr-hello-off', text: 'Är någon allergisk, eller under fem år? Tryck bort det som inte ska vara med.' }), h('div', { class: 'gr-row' }, V.WHOLE.slice(0, 2).map(choice))),
         h('div', { class: 'gr-row gr-hello-go' }, go, button({ label: 'Läs in en sparad fil', quiet: true, act: () => $('file').click() })))].filter(Boolean));
     way(); app.phones.refresh(); root.GR_KEEP.rescue();
@@ -242,12 +258,12 @@
     if (!app.all.family.length) return;
     draw = () => {
       waits = false;
-      const { all, trial } = app, single = all.off.map(id => S.veg(all, id)).filter(Boolean), another = button({ icon: 'plus', label: 'En till i familjen', small: true, act: () => addOne(draw) });
+      const { all, trial } = app, single = all.off.map(id => S.veg(all, id)).filter(Boolean), another = button({ icon: 'plus', label: 'En till i familjen', small: true, act: () => addOne(draw) }), members = h('div', { class: 'gr-members' }, all.family.map(m => memberRow(m, draw)));
       another.dataset.k = 'another';
       older = button({ icon: 'clock', label: 'Tidigare kopior', small: true, act: () => root.GR_KEEP.copies() }); older.hidden = !any;
       const kids = [
         h('div', { class: 'gr-parts', role: 'group', 'aria-label': 'Gå till' }, PARTS.filter(([id]) => !trial || !['phones', 'kept'].includes(id)).map(([id, name]) => h('button', { type: 'button', class: 'gr-chip', 'data-k': 'part-' + id, ...(id === 'phones' ? { 'data-family-if': true, hidden: true } : {}), on: { click: () => goTo(id, true) } }, name))),
-        h('h3', { 'data-part': 'family', text: 'Familjen' }), ...per(), h('div', { class: 'gr-members' }, all.family.map(m => memberRow(m, draw))),
+        h('h3', { 'data-part': 'family', text: 'Familjen' }), ...per(), members, namesakes(members),
         all.family.length < S.MOST.family ? h('div', { class: 'gr-row' }, another) : null,
         h('h3', { 'data-part': 'off', text: 'Allergi? Välj vad som ska vara med' }),
         h('p', { class: 'gr-dim', text: 'Det som är avstängt föreslås aldrig och ligger inte framme. Det går ändå att skriva upp. Gäller det en enda sort, öppna dess fröpåse.' }),
@@ -319,7 +335,9 @@
     field.addEventListener('input', say); field.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); done(); } });
     field.value = who;
     dress(); say();
-    app.sheet('En till i familjen', [h('label', { for: 'gr-new-who', class: 'gr-label', text: 'Vem är det?' }), h('div', { class: 'gr-member' }, face, field), h('div', { class: 'gr-dialog-foot' }, go)]);
+    const row = h('div', { class: 'gr-member' }, face, field);
+    // (Whoever adds themselves by a name that is there is the one who has it.)
+    app.sheet('En till i familjen', [h('label', { for: 'gr-new-who', class: 'gr-label', text: 'Vem är det?' }), row, who ? null : namesakes(row, app.all.family.map(m => m.name)), h('div', { class: 'gr-dialog-foot' }, go)]);
     if (!who) field.focus();
   }
 

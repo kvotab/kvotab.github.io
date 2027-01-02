@@ -115,7 +115,7 @@
 
     ['broccoli', 'Broccoli', 'kal', 'gron', 3, 'broccolin brocoli broccolli broccolibukett broccolibuketter broccolisoppa broccolini sparrisbroccoli bellaverde'],
     ['blomkal', 'Blomkål', 'kal', 'vit', 3, 'blomkålen blomkålsbukett blomkålsbuketter blomkålssoppa blomkålsgratäng blomkålsris'],
-    ['vitkal', 'Vitkål', 'kal', 'vit', 3, 'vitkålen kål kålen vitkålssallad pizzasallad pizzasalladen coleslaw surkål surkålen kåldolmar kålpudding'],
+    ['vitkal', 'Vitkål', 'kal', 'vit', 3, 'vitkålen kål kålen vitkålssallad pizzasallad pizzasalladen coleslaw surkål surkålen kåldolme kåldolmen kåldolmar kåldolmarna kålpudding'],
     ['rodkal', 'Rödkål', 'kal', 'lila', 3, 'rödkålen rödkålssallad'],
     ['gronkal', 'Grönkål', 'kal', 'gron', 2, 'grönkålen långkål långkålen grönkålschips grönkålssoppa grönkålssallad'],
     ['svartkal', 'Svartkål', 'kal', 'gron', 1, 'svartkålen palmkål'],
@@ -189,7 +189,7 @@
     ['litchi', 'Litchi', 'sydfrukt', 'vit', 1, 'litchin litchier litchis litchiplommon lychee lychees'],
     ['kaki', 'Kaki', 'sydfrukt', 'gul', 2, 'kakin kakifrukt kakifrukter kakiplommon persimon persimonen persimoner sharon sharonfrukt sharonfrukter'],
     ['physalis', 'Physalis', 'sydfrukt', 'gul', 2, 'physalisen fysalis kapkrusbär'],
-    ['drakfrukt', 'Drak\u00ADfrukt', 'sydfrukt', 'rod', 1, 'drakfrukten drakfrukter pitahaya pitaya'],
+    ['drakfrukt', 'Drak\u00ADfrukt', 'sydfrukt', 'rod', 1, 'drakfrukten drakfrukter pitahaya pitaya dragonfruit'],
     ['stjarnfrukt', 'Stjärn\u00ADfrukt', 'sydfrukt', 'gul', 1, 'stjärnfrukten stjärnfrukter carambola karambola'],
 
     ['blabar', 'Blåbär', 'skogsbar', 'lila', 3, 'blåbäret blåbären blåbärspaj blåbärspajen blåbärssoppa blåbärssoppan'],
@@ -203,8 +203,8 @@
 
     ['jordgubbar', 'Jord\u00ADgubbar', 'tradgardsbar', 'rod', 3, 'jordgubbe jordgubben jordgubbarna'],
     ['korsbar', 'Körsbär', 'tradgardsbar', 'rod', 2, 'körsbäret körsbären bigarrå bigarråer moreller klarbär surkörsbär'],
-    ['svartavinbar', 'Svarta vinbär', 'tradgardsbar', 'lila', 2, 'svart_vinbär svarta_vinbären'],
-    ['rodavinbar', 'Röda vinbär', 'tradgardsbar', 'rod', 2, 'rött_vinbär röda_vinbären vita_vinbär'],
+    ['svartavinbar', 'Svarta vinbär', 'tradgardsbar', 'lila', 2, 'svart_vinbär svarta_vinbären svartvinbär svartvinbären'],
+    ['rodavinbar', 'Röda vinbär', 'tradgardsbar', 'rod', 2, 'rött_vinbär röda_vinbären rödvinbär rödvinbären vita_vinbär vitvinbär'],
     ['krusbar', 'Krusbär', 'tradgardsbar', 'gron', 2, 'krusbäret krusbären'],
     ['havtorn', 'Havtorn', 'tradgardsbar', 'gul', 1, 'havtornet havtornen havtornsbär'],
     ['aronia', 'Aronia', 'tradgardsbar', 'lila', 1, 'aronian aroniabär aroniabären'],

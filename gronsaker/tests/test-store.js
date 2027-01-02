@@ -38,7 +38,18 @@ const same = (what, a, b) => { checks++; assert.deepStrictEqual(a, b, what); };
   const on = (date, month, now = f) => S.meant({ date, ...(month && { month }) }, now);
   same('a date: the last time it was that day, which may be today', [on(23, 12), on(25, 12), on(26, 12), on(1, 1), on(31, 10)], ['2026-12-23', '2026-12-25', '2025-12-26', '2026-01-01', '2026-10-31']);
   same('without a month: this month or the one before that has it', [on(23), on(25), on(26), on(31), on(30, 0, '2027-03-05'), on(31, 0, '2026-07-01')], ['2026-12-23', '2026-12-25', '2026-11-26', '2026-10-31', '2027-01-30', '2026-05-31']);
-  same('a leap day is some years back, and what is no day is today', [on(29, 2), on(29, 2, '2028-03-01'), on(31, 2), on(45, 12)], ['2024-02-29', '2028-02-29', f, f]);
+  same('a leap day is some years back, and what is no day is none', [on(29, 2), on(29, 2, '2028-03-01'), on(31, 2), on(45, 12)], ['2024-02-29', '2028-02-29', null, null]);
+  const n = '2027-01-02', at = (d, now = n) => S.meant(d, now);
+  same('a year that is said is that one, and a day to come is none', [at({ date: 31, month: 12, year: 2025 }), at({ date: 2, month: 1, year: 2027 }), at({ date: 3, month: 1, year: 2027 }), at({ date: 29, month: 2, year: 2026 })], ['2025-12-31', '2027-01-02', null, null]);
+  same('a day of the week before this one', [at({ weekday: 1, week: 1 }), at({ weekday: 5, week: 1 }), at({ weekday: 6, week: 1 }, '2027-01-04')], ['2026-12-22', '2026-12-26', '2027-01-03']);
+  same('the day before and after', [at({ date: 31, month: 12, plus: -1 }), at({ date: 31, month: 12, plus: 1 }), at({ weekday: 5, past: true, plus: 1 }), at({ back: 0, plus: 1 }), at({ date: 2, month: 1, plus: 1 })], ['2026-12-30', '2027-01-01', '2026-12-27', null, '2026-01-03']);
+  // Easter as the almanac has it, and what goes by it.
+  same('Easter Sunday', [2000, 2008, 2019, 2024, 2025, 2026, 2027, 2028, 2038, 2049, 2076].map(y => at({ easter: 0 }, `${y}-12-31`)), ['2000-04-23', '2008-03-23', '2019-04-21', '2024-03-31', '2025-04-20', '2026-04-05', '2027-03-28', '2028-04-16', '2038-04-25', '2049-04-18', '2076-04-19']);
+  for (let y = 2000; y < 2099; y++) { const e = at({ easter: 0 }, `${y}-12-31`); ok('Easter is a Sunday from 22 March to 25 April', S.weekday(e) === 6 && e >= `${y}-03-22` && e <= `${y}-04-25`, e); }
+  same('before it has been, it was last year', [at({ easter: -2 }), at({ easter: -2 }, '2027-03-25'), at({ easter: -2 }, '2027-03-26'), at({ easter: 39 }, '2027-05-06'), at({ easter: -47 }, '2027-02-09')], ['2026-04-03', '2026-04-03', '2027-03-26', '2027-05-06', '2027-02-09']);
+  same('the first Friday from the 19th of June, the Sundays of Advent, Mother\'s Day, All Saints\'', [at({ weekday: 4, date: 19, month: 6 }), at({ weekday: 4, date: 19, month: 6 }, '2027-07-01'), at({ weekday: 6, date: 27, month: 11 }), at({ weekday: 6, date: 18, month: 12 }), at({ weekday: 6, date: 25, month: 5 }), at({ weekday: 5, date: 31, month: 10 })], ['2026-06-19', '2027-06-25', '2026-11-29', '2026-12-20', '2026-05-31', '2026-10-31']);
+  same('whichever was last', [at({ date: 26, month: 12, or: { easter: 1 } }), at({ date: 26, month: 12, or: { easter: 1 } }, '2027-03-29'), at({ date: 5, month: 1, or: { date: 1, month: 5 } }, '2027-01-08'), at({ date: 5, month: 1, or: { date: 1, month: 5 } }, '2027-05-02')], ['2026-12-26', '2027-03-29', '2027-01-05', '2027-05-01']);
+  same('what may be a time is a day only when it was lately', [at({ date: 23, month: 12, maybe: true }), at({ date: 20, month: 12, maybe: true }), at({ date: 19, month: 12, maybe: true }), at({ date: 12, month: 10, maybe: true })], ['2026-12-23', '2026-12-20', null, null]);
   same('what is a day and what is not', ['2026-12-25', '2026-02-29', '2028-02-29', '2026-13-01', '2026-1-1', 'x', null, 20261225, '2026-04-31'].map(S.isDay), [true, false, true, false, false, false, false, false, false]);
 }
 
@@ -243,6 +254,18 @@ const family = () => { const a = S.fresh(); a.family = [{ id: 'ma', name: 'Mamma
   same('those who have no room are told of', S.crowded(six, eight).map(x => x.id), ['bb4', 'bb5']);
   same('and are the ones who do not come', S.merge(six, eight).family.map(x => x.id), ['aa0', 'aa1', 'aa2', 'aa3', 'aa4', 'aa5', 'bb0', 'bb1', 'bb2', 'bb3']);
   same('nobody has to stand back where there is room', S.crowded(a, b), []);
+
+  // Two who are called the same are two: by what they are called inside on the same phone, and one by one on another.
+  const elsas = (...ids) => { const s = S.fresh(); s.family = ids.map((id, i) => ({ id, name: ['Elsa', 'elsa', 'Mamma'][i], animal: ['rav', 'kanin', 'uggla'][i], goal: 5 })); return s; }, had = s => s.family.map(m => `${m.id} ${Object.values(s.days).flatMap(d => d[m.id] || []).sort().join('+')}`);
+  const one = elsas('e1', 'e2', 'm1'), other = elsas('x1', 'x2'), third = elsas('x1');
+  for (const [id, veg] of [['e1', 'gurka'], ['e2', 'tomat'], ['m1', 'morot']]) S.put(one, '2027-01-01', id, veg);
+  same('read in again where it came from, each is still herself', had(S.merge(one, JSON.parse(JSON.stringify(one)))), ['e1 gurka', 'e2 tomat', 'm1 morot']);
+  same('and the other way round in the file', had(S.merge(one, { ...JSON.parse(JSON.stringify(one)), family: one.family.slice().reverse() })), ['e1 gurka', 'e2 tomat', 'm1 morot']);
+  same('on another phone with two of that name they are those two', had(S.merge(other, one)), ['x1 gurka', 'x2 tomat', 'm1 morot']);
+  same('on one with one of them the other comes along', had(S.merge(third, one)), ['x1 gurka', 'e2 tomat', 'm1 morot']);
+  same('nothing is lacking then', [S.beyond(one, S.merge(other, one)), S.beyond(one, S.merge(third, one)), S.beyond(one, third).who], [{ who: [], days: 0 }, { who: [], days: 0 }, ['elsa', 'Mamma']]);
+  const nine = S.fresh(); nine.family = [...many(8, 'aa'), { id: 'x1', name: 'Elsa', animal: 'rav', goal: 5 }];
+  same('the second of them has to have room too', S.crowded(nine, one).map(m => m.id), ['m1']);
   const full = kind => { const f = S.fresh(); f.family = [{ id: 'm1', name: 'A', animal: 'rav', goal: 5 }]; f.own = Array.from({ length: S.MOST.own }, (_, i) => ({ id: kind + 'e' + i, name: kind + i, colour: 'gron', kind: 'gront' })); f.dishes = Array.from({ length: S.MOST.dishes }, (_, i) => ({ id: kind + 'r' + i, name: kind + i, veg: ['gurka'] })); f.wish = f.own.map(o => o.id); return f; }, both = S.merge(full('x'), full('y'));
   same('what both have made of their own is all there', [both.own.length, both.dishes.length, both.wish.length], [S.MOST.own * 2, S.MOST.dishes * 2, S.MOST.own * 2]);
   same('and stays there', S.sound(JSON.parse(JSON.stringify(both))), both);

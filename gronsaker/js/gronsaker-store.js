@@ -63,23 +63,43 @@
   /** Monday first, as in Sweden. */
   const weekday = key => (dateOf(key).getDay() + 6) % 7;
   const monday = key => plus(key, -weekday(key));
+  /** Easter Sunday of a year: the first Sunday after the full moon that comes on or after the 21st of March, by the church's reckoning. */
+  function easter(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+    return `${y}-${two(Math.floor(n / 31))}-${two(n % 31 + 1)}`;
+  }
+  const MAYBE = 14;                    // days: so lately it was, if "12.10" is a date and not ten past twelve
   /**
-   * The day that is spoken of: { back: 1 } is yesterday, { weekday: 0 } the last
-   * Monday, today if it is one unless past says that it is not, and { date: 23,
-   * month: 12 } the last time it was the 23rd of December; without a month the
-   * last time it was the 23rd.
+   * The day that is spoken of, as read() of gronsaker-text.js gives it:
+   *   { back: 1 }                     yesterday
+   *   { weekday: 0 }                  the last Monday, today if it is one unless
+   *                                   past says that it is not; week: 1, the one
+   *                                   in the week before this
+   *   { date: 23, month: 12 }         the last time it was the 23rd of December;
+   *                                   without a month the last time it was the 23rd,
+   *                                   with a year that one and no other
+   *   { weekday: 4, date: 19, month: 6 }   the first Friday from the 19th of June on
+   *   { easter: -2 }                  two days before Easter Sunday
+   * with plus: so many days later; or: this other one if that was later; and
+   * maybe: only if it was lately, for it may be no day at all. null when there has
+   * been no such day.
    */
   function meant(d, now = today()) {
-    if (d.back !== undefined) return plus(now, -d.back);
-    if (d.date !== undefined) {
-      const [y, m] = now.split('-').map(Number);
-      for (let n = 0; n < (d.month ? 9 : 12); n++) {
-        const at = d.month ? [y - n, d.month] : [y - (n >= m ? 1 : 0), (m - n + 11) % 12 + 1], key = `${at[0]}-${two(at[1])}-${two(d.date)}`;
-        if (isDay(key) && key <= now) return key;
-      }
-      return now;
+    if (d.or) { const { or, ...one } = d; return [meant(one, now), meant(or, now)].filter(Boolean).sort().pop() || null; }
+    const by = d.plus || 0, past = key => (key && plus(key, by) <= now ? plus(key, by) : null);
+    if (d.back !== undefined) return past(plus(now, -d.back));
+    if (d.date === undefined && d.easter === undefined) return past(d.week ? plus(monday(now), d.weekday - 7 * d.week) : plus(now, -((weekday(now) - d.weekday + 7) % 7 || (d.past ? 7 : 0))));
+    const [y, m] = now.split('-').map(Number), day = (year, month) => {
+      if (d.easter !== undefined) return plus(easter(year), d.easter);
+      const key = `${year}-${two(month)}-${two(d.date)}`;
+      return !isDay(key) ? null : d.weekday === undefined ? key : plus(key, (d.weekday - weekday(key) + 7) % 7);
+    };
+    if (d.year) return past(day(d.year, d.month));
+    for (let n = 0; n < (d.month || d.easter !== undefined ? 9 : 12); n++) {
+      const key = past(d.month || d.easter !== undefined ? day(y - n, d.month) : day(y - (n >= m ? 1 : 0), (m - n + 11) % 12 + 1));
+      if (key) return d.maybe && key <= plus(now, -MAYBE) ? null : key;
     }
-    return plus(now, -((weekday(now) - d.weekday + 7) % 7 || (d.past ? 7 : 0)));
+    return null;
   }
   /** The week a day is in: { key: '2026-W52', year, week, days: seven days from Monday }. */
   function week(key) {
@@ -313,10 +333,17 @@
     return all.family.length ? { all } : { error: 'Filen innehåller ingen familj.' };
   }
   const same = s => s.toLowerCase();
-  /** Somebody of a file, among those who are here. */
-  const known = (family, m) => family.find(o => o.id === m.id) || family.find(o => same(o.name) === same(m.name));
+  /** Who is who: for each of a file the one that they are here, by the id or else by the name. Nobody is two of them, though two in the family may be called the same. */
+  function known(here, read) {
+    const who = new Map(), free = new Set(here);
+    for (const like of [(o, m) => o.id === m.id, (o, m) => same(o.name) === same(m.name)]) for (const m of read) {
+      const at = !who.has(m.id) && [...free].find(o => like(o, m));
+      if (at) { who.set(m.id, at.id); free.delete(at); }
+    }
+    return who;
+  }
   /** Those of a file for whom there is no room in the family that is here. */
-  const crowded = (mine, read) => read.family.filter(m => !known(mine.family, m)).slice(Math.max(0, MOST.family - mine.family.length));
+  const crowded = (mine, read) => { const who = known(mine.family, read.family); return read.family.filter(m => !who.has(m.id)).slice(Math.max(0, MOST.family - mine.family.length)); };
   /**
    * What was read from a file, put together with what is here. Somebody who is
    * in both places keeps the name and the animal they have here, and has eaten
@@ -326,12 +353,8 @@
    * are by the day or by the week as they are here.
    */
   function merge(mine, read) {
-    const out = sound(JSON.parse(JSON.stringify(mine))), who = {}, what = {}, dish = {}, left = crowded(mine, read);
-    for (const m of read.family) {
-      const at = known(out.family, m);
-      if (at) who[m.id] = at.id;
-      else if (!left.includes(m)) { out.family.push({ ...m }); who[m.id] = m.id; }
-    }
+    const out = sound(JSON.parse(JSON.stringify(mine))), who = Object.fromEntries(known(out.family, read.family)), what = {}, dish = {}, left = crowded(mine, read);
+    for (const m of read.family) if (!who[m.id] && !left.includes(m)) { out.family.push({ ...m }); who[m.id] = m.id; }
     for (const o of read.own) {
       const at = out.own.find(x => x.id === o.id) || out.own.find(x => same(x.name) === same(o.name));
       if (at) what[o.id] = at.id; else if (out.own.length < HOLDS.own) { out.own.push({ ...o }); what[o.id] = o.id; }
@@ -364,8 +387,7 @@
   }
   /** What one store has and another has not: { who: their names, days: on how many days there is something noted that the other lacks }. */
   function beyond(all, other) {
-    const who = {}, what = {};
-    for (const m of all.family) { const at = known(other.family, m); if (at) who[m.id] = at.id; }
+    const who = Object.fromEntries(known(other.family, all.family)), what = {};
     for (const o of all.own) { const at = other.own.find(x => x.id === o.id) || other.own.find(x => same(x.name) === same(o.name)); if (at) what[o.id] = at.id; }
     const lacks = (day, m, list) => !who[m] || list.some(id => !has(other, day, who[m], what[id] || id));
     return { who: all.family.filter(m => !who[m.id]).map(m => m.name), days: Object.keys(all.days).filter(day => Object.entries(all.days[day]).some(([m, list]) => lacks(day, m, list))).length };

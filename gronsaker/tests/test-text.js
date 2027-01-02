@@ -1,8 +1,7 @@
 /*
   The field that takes a search, a list or whole sentences: which sorts are
   meant, and who ate them. By what rules a sentence is read is told in
-  SENTENCES.md; more than thirteen hundred of them are read by
-  test-sentences.js.
+  SENTENCES.md; more than two thousand are read by test-sentences.js.
   Run: node gronsaker/tests/test-text.js
 */
 'use strict';
@@ -232,9 +231,50 @@ says('Nils åt tomat, Elsa med sin kompis åt gurka', 'tomat:N gurka:E');
   says('gurka till Anna', '¿anna', near);
 }
 
+// ── Two of one name, and one letter for a name ──────────────────────────────
+{
+  const asks = (text, family, calls = {}) => T.read(text, { family, calls }).unknown.map(u => [u.word, u.among ? 'among' : u.of ? 'of' : '', (u.among || u.of || []).join('')]);
+  const two = [{ id: 'E', name: 'Elsa' }, { id: 'F', name: 'Elsa' }, { id: 'M', name: 'Mamma' }, { id: 'N', name: 'Nils' }];
+  // Two of them are called Elsa: nobody gets it until it is said which one, and that is asked again the next time.
+  for (const [text, want] of [['Elsa åt gurka', ''], ['Elsa: gurka, Nils: majs', 'majs:N'], ['gurka till Elsa', ''], ['Elsas lunch: gurka', ''], ['Alla åt gurka utom Elsa', 'gurka:EFMN'], ['mamma åt gurka och Elsa majs', 'gurka:M']]) { says(text, (want + ' ¿elsa').trim(), two); same(`which one: ${text}`, asks(text, two), [['elsa', 'among', 'EF']]); }
+  says('Alla åt gurka utom Elsa', 'gurka:EMN', two, { calls: { elsa: ['F'] } });
+  says('Elsa åt gurka', 'gurka:F', two, { calls: { elsa: ['F'] } });
+  for (const text of ['Nils åt Elsas gurka', 'Nils åt gurka hos Elsa']) { says(text, 'gurka:N', two); }
+  // "Elsa A" and "Elsa B" can be told apart, and "Elsa" is one of them; where one is called only Elsa it is she.
+  const ab = [{ id: 'A', name: 'Elsa A' }, { id: 'B', name: 'Elsa B' }, { id: 'N', name: 'Nils' }], ob = [{ id: 'E', name: 'Elsa' }, { id: 'B', name: 'Elsa B' }, { id: 'N', name: 'Nils' }];
+  says('elsa b: gurka, elsa a: majs', 'gurka:B majs:A', ab); says('Alla åt gurka utom Elsa B', 'gurka:AN', ab); says('Elsa B:s gurka åt Nils', 'gurka:N', ab);
+  same('Elsa is one of them', asks('Elsa åt gurka', ab), [['elsa', 'among', 'AB']]);
+  says('Elsa åt gurka och Elsa B majs', 'gurka:E majs:B', ob);
+  // Two mothers, and somebody's mother by name: in the family it is her whole name.
+  const mothers = [{ id: 'E', name: 'Mamma Eva' }, { id: 'L', name: 'Mamma Lisa' }, { id: 'S', name: 'Sixten' }];
+  says('Mamma Eva åt gurka, mamma Lisa majs', 'gurka:E majs:L', mothers); says('Sixten åt gurka men inte mamma Eva', 'gurka:S', mothers); says('mamma Lisa lagade ärtsoppa till Sixten', 'arter:S', mothers);
+  same('mamma is one of the two', asks('Mamma åt gurka', mothers), [['mamma', 'among', 'EL']]);
+  // "Vi två" are some of the family, and others the next time: it is asked in every text, unless it can be seen who they are.
+  const some = (text, o = {}) => { const r = T.read(text, { family: FAMILY, ...o }); return [r.list.map(x => x.id + ':' + x.who.join('')).join(' '), ...r.unknown.map(u => [u.word, !!u.many, !!u.anew].join())]; };
+  for (const w of ['Vi två', 'vi tre', 'Vi båda']) same(w, some(`${w} åt gurka`), ['', `${w.toLowerCase()},true,true`]);
+  same('two of whom two are ticked', some('Vi två åt gurka', { now: ['E', 'N'] }), ['gurka:EN']);
+  same('two who have just been named', some('Elsa och jag åkte till stan, vi två åt gurka', { calls: { jag: ['M'] } }), ['gurka:ME']);
+  for (const t of ['Idag åt vi två gurkor', 'Vi fyra åt gurka']) same(t, some(t), ['gurka:MPEN']);
+  same('whoever else is asked about is asked once', some('Alva åt gurka'), ['', 'alva,false,false']);
+  says('Mormor Anna åt gurka och Olle majs', 'gurka:A majs:O', [{ id: 'A', name: 'Mormor Anna' }, { id: 'O', name: 'Olle' }]);
+  says('nya potatisar och gurka', 'gurka:ON !potatis', [{ id: 'O', name: 'Nya Olle' }, { id: 'N', name: 'Nya Nora' }]);      // no name of theirs is a word one says
+
+  // One letter: the one whose name begins with it. Where there are two it is asked once, and then remembered.
+  const ee = [{ id: 'E', name: 'Elsa' }, { id: 'B', name: 'Ebba' }, { id: 'N', name: 'Nils' }];
+  says('E: gurka, N: majs', 'gurka:E majs:N'); says('gurka (E o N)', 'gurka:EN'); says('M och P åt gurka', 'gurka:MP');
+  same('E may be two of them', asks('E: gurka, N: majs', ee), [['e', 'of', 'EB']]);
+  says('E: gurka, N: majs', 'majs:N ¿e', ee); says('E: gurka, N: majs', 'gurka:B majs:N', ee, { calls: { e: ['B'] } });
+  same('and it is told who it was', T.read('E: gurka', { family: ee, calls: { e: ['B'] } }).called, [{ word: 'e', who: ['B'] }]);
+  same('K is nobody here', asks('K: gurka, E: majs', FAMILY), [['k', '', '']]);
+  // A letter that is a word, or a part of one, is no name.
+  for (const [text, want] of [['Macka m gurka', 'gurka:MPEN'], ['MACKA M GURKA', 'gurka:MPEN'], ['gurka o tomat', 'gurka:MPEN tomat:MPEN'], ['I skolan åt Elsa gurka', 'gurka:E'], ['Elsa åt C-vitamin och en apelsin', 'apelsin:E'], ['Nils fick vitamin E och en banan', 'banan:N'], ['Nils e sjuk. Elsa åt gurka', 'gurka:E'], ['GURKA E GOTT', 'gurka:MPEN'], ['Elsa åt 2 st gurkor à 50 g', 'gurka:E']]) says(text, want);
+  // (For one who is alone every letter is a letter.)
+  says('K: gurka', 'gurka:K', [{ id: 'K', name: 'Karin' }]); says('E: gurka', 'gurka:K', [{ id: 'K', name: 'Karin' }]);
+}
+
 // ── The day ─────────────────────────────────────────────────────────────────
 {
-  const days = (text, family = FAMILY) => T.read(text, { family }).days;
+  const days = (text, family = FAMILY) => T.read(text, { family }).days, each = list => list.map(t => days(t)), when = text => T.read(text, { family: FAMILY }).when;
   same('yesterday, in one word or two', ['I går åt Elsa broccoli', 'igår åt Elsa broccoli', 'Elsa åt broccoli i går kväll'].map(t => days(t)), [[{ back: 1 }], [{ back: 1 }], [{ back: 1 }]]);
   same('the day before that', [days('i förrgår åt vi majs'), days('Förrgår: majs')], [[{ back: 2 }], [{ back: 2 }]]);
   same('today', [days('Idag åt vi majs'), days('vi åt majs i kväll'), days('majs i dag'), days('i morse åt Elsa gurka')], [[{ back: 0 }], [{ back: 0 }], [{ back: 0 }], [{ back: 0 }]]);
@@ -245,6 +285,29 @@ says('Nils åt tomat, Elsa med sin kompis åt gurka', 'tomat:N gurka:E');
   same('a date without the month', [days('Gurka den 23'), days('Den 23: gurka'), days('Den 23 åt vi gurka')], [[{ date: 23 }], [{ date: 23 }], [{ date: 23 }]]);
   same('what was the same yesterday is told of today', days('Alla åt gurka, samma som igår'), []);
   same('no day', [days('Elsa åt gurka från i går'), days('gurka från igår'), days('en dag åt vi gurka'), days('vi går och äter gurka'), days('constructor åt gurka')], [[], [], [], [], []]);
+  // As it is said and typed: with the time of day in the same word, without an ending, with a slip of the finger.
+  same('yesterday and before', each(['igårkväll åt vi gurka', 'i gårkväll: gurka', 'i förgår åt vi gurka', 'i förrigår gurka', 'i förrförrgår åt vi gurka']), [[{ back: 1 }], [{ back: 1 }], [{ back: 2 }], [{ back: 2 }], [{ back: 3 }]]);
+  same('a day of the week with its evening', each(['i fredagskväll åt vi gurka', 'fredagkväll gurka', 'i söndagsmorse åt Elsa gurka', 'fredagsmys: gurka', 'Lördagens lunch: gurka']), [[{ weekday: 4, past: true }], [{ weekday: 4 }], [{ weekday: 6, past: true }], [{ weekday: 4 }], [{ weekday: 5 }]]);
+  same('and as it is typed in a hurry', each(['i lördas åt vi gurka', 'på lördan åt vi gurka', 'i lördgas åt vi gurka', 'torsdgas: gurka', 'To: gurka', 'Må: gurka', 'torsd gurka']), [[{ weekday: 5, past: true }], [{ weekday: 5 }], [{ weekday: 5, past: true }], [{ weekday: 3 }], [{ weekday: 3 }], [{ weekday: 0 }], [{ weekday: 3 }]]);
+  same('the week before this one', each(['i tisdags förra veckan åt vi gurka', 'förra veckan på tisdagen åt vi gurka', 'förra fredagen åt vi gurka']), [[{ weekday: 1, week: 1 }], [{ weekday: 1, week: 1 }], [{ weekday: 4, past: true }]]);
+  const xmas = { date: 26, month: 12 }, eve = { date: 31, month: 12 };
+  same('days with a name', each(['På annandag jul åt vi rödkål', 'Annandag jul: rödkål', 'På annandagen åt vi rödkål', 'På juldan åt vi gurka', 'på nyårsdan: gurka', 'på nyårsaftonen åt vi gurka', 'nyårsaftonskvällen åt vi gurka', 'Nyårsafton gurka']), [[xmas], [xmas], [{ ...xmas, or: { easter: 1 } }], [{ date: 25, month: 12 }], [{ date: 1, month: 1 }], [eve], [eve], [eve]]);
+  same('also those that move', each(['På långfredagen åt vi gurka', 'annandag påsk: gurka', 'på midsommarafton åt vi jordgubbar', 'på mors dag fick mamma jordgubbar', 'första advent: gurka', 'alla hjärtans dag: jordgubbar']), [[{ easter: -2 }], [{ easter: 1 }], [{ weekday: 4, date: 19, month: 6 }], [{ weekday: 6, date: 25, month: 5 }], [{ weekday: 6, date: 27, month: 11 }], [{ date: 14, month: 2 }]]);
+  same('the day before, and the day after', each(['dagen före nyårsafton åt vi gurka', 'dan före dopparedan: gurka', 'kvällen efter julafton åt vi gurka', 'I lördags åt vi gurka. Dagen efter åt vi tomat']), [[{ ...eve, plus: -1 }], [{ date: 24, month: 12, plus: -1 }], [{ date: 24, month: 12, plus: 1 }], [{ weekday: 5, past: true }, { weekday: 5, past: true, plus: 1 }]]);
+  same('a date in words', each(['Den första januari åt vi gurka', 'trettioförsta december: gurka', 'den trettioförsta åt vi gurka', 'den trettio första åt vi gurka', 'den trettionde i tolfte: gurka', 'Den första åt vi gurka']), [[{ date: 1, month: 1 }], [eve], [{ date: 31 }], [{ date: 31 }], [{ date: 30, month: 12 }], [{ date: 1 }]]);
+  const full = { date: 30, month: 12, year: 2026 };
+  same('a date in numbers, with the year', each(['2026-12-30 åt vi gurka', '20261230 gurka', '261230: gurka', '30.12.2026: gurka', '30/12-26: gurka', '30/12 2026 åt vi gurka', '30 december 2026 åt vi gurka', '30-12-26 gurka']), Array(8).fill([full]));
+  same('and without it', each(['30.12: gurka', '30-12 gurka', '12-30: gurka', '31 dec. åt vi gurka', '31 decmber åt vi gurka', '5-1: gurka', '01-05: gurka']), [[{ date: 30, month: 12 }], [{ date: 30, month: 12 }], [{ date: 30, month: 12 }], [eve], [eve], [{ date: 5, month: 1, or: { date: 1, month: 5 } }], [{ date: 1, month: 5, or: { date: 5, month: 1 } }]]);
+  same('which may be a time of the day as well', each(['23.12: gurka', '12.10 åt Nils gurka']), [[{ date: 23, month: 12, maybe: true }], [{ date: 12, month: 10, maybe: true }]]);
+  same('the date says more than the day of the week', each(['Fredagen den 25 december åt vi gurka', 'fre 25/12: gurka', 'fredag, 25 december: gurka']), Array(3).fill([{ date: 25, month: 12 }]));
+  // So many, and no day.
+  for (const t of ['2-3 gurkor', '10-12 hallon', 'Elsa åt 10-12 hallon', '1.5 äpple', '1,5 äpple', '3/4 gurka', 'Elsa åt 1/8 vattenmelon', 'Lunch 12.15: gurka', 'Kl 12.10 åt Nils gurka', 'den första gurkan åt Nils', 'Nils åt en banan. Den andra åt Elsa.', 'Elsa åt tomat, den andra åt gurka', 'på kvällen efter träningen åt Elsa gurka']) { same(`no day: ${t}`, [days(t), when(t)], [[], []]); ok(`and it is read: ${t}`, T.read(t, { family: FAMILY }).list.length > 0); }
+  // It was another day, and it is not said which: then it has to be asked about, and is not noted on today.
+  for (const [t, w] of [['Häromdagen åt vi rödkål', 'häromdagen'], ['I helgen åt vi rödkål', 'i helgen'], ['Vi åt rödkål i helgen', 'i helgen'], ['I julas åt vi rödkål', 'i julas'], ['Förra veckan åt vi rödkål', 'förra veckan'], ['för ett par dagar sen åt vi gurka', 'för ett par dagar sen'], ['för länge sen åt vi gurka', 'för länge sen'], ['Vecka 52: gurka, tomat', 'vecka 52'], ['v.52 gurka', 'v 52'], ['i december åt vi gurka', 'i december'], ['En kväll åt vi gurka', 'en kväll'], ['Dagen efter åt vi gurka', 'dagen efter'], ['31/11: gurka', '31/11'], ['den 30 februari åt vi gurka', 'den 30 februari'], ['Vi var hos farmor i helgen. Vi åt gurka.', 'i helgen']]) same(`which day: ${t}`, [days(t), when(t)], [[], [w]]);
+  // But nobody asks where the sentence is about today, or nothing is noted.
+  for (const t of ['Bo är hos farmor den här veckan. Vi åt gurka.', 'Elsa har varit sjuk hela veckan. Nu åt hon lite gurka.', 'Elsa åt gurka. Trevlig helg!', 'Elsa åt gurka. Vi ses i helgen!', 'Vi äter gurka en gång i veckan', 'gurka från förra veckan', 'Alla åt gurka, samma som förra veckan', 'Elsa åt årets första jordgubbar', 'I helgen var det kul']) same(`no question of the day: ${t}`, [days(t), when(t)], [[], []]);
+  // What has not been yet is not noted at all.
+  for (const t of ['I morron blir det gurka', 'På fredag blir det gurka', 'Vi äter gurka på måndag', 'Nästa lördag äter vi gurka', 'I helgen blir det gurka', 'Nästa vecka blir det majs']) { says(t, ''); same(`not yet: ${t}`, [days(t), when(t)], [[], []]); }
   says('I går åt Elsa broccoli', 'broccoli:E');
   says('Igår åt Johan broccoli', '¿johan');
   // "Har ätit" is one verb: what comes after it is something to eat, and nobody's name.

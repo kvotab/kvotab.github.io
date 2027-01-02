@@ -100,10 +100,11 @@
                 are of no concern here
       ticks     whom one has ticked so far as an answer to who "barnen" are
       hers      who "hon" is in this text; in the next it may be another one
+      when      which day "i helgen" was in this text, when that has been answered
       spent     what was looked for has been found and pressed: the word has
                 done its work
   */
-  let left = 0, passed = new Set(), ticks = {}, hers = {}, spent = false;
+  let left = 0, passed = new Set(), ticks = {}, hers = {}, when = null, spent = false;
   /**
    * If it was the only one the field is emptied, as after Enter. Else they stay,
    * for more of them may be meant, with the rest of the page under them again;
@@ -166,7 +167,7 @@
     clearTimeout(telling);
     parts.clear.hidden = !text;
     parts.rest.hidden = !blank; parts.found.hidden = blank; spent = false; parts.found.classList.remove('is-spent');
-    if (blank) { passed = new Set(); ticks = {}; hers = {}; }
+    if (blank) { passed = new Set(); ticks = {}; hers = {}; when = null; }
     look();
     // Told when the writing has paused, and not for every letter.
     if (!blank) telling = setTimeout(() => {
@@ -181,7 +182,7 @@
     left = 0;
     if (!text.trim()) { parts.found.replaceChildren(); return; }
     const r = T.read(text, { family: all.family, now: S.here(all), own: all.own, dishes: allDishes(), calls: { ...all.calls, ...hers }, skip: [...passed] });
-    renew(parts.found, r.plain || r.dishes.length || r.named || r.days.length ? [preview(r)] : results(text));
+    renew(parts.found, r.plain || r.dishes.length || r.named || r.days.length || r.when.length ? [preview(r)] : results(text));
     root.GR_BARS.room();
   }
 
@@ -195,15 +196,18 @@
 
   /** What was read, before it is noted. */
   function preview(r) {
-    const { all } = app, said = [...new Set(r.days.map(d => S.meant(d, app.today())))], several = said.length > 1, day = several || !said.length ? app.day : said[0];
+    // (A day that has not been yet, "den 31 december 2027", is as good as none that was said, and has to be asked about. But "12.10" may be a time.)
+    const { all } = app, days = r.days.map(d => S.meant(d, app.today())), said = [...new Set(days.filter(Boolean))], several = said.length > 1, never = r.days.some((d, i) => !days[i] && !d.maybe);
+    // "I helgen", "häromdagen": which day that was has to be said, unless the page stands on another one than today already.
+    const vague = !said.length && (r.when.length > 0 || never) && app.day === app.today() && r.list.length + r.dishes.length + r.unknown.length > 0, day = several || !said.length ? (vague && when) || app.day : said[0], unsure = vague && !when;
     const heads = who => (alone() ? null : h('span', { class: 'gr-read-who' }, everybody(who) ? 'alla' : who.map(id => h('span', {}, P.headImg(all.family.find(m => m.id === id).animal, 'gr-mini'), nameOf(id)))));
     const row = (pic, name, who, done) => h('li', { class: done ? 'is-done' : null, 'data-say': `${name}${alone() ? '' : ' till ' + toWhom(who)}${done ? ' är uppskrivet' : ''}` }, pic, h('b', { text: name }), heads(who), done ? h('span', { class: 'gr-tile-all' }, icon('check')) : null);
-    const rows = r.list.map(x => ({ ...x, done: !several && x.who.every(m => S.has(all, day, m, x.id)) })), todo = rows.filter(x => !x.done);
+    const rows = r.list.map(x => ({ ...x, done: !several && !unsure && x.who.every(m => S.has(all, day, m, x.id)) })), todo = rows.filter(x => !x.done);
     const dished = r.dishes.map(x => ({ dish: allDishes().find(d => d.id === x.id), who: x.who, key: `${day}:${x.id}:${x.who}`, day })).filter(x => x.dish), open = dished.filter(x => !passed.has(x.key));
     const asked = r.unknown.filter(u => !passed.has(u.word)), out = [];
-    left = several ? 1 : todo.length + open.length + asked.length;
+    left = several || unsure ? 1 : todo.length + open.length + asked.length;
 
-    if (day !== app.today()) out.push(h('p', { class: 'gr-read-day', 'data-say': '' }, icon('week'), h('b', { text: dayWords(day) })));
+    if (day !== app.today() || vague && when) out.push(h('p', { class: 'gr-read-day', 'data-say': '' }, icon('week'), h('b', { text: dayWords(day) }), vague ? button({ label: 'Ändra', small: true, quiet: true, aria: 'Ändra vilken dag det var', act: () => { when = null; swapped(); look(); } }) : null));
     if (!rows.length && !dished.length && !asked.length && !r.notes.length) {
       const words = T.wordsOf(parts.field.value), m = all.family.find(x => r.named && words.join(' ').includes(T.wordsOf(x.name).join(' '))), said = words.map(T.noteFor).find(Boolean), known = T.dictionary(all.own);
       // A whole sentence may be about other food, or about what somebody did not eat.
@@ -213,6 +217,7 @@
     for (const n of r.notes) if (n.first) out.push(remark(n));
     if (rows.length || open.length < dished.length) out.push(h('ul', { class: 'gr-read' }, rows.map(x => row(P.vegImg(veg(x.id), { happy: all.set.faces }), veg(x.id).name, x.who, x.done)), dished.filter(x => passed.has(x.key)).map(x => row(icon('dish'), x.dish.name, x.who, true))));
     if (several) return h('div', { class: 'gr-preview' }, out, line('Det står mer än en dag här. Skriv upp en dag i taget, så hamnar allt rätt.'));
+    if (unsure) return h('div', { class: 'gr-preview is-asking' }, out, whichDay(r.when[0]));
     for (const c of r.called) out.push(line(`”${written(c.word) || c.word}” är ${everybody(c.who) && !alone() ? 'alla' : names(c.who.map(nameOf))}.`, { class: 'gr-dim gr-called' }, button({ label: 'Ändra', small: true, quiet: true, aria: `Ändra vem ”${c.word}” är`, act: () => { if (hers[c.word]) { delete hers[c.word]; swapped(); look(); return; } ticks[c.word] = c.who; answer(c.word, []); } })));
     // A long message may be full of other things: a few questions at a time.
     for (const u of asked.slice(0, 3)) out.push(unknown(u));
@@ -233,38 +238,49 @@
     if (open.length) dishSheet(open[0].dish, open[0]);
   }
 
+  /** "I helgen", "för några dagar sedan": the last seven days to press, and the calendar for another one. text: how it was said, if it was no day at all that was said. */
+  function whichDay(text) {
+    const today = app.today(), to = key => { when = key; swapped(); look(); }, label = key => { const n = Scene.dayName(key, today); return key >= S.plus(today, -1) ? n.name : n.short.replace(/^./, c => c.toUpperCase()); };
+    return box(text ? `Vilken dag menar du med ”${text}”?` : 'Den dagen har inte varit än. Vilken dag var det?', h('div', { class: 'gr-row' }, Array.from({ length: 7 }, (_, n) => S.plus(today, -n)).map(key => h('button', { type: 'button', class: 'gr-chip', 'data-when': key, 'aria-label': dayWords(key), on: { click: e => { if (!stray(e)) to(key); } } }, label(key))),
+      button({ icon: 'week', label: 'En annan dag', small: true, quiet: true, act: () => root.GR_YEAR.choose(to) })));
+  }
+
   /** Where a word stands in what was written, and how it is written there. */
   const place = word => { for (const m of parts.field.value.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) if (T.fold(m[0]) === word) return [m.index, m.index + m[0].length]; return null; };
   const written = word => { const w = place(word); return w && parts.field.value.slice(...w); };
   /** From now on this word is these. With nobody it is asked about again. */
   function answer(word, who) { swapped(); app.change(() => S.call(app.all, T.caller(word), who)); }
 
+  /** A question about something that was written. */
+  const box = (text, ...kids) => h('div', { class: 'gr-unknown' }, h('p', { 'data-say': '', text }), kids);
   /**
    * A word that says nothing here: who is it, or what? Somebody is remembered,
-   * so that "barnen" and "jag" are asked about once. A vegetable comes in the
+   * so that "barnen" and "jag" are asked about once (but not "vi två"). A vegetable comes in the
    * word's place in what was written. Then all of it is read again.
    */
   function unknown(u) {
-    const { all } = app, said = written(u.word) || u.word, chip = (pic, name, act) => h('button', { type: 'button', class: 'gr-chip', on: { click: e => { if (!stray(e)) act(); } } }, pic, name);
+    const { all } = app, same = m => T.fold(m.name) === u.word, said = written(u.word) || (all.family.find(same) || {}).name || u.word, chip = (pic, name, act) => h('button', { type: 'button', class: 'gr-chip', on: { click: e => { if (!stray(e)) act(); } } }, pic, name);
     const put = word => { const w = place(u.word), f = parts.field; if (w) f.value = f.value.slice(0, w[0]) + word + f.value.slice(w[1]); swapped(); typed(); ready(f); };
     const pass = label => button({ label, small: true, quiet: true, act: () => { passed.add(u.word); settle(); } });
-    const box = (text, ...kids) => h('div', { class: 'gr-unknown' }, h('p', { 'data-say': '', text }), kids);
+    // Two who are called the same are told apart by their animals.
+    const head = (m, act) => chip(P.headImg(m.animal, 'gr-mini'), all.family.some(x => x !== m && T.fold(x.name) === T.fold(m.name)) ? `${m.name} (${P.animal(m.animal).name.toLowerCase()})` : m.name, act);
     if (u.many && !alone()) {
-      const who = () => all.family.map(m => m.id).filter(id => (ticks[u.word] || []).includes(id)), done = button({ label: 'Klar', go: true, small: true, act: () => answer(u.word, who()) }), ripe = () => { done.disabled = !who().length; };
+      const who = () => all.family.map(m => m.id).filter(id => (ticks[u.word] || []).includes(id)), done = button({ label: 'Klar', go: true, small: true, act: () => { if (u.anew) { hers[u.word] = who(); settle(); } else answer(u.word, who()); } }), ripe = () => { done.disabled = !who().length; };
       ripe();
       return box(`Vilka är ”${said}”?`, whoRow(who(), w => { ticks[u.word] = w; ripe(); }), h('div', { class: 'gr-row' }, done, pass('Några andra')));
     }
-    if (u.ask) return which(u, box, put, pass);
-    // "Hon", when more than one has been spoken of: that is asked anew for each text.
-    if (u.among) return box(`Vem är ”${said}”?`, h('div', { class: 'gr-row' }, all.family.filter(m => u.among.includes(m.id)).map(m => chip(P.headImg(m.animal, 'gr-mini'), m.name, () => { hers[u.word] = [m.id]; settle(); })), pass('Någon annan')));
-    const heads = u.person ? all.family.map(m => chip(P.headImg(m.animal, 'gr-mini'), m.name, () => answer(u.word, [m.id]))) : [], like = u.like.map(id => chip(P.vegImg(veg(id)), veg(id).name, () => put(veg(id).name.toLowerCase())));
+    if (u.ask) return which(u, put, pass);
+    // "Hon", when more than one has been spoken of, and "Elsa" where two are called that: asked anew for each text.
+    if (u.among) return box(`Vem är ”${said}”?`, h('div', { class: 'gr-row' }, all.family.filter(m => u.among.includes(m.id)).map(m => head(m, () => { hers[u.word] = [m.id]; settle(); })), pass('Någon annan')));
+    // One letter is somebody whose name begins with it, where there is one.
+    const may = u.of && u.of.length ? all.family.filter(m => u.of.includes(m.id)) : all.family, heads = u.person ? may.map(m => head(m, () => answer(u.word, [m.id]))) : [], like = u.like.map(id => chip(P.vegImg(veg(id)), veg(id).name, () => put(veg(id).name.toLowerCase())));
     const own = label => button({ icon: 'plus', label, small: true, act: () => ownSheet(said, put) });
     if (u.either) return box(`Vem eller vad är ”${said}”?`, h('div', { class: 'gr-row' }, heads, like, own('En egen sort'), pass('Något annat')));
-    if (u.person) return box(u.self || T.KIN.has(u.word) ? `Vem är ”${said}”?` : `${alone() ? 'Ingen här' : 'Ingen i familjen'} heter ”${said}”. Vem menar du?`, h('div', { class: 'gr-row' }, heads, pass('Någon annan')));
+    if (u.person) return box(u.self || u.of || T.KIN.has(u.word) ? `Vem är ”${said}”?` : `${alone() ? 'Ingen här' : 'Ingen i familjen'} heter ”${said}”. Vem menar du?`, h('div', { class: 'gr-row' }, heads, pass('Någon annan')));
     return box(like.length ? `Vilken menar du med ”${said}”?` : `Hittar ingen sort som heter ”${said}”.`, h('div', { class: 'gr-row' }, like, own('En egen sort'), pass('Hoppa över')));
   }
   /** "Frukt", "bär", "nötter": which ones? There may be several, and they come in the word's place. */
-  function which(u, box, put, pass) {
+  function which(u, put, pass) {
     const all = T.find(u.word), picked = () => all.filter(id => ticks[u.word].includes(id)), row = h('div', { class: 'gr-row' });
     ticks[u.word] = ticks[u.word] || [];
     // First of what this family has in its game; the rest is there when it is asked for.
@@ -388,7 +404,7 @@
     more.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const b = hits.querySelector('button'); if (b) b.click(); else wrote(more); } });
     mark();
     app.sheet(d.name, [h('p', { class: 'gr-dim', text: 'Vad var det i? Tryck för att lägga till eller ta bort. En tugga räknas.' }), whoRow(who, w => { who = app.all.family.map(m => m.id).filter(id => w.includes(id)); say(); }), grid, more, hits,
-      h('div', { class: 'gr-dialog-foot' }, mine ? button({ icon: 'trash', label: 'Ta bort rätten', quiet: true, act: async () => { shut('sheet'); if (await root.GR_DOM.ask({ title: `Ta bort ${d.name}?`, text: `Det som redan är uppskrivet står kvar.${app.also()}`, yes: 'Ta bort', harm: true })) { app.away(() => app.change(() => { app.all.dishes = app.all.dishes.filter(x => x.id !== d.id); delete app.all.dished[d.id]; }), { said: `${d.name} togs bort.` }); dishes(); } } }) : null, go)]);
+      h('div', { class: 'gr-dialog-foot' }, mine ? button({ icon: 'trash', label: 'Ta bort rätten', quiet: true, act: async () => { shut('sheet'); if (await root.GR_DOM.ask({ title: `Ta bort ${d.name}?`, text: `Det som redan är uppskrivet står kvar.${app.also()}`, yes: 'Ta bort', harm: true })) { app.away(() => app.change(() => { app.all.dishes = app.all.dishes.filter(x => x.id !== d.id); delete app.all.dished[d.id]; }), { said: `${d.name} togs bort.` }); dishes(); } } }) : null, go)], say);
   }
 
   /** What was eaten that day, saved under a name for another time. */
@@ -446,7 +462,10 @@
       const v = S.own(name.value, colour, kind), had = T.dictionary(app.all.own).get(T.fold(v.name));
       shut('sheet'); if (!into) clean();
       if (had || app.all.own.length >= S.MOST.own) {
-        toast(had ? `${veg(had).name} finns redan.` : 'Det får inte plats fler egna sorter.');
+        // (It was to be noted, and it is, though it was there already. For those who have it noted a press would take it back.)
+        const lacks = had && !into && S.here(app.all).some(m => !S.has(app.all, app.day, m, had));
+        if (lacks) app.press(had, null);
+        toast(!had ? 'Det får inte plats fler egna sorter.' : `${veg(had).name} finns redan.${into || lacks ? '' : ' Det är uppskrivet.'}`);
         if (had && into) into(veg(had).name);
         if (lost()) aim(parts.field);
         return;

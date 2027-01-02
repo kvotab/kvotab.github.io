@@ -82,7 +82,7 @@
     ].filter(Boolean));
     renew(parts.rest, [
       h('div', { class: 'gr-chips', 'data-row': 'packviews', role: 'group', 'aria-label': 'Visa' }, VIEWS.map(([id, name]) => h('button', { type: 'button', class: 'gr-chip', 'data-view': id, 'data-k': 'view-' + id, 'aria-pressed': String(view === id), on: { click: () => { view = id; refresh(); } } }, name))),
-      view === 'wish' && groups.length ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Dela som inköpslista', small: true, act: shopping }), button({ icon: 'print', label: 'Skriv ut listan', small: true, act: () => root.GR_PAPER.print.buy() })) : null,
+      view === 'wish' && groups.length && buying().length ? h('div', { class: 'gr-row' }, button({ icon: 'share', label: 'Dela som inköpslista', small: true, act: shopping }), button({ icon: 'print', label: 'Skriv ut listan', small: true, act: () => root.GR_PAPER.print.buy() })) : null,
       view === 'season' && groups.length ? h('p', { class: 'gr-dim', text: `Skördas i Sverige i ${MONTHS[month - 1]}, eller finns från svenskt lager.` }) : null,
       ...groups.map(([name, list, n, of]) => h('section', { class: 'gr-group' }, h('h3', {}, name, view === 'all' && of ? h('small', { text: ` ${n} av ${of}` }) : null), h('div', { class: 'gr-packs' }, list.map(v => pack(v, had.get(v.id)))))),
       groups.length ? null : h('p', { class: 'gr-dim gr-none', text: NONE[view]() }),
@@ -142,11 +142,9 @@
     $('packets').replaceChildren(parts.top, row, parts.rest, parts.found);
   }
 
-  /** (Nobody is sent to buy what somebody is allergic to, whenever it was wished for.) */
-  async function shopping() {
-    const list = app.all.wish.map(veg).filter(v => v && S.isOn(app.all, v)).map(v => v.name.toLowerCase());
-    if (await shareText(`Att köpa: ${names(list)}.`)) toast('Listan är kopierad.');
-  }
+  /** (Nobody is sent to buy what somebody is allergic to, whenever it was wished for. When nothing else is wished for there is no list.) */
+  const buying = () => app.all.wish.map(veg).filter(v => v && S.isOn(app.all, v)).map(v => v.name.toLowerCase());
+  async function shopping() { if (await shareText(`Att köpa: ${names(buying())}.`)) toast('Listan är kopierad.'); }
 
   // ── The back of one ──────────────────────────────────────────────────────
 

@@ -350,7 +350,11 @@ const GR = (function () {
     afresh(); Day.tidy();
     // Another day that somebody is looking at as the clock passes four stays; but whoever takes up the phone in the morning means today. (Another day may be another week, with a card of its own.)
     if (day !== now && (day === old || up)) setDay(now); else refresh();
+    // A box that has been left open over the night says what its button does now: the packet's is for everybody and today again, and a dish's is about yesterday.
+    GR_PACKETS.taken();
+    if (now !== old && turned && $('sheet').open) turned();
   }
+  let turned = null;                   // what the box that is open does when a new day begins
 
   /*
     A long press on the app's icon offers three of the tabs, and each of them
@@ -474,7 +478,8 @@ const GR = (function () {
     /** Is the garden on other phones too? What a question about something that goes has to add then. */
     shared: () => !trial && app.phones.on(GAME), also: () => (trial ? '' : app.phones.also(GAME)),
     things: () => Boxes.things(), settings: at => Boxes.settings(at), packet: (id, o) => PANEL.packets.packet(id, o),
-    sheet(title, kids) { $('sheet-title').textContent = title; $('sheet-body').replaceChildren(...kids.filter(Boolean)); return open('sheet'); },
+    /** morning: what it does when it is still open as a new day begins, where it says something of the day. */
+    sheet(title, kids, morning = null) { $('sheet-title').textContent = title; $('sheet-body').replaceChildren(...kids.filter(Boolean)); turned = morning; return open('sheet'); },
   };
 
   function init() {
@@ -499,10 +504,11 @@ const GR = (function () {
       'gr:file': (e, el) => Keep.fromFile(el),
     });
     for (const d of document.querySelectorAll('.gr-dialog')) {
-      // A press beside the box shuts it, but not one that began inside it.
+      // A press beside the box shuts it, but not one that began inside it. (A packet has a broad edge of its own colour, and that is the packet too.)
+      const beside = e => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
       let outside = false;
-      d.addEventListener('pointerdown', e => { outside = e.target === d; });
-      d.addEventListener('click', e => { if (e.target === d && outside && !GR_DOM.stray(e)) d.close(); });
+      d.addEventListener('pointerdown', e => { outside = beside(e); });
+      d.addEventListener('click', e => { if (outside && beside(e) && !GR_DOM.stray(e)) d.close(); });
     }
     // The family link's own box has gone: the second of two quick taps is not for what lay under it, and who uses this phone may have been said there.
     document.addEventListener('close', e => { if (e.target.matches('.kvf-dialog')) { bared(); follow(); } }, true);

@@ -80,8 +80,8 @@ the site's shared `resources/` and `vendors/`, with the pages at the top of the
 repository but not the history (drop `--depth 1` to have it). Serve it as above.
 The other pages come along, but each needs its own folder.
 
-In Safari's engine `tests/test-ui.py`, `tests/test-random.py` and `tests/test-family-ui.py` are run by a
-program of PyLAB's tests. For it, add that folder:
+In Safari's engine `tests/test-ui.py`, `tests/test-night.py`, `tests/test-random.py` and
+`tests/test-family-ui.py` are run by a program of PyLAB's tests. For it, add that folder:
 
 ```sh
 git sparse-checkout add pylab
@@ -192,7 +192,7 @@ The rules are in `js/gronsaker-game.js`.
 ```sh
 node gronsaker/tests/test-veg.js         # the sorts, the dishes, what is told of each
 node gronsaker/tests/test-text.js        # the field that takes a word, a list or a sentence
-node gronsaker/tests/test-sentences.js   # 1,369 everyday sentences, and how many are read rightly
+node gronsaker/tests/test-sentences.js   # 2,801 everyday sentences, and how many are read rightly
 node gronsaker/tests/test-store.js       # what is remembered
 node gronsaker/tests/test-safe.js        # which copies stay, and that they can be read
 node gronsaker/tests/test-game.js        # what the days add up to
@@ -200,6 +200,7 @@ node gronsaker/tests/test-example.js     # the example, whatever day it is
 node gronsaker/tests/test-art.js         # the drawings
 node gronsaker/tests/test-family.js      # what a family's phones share, and how it is put together
 python3 gronsaker/tests/test-ui.py       # the page; needs a server and a headless Chrome
+python3 gronsaker/tests/test-night.py    # the page over the night, a day it has to ask about, two of one name; the same server and Chrome
 python3 gronsaker/tests/test-random.py   # the page under somebody who does things at random; the same server and Chrome
 python3 gronsaker/tests/test-family-ui.py   # a family's phones; starts what it needs
 ```

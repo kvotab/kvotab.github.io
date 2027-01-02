@@ -1,10 +1,10 @@
 # Tests for gronsaker.html (Grönsakslandet)
 
-Twelve suites. Nine run in Node and need nothing else:
+Thirteen suites. Nine run in Node and need nothing else:
 
     node gronsaker/tests/test-veg.js         # the sorts, the dishes, what is told of each
     node gronsaker/tests/test-text.js        # the field that takes a word, a list or a sentence
-    node gronsaker/tests/test-sentences.js   # 1,369 everyday sentences, and how many are read rightly
+    node gronsaker/tests/test-sentences.js   # 2,801 everyday sentences, and how many are read rightly
     node gronsaker/tests/test-store.js       # what is remembered
     node gronsaker/tests/test-safe.js        # which copies stay, and that they can be read
     node gronsaker/tests/test-game.js        # what the days add up to
@@ -28,16 +28,19 @@ utom", "lämnade" and "Mormor bjöd på" in them; what it must not take for
 something to eat, and what it need not ask about.
 
 `test-sentences.js` says how good the reader is at what families write.
-`sentences.json` has 1,369 sentences, as messages typed with a thumb, as speech
+`sentences.json` has 2,801 sentences, as messages typed with a thumb, as speech
 that a phone takes down, and with all that somebody did not eat, each with the
 reading that is wanted by the rules in [SENTENCES.md](SENTENCES.md). Seven
 hundred of them were written, and read a second time, without a look at the
-reader; the rest were written by whoever built it, and read again by others.
-Those that are still not read rightly stand in the test, one by one; one that was
-read rightly before and no longer is makes it fail. `--show` prints what goes
-wrong, and how. The reader has been mended by means of these sentences, so that
-nearly all go right: of three hundred that it had never seen it read 266 as they
-were meant.
+reader; nearly as many were written by whoever built it, and read again by others;
+the last fourteen hundred were written by whoever mended it, and read again by
+nobody. Those that are still not read rightly stand in the test, one by one;
+one that was read rightly before and no longer is makes it fail. `--show` prints
+what goes wrong, and how. The reader has been mended by means of these sentences,
+so that nearly all go right. Of three hundred that it had never seen, written by
+others, it read 266 as they were meant; of 347 more, written by whoever had mended
+it, it read 309 so at the first reading, and 18 wrongly. (The reader before it read
+302 of them so, and 20 wrongly: what the mending did is in the rarer sentences.)
 
 `test-store.js` gives the page files and stored states that are damaged, from
 another page or made to do harm, and asks that nothing of it comes through.
@@ -138,6 +141,27 @@ Its parts each have a browser context of their own, and five are at work at once
 At the end of each part the page must have written no error in the console and
 opened no box of the browser's own.
 
+The eleventh uses the same server and the same browser:
+
+    python3 gronsaker/tests/test-night.py               # all of it, about a minute
+    python3 gronsaker/tests/test-night.py packet names  # these parts
+
+It is for what would write down the wrong thing without anybody noticing: for the
+wrong day, for the wrong one of two, or for whoever was ticked last night.
+
+| Part | What it does |
+|---|---|
+| `packet`, `dish` | a packet and a dish that stand open when the day ends: in the morning the packet is for everybody and for today, the dish is still for yesterday, and the buttons say so |
+| `calendar` | the calendar that stands open moves on to the new day, and a name that is half written stays where it is |
+| `whichday` | "i helgen", "i julas", a day that has not been: it is asked which one, with the last seven days to press and the calendar for the others, and nothing can be noted before that |
+| `names` | two who are called the same: which of them is asked every time, and where their names are written it is said how they can be told apart |
+| `letters` | "E: gurka" is whoever's name begins with it; where there are two it is asked once |
+| `some` | "vi två" in a larger family: who they are is asked in every text, and not remembered |
+| `already` | a sort of one's own that the page has: it is noted, and taken from nobody |
+| `shopping` | the list to buy by is there as long as something stands on it |
+| `edge` | a press on the coloured edge of a packet is a press on the packet, and one beside it shuts it |
+| `readable` | the months on a packet, and what stands on the drawers in five widths of a phone |
+
 `driver.py` has the pages, the finger and the waiting. Nothing is given a length
 of time to happen in: a press waits for its target to be there, to stand still and
 to be what the finger reaches, and whatever is to come of it is asked for until it
@@ -162,7 +186,7 @@ debugging port in PyLAB's tests:
     python3 pylab/tests/webkit.py 9416
     GR_CDP_PORT=9416 python3 gronsaker/tests/test-ui.py
 
-There it is pressed with a mouse. `offline`, `forced`, most of `keyboard`, and
+and so is `test-night.py`. There it is pressed with a mouse. `offline`, `forced`, most of `keyboard`, and
 the parts of `files` and `calm` that need Chrome's port ask nothing there.
 
 Check the ports first (`lsof -nP -iTCP:8886 -sTCP:LISTEN`, and 9386): other
@@ -175,7 +199,7 @@ After a change to `site.js`, run `resources/tests/site/test-chrome-nav-menu.py`
 too; the full window is in `resources/tests/site/test-chrome-full-window.py`
 (`FW_PAGES=gronsaker`).
 
-The eleventh does nothing that anybody has thought of. It presses, writes, shuts
+The twelfth does nothing that anybody has thought of. It presses, writes, shuts
 boxes and changes its mind as the dice fall, some twenty times a second, often
 before the page is done with the last thing:
 
@@ -191,7 +215,7 @@ vegetable. Every fourth visitor has only the keys, and is asked where they are;
 one in four has two windows open. A finding comes with the nine steps before it.
 It uses the server and the browser of `test-ui.py`, Safari's engine too.
 
-The twelfth has several phones at once: browser contexts with a storage of their
+The thirteenth has several phones at once: browser contexts with a storage of their
 own, in a Chrome without sound that it starts itself, with a server for the pages
 and one for the family (`family/tests/devices.py`), all on free ports.
 
