@@ -12,7 +12,8 @@
                 newer version of the page
      days       Tidigare dagar: the copies, and how one of them is got back
      toFile, fromFile, remove
-     paper      the blank paper of the exercise with that name, on this device
+     paper      the blank paper of the exercise with that name, on this device:
+                one for each of those who write here
 
    Whatever takes something away, or puts something else in its place, makes a
    copy first, and has a button that undoes it.
@@ -48,7 +49,7 @@
   /** The text that was put down, or false. What can be done without gives its room to what cannot. */
   function write(all) {
     let text = S.save(storage, all);
-    if (text === false && [SAFE.dropAside(), drop(PAPER)].some(Boolean)) text = S.save(storage, all);
+    if (text === false && [SAFE.dropAside(), ...papers().map(drop)].some(Boolean)) text = S.save(storage, all);
     if (text !== false) { notice('kept', null); copySoon(); } else if (!told.has('kept')) {
       const full = put(PAPER, '');
       notice('kept', {
@@ -85,14 +86,14 @@
 
   async function days() {
     const body = $('days-body'), foot = kids => h('div', { class: 'bk-dialog-foot' }, kids);
-    let list = null, waited = false;
+    let list = null, waited = false, later = false;
     // Mostly they are there at once. If they are not, the box is, so that nobody presses in vain.
     const slow = setTimeout(() => { waited = true; body.replaceChildren(h('p', { class: 'bk-dim', text: 'Ett ögonblick …' })); open('days'); }, 300);
-    try { list = await SAFE.list(); } catch (e) { ignoreFailure('bokstaver: the copies', e); }
+    try { list = await SAFE.list(); } catch (e) { later = !!e.later; ignoreFailure('bokstaver: the copies', e); }
     clearTimeout(slow);
     if (waited && !$('days').open) return; // shut again meanwhile
     if (!list) {
-      body.replaceChildren(h('p', { text: some ? 'Kopiorna går inte att läsa just nu. Ladda om sidan och försök igen.' : 'Den här webbläsaren kan inte lägga undan några kopior. Spara till fil då och då i stället.' }), foot(button({ icon: 'file', label: 'Spara till fil', disabled: !app.all().writers.length, act: toFile })));
+      body.replaceChildren(h('p', { text: some || later ? 'Kopiorna går inte att läsa just nu. Ladda om sidan och försök igen.' : 'Den här webbläsaren kan inte lägga undan några kopior. Spara till fil då och då i stället.' }), foot(button({ icon: 'file', label: 'Spara till fil', disabled: !app.all().writers.length, act: toFile })));
       open('days');
       return;
     }
@@ -178,26 +179,39 @@
   async function remove() {
     const { id, who } = app.me(), also = app.family() ? app.family().also('bokstaver') : '', back = can ? 'Ångrar du dig finns en kopia under Tidigare dagar.' : 'Du kan ångra det direkt efteråt, men inte senare.';
     if (!await ask({ title: `Ta bort ${who}?`, text: `Alla bokstäver, dagar och bläck försvinner.${also || ` ${back}`}`, yes: `Ta bort ${who}`, no: 'Behåll' }) || !await before(also ? '' : 'Ta bort ändå')) return;
-    const was = S.read(JSON.stringify(app.latest())), gone = was.writers.filter(w => w.id === id);
+    const was = S.read(JSON.stringify(app.latest())), gone = was.writers.filter(w => w.id === id), page = paper(id).text();
     app.replace({ ...app.latest(), writers: app.latest().writers.filter(w => w.id !== id) });
+    paper(id).drop();
     shutAll(); app.home('today');
-    toast(`${who} är borttagen.`, { label: 'Ångra', act: () => { app.replace(S.merge(app.latest(), { ...S.fresh(), writers: gone }), id); app.home('today'); toast(`${who} är tillbaka.`); } });
+    toast(`${who} är borttagen.`, { label: 'Ångra', act: () => { app.replace(S.merge(app.latest(), { ...S.fresh(), writers: gone }), id); if (page) put(paperOf(id), page); app.home('today'); toast(`${who} är tillbaka.`); } });
   }
 
   // ── The blank paper ──────────────────────────────────────────────────────
 
-  /** What was last written on it by somebody: strokes for the pad. */
+  /*
+    Everybody who writes here has one: { who, ink, by }, the strokes and the ink
+    each was written with, under a name of its own. There was a time when the
+    device had a single one, under PAPER alone. That one is its writer's until
+    they have written on it again.
+  */
+  const paperOf = id => `${PAPER}.${id}`;
+  /** The names of all there are. */
+  const papers = () => { try { return Object.keys(localStorage).filter(k => k === PAPER || k.startsWith(paperOf(''))); } catch (e) { return []; } };
+  /** What was last written on it by somebody: get() gives strokes for the pad, and set() puts them down. */
   function paper(id) {
+    const old = () => { try { const text = get(PAPER); return text && JSON.parse(text).who === id ? text : null; } catch (e) { return null; } };
+    const gone = () => { if (old()) drop(PAPER); drop(paperOf(id)); }, text = () => get(paperOf(id)) || old();
     return {
+      text, drop: gone,
       get() {
         try {
-          const q = JSON.parse(get(PAPER) || 'null');
-          if (!q || q.who !== id || !Array.isArray(q.ink)) return [];
+          const q = JSON.parse(text() || 'null');
+          if (!q || !Array.isArray(q.ink)) return [];
           const ok = q.ink.map((r, i) => ({ row: r, by: q.by && q.by[i] })).filter(({ row }) => S.isStroke(row, Infinity)).slice(0, 4000), runs = S.unpack(ok.map(o => o.row));
           return runs.map((pts, i) => ({ pts, no: i + 1, ink: S.INKS.some(k => k.id === ok[i].by) ? ok[i].by : 'bla' }));
         } catch (e) { return []; }
       },
-      set(strokes) { if (strokes.length) put(PAPER, JSON.stringify({ who: id, ink: S.pack(strokes.map(r => r.pts)), by: strokes.map(r => r.ink) })); else if (paper(id).get().length) drop(PAPER); },
+      set(strokes) { if (!strokes.length) gone(); else if (put(paperOf(id), JSON.stringify({ who: id, ink: S.pack(strokes.map(r => r.pts)), by: strokes.map(r => r.ink) })) && old()) drop(PAPER); },
     };
   }
 
@@ -223,7 +237,8 @@
   }
   /** When there is time for it. */
   function rest() {
-    SAFE.list().then(list => { some = list.length > 0; app.settled(); }).catch(e => { can = false; ignoreFailure('bokstaver: the copies', e); });
+    // (A browser that is slow to answer while the page begins can have copies all the same.)
+    SAFE.list().then(list => { some = list.length > 0; app.settled(); }).catch(e => { if (!e.later) can = false; ignoreFailure('bokstaver: the copies', e); });
     register();
   }
 

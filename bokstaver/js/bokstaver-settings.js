@@ -12,7 +12,7 @@
 (function (root) {
   'use strict';
 
-  const S = root.BK_STORE, SAFE = root.BK_SAFE, OFFLINE = root.BK_OFFLINE, KEPT = root.BK_KEPT, OVER = root.BK_OVER, { hand, useFinger } = root.BK_PAD;
+  const S = root.BK_STORE, SAFE = root.BK_SAFE, OFFLINE = root.BK_OFFLINE, KEPT = root.BK_KEPT, OVER = root.BK_OVER, { hand, useFinger, usePen } = root.BK_PAD;
   const { $, h, button, seg, open: show, toast, dateText } = root.BK_DOM;
   const SETS = [['small', 'Små'], ['big', 'Stora'], ['figure', 'Siffror']];
 
@@ -41,13 +41,20 @@
     return h('div', { class: 'bk-setrow' }, h('label', { for: 'bk-set-who', text: 'Den som skriver heter' }), field);
   }
 
+  /** The pen alone, or a finger as well. It is kept for this device, until somebody chooses the other. */
+  function handRow() {
+    const text = () => (hand.finger ? 'Fingret ger också bläck, även när en penna har använts.' : hand.pen ? 'Bara pennan ger bläck, så att handen kan vila på papperet.' : 'När en penna har använts ger fingrar och handflata inget bläck.');
+    const r = row('Skriv med', text(), seg('Skriv med', [['pen', 'Penna'], ['any', 'Finger eller penna']], hand.finger || !hand.pen ? 'any' : 'pen', v => { if (v === 'any') useFinger(true, true); else usePen(); r.querySelector('small').textContent = text(); }));
+    return r;
+  }
+
   function writer(me) {
     const { note, home } = app;
     return [
       h('h3', { 'data-who': '', text: me.who }),
       calledRow(me),
       row('Hand', 'Förebilden står på den sida som handen inte skymmer.', seg('Hand', [['left', 'Vänster'], ['right', 'Höger']], me.left ? 'left' : 'right', v => note(w => { w.left = v === 'left'; }))),
-      row('Skriv med', hand.pen ? 'En penna har använts här, så fingrar och handflata ger inget bläck.' : 'När en penna har använts ger fingrar och handflata inget bläck.', seg('Skriv med', [['pen', 'Penna'], ['any', 'Finger eller penna']], hand.finger || !hand.pen ? 'any' : 'pen', v => { if (v === 'any') useFinger(true); else { hand.finger = false; hand.pen = true; } })),
+      handRow(),
       h('h3', { text: 'Övningarna' }),
       row('Öva på', 'Det som är med i dagens pass.', h('div', { class: 'bk-checks' }, SETS.map(([k, t]) => {
         const box = h('input', { type: 'checkbox' });

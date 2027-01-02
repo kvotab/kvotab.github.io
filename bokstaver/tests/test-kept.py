@@ -16,12 +16,14 @@ import os
 import re
 import sys
 
+sys.dont_write_bytecode = True      # no __pycache__ beside the tests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from checks import Site, days, home, known, main, part, settings, toast, writer  # noqa: E402
+from checks import Site, at_rest, days, home, known, main, part, settings, toast, writer  # noqa: E402
 
 WHO = 'BK.inspect().all.writers.map(w => w.who)'
 STORED = 'BK_STORE.load(localStorage)'
 NOTICE = '#bk-notice'
+PAPERS = "Object.keys(localStorage).filter(k => k.startsWith('bokstaver.paper')).sort()"
 # The browser's own store keeps the time on the wall, and the page waits for it by its own clock: here they are the same.
 REAL = 1
 
@@ -56,7 +58,7 @@ async def copies(c):
     """A day with the pen leaves a copy, and from that everything can be had back; which can be undone."""
     p = await c.page(fast=REAL)
     await writer(p, letters=known('co', 4), days=3)
-    await p.when('BK_KEPT.whole()', 'the page to be at rest')
+    await at_rest(p)
     c.ok('whoever only looks leaves no copy', await copies_of(p), [])
     await settings(p)
     await days(p)
@@ -117,7 +119,7 @@ async def copies(c):
     # A browser that is slow to give them, or will not: the box is there all the same.
     q = await c.page()
     await writer(q)
-    await q.when('BK_KEPT.whole()', 'the page to be at rest')
+    await at_rest(q)
     await q.ev('window.__list = BK_SAFE.list; BK_SAFE.list = () => new Promise((yes, no) => { window.__give = yes; window.__no = no; }); 1')
     await settings(q, 'Tidigare dagar')
     await q.when("document.getElementById('bk-days').open")
@@ -134,6 +136,52 @@ async def copies(c):
     c.ok('shut before they came it stays shut', await q.js("document.getElementById('bk-days').open"), False)
 
 
+# A browser that has the copies open, and does not say so until it is told to (__tell). What the page gives up waiting for is in __let.
+LATE = """(() => {
+  const open = IDBFactory.prototype.open, debug = console.debug, due = [], list = window.__let = [];
+  let told = false;
+  localStorage.setItem('kvotDebug', '1');
+  console.debug = (...a) => { list.push(a.join(' ')); debug.apply(console, a); };
+  IDBFactory.prototype.open = function (name) {
+    const r = open.apply(this, arguments);
+    if (name !== 'bokstaver-copies') return r;
+    let f = null;
+    Object.defineProperty(r, 'onsuccess', { get: () => f, set: g => { f = g; } });
+    r.addEventListener('success', e => { if (told) f.call(r, e); else due.push(() => f.call(r, e)); });
+    return r;
+  };
+  window.__tell = () => { told = true; for (const go of due.splice(0)) go(); };
+})()"""
+
+
+@part
+async def late(c):
+    """A browser that does not answer in time as the page begins has its copies all the same: nobody is told that it can have none, and nothing goes without a copy unasked."""
+    p = await c.page()
+    await writer(p, letters=known('co', 4), days=3)
+    await at_rest(p)
+    await copied(p)
+    await p.call('Page.addScriptToEvaluateOnNewDocument', {'source': LATE})
+    await p.reload()
+    await p.when("__let.some(t => t.includes('the copies] ignored: no answer'))", 'the page to give up waiting')
+    await settings(p)
+    await days(p)
+    c.has('they cannot be read just now', await p.text('#bk-days'), 'går inte att läsa just nu', 'Spara till fil')
+    await p.ev('__tell(); 1')
+    await p.key('Escape')
+    await days(p)
+    c.has('and then they can', await p.text('#bk-days'), 'I går', 'Kim: ')
+    await p.key('Escape')
+    await p.ev("BK_SAFE.put = () => Promise.reject(new Error('no room')); 1")
+    await p.press('Ta bort Kim', '#bk-settings button')
+    c.has('a copy is promised', await p.text('#bk-ask'), 'finns en kopia under Tidigare dagar')
+    await p.press('Ta bort Kim', '#bk-ask button')
+    await p.when("document.getElementById('bk-ask').open && document.getElementById('bk-ask-title').textContent === 'Det blev ingen kopia'", 'to be asked once more, when there can be none')
+    await p.press('Avbryt', '#bk-ask button')
+    await p.when("!document.getElementById('bk-ask').open")
+    c.ok('Kim is there still', await p.js(f'{STORED}.writers.map(w => w.who)'), ['Kim'])
+
+
 @part
 async def gone(c):
     """Somebody is taken away: that can be undone at once, and from a copy when it is too late for that."""
@@ -141,7 +189,12 @@ async def gone(c):
     await writer(p, letters=known('co', 4), days=3)
     await p.ev("(all => { all.writers.push(Object.assign(BK_STORE.writer('Lo'), { days: [BK_STORE.dayOf() - 1] })); localStorage.setItem(BK_STORE.KEY, JSON.stringify(all)); })(BK_STORE.load(localStorage))")
     await p.reload()
-    await p.when('BK_KEPT.whole()', 'the page to be at rest')
+    await at_rest(p)
+    kim, lo = await p.js(f'{STORED}.writers.map(w => w.id)')
+    for who in (kim, lo):
+        await p.ev(f"BK_KEPT.paper({json.dumps(who)}).set([{{ pts: [{{ x: 10, y: -90, t: 0 }}, {{ x: 10, y: 0, t: 90 }}], ink: 'bla' }}])")
+    both = sorted(f'bokstaver.paper.{who}' for who in (kim, lo))
+    c.ok('each has a blank paper', await p.js(PAPERS), both)
 
     async def remove(who):
         await settings(p, f'Ta bort {who}')
@@ -151,16 +204,19 @@ async def gone(c):
         return said
     c.has('it says how it can be had back', await remove('Kim'), 'Ta bort Kim?', 'Tidigare dagar')
     c.ok('the other one is left, and writes', await p.js(f'[{WHO}, BK.inspect().me.who, {STORED}.writers.length]'), [['Lo'], 'Lo', 1])
+    c.ok('the blank paper went along, and the other one\'s did not', await p.js(PAPERS), [f'bokstaver.paper.{lo}'])
     await p.press('Ångra', '#bk-toast button')
     await toast(p, 'Kim är tillbaka.')
     c.ok('with all that was there', await p.js('(w => [w.who, w.days.length, BK_STORE.learnedAll(w)])(BK.inspect().me)'), ['Kim', 3, 2])
     c.ok('and is kept', sorted(await p.js(f'{STORED}.writers.map(w => w.who)')), ['Kim', 'Lo'])
+    c.ok('the paper as well', [await p.js(PAPERS), await p.js(f'BK_KEPT.paper({json.dumps(kim)}).get().length')], [both, 1])
 
     await remove('Kim')
     await p.reload()
     await settings(p)
     await days(p)
-    await p.click('#bk-days .bk-copies button', 0)
+    # The latest with Kim in it. (The copy of the day is made a moment after whatever is done: on a busy computer there is one already, without.)
+    await p.click('#bk-days .bk-copies button', await p.js("[...document.querySelectorAll('#bk-days .bk-copies li')].findIndex(e => e.textContent.includes('Kim: '))"))
     await toast(p, 'Allt är som det var')
     c.ok('from the copy', sorted(await p.js(WHO)), ['Kim', 'Lo'])
 
@@ -186,10 +242,13 @@ async def gone(c):
     await writer(q, 'Lo')
     await q.ev("(all => { all.now = null; localStorage.setItem(BK_STORE.KEY, JSON.stringify(all)); })(BK_STORE.load(localStorage))")
     await q.reload()
+    await q.ev('__hold()')
     await q.ev("(t => { const d = new DataTransfer(), e = document.getElementById('bk-file'); d.items.add(new File([t], 'kim.json', { type: 'application/json' })); e.files = d.files; e.dispatchEvent(new Event('change', { bubbles: true })); })(BK_STORE.toFile({ v: 1, writers: [BK_STORE.writer('Kim')], now: null }))")
     await toast(q, 'Inläst: Kim.')
     c.ok('a file of one child is that child\'s', await q.js(f'[BK.inspect().me.who, {WHO}]'), ['Kim', ['Lo', 'Kim']])
+    await q.ev('__hold(1000)')
     await q.press('Ångra', '#bk-toast button')
+    await q.ev('__go()')
     c.ok('undone, the page asks who it is', [await q.js(f'[BK.inspect().me, {WHO}]'), await q.text('#bk-hello-title')], [[None, ['Lo']], 'Vem skriver?'])
 
     # When the last one goes the page begins anew, and says where they are.
@@ -207,7 +266,7 @@ async def put_away(c):
     """A tablet that is put away right after something was written has the day's copy all the same."""
     p = await c.page(fast=REAL)
     await writer(p, letters=known('co', 4), days=3)
-    await p.when('BK_KEPT.whole()', 'the page to be at rest')
+    await at_rest(p)
     c.ok('no copy before anything is done', await copies_of(p), [])
     await p.ev("window.__away = false; Object.defineProperty(document, 'hidden', { get: () => __away, configurable: true }); 1")
     await settings(p)
@@ -375,15 +434,52 @@ async def refused(c):
     # What can be done without gives its room: a blank paper, and a text that was put aside.
     q = await c.page()
     await writer(q, letters=known('co', 4))
-    await q.ev("localStorage.setItem('bokstaver.v1.damaged', 'x'.repeat(4000)); localStorage.setItem('bokstaver.paper', JSON.stringify({ who: BK.inspect().me.id, ink: [Array(4000).fill(1)] })); 1")
+    await q.ev("localStorage.setItem('bokstaver.v1.damaged', 'x'.repeat(4000)); for (const k of ['', '.' + BK.inspect().me.id, '.another']) localStorage.setItem('bokstaver.paper' + k, JSON.stringify({ who: BK.inspect().me.id, ink: [Array(1400).fill(1)] })); 1")
     used = await q.js("Object.entries({ ...localStorage }).reduce((n, [k, v]) => n + k.length + v.length, 0)")
     await q.ev(ROOM % (used + 20))
     await q.press('Skriv', '.bk-tabs button')
     await q.press('Egna ord')
     await q.ev("document.getElementById('bk-own-field').value = Array.from({ length: 9 }, (_, i) => `en ganska lång mening nummer ${i}`).join('\\n')")
     await q.press('Spara', '#bk-own button')
-    c.ok('room is made', await q.js(f"[{STORED}.writers[0].own.length, localStorage.getItem('bokstaver.v1.damaged'), localStorage.getItem('bokstaver.paper')]"), [9, None, None])
+    c.ok('room is made', await q.js(f"[{STORED}.writers[0].own.length, localStorage.getItem('bokstaver.v1.damaged'), {PAPERS}]"), [9, None, []])
     c.ok('and nothing need be said', await q.seen(NOTICE), False)
+
+
+@part
+async def papers(c):
+    """Everybody has a blank paper of their own. There was a single one on the device when the page first came out: that one is its writer's."""
+    p = await c.page()
+    await writer(p, 'Kim')
+    await p.ev("(all => { all.writers.push(BK_STORE.writer('Lo')); localStorage.setItem(BK_STORE.KEY, JSON.stringify(all)); })(BK_STORE.load(localStorage))")
+    kim, lo = await p.js(f'{STORED}.writers.map(w => w.id)')
+    await p.ev(f"localStorage.setItem('bokstaver.paper', JSON.stringify({{ who: {json.dumps(lo)}, ink: BK_STORE.pack([[{{ x: 10, y: -90, t: 0 }}, {{ x: 10, y: -40, t: 90 }}, {{ x: 12, y: 0, t: 180 }}]]), by: ['gron'] }})); 1")      # as it was put down then
+    await p.reload()
+
+    async def written(who):
+        """Somebody takes out their paper, writes an i on it and puts it away: the inks that were there, and what the device has afterwards."""
+        if who not in await p.text('#bk-who'):
+            await p.click('#bk-who')
+            await p.click('#bk-writers li button', ['Kim', 'Lo'].index(who))
+            await p.when(f"document.getElementById('bk-who').textContent.includes({json.dumps(who)})", f'{who} to write')
+        await p.press('Skriv', '.bk-tabs button')
+        await p.click('.bk-game', 3)
+        await p.when('!!BK.inspect().stage')
+        inks = await p.stage('p.cells[0].strokes.map(r => r.ink)')
+        for run in await p.js("__pens('i', 0)"):
+            await p.stroke(run)
+        await p.press('Klar')
+        await home(p)
+        return [inks, await p.js(PAPERS)]
+    old, kims, los = 'bokstaver.paper', f'bokstaver.paper.{kim}', f'bokstaver.paper.{lo}'
+    c.ok('Kim begins on an empty one, and leaves the other alone', await written('Kim'), [[], [old, kims]])
+    c.ok('Lo finds what there was, and has it under a name of its own from then on', await written('Lo'), [['gron'], sorted([kims, los])])
+    c.ok('Kim\'s is as it was left', await written('Kim'), [['bla', 'bla'], sorted([kims, los])])
+    c.ok('and so is Lo\'s', await written('Lo'), [['gron', 'bla', 'bla'], sorted([kims, los])])
+    # What is no paper is nobody's, and stands in nobody's way.
+    for text in ('{"who":', 'null', '[]', json.dumps({'who': kim, 'ink': 'rubbish'}), json.dumps({'who': kim, 'ink': [['x'], 7, None]})):
+        await p.ev(f'localStorage.setItem({json.dumps(kims)}, {json.dumps(text)}); 1')
+        c.ok(f'a damaged one is an empty one: {text}', await p.js(f'BK_KEPT.paper({json.dumps(kim)}).get().length'), 0)
+    c.ok('that can be written on again', await written('Kim'), [[], sorted([kims, los])])
 
 
 # ── What nobody had foreseen ─────────────────────────────────────────────────
@@ -407,10 +503,12 @@ async def broken(c):
     await expected(c, p, 'an exercise', 'planted')
 
     await p.ev("BK_MINE.view = () => { throw new Error('planted'); }; 1")
+    await p.spot('.bk-tabs button', 0, 'Min handstil')
+    await p.ev('__hold()')      # so that the line, and its button, is there for as long as it takes
     await p.press('Min handstil', '.bk-tabs button')
     await toast(p, 'Något gick snett.')
     await expected(c, p, 'something that is pressed', 'planted')
-    await p.ev('window.__old = true')
+    await p.ev('window.__old = true; __hold(1000)')
     await p.press('Ladda om', '#bk-toast button')
     await p.when('typeof __old === "undefined"')
     await p.ready()

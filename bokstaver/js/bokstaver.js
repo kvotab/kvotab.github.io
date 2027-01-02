@@ -153,6 +153,12 @@ const BK = (() => {
     return d < 14 ? 'om en vecka' : `om ${Math.round(d / 7)} veckor`;
   }
 
+  /** When letters that were missed come back: the day, if it is one and the same. One that is not practised yet has none. */
+  function back(chars) {
+    const days = [...new Set(chars.map(ch => { const s = S.peek(me, ch); return s.level ? when(s.due) : 'snart'; }))];
+    return `${chars.length === 1 ? 'Den' : 'De'} kommer tillbaka ${days.length === 1 ? days[0] : 'snart'}.`;
+  }
+
   /** In Safari on an iPad or a phone, from where a page can be put on the home screen. */
   const inSafari = () => navigator.standalone === false && navigator.maxTouchPoints > 1;
 
@@ -459,7 +465,7 @@ const BK = (() => {
     const r = await PLAY.blitz(s), wrong = [...new Set(r.wrong)];
     let record = false;
     s.note(w => { record = S.ran(w, r.right, today()); for (const ch of wrong) S.slip(w, ch, today()); });
-    return () => done({ title: record && r.right ? `${several(r.right, 'bokstav', 'bokstäver')}. Nytt rekord!` : several(r.right, 'bokstav', 'bokstäver') + ' på en minut', text: wrong.length ? `${listed(wrong)} gick en annan väg. ${wrong.length === 1 ? 'Den kommer' : 'De kommer'} tillbaka i dagens pass.` : r.all > r.right ? 'Några blev svåra att läsa, och de räknas inte.' : r.right ? 'Alla gick rätt väg.' : 'Sätt pennan i den första rutan, så startar klockan.', chart: true, again: blitz });
+    return () => done({ title: record && r.right ? `${several(r.right, 'bokstav', 'bokstäver')}. Nytt rekord!` : several(r.right, 'bokstav', 'bokstäver') + ' på en minut', text: wrong.length ? `${listed(wrong)} gick en annan väg. ${back(wrong)}` : r.all > r.right ? 'Några blev svåra att läsa, och de räknas inte.' : r.right ? 'Alla gick rätt väg.' : 'Sätt pennan i den första rutan, så startar klockan.', chart: true, again: blitz });
   });
 
   const riddles = () => onStage({ title: 'Gåtor', about: 'letter' }, async s => {
@@ -648,7 +654,12 @@ const BK = (() => {
       'bk:file': (e, el) => KEPT.fromFile(el),
       'bk:family': () => { if (family()) family().open(); },
     }));
-    for (const d of document.querySelectorAll('.bk-dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
+    // A press beside a box shuts it. One that was begun in the box, to mark what stands in a field, and let go beside it does not.
+    let within = false;
+    for (const d of document.querySelectorAll('.bk-dialog')) {
+      d.addEventListener('pointerdown', e => { within = e.target !== d; });
+      d.addEventListener('click', e => { if (e.target === d && !within) d.close(); within = false; });
+    }
     document.addEventListener('keydown', e => {
       if (!Stage.now || document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape') { quit(); return; }
@@ -657,10 +668,10 @@ const BK = (() => {
       if (back) { e.preventDefault(); back.click(); }
     });
     document.addEventListener('bk:theme', () => { if (!Stage.now && !$('home').hidden) home(); });
-    // A tablet is put away with the page open and taken out again the next day.
+    // A tablet is put away with the page open and taken out again the next day. What lies under a dialog has its turn when that is shut.
     let day = today();
-    const woken = () => { if (document.hidden || day === today()) return; day = today(); if (!Stage.now && !$('home').hidden && !document.querySelector('dialog[open]')) home(); };
-    document.addEventListener('visibilitychange', woken); window.addEventListener('pageshow', woken); window.addEventListener('focus', woken);
+    const woken = () => { if (document.hidden || day === today() || document.querySelector('dialog[open]')) return; day = today(); if (!Stage.now && !$('home').hidden) home(); };
+    document.addEventListener('visibilitychange', woken); window.addEventListener('pageshow', woken); window.addEventListener('focus', woken); document.addEventListener('close', woken, true);
     // The same page in another window has written something down: this one goes on from there. One that has slept has not been told.
     window.addEventListener('storage', e => { if (e.key === S.KEY) follow(); });
     window.addEventListener('pageshow', e => { if (e.persisted) follow(); });

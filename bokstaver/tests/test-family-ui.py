@@ -20,6 +20,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True      # no __pycache__ beside the tests
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', 'family', 'tests')]
 
 from devices import Checks, House, page_server  # noqa: E402
@@ -634,7 +635,8 @@ async def main():
             link = await make(a, 'Pappa')
             b = await house.device(PAGE, before=has(), **TABLET)
             await join(b, link, new='Lo')
-            await b.ev("(async () => { const is = BK_STORE.dayOf; BK_STORE.dayOf = () => is() - 1; try { await BK_SAFE.put(BK.latest()); } finally { BK_STORE.dayOf = is; } })()")
+            # The day's copy of yesterday. (The space makes it another text than the day's own, which may have been made meanwhile: the same one is not put aside twice.)
+            await b.ev("(async () => { const is = BK_STORE.dayOf; BK_STORE.dayOf = () => is() - 1; try { await BK_SAFE.put(BK.latest(), 'day', JSON.stringify(BK.latest()) + ' '); } finally { BK_STORE.dayOf = is; } })()")
             await remove(a, 'Kim')
             await settings(a)
             await press(a, 'Lutar lite', '#bk-settings button')

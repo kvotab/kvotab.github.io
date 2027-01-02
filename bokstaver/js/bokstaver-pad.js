@@ -26,28 +26,53 @@
 
   // ── The hand that holds the pen ──────────────────────────────────────────
 
-  const hand = { pen: false, down: false, last: -1e9, finger: false };
-  try { hand.pen = localStorage.getItem('bokstaver.pen') === '1'; } catch (e) { /* a browser that keeps nothing */ }
-  function sawPen() { if (!hand.pen) { hand.pen = true; try { localStorage.setItem('bokstaver.pen', '1'); } catch (e) { /* the same */ } } }
-  /** Somebody who has a pencil but wants to use a finger for once. */
-  function useFinger(on) { hand.finger = on; if (on) { hand.pen = false; try { localStorage.removeItem('bokstaver.pen'); } catch (e) { /* the same */ } } }
+  /*
+    What is kept of it until the next time: '1' when a pen has been used here,
+    or only a pen is to write; 'any' when somebody has chosen that a finger is
+    to write as well, whatever is used.
+  */
+  const KEY = 'bokstaver.pen';
+  const keep = v => { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) { /* a browser that keeps nothing */ } };
+  const hand = { pen: false, down: false, last: -1e9, finger: false, always: false };
+  try { const was = localStorage.getItem(KEY); hand.pen = was === '1'; hand.finger = hand.always = was === 'any'; } catch (e) { /* the same */ }
+  function sawPen() { if (!hand.pen) { hand.pen = true; if (!hand.always) keep('1'); } }
+  /** Somebody who has a pencil but wants to use a finger: for once, or `always`. */
+  function useFinger(on, always) { hand.finger = on; hand.always = on && !!always; if (on) { hand.pen = false; keep(always ? 'any' : null); } }
+  /** Only the pen is to write, whether there has been one or not. */
+  function usePen() { useFinger(false); hand.pen = false; sawPen(); }
 
   /*
     A palm on the glass presses no button: neither one that comes down while
     the pen writes or just after, nor one that lay there before the pen came.
+    A click follows when the touch that makes it is lifted, so it is then that
+    it is told what it was.
+
+    Where the pen is lifted is another matter than where it wrote: the paper
+    may be taken away under it, by a minute that is over, and hears no more of
+    it. So the whole page listens. A pen that has not been heard of for five
+    seconds is not there either: else a browser that said nothing of its being
+    lifted would leave a page that no finger can press.
   */
-  let palm = false, since = 0;
-  const resting = () => hand.down || now() - hand.last < 350;
-  const isPalm = () => palm || (hand.pen && hand.last > since);
+  const touches = new Map();      // what lies on the glass, and since when; a palm has always been there
+  let meant = true;               // what was lifted last was no palm
+  const resting = () => now() - hand.last < (hand.down ? 5000 : 350);
   document.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch') { palm = false; since = Infinity; return; }
-    since = now(); palm = hand.pen && resting();
+    if (e.pointerType === 'pen') hand.down = false;
+    if (e.pointerType !== 'touch') return;
+    const palm = hand.pen && resting();
+    touches.set(e.pointerId, palm ? -Infinity : now());
     if (palm) e.stopPropagation();
+  }, true);
+  for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, e => {
+    const since = touches.get(e.pointerId);
+    touches.delete(e.pointerId);
+    meant = since === undefined || !hand.pen || hand.last <= since;
+    if (e.pointerType === 'pen' && hand.down) { hand.down = false; hand.last = now(); }
   }, true);
   document.addEventListener('click', e => {
     // A press by keyboard or by a program has no pointer before it.
-    if (e.detail === 0 || since === Infinity || !isPalm()) return;
-    palm = false; since = Infinity;
+    if (e.detail === 0 || meant) return;
+    meant = true;
     e.preventDefault(); e.stopPropagation();
   }, true);
 
@@ -57,17 +82,20 @@
     new Pad(host, {
       label             what it is, for somebody who cannot see it
       layout(w, h)      the cells for that size: [{ x, y, w, h, f }], f being
-                        a frame { base, unit, left }; more may be hung on them
+                        a frame { base, unit, left }; more may be hung on them.
+                        Where there may be more of them in one window than in
+                        another, `key` says which is which
       paint(ctx, pad)   draws what lies under the ink
       down(cell, q)     the pen comes down; false refuses the ink
       move(cell, q)     it moves; false ends the ink there
-      up(cell, run, ok) it is lifted; ok is false if the ink was refused
+      up(cell, run, ok) it is lifted; ok is false if the ink was refused, or
+                        the system took the touch before it was a stroke
       ignored()         a finger tried to write where a pen is used
     })
   */
   class Pad {
     constructor(host, opt) {
-      this.host = host; this.opt = opt; this.cells = []; this.on = true; this.colours = D.inkOf('bla'); this.inkId = 'bla';
+      this.host = host; this.opt = opt; this.cells = []; this.away = []; this.on = true; this.colours = D.inkOf('bla'); this.inkId = 'bla';
       this.active = null; this.film = null; this.frame = 0; this.w = this.h = 0; this.hidden = false;
       host.classList.add('bk-pad');
       host.textContent = '';
@@ -91,18 +119,27 @@
       this.fit();
     }
 
-    /** As large as the room there is, sharp on every screen. */
+    /*
+      As large as the room there is, sharp on every screen. A cell is the same
+      one in every window, with its ink; one that there is no room for now is
+      put away until there is.
+    */
     fit(force) {
       const w = Math.round(this.host.clientWidth), h = Math.round(this.host.clientHeight), k = Math.min(3, window.devicePixelRatio || 1);
       if (!w || !h || (!force && w === this.w && h === this.h && k === this.k)) return;
       this.w = w; this.h = h; this.k = k;
       for (const c of [this.back, this.front]) { c.width = Math.round(w * k); c.height = Math.round(h * k); }
-      const was = this.cells;
-      this.cells = this.opt.layout(w, h).map((c, i) => Object.assign({ strokes: [], index: i }, was[i] ? Object.assign(was[i], c) : c));
+      const was = new Map([...this.cells, ...this.away].map(c => [c.key, c]));
+      this.cells = this.opt.layout(w, h).map((c, i) => {
+        const key = c.key === undefined ? i : c.key, own = was.get(key) || { strokes: [] };
+        was.delete(key);
+        return Object.assign(own, c, { index: i, key });
+      });
+      this.away = [...was.values()];
       this.paint(); this.draw();
     }
     /** New cells: what was written is gone. */
-    renew() { this.stop(); this.cells = []; this.active = null; this.w = 0; this.fit(true); }
+    renew() { this.stop(); this.cells = []; this.away = []; this.active = null; this.w = 0; this.fit(true); }
 
     /** Paints what lies under the ink again before the next frame is shown, however often it is asked for. */
     repaint() { if (!this.due) { this.due = true; requestAnimationFrame(() => { this.due = false; if (this.on) this.paint(); }); } }
@@ -122,11 +159,11 @@
       if (this.opt.over) this.opt.over(c, this, t);
     }
     setInk(id) { this.inkId = id; this.colours = D.inkOf(id); this.draw(); }
-    clear(cell) { for (const c of cell ? [cell] : this.cells) c.strokes = []; this.draw(); }
-    /** Takes the last stroke back, wherever it was written. */
-    undo() {
+    clear(cell) { for (const c of cell ? [cell] : [...this.cells, ...this.away]) c.strokes = []; this.draw(); }
+    /** Takes the last stroke back, wherever it was written, or in those cells. */
+    undo(cells = this.cells) {
       let last = null;
-      for (const c of this.cells) for (const s of c.strokes) if (!last || s.no > last.s.no) last = { c, s };
+      for (const c of cells) for (const s of c.strokes) if (!last || s.no > last.s.no) last = { c, s };
       if (!last) return null;
       last.c.strokes.splice(last.c.strokes.indexOf(last.s), 1);
       this.draw();
@@ -220,13 +257,12 @@
     }
 
     lifted(e, broken) {
-      if (e.pointerType === 'pen') { hand.down = false; hand.last = now(); }
       const a = this.active;
       if (!a || e.pointerId !== a.id) return;
       this.active = null;
       const long = a.run.reduce((s, q, i) => (i ? s + Math.hypot(q.x - a.run[i - 1].x, q.y - a.run[i - 1].y) : 0), 0);
       // Taken by the system in the middle of a touch: a palm, or the edge of the screen being pulled.
-      if (broken && long * a.cell.f.unit < 14) { this.draw(); return; }
+      if (broken && long * a.cell.f.unit < 14) a.dead = true;
       const stroke = { pts: a.run, ink: this.inkId, no: ++this.count || (this.count = 1) };
       if (!a.dead) a.cell.strokes.push(stroke);
       if (this.opt.up) this.opt.up(a.cell, stroke, !a.dead);
@@ -236,5 +272,5 @@
     end() { this.stop(); this.watch.disconnect(); this.on = false; this.host.textContent = ''; }
   }
 
-  root.BK_PAD = { Pad, hand, useFinger, resting };
+  root.BK_PAD = { Pad, hand, useFinger, usePen, resting };
 })(window);

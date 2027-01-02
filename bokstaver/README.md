@@ -139,8 +139,9 @@ All is kept in the browser, under these names:
 |---|---|
 | `bokstaver.v1` in localStorage | everybody who writes there, with letters, days, ink, words and settings: one text, put down after every letter |
 | `bokstaver.v1.damaged` | such a text that could not be read, as it was |
-| `bokstaver.paper` | what was last written on the blank paper |
-| `bokstaver.file`, `bokstaver.pen` | the day somebody last saved to a file, and that a pencil has been used here |
+| `bokstaver.paper.` and a writer's id | what that writer last wrote on the blank paper (`bokstaver.paper` alone: from when there was one for all of them) |
+| `bokstaver.file` | the day somebody last saved to a file |
+| `bokstaver.pen` | what writes here: `1` only a pencil, since one has been used or was chosen; `any` a finger too, chosen in the settings |
 | `bokstaver-copies` in IndexedDB | the copies: the last seven days, a day a week for eight weeks before them, and the last five from before a change |
 | the cache `bokstaver-v1` | the page and its files |
 
@@ -170,6 +171,7 @@ node bokstaver/tests/test-path.js      # the pen that shows, and the pen that fo
 node bokstaver/tests/test-judge.js     # which way a letter was written, by a trembling hand
 node bokstaver/tests/test-say.js       # what is said about it
 node bokstaver/tests/test-line.js      # words on a line
+node bokstaver/tests/test-draw.js      # letters side by side, in a word that is copied
 node bokstaver/tests/test-store.js     # what is remembered, and when a letter comes back
 node bokstaver/tests/test-words.js     # the words and the riddles
 node bokstaver/tests/test-family.js    # what a family's devices share, and how it is put together

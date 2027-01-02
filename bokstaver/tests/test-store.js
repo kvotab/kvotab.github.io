@@ -79,6 +79,24 @@ const same = (what, a, b) => { checks++; assert.deepStrictEqual(a, b, what); };
   same('and it is known how many had to wait', p.waiting, 2);
 }
 
+// ── Practised today, and then looked at ─────────────────────────────────────
+{
+  const w = S.writer('T'), ink = H.write(H.plain(GL.glyph('a')), H.random(3)), way = (ch, day) => S.checked(w, { [ch]: { ink, way: 'other', kind: 'start' } }, day, false), what = ch => { const s = S.peek(w, ch); return [s.level, s.due]; };
+  for (const ch of 'co') Object.assign(S.get(w, ch), { level: 4, due: 100, last: 92 });
+  for (const ch of GL.SETS.small) if (!'co'.includes(ch)) Object.assign(S.get(w, ch), { level: 5, due: 190, last: 90 });
+  S.mark(w, 'c', 3, 3, 100);
+  way('c', 100); way('o', 100);
+  same('one that has been practised today comes back tomorrow when it goes another way after that', what('c'), [1, 101]);
+  same('one that has not been comes today', what('o'), [1, 100]);
+  same('so today there is the one', S.plan(w, 100).review, ['o']);
+  S.mark(w, 'o', 3, 3, 100);
+  same('then none: a round that is begun has something in it', [S.plan(w, 100).review, S.plan(w, 100).fresh], [[], []]);
+  same('and tomorrow the first', S.plan(w, 101).review, ['c']);
+  // As the page put it down when it first came out: due on the very day it was practised.
+  const old = S.sound({ writers: [{ who: 'T', letters: { c: { level: 1, due: 100, last: 100, good: 3, bad: 1 }, o: { level: 2, due: 99, last: 97, good: 3, bad: 0 } } }] }).writers[0];
+  same('what was kept like that is not asked for twice in a day either', [S.plan(old, 100).review, S.plan(old, 101).review.sort()], [['o'], ['c', 'o']]);
+}
+
 // ── How much a day holds ────────────────────────────────────────────────────
 {
   const w = S.writer('D'), all = GL.FAMILIES.slice(1).filter(f => f.set === 'small').flatMap(f => f.chars);   // the first family is all new

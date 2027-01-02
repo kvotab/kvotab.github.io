@@ -223,15 +223,24 @@
     }
 
     function up(cell, run, ok) {
-      if (!ok || over) return;
+      if (over) return;
+      // A stroke that the system took, or that fell where nothing is to be written: what stands in the box is waited for again.
+      if (!ok) { if (!busy) wait(active); return; }
       const k = cell.index, q = sheet[k], ink = cell.strokes.map(r => r.pts);
       if (how === 'quiet') { if (opt.wrote) opt.wrote(items.every((_, i) => i < from || i >= from + per || full(items[i]))); if (whole(q, ink)) { const was = active; next(); if (active < 0) { active = was; pad.repaint(); } } return; }
+      wait(k);
+    }
+    /** Takes what stands in a box as finished, when there has been time to go on with it: `least` ms, or more. */
+    function wait(k, least = 0) {
+      const q = sheet[k], ink = q ? pad.cells[k].strokes.map(r => r.pts) : [];
+      if (how === 'quiet' || !ink.length || q.state === 'done') return;
       const v = q.v = verdict(q, ink), n = q.g.strokes.length;
-      let wait;
-      if (v.onlyMarks && v.faults.some(f => f.kind === 'lost' && f.mark)) wait = how === 'fast' ? 1300 : 2200;
-      else if (v.way === 'none') wait = ink.length < n ? 1700 : 1100;
-      else wait = how === 'fast' ? 260 : ink.length < n ? 900 : 480;
-      timer = s.after(wait, () => settle(k));
+      let ms;
+      if (v.onlyMarks && v.faults.some(f => f.kind === 'lost' && f.mark)) ms = how === 'fast' ? 1300 : 2200;
+      else if (v.way === 'none') ms = ink.length < n ? 1700 : 1100;
+      else ms = how === 'fast' ? 260 : ink.length < n ? 900 : 480;
+      s.cancel(timer);
+      timer = s.after(Math.max(ms, least), () => settle(k));
     }
 
     const verdict = (q, ink) => J.judge(ink, q.ch, { frame: FRAME, left: s.left, style: s.style, rivals: GL.SETS[GL.setOf(q.ch)] });
@@ -346,8 +355,8 @@
     const api = {
       result, items, stop: finish, shut: false,
       get pad() { return pad; }, get sheet() { return sheet; }, get from() { return from; },
-      /** Takes back the last stroke; what is done stays done. */
-      undo() { if (busy || over) return; s.cancel(timer); const open = pad.cells.filter((c, k) => sheet[k].state !== 'done'), last = Math.max(...open.flatMap(c => c.strokes.map(r => r.no))), c = open.find(o => o.strokes.some(r => r.no === last)); if (!c) return; c.strokes = c.strokes.filter(r => r.no !== last); active = c.index; pad.draw(); pad.repaint(); if (opt.wrote) opt.wrote(false); },
+      /** Takes back the last stroke; what is done stays done. Is what is left a whole letter it was a stroke too many, and the letter is taken as finished if no more is rubbed out. */
+      undo() { if (busy || over) return; s.cancel(timer); const open = pad.cells.filter((c, k) => sheet[k].state !== 'done'), last = Math.max(...open.flatMap(c => c.strokes.map(r => r.no))), c = open.find(o => o.strokes.some(r => r.no === last)); if (!c) return; c.strokes = c.strokes.filter(r => r.no !== last); active = c.index; pad.draw(); pad.repaint(); if (opt.wrote) opt.wrote(false); if (c.strokes.length && whole(sheet[active], c.strokes.map(r => r.pts))) wait(active, 1700); },
       /** The next sheet, or the end, when nobody is in a hurry. */
       turn() { if (over) return; collect(); if (opt.collected) opt.collected(sheet); if (from + per >= items.length) finish(); else { from += per; lay(); } },
       again() { pad.draw(); pad.repaint(); },

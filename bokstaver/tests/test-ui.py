@@ -28,10 +28,11 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True      # no __pycache__ beside the tests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import driver  # noqa: E402
 from checks import PAD, PARTS, PHONE, SIDE, SMALL, SMALLSIDE, UPRIGHT  # noqa: E402, F401
-from checks import follow, held_film, home, known, main, me, part, press_box, row_of, settings as in_settings, skip_film, teach, toast, today, writer  # noqa: E402
+from checks import at_rest, follow, held_film, home, known, main, me, own_word, part, press_box, row_of, settings as in_settings, skip_film, teach, toast, today, writer  # noqa: E402
 
 
 # ── The first time ───────────────────────────────────────────────────────────
@@ -142,6 +143,24 @@ async def look(c):
     await q.click('.bk-bar button')
     await home(q)
     c.has('and it is offered again', await q.text('#bk-today'), 'Först: Kollen')
+
+    # Another letter than the one that was asked for: that is said of it where it is looked at, too.
+    await q.press('Börja', '#bk-today button')
+    await q.when('!!BK.inspect().stage')
+    for k, ch in enumerate(await q.stage('p.cells.map(c => c.ch)')):
+        await q.write('d' if ch == 'a' else ch, k)
+    await q.press('Nästa')
+    await q.when("BK.inspect().stage.pad.cells.every(c => !c.strokes.length)", 'the next sheet')
+    c.ok('a d is no a', (await me(q))['letters']['a']['before']['way'], 'none')
+    await q.click('.bk-bar button')
+    await home(q)
+    await q.press('Min handstil', '.bk-tabs button')
+    for ch, kind in (('a', 'other'), ('c', 'good')):
+        await q.click(f'.bk-alpha-tile[aria-label^="Lilla {ch}"]')
+        await q.when("document.getElementById('bk-look').open")
+        c.ok(f'looked at, {ch} is told of as it was judged', await q.ev("document.querySelector('#bk-look .bk-look-text').dataset.kind"), kind)
+        await q.key('Escape')
+        await q.when("!document.getElementById('bk-look').open")
 
 
 @part
@@ -327,6 +346,49 @@ async def shown(c):
     await p.when("BK.inspect().stage.pad.cells[0].strokes.length === 0 && document.getElementById('bk-say').dataset.kind === 'other'", 'the o to be taken away')
     c.has('it says what it looks like', await p.say(), 'o')
     c.ok('it is not held against anybody', (await me(p))['letters'].get('k'), None)
+
+    # The fourth fault, and "Skriv själv" before the pen has begun to show it: it is not shown over the boxes.
+    await p.key('Escape')
+    await home(p)
+    await p.click('.bk-tile[aria-label^="Lilla l,"]')
+    await skip_film(p)
+    await p.spot('#bk-acts button', 0, 'Skriv själv')
+    await p.ev('__hold()')
+    l = (await p.js("__pen('l', 0)"))[0]
+    for _ in range(4):
+        await p.stroke(l[:len(l) // 2] + [(l[0][0] - 160, l[len(l) // 2][1])])
+    await p.press('Skriv själv')
+    await p.when("BK.inspect().stage.pad.cells.length === 6", 'the six boxes')
+    said = await p.say()
+    await p.ev('__hold(3000)')
+    await p.ev('__go()')
+    await p.ev('new Promise(r => requestAnimationFrame(() => setTimeout(r, 200)))')
+    c.ok('on to writing at the fourth fault: the boxes and what is said of them stay', [await p.say(), await p.js("[...document.querySelectorAll('#bk-acts button')].map(b => b.textContent.trim())")], [said, ['Sudda']])
+
+
+@part
+async def rubbed(c):
+    """A stroke too many in the last box. Rubbed out, it leaves a whole letter, and that is taken as finished: there is no other box to go on to."""
+    p = await c.page()
+    await writer(p)
+    await p.press('Bokstäver', '.bk-tabs button')
+    await p.click('.bk-tile[aria-label^="Lilla l,"]')
+    await skip_film(p)
+    await p.press('Skriv själv')
+    await p.when("BK.inspect().stage.pad.cells.length === 6")
+    for k in range(5):
+        await p.write('l', k)
+        await p.when(f"BK.inspect().stage.pad.cells[{k}].strokes.length")
+    await p.spot('#bk-acts button', 0, 'Sudda')
+    await p.ev('__hold()')
+    await p.write('l', 5)
+    x, y = await p.stage('(b => [b.left + p.cells[5].x + p.cells[5].w * .8, b.top + p.cells[5].y + p.cells[5].h * .5])(p.front.getBoundingClientRect())')
+    await p.stroke([(x, y), (x + 6, y + 14), (x + 8, y + 24)])
+    c.ok('the letter, and a stroke that does not belong to it', await p.stage('p.cells[5].strokes.length'), 2)
+    await p.press('Sudda')
+    c.ok('the letter is left', await p.stage('p.cells[5].strokes.length'), 1)
+    await p.ev('__go()')
+    await p.when("document.getElementById('bk-say-head').textContent === 'Vilken blev finast?'", 'the last letter to be looked at')
 
 
 # A press at a place in the window, down and up, as the browser counts it: detail is 2 for the second of two quick ones.
@@ -595,8 +657,17 @@ async def word(c):
     c.ok('it was not as well learned as it seemed', w['letters']['u']['level'], 1)
     # Pointing at a letter shows it.
     x, y = await p.stage(f"(b => {{ const f = p.cells[{k}].f, i = BK_DRAW.set('hund', {{ style: s.style }}).items[0]; return [b.left + f.left + (i.x + 6 + 20) * f.unit, b.top + f.base - 30 * f.unit]; }})(p.front.getBoundingClientRect())")
+    await p.ev('__hold()')
     await p.stroke([(x, y), (x + 1, y)])
     await p.when("document.getElementById('bk-say-head').textContent.startsWith('Lilla h: rätt väg')", 'the h to be shown')
+    # Once more while it is shown: its ink is pale for as long as the pen goes over it, and then no longer.
+    pale = 'p.cells.flatMap(c => c.strokes).filter(r => r.alpha !== undefined).length'
+    await p.stroke([(x, y), (x + 1, y)])
+    await p.when('!!BK.inspect().stage.pad.film')
+    c.ok('pointed at twice it is pale while it is shown', await p.stage(pale), lambda n: n > 0)
+    await p.ev('__go()')
+    await p.when('!BK.inspect().stage.pad.film')
+    c.ok('and then as it was', await p.stage(pale), 0)
 
     # The next, in invisible ink. One after another, and then round again.
     c.ok('each of one\'s own words has its turn', await p.js("((me, was) => Array.from({ length: 7 }, () => { const t = BK_PLAY.own(me, was); was.push(t); return t; }))({ own: ['en ko', 'bil', '!?', 'Bil', 'hus', 'bil.'] }, [])"), ['en ko', 'bil', 'Bil', 'hus', 'bil.', 'en ko', 'bil'])
@@ -618,7 +689,7 @@ async def word(c):
     await p.press('En gång till')
     k = await p.stage('p.cells.findIndex(c => !c.shut)')
     await p.click('#bk-tools button')
-    await p.write_word('katt', k, {0: {'dy': -15}, 1: {'dy': 16, 'size': .8}, 2: {'dy': -14}, 3: {'dy': 15, 'size': .8}})
+    await p.write_word('katt', k, {0: {'dy': -18}, 1: {'dy': 19, 'size': .8}, 2: {'dy': -17}, 3: {'dy': 18, 'size': .8}})
     await p.when("document.querySelectorAll('.bk-meter').length", 'the uneven row to be read')
     dots = await p.js("Object.fromEntries([...document.querySelectorAll('.bk-meter[data-n]')].map(e => [e.querySelector('span').textContent, +e.dataset.n]))")
     c.ok('a row that is not even has fewer dots', (dots.get('På linjen'), dots.get('Lika höga')), lambda t: None not in t and max(t) < 3)
@@ -635,6 +706,10 @@ async def word(c):
     c.has('it asks for the pen to be lifted', await p.say(), 'Lyft pennan mellan bokstäverna')
     await p.press('Sudda')
     c.ok('rubbed out, it is not said of the empty paper', [await p.stage('p.cells.filter(c => c.strokes.length).length'), 'Lyft pennan' in await p.say(), 'Klar när du är färdig' in await p.say()], [0, False, True])
+
+
+# Every row lies on the paper, over what is said at its lower edge, with all that is written on it.
+ON_PAPER = """(p => p.cells.every(c => c.y >= 0 && c.y + c.h <= p.h - BK_PLAY.under(p.w) + 1 && c.strokes.every(r => r.pts.every(q => { const x = c.f.left + q.x * c.f.unit; return x >= 0 && x <= p.w; }))))(BK.inspect().stage.pad)"""
 
 
 @part
@@ -654,6 +729,16 @@ async def sentence(c):
     await p.when("document.querySelectorAll('.bk-meter').length", 'the rows to be read')
     c.has('all of it', await p.say(), 'Alla gick rätt väg')
     c.ok('letters that are not practised are not held against anybody', (await me(p))['letters'].get('v'), None)
+    # The longest there are, on the smallest phone: smaller, rather than with a row below the edge of the paper.
+    for text in ('farmor bakar bullar och morfar lagar den gamla cykeln i dag', 'flygande bäckasiner söka hwila på mjuka tuvor'):
+        q = await c.page(*SMALL)
+        await own_word(q, text)
+        c.ok(f'{text}: all of it on the paper', await q.ev(ON_PAPER))
+    for k, row in enumerate(await q.stage('p.cells.map(c => c.text)')):
+        await q.write_word(row, k)
+    await q.when("document.querySelectorAll('.bk-meter').length", 'the long one to be read')
+    c.has('and it can be finished', await q.say(), 'Alla gick rätt väg')
+    await q.shot('sentence-small.png')
     sizes = {}
     for name in ('Stor', 'Mellan', 'Liten'):
         q = await c.page(*PAD)
@@ -746,6 +831,15 @@ async def own_words(c):
     await p.when('__shut === 5', 'the box to be shut')
     c.ok('looked at and nothing more, nothing is another', await p.ev('localStorage.getItem(BK_STORE.KEY)'), text)
 
+    # Something in the field is marked with a mouse that is let go beside the box: that is no press beside it.
+    await p.press('Egna ord')
+    await p.when("document.getElementById('bk-own').open")
+    x, y = await p.js("(r => [r.left + 60, r.top + 20])(document.getElementById('bk-own-field').getBoundingClientRect())")
+    await p.stroke([(x, y), (x - 70, y), (8, y)], 'mouse')
+    c.ok('the box stays when a text in it is marked', await p.ev("document.getElementById('bk-own').open"))
+    await p.stroke([(8, y), (9, y)], 'mouse')
+    await p.when('__shut === 6', 'a press beside the box to shut it')
+
 
 @part
 async def same(c):
@@ -823,25 +917,69 @@ async def blank(c):
     c.ok('it is there again', await p.stage(count), n)
     await p.press('Ångra')
     c.ok('the last stroke is still the last', await p.stage(count), n - 1)
+    await p.spot('#bk-acts button', 0, 'Nytt papper')
+    await p.ev('__hold()')      # so that the line, and its button, is there for as long as it takes
     await p.press('Nytt papper')
     c.ok('a new one', await p.stage(count), 0)
     await put('i')
+    await p.ev('__hold(1000)')
     await p.press('Ångra', '#bk-toast button')
+    await p.ev('__go()')
     c.ok('taken back, with what was written meanwhile', await p.stage(count), n - 1 + 2)
+    runs = 'p.cells[0].strokes.map(s => s.pts.length)'
+    was = await p.stage(runs)
+    await p.press('Ångra')
+    c.ok('of all that, the last stroke is the one that was written last', await p.stage(runs), was[:-1])
     await p.press('Nytt papper')
     await p.press('Klar')
     await home(p)
     await begin()
     c.ok('a new one stays new', await p.stage(count), 0)
     await put('hej')
+    n = await p.stage(count)
+
+    # A new one is taken and written on, the paper is left, and only then it is undone: both are there.
+    await p.spot('#bk-acts button', 0, 'Nytt papper')
+    await p.ev('__hold()')
+    await p.press('Nytt papper')
+    await put('i')
+    await p.ev('__hold(1000)')
     await p.press('Klar')
     await home(p)
+    await p.ev('__hold(1000)')
+    await p.press('Ångra', '#bk-toast button')
+    await begin()
+    c.ok('undone when the paper has been left, all of it is there', await p.stage(count), n + 2)
+    # The same when it has been taken out again.
+    await p.ev('__hold(1000)')
+    await p.press('Nytt papper')
+    await p.ev('__hold(1000)')
+    await p.press('Klar')
+    await home(p)
+    await p.ev('__hold(1000)')
+    await begin()
+    await put('i')
+    await p.ev('__hold(1000)')
+    await p.press('Ångra', '#bk-toast button')
+    c.ok('and when it has been taken out again', await p.stage(count), n + 4)
+    await p.ev('__go()')
+    await p.press('Klar')
+    await home(p)
+    n += 4
 
     # Somebody else has a paper of their own.
     await p.ev("(all => { all.writers.push(BK_STORE.writer('Lo')); all.now = all.writers[1].id; localStorage.setItem(BK_STORE.KEY, JSON.stringify(all)); })(BK_STORE.load(localStorage))")
     await p.reload()
     await begin()
     c.ok('nobody sees another\'s', await p.stage(count), 0)
+    await put('du')
+    await p.press('Klar')
+    await home(p)
+    await p.click('#bk-who')
+    await p.click('#bk-writers li button', 0)
+    await p.when("document.getElementById('bk-who').textContent.includes('Kim')")
+    await begin()
+    c.ok('and nobody\'s is gone because another has written', await p.stage(count), n)
 
 
 # ── Riddles, and the minute ──────────────────────────────────────────────────
@@ -895,10 +1033,10 @@ async def minute(c):
     await p.when("+document.getElementById('bk-say-head').textContent >= 7", 'seven to be counted')
     c.has('and one another way', await p.say(), '1 gick en annan väg')
     await p.when("!document.getElementById('bk-done').hidden", 'the minute to end')
-    c.has('a record', await p.text('#bk-done'), '7 bokstäver. Nytt rekord!', f'{asked[5]} gick en annan väg', 'dagens pass')
+    c.has('a record', await p.text('#bk-done'), '7 bokstäver. Nytt rekord!', f'{asked[5]} gick en annan väg', 'Den kommer tillbaka i morgon.')
     w = await me(p)
     c.ok('it is kept', w['runs'], [[1, 3], [d, 7]])
-    c.ok('the one that went another way comes back', w['letters'][asked[5]]['level'], 2)
+    c.ok('the one that went another way comes back', [w['letters'][asked[5]]['level'], w['letters'][asked[5]]['due'] - d], [2, 1])
     c.ok('the results as pillars', await p.count('.bk-chart span'), 2)
     await p.shot('minute-done.png')
 
@@ -949,14 +1087,16 @@ async def palm(c):
 
     # A finger that tries again and again is told why it does not write.
     p.kind = 'touch'
-    await p.ev('BK_PAD.hand.last = performance.now() - 9000')
+    await p.ev('BK_PAD.hand.last = performance.now() - 9000; __hold()')      # so that the line, and its button, is there for as long as it takes
     for _ in range(3):
         await p.tap(l[0][0], l[0][1])
         await asyncio.sleep(0.02)
     await p.when("!document.getElementById('bk-toast').hidden", 'to be told')
     c.has('it says why', await p.text('#bk-toast'), 'bara pennan')
+    await p.ev('__hold(1000)')
     await p.press('Skriv med fingret', '#bk-toast button')
     c.ok('one press, and it is said no more', await p.seen('#bk-toast'), False)
+    await p.ev('__go()')
     await p.stroke(l[:len(l) // 2])
     c.ok('and then it writes', await p.stage('p.cells[0].strokes.length'), 1)
 
@@ -970,6 +1110,26 @@ async def palm(c):
         await skip_film(p)
         await p.stroke(l[:len(l) // 2])
         c.ok(f'in the settings: {choice}', await p.stage('p.cells[0].strokes.length'), writes)
+    # It holds until somebody chooses the other, though the pen is used again and the page opened anew.
+    for choice, writes in (('Finger eller penna', 1), ('Penna', 0)):
+        if choice == 'Penna':
+            await in_settings(p, choice)
+            c.has('it says what that means', await p.text('#bk-settings'), 'Bara pennan ger bläck')
+            await p.key('Escape')
+            await p.click('.bk-tile[aria-label^="Lilla l,"]')
+            await skip_film(p)
+        else:
+            p.kind = 'pen'
+            await p.write('l')
+            await p.when("document.getElementById('bk-say-head').textContent === 'Bra! En gång till'", 'the pen to have written as well')
+        await p.reload()
+        await p.press('Bokstäver', '.bk-tabs button')
+        await p.click('.bk-tile[aria-label^="Lilla l,"]')
+        await skip_film(p)
+        await p.stroke(l[:len(l) // 2], 'touch')
+        c.ok(f'the next time: {choice}', await p.stage('p.cells[0].strokes.length'), writes)
+        await p.key('Escape')
+        await home(p)
 
     # The very first time nobody knows that there is a pencil, and the hand may lie there before it: then the pencil writes.
     q = await c.page(fast=1)
@@ -984,8 +1144,106 @@ async def palm(c):
     c.ok('the pen goes before the hand', await q.stage('p.cells[0].strokes.length'), 0)
 
     # The page neither moves nor is enlarged under the pen.
-    stopped = await p.js("(() => { const f = BK.inspect().stage.pad.front, e = new Event('touchmove', { cancelable: true, bubbles: true }); f.dispatchEvent(e); return [e.defaultPrevented, getComputedStyle(f).touchAction]; })()")
+    stopped = await q.js("(() => { const f = BK.inspect().stage.pad.front, e = new Event('touchmove', { cancelable: true, bubbles: true }); f.dispatchEvent(e); return [e.defaultPrevented, getComputedStyle(f).touchAction]; })()")
     c.ok('the touch is taken', stopped, [True, 'none'])
+
+
+@part
+async def lifted(c):
+    """The pen is lifted where there is no paper any more, or beside it: fingers press as before."""
+    down = 'BK_PAD.hand.down'
+    # The minute is over while the pen writes, and the paper is taken away under it.
+    p = await c.page()
+    await writer(p, letters=known('coadgqse', 3))
+    await p.press('Skriv', '.bk-tabs button')
+    await p.click('.bk-game', 0)
+    await p.when('!!BK.inspect().stage')
+    await p.write_asked(0)
+    run = (await p.js('__pen(BK.inspect().stage.pad.cells[1].ch, 1)'))[0]
+    await p.stroke(run, up=False)
+    await p.ev('__hold(61000)')
+    await p.ev('__go()')
+    await p.when("!document.getElementById('bk-done').hidden", 'the minute to end')
+    c.ok('the pen is on the glass', await p.ev(down))
+    await p.pen_up(*run[-1])
+    c.ok('and then it is not', await p.ev(down), False)
+    await p.when('!BK_PAD.resting()', 'the hand to have gone')
+    await p.tap(*json.loads(await p.spot('#bk-done button', 0, 'Till startsidan')))
+    await home(p)
+
+    # Put down where no row is to be written on, and lifted beside the paper.
+    q = await c.page(*UPRIGHT)
+    await own_word(q, 'hund')
+    left, top, right, low = await q.js('(r => [r.left, r.top, r.right, r.bottom])(BK.inspect().stage.pad.front.getBoundingClientRect())')
+    x, y = (left + right) / 2, low - 8
+    c.ok('there is nothing to write on', await q.stage(f'p.hit({x - left}, {y - top})'), None)
+    await q.stroke([(x, y + (top - 20 - y) * k / 8) for k in range(9)])
+    c.ok('lifted beside the paper it is lifted', await q.ev(down), False)
+    await q.when('!BK_PAD.resting()', 'the hand to have gone')
+    await q.tap(*json.loads(await q.spot('#bk-acts button', 0, 'Klar')))
+    await q.when("document.getElementById('bk-say-head').textContent === 'Alla bokstäver är inte med än'", 'a finger to press Klar')
+    # A browser that never says that it was lifted: nobody waits for that for ever.
+    # (Put down and asked about in one: on a busy computer the five seconds may be over before the next question.)
+    c.ok('a hand is thought to lie there', await q.js(f"(BK.inspect().stage.pad.front.dispatchEvent(new PointerEvent('pointerdown', {{ clientX: {x}, clientY: {y}, bubbles: true, cancelable: true, pointerId: 73, pointerType: 'pen', isPrimary: true }})), [{down}, BK_PAD.resting()])"), [True, True])
+    await q.when('!BK_PAD.resting()', 'a pen that says nothing to be forgotten')
+
+
+# A palm lies on a button, the pen comes and writes, and then the palm is lifted. Made in the page, so that however busy the computer is nothing
+# comes in between; the clock is moved on by hand. Gives whether the button was pressed.
+PALM = """((x, y, pts) => {
+  const on = document.elementFromPoint(x, y).closest('button'), paper = BK.inspect().stage.pad.front, at = (q, more) => ({ clientX: q[0], clientY: q[1], bubbles: true, cancelable: true, isPrimary: true, ...more });
+  const palm = kind => on.dispatchEvent(new PointerEvent(kind, at([x, y], { pointerId: 75, pointerType: 'touch' }))), pen = (kind, q) => paper.dispatchEvent(new PointerEvent(kind, at(q, { pointerId: 76, pointerType: 'pen', pressure: .5, buttons: 1 })));
+  let pressed = false;
+  on.addEventListener('click', () => { pressed = true; }, { once: true });
+  palm('pointerdown'); __hold(300); pen('pointerdown', pts[0]); for (const q of pts) pen('pointermove', q); pen('pointerup', pts[pts.length - 1]); __hold(1000);
+  palm('pointerup'); on.dispatchEvent(new MouseEvent('click', at([x, y], { detail: 1 }))); __go();
+  return pressed;
+})"""
+
+
+@part
+async def taken(c):
+    """What the system takes for something else than writing: a stroke in the middle of it, and the palm that lay on the glass before the pen came."""
+    # The word is all there when it takes a stroke: it is read by itself as if that had not been.
+    q = await c.page(*UPRIGHT)
+    await own_word(q, 'hund')
+    await q.ev('__hold()')
+    await q.write_word('hund')
+    x, y = await q.stage('(b => [b.left + p.cells[0].x + p.cells[0].w - 20, b.top + p.cells[0].f.base - 20])(p.front.getBoundingClientRect())')
+    n = await q.stage('p.cells[0].strokes.length')
+    await q.taken([(x, y), (x + 2, y + 2)])
+    c.ok('a touch that the system takes leaves no ink', await q.stage('p.cells[0].strokes.length'), n)
+    await q.ev('__go()')
+    await q.when("document.querySelectorAll('.bk-meter').length", 'the word to be read by itself')
+
+    # So is a letter in its box; and on the track the dot says where to begin again.
+    r = await c.page()
+    await writer(r)
+    await r.press('Bokstäver', '.bk-tabs button')
+    await r.click('.bk-tile[aria-label^="Lilla l,"]')
+    await skip_film(r)
+    dot = "__painted('--bk-start', 'back')"
+    await r.when(dot, 'the dot to begin at')
+    l = (await r.js("__pen('l', 0)"))[0]
+    await r.taken([l[0], (l[0][0], l[0][1] + 2)])
+    await r.ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
+    c.ok('the dot is there again when a stroke was taken', await r.ev(dot), lambda n: n > 20)
+    c.ok('a palm that lay on a button before the pen came presses nothing when it is lifted', await r.ev(f"{PALM}(...{await r.spot('#bk-acts button', 0, 'Visa')}, {json.dumps(l[:5])})"), False)
+    await r.when('!BK_PAD.resting()')
+    at = json.loads(await r.spot('#bk-acts button', 0, 'Visa'))
+    await r.ev('__hold()')      # the film is a short one, and is to be seen
+    await r.tap(*at)
+    await r.when('!!BK.inspect().stage.pad.film', 'a finger to press it')
+    await r.ev('__go()')
+    await skip_film(r)
+    await r.press('Skriv själv')
+    await r.when('BK.inspect().stage.pad.cells.length === 6')
+    await r.ev('__hold()')
+    await r.write('l')
+    x, y = await r.stage('(b => [b.left + p.cells[0].x + p.cells[0].w * .8, b.top + p.cells[0].y + p.cells[0].h * .5])(p.front.getBoundingClientRect())')
+    await r.taken([(x, y), (x + 2, y + 2)])
+    await r.ev('__go()')
+    await r.when("document.getElementById('bk-say').dataset.kind === 'good'", 'the letter to be looked at')
 
 
 # ── The paper stays where it is ──────────────────────────────────────────────
@@ -1098,6 +1356,75 @@ async def turned(c):
     await q.click('#bk-look [aria-label="Stäng"]')
     await q.when(fits('.bk-letterpaper'), 'the paper under it, as wide as its place')
     c.ok('and so is all else that is drawn', await q.faults(), [])
+
+
+async def turn(p, w, h):
+    """The tablet is turned, and the paper has followed."""
+    await p.size(w, h)
+    await p.when(f"(p => (p.w > p.h) === {json.dumps(w > h)} && Math.abs(p.w - innerWidth) < 60 && p.w === p.host.clientWidth && p.h === p.host.clientHeight)(BK.inspect().stage.pad)", f'the paper to be as wide as a window of {w}')
+
+
+@part
+async def turned_rows(c):
+    """Turned in the middle of a sentence: the rows are the same ones, and what is written stays on them."""
+    texts = 'p.cells.map(c => c.text)'
+    for a, b in ((UPRIGHT, PAD), (PAD, UPRIGHT), (PHONE, SIDE)):
+        p, name = await c.page(*a), f'{a} to {b}'
+        await own_word(p, 'solen skiner och vi går till skogen')
+        rows = await p.stage(texts)
+        c.ok(f'{name}: several rows', len(rows), lambda n: n > 1)
+        await p.write_word(rows[0], 0)
+        await turn(p, *b)
+        c.ok(f'{name}: they are the same', await p.stage(texts), rows)
+        c.ok(f'{name}: and lie on the paper', await p.ev(ON_PAPER))
+        await p.shot(f'turned-rows-{b[0]}.png')
+        if b == SIDE:       # too small to write on there; but nothing is lost when it is turned back
+            await turn(p, *a)
+            c.ok(f'{name}, and back: the same', [await p.stage(texts), await p.ev(ON_PAPER)], [rows, True])
+        for k, row in enumerate(rows[1:], 1):
+            await p.write_word(row, k)
+        await p.when("document.querySelectorAll('.bk-meter').length", f'{name}: the sentence to be read')
+        c.has(f'{name}: it can be finished', await p.say(), 'Alla gick rätt väg')
+        # With nothing on the paper the rows are laid out for the window there is.
+        await p.press('En gång till')
+        c.ok(f'{name}: a new sheet is laid out anew', await p.stage(texts), await p.stage("BK_PLAY.rows('solen skiner och vi går till skogen', p.w, p.h - BK_PLAY.under(p.w), BK_PLAY.SIZE.mellan).list"))
+
+
+@part
+async def turned_tries(c):
+    """Turned at a later try, and when it is looked at: there is always one to write on, and none of the others is lost."""
+    open_, ink = 'p.cells.findIndex(c => !c.shut)', 'p.cells.map(c => c.strokes.length)'
+    for a, b, size in ((UPRIGHT, PAD, 'stor'), (PHONE, SIDE, 'mellan')):
+        p, name = await c.page(*a), f'{a} to {b}, {size}'
+        await own_word(p, 'hund', size)
+        each = await p.stage('p.cells.length')
+        c.ok(f'{name}: room for more than one try', each, lambda n: n > 1)
+        for k in range(each - 1):
+            await p.write_word('hund', k)
+            await p.when("document.querySelectorAll('.bk-meter').length", f'{name}: try {k + 1} to be read')
+            await p.press('En gång till')
+        c.ok(f'{name}: the last of them is open', await p.stage(open_), each - 1)
+        # Before anything is written on it there is nothing there to take back; what was done above stays.
+        was = await p.stage(ink)
+        await p.press('Ångra')
+        c.ok(f'{name}: Ångra leaves the tries before it alone', await p.stage(ink), was)
+        await turn(p, *b)
+        k = await p.stage(open_)
+        c.ok(f'{name}: there is one to write on', [k >= 0, await p.ev(ON_PAPER)], [True, True])
+        above = "(c => { const d = c.getContext('2d').getImageData(0, 0, c.width, Math.max(1, Math.round(%s * BK.inspect().stage.pad.k))).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return n; })(BK.inspect().stage.pad.back)" % 'BK.inspect().stage.pad.cells[0].y'
+        c.ok(f'{name}: the word to copy stands over it', await p.ev(above), lambda n: n > 60)
+        await p.write_word('hund', k)
+        await p.when("document.querySelectorAll('.bk-meter').length", f'{name}: the last try to be read')
+        c.has(f'{name}: it is read', await p.say(), 'Alla gick rätt väg')
+        await turn(p, *a)
+        c.ok(f'{name}, and back: every try is there', await p.stage(ink), lambda l: len(l) == each and all(l))
+        # Pointed at where it stands now.
+        await p.ev("document.getElementById('bk-say-head').textContent = '-'")
+        x, y = await p.stage(f"(b => {{ const f = p.cells[{each - 1}].f, i = BK_DRAW.set('hund', {{ style: s.style }}).items[0]; return [b.left + f.left + (i.x + 6 + 20) * f.unit, b.top + f.base - 30 * f.unit]; }})(p.front.getBoundingClientRect())")
+        await p.stroke([(x, y), (x + 1, y)])
+        await p.when("document.getElementById('bk-say-head').textContent.startsWith('Lilla h')", f'{name}: the h to be shown')
+        await p.press('En gång till')
+        c.ok(f'{name}: and then a new sheet', await p.stage(f'[{open_}, p.cells.every(c => !c.strokes.length)]'), [0, True])
 
 
 @part
@@ -1214,12 +1541,9 @@ async def files(c):
         await q.call('DOM.setFileInputFiles', {'files': [path], 'nodeId': node})
 
     await give('hej')
-    await q.when("!document.getElementById('bk-toast').hidden")
-    c.has('not a file of the page', await q.text('#bk-toast'), 'går inte att läsa')
-    await q.ev("document.getElementById('bk-toast').hidden = true")
+    c.ok('not a file of the page', bool(await toast(q, 'går inte att läsa')))
     await give('{"kind":"annat"}')
-    await q.when("!document.getElementById('bk-toast').hidden")
-    c.has('of another page', await q.text('#bk-toast'), 'ingen fil med framsteg')
+    c.ok('of another page', bool(await toast(q, 'ingen fil med framsteg')))
     await give(text)
     await q.when("!document.getElementById('bk-home').hidden")
     c.has('everything is there on the other tablet', await q.text('#bk-today'), 'Hej Kim!', '2 av 29', '4 dagar')
@@ -1227,14 +1551,16 @@ async def files(c):
     c.has('and stays', await q.text('#bk-today'), 'Hej Kim!')
 
     # From a device where Kim began anew, and one where thirteen write.
-    said = "(t => { const e = document.getElementById('bk-toast'), was = e.firstChild.textContent; return !e.hidden && !was.includes(t) && was; })"
     of = "BK_STORE.toFile({ v: 1, writers: %s.map(who => BK_STORE.writer(who)), now: null })"
     await give(await q.ev(of % "['kim ']"))
-    c.ok('the same name is the same child', [await q.when(f"{said}('stay')"), await q.js('BK.inspect().all.writers.map(w => w.who)')], ['Inläst: kim.', ['Kim']])
+    c.ok('the same name is the same child', [bool(await toast(q, 'Inläst: kim.')), await q.js('BK.inspect().all.writers.map(w => w.who)')], [True, ['Kim']])
+    await q.ev('__hold()')      # so that the line, and its button, is there for as long as it takes
     await give(await q.ev(of % "Array.from({ length: 13 }, (_, i) => `B${i}`)"))
-    c.ok('it is said for whom there was no room', await q.when(f"{said}('kim')"), 'Inläst: B0, B1, B2, B3, B4, B5, B6, B7, B8, B9 och B10. B11 och B12 fick inte plats: det finns plats för 12 som skriver.')
+    c.has('it is said for whom there was no room', await toast(q, 'fick inte plats'), 'Inläst: B0, B1, B2, B3, B4, B5, B6, B7, B8, B9 och B10. B11 och B12 fick inte plats: det finns plats för 12 som skriver.')
     c.ok('Kim is there still, with all that was done', await q.js('(w => [w.who, w.days.length, BK.inspect().all.writers.length])(BK.inspect().me)'), ['Kim', 4, 12])
+    await q.ev('__hold(1000)')
     await q.press('Ångra', '#bk-toast button')
+    await q.ev('__go()')
     c.ok('and the others go with one press', await q.js('[BK.inspect().all.writers.map(w => w.who), BK.inspect().me.who, BK_STORE.load(localStorage).writers.length]'), [['Kim'], 'Kim', 1])
     os.remove(os.path.join(folder, 'framsteg.json'))
     os.rmdir(folder)
@@ -1320,19 +1646,47 @@ async def called(c):
     c.ok('the way is the same, and the form is not', [kind[0] == strict[0], kind[1] > strict[1]], [True, True])
 
 
+# The clock on the wall goes to the same time of the next day.
+NEXT_DAY = "(() => { const real = Date, jump = 86400000; Date = class extends real { constructor(...a) { if (a.length) super(...a); else super(real.now() + jump); } static now() { return real.now() + jump; } }; })()"
+
+
 @part
 async def night(c):
     """A page left open over night knows that there is a new day, and one in two windows what the other did."""
     p = await c.page()
     d = await writer(p, letters={**known('c', 2, 1), **known('oadgqsenmrhbpiltufkjvwxyzåäö', 3, 9)})
     c.has('done for today', await p.text('#bk-today'), 'Klart för i dag', 'i morgon')
-    await p.ev("(now => { const real = Date, jump = 86400000; Date = class extends real { constructor(...a) { if (a.length) super(...a); else super(real.now() + jump); } static now() { return real.now() + jump; } }; })()")
+    await p.ev(NEXT_DAY)
     await p.ev("document.dispatchEvent(new Event('visibilitychange'))")
     await p.when("document.getElementById('bk-today').textContent.includes('Repetera: c')", 'the new day')
     c.ok('there is something to do', True)
     # What another window wrote is read; nothing is lost by the older one.
     await p.ev("(all => { all.writers[0].who = 'Kimberly'; localStorage.setItem(BK_STORE.KEY, JSON.stringify(all)); window.dispatchEvent(new StorageEvent('storage', { key: BK_STORE.KEY })); })(BK_STORE.load(localStorage))")
     c.ok('the other window\'s change', await p.text('#bk-who'), 'Kimberly')
+
+    # It was left with the settings open: the day is another when they are shut.
+    q = await c.page()
+    await writer(q, letters={**known('c', 2, 1), **known('oadgqsenmrhbpiltufkjvwxyzåäö', 3, 9)})
+    await in_settings(q)
+    await q.ev(NEXT_DAY)
+    await q.ev("document.dispatchEvent(new Event('visibilitychange'))")
+    c.has('what lies under a box waits', await q.text('#bk-today'), 'Klart för i dag')
+    await q.key('Escape')
+    await q.when("document.getElementById('bk-today').textContent.includes('Repetera: c')", 'the new day, when the box is shut')
+
+    # Midnight in the middle of the day's round: what is written after it is written on the new day.
+    r = await c.page()
+    d = await writer(r, letters={**known('lo', 2, 0), **known('cadgqsenmrhbpitufkjvwxyzåäö', 4, 9)})
+    await r.press('Börja')
+    await r.when('!!BK.inspect().stage && BK.inspect().stage.pad.cells.length > 1')
+    await r.write_asked(0)
+    await r.ev(NEXT_DAY)
+    for k in range(1, await r.stage('p.cells.length')):
+        await r.write_asked(k)
+        await r.when(f'!BK.inspect().stage.pad.cells[{k}] || !!BK.inspect().stage.pad.cells[0].text || BK.inspect().stage.pad.cells[{k}].strokes.length')
+    await r.when('!!BK.inspect().stage.pad.cells[0].text', 'the word at the end')
+    w = await me(r)
+    c.ok('the letters are put down on the day they were written', [{ch: w['letters'][ch]['last'] - d for ch in 'lo'}, w['days'][-1] - d], [{'l': 1, 'o': 1}, 1])
 
 
 # ── One's own handwriting ────────────────────────────────────────────────────
@@ -1592,6 +1946,22 @@ async def everybody(c):
         await p.press('Börja', '#bk-today button')
         c.ok(f'{tone}: the exercise can be read', await p.js(CONTRAST), [])
         c.ok(f'{tone}: its paper is {tone}', await p.ev("(c => { const [r, g, b] = (getComputedStyle(c).backgroundColor.match(/[\\d.]+/g) || []).map(Number); return (r + g + b) / 3; })(document.querySelector('.bk-sheet'))"), lambda v: v < 90 if dark else v > 200)
+
+
+@part
+async def large(c):
+    """A text one and a half times as large, as a browser may be told to show it: on a phone, too, everything to press is in the window."""
+    p = await c.page(*PHONE)
+    await writer(p, letters=known('coadgqse', 3), own=['hund'])
+    await p.ev("document.documentElement.style.fontSize = '150%'")
+    outside = "[...document.querySelectorAll('.bk-top button, .bk-tabs button, #bk-content button')].filter(e => (r => r.width && (r.left < -1 || r.right > innerWidth + 1))(e.getBoundingClientRect())).map(e => e.textContent.trim().slice(0, 30))"
+    for tab in ('today', 'letters', 'write', 'mine'):
+        await p.ev(f"document.getElementById('bk-tab-{tab}').click()")      # from within the page: it is asked afterwards whether a finger reaches it
+        await p.when(f"!document.getElementById('bk-{tab}').hidden")
+        c.ok(f'{tab}: nothing outside the window', await p.js(outside), [])
+        c.ok(f'{tab}: nor anything to scroll to beside it', await p.ev("(c => c.scrollWidth - c.clientWidth)(document.getElementById('bk-content'))"), lambda n: n <= 1)
+    await p.click('#bk-tab-mine')
+    await p.shot('large.png')
 
 
 @part
@@ -1867,8 +2237,7 @@ async def private(c):
         heard(r)
     p.heard = listen
     await writer(p, own=['hund'])
-    # The page is at rest when all of it is kept for use without a connection.
-    await p.when('BK_KEPT.whole()', 'the page to be kept')
+    await at_rest(p)
     c.ok('everything comes from the site itself', [u for u in asked if not u.startswith((driver.ORIGIN, 'data:', 'blob:'))], [])
     asked.clear()
     await p.press('Skriv', '.bk-tabs button')

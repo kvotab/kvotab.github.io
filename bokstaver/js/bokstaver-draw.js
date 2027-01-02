@@ -257,6 +257,50 @@
   const GAP = 24, SPACE = 58, UNDER = 12;
 
   /*
+    GAP is between what reaches furthest of two letters, and mostly that is
+    right. But the hook of an f and the arm of an r reach out over nothing, and
+    the letter after them would stand adrift, as if a word began there. So a
+    small letter comes closer while the white between the two, over its height,
+    is more than EVEN in the mean, and until some ink of theirs is GAP apart.
+    An r and an n do not become an m by that, and the dots of an ö do not run
+    into the hook of an f. Capitals and figures stand as they are.
+  */
+  const EVEN = 50, OPEN = 90, ROW = 5, TOP = -GL.CAP - 60, ROWS = Math.round((GL.DEEP + 40 - TOP) / ROW) + 1, rowOf = y => Math.max(0, Math.min(ROWS - 1, Math.round((y - TOP) / ROW)));
+  const SIDES = new WeakMap(), APART = new WeakMap();
+  /** How far to the left and to the right a letter reaches, row by row from above. */
+  function sides(key, lists) {
+    let s = SIDES.get(key);
+    if (s) return s;
+    SIDES.set(key, s = { left: new Float64Array(ROWS).fill(Infinity), right: new Float64Array(ROWS).fill(-Infinity) });
+    for (const run of lists) run.forEach((p, i) => {
+      const q = run[i + 1] || p, top = Math.min(p.y, q.y), low = Math.max(p.y, q.y);
+      for (let k = rowOf(top); k <= rowOf(low); k++) {
+        const y = Math.max(top, Math.min(low, TOP + k * ROW));
+        for (const x of low - top < 1e-9 ? [p.x, q.x] : [p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y)]) { if (x < s.left[k]) s.left[k] = x; if (x > s.right[k]) s.right[k] = x; }
+      }
+    });
+    return s;
+  }
+  /** How far after one letter the next one stands: each is { key, lists, on, st, set }. */
+  function apart(a, b) {
+    const own = APART.get(a.key) || APART.set(a.key, new WeakMap()).get(a.key);
+    let x = own.get(b.key);
+    if (x !== undefined) return x;
+    x = a.on.x1 + GAP - b.on.x0;
+    // Two tails beside each other, as in gj, need their room as well.
+    if (a.st[2] && b.st[2]) x = Math.max(x, a.st[2].x1 + UNDER - b.st[2].x0);
+    if (b.set === 'small' && a.set !== 'sign') {
+      const { right } = sides(a.key, a.lists), { left } = sides(b.key, b.lists), near = Math.floor(GAP / ROW), from = rowOf(-GL.X), to = rowOf(0);
+      let least = -Infinity;
+      for (let i = 0; i < ROWS; i++) for (let k = Math.max(0, i - near); k <= Math.min(ROWS - 1, i + near); k++) least = Math.max(least, right[i] - left[k] + Math.sqrt(GAP * GAP - ((i - k) * ROW) ** 2));
+      const white = () => { let sum = 0; for (let k = from; k <= to; k++) sum += Math.min(OPEN, x + left[k] - right[k]); return sum / (to - from + 1); };
+      while (x - 1 >= least && white() > EVEN) x--;
+    }
+    own.set(b.key, x);
+    return x;
+  }
+
+  /*
     A text set in letters on a line: { items: [{ char, x, g | runs }], width },
     in units, where x is what the letter is moved by. `own` gives the ink
     somebody has written a letter with, if there is any; the model stands in
@@ -269,15 +313,10 @@
       if (c === ' ') { room += SPACE; continue; }
       const ch = GL.plain(c), runs = opt.own ? opt.own(ch) : null, g = runs ? null : GL.glyph(ch, opt.style) || GL.sign(ch, opt.style);
       if (!runs && !g) { room += 40; continue; }
-      const box = runs ? GL.boxOf(runs) : g.body, st = runs ? GL.storeys(runs) : g.storeys, on = GL.standing(st);
-      let x = -box.x0;
-      if (was) {
-        x = was.x + was.on.x1 + GAP + room - on.x0;
-        // Two tails beside each other, as in gj, need their room as well.
-        if (st[2] && was.st[2]) x = Math.max(x, was.x + was.st[2].x1 + UNDER + room - st[2].x0);
-      } else x += room;
+      const box = runs ? GL.boxOf(runs) : g.body, st = runs ? GL.storeys(runs) : g.storeys, now = { key: runs || g, lists: runs || g.strokes.map(s => s.points), on: GL.standing(st), st, set: GL.setOf(ch) };
+      const x = was ? items[items.length - 1].x + apart(was, now) + room : room - box.x0;
       items.push({ char: ch, x, runs, g, box });
-      was = { x, on, st }; room = 0;
+      was = now; room = 0;
       wide = Math.max(wide, x + box.x1);
     }
     return { items, width: wide + room };

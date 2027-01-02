@@ -28,16 +28,23 @@
   const under = w => (w < 404 ? 92 : w < 740 ? 64 : 58);
 
   /*
-    The rows of a text on a sheet: { unit, rows: [{ text, y, base }], height }.
-    A single word is made smaller rather than parted; a sentence is parted
-    between its words, and made smaller if it does not find room.
+    The rows of a text on a sheet: { edge, unit, model, step, list }. A single
+    word is made smaller rather than parted; a sentence is parted between its
+    words, and made as small as it takes if it does not find room: with a row
+    below the edge of the paper nobody could finish it.
+
+    `inked` is for when something stands there already: { list, far }, the rows
+    it was written on, and how far along them it reaches. Then they are the
+    same rows in every window: with other words on them nothing of what was
+    written would belong where it stands.
   */
-  function rows(text, w, hh, unit) {
+  function rows(text, w, hh, unit, inked) {
     const edge = w < 500 ? 10 : 26, room = w - 2 * edge;
     for (let u = unit; ; u *= 0.94) {
-      const list = D.wrap(text, room / u / NEEDS - 20), widest = Math.max(...list.map(t => D.set(t).width)), model = Math.max(0.17, u * (list.length > 1 ? 0.72 : 0.9));
-      const step = model * (GL.CAP + GL.DEEP + 26) + u * (GL.CAP + GL.DEEP + 34);
-      if ((widest * NEEDS * u + 20 * u <= room && list.length * step <= hh - 16) || u < 0.17) return { edge, unit: u, model, step, list };
+      const list = inked ? inked.list : D.wrap(text, room / u / NEEDS - 20), widest = Math.max(...list.map(t => D.set(t).width));
+      const model = Math.min(room / widest, Math.max(u < 0.17 ? 0 : 0.17, u * (list.length > 1 ? 0.72 : 0.9)));       // no smaller than can be read, while there is room for that
+      const step = model * (GL.CAP + GL.DEEP + 26) + u * (GL.CAP + GL.DEEP + 34), far = inked ? inked.far * u + edge + 10 : 0;
+      if ((widest * NEEDS * u + 20 * u <= room && far <= w && list.length * step <= hh - 16) || u < 0.03) return { edge, unit: u, model, step, list };
     }
   }
 
@@ -59,36 +66,42 @@
     page is the ink, row by row. `more` is what the button that goes on says.
   */
   function word(s, text, opt = {}) {
-    let turn = 0, state = 'write', found = null, timer = 0, sheet = null, finish = null, ghost = !!opt.ghost, looking = false;
+    let pad = null, turn = 0, state = 'write', found = null, timer = 0, sheet = null, finish = null, ghost = !!opt.ghost, looking = false, seen = 0;
     const end = new Promise(ok => { finish = ok; });
     s.words([]);
 
-    const pad = s.paper({
+    /** What is written already, for rows(); null when nothing is. */
+    function inked() {
+      const all = pad ? [...pad.cells, ...pad.away].flatMap(c => c.strokes) : [];
+      if (!all.length && !(pad && pad.active)) return null;
+      return { list: sheet.list, far: all.reduce((a, r) => r.pts.reduce((v, q) => Math.max(v, q.x), a), 0) };
+    }
+
+    pad = s.paper({
       label: `Rader att skriva på. Texten är: ${text}`,
       layout(w, hh) {
         hh -= under(w);
-        sheet = rows(text, w, hh, SIZE[s.me.size] || SIZE.mellan);
+        sheet = rows(text, w, hh, SIZE[s.me.size] || SIZE.mellan, inked());
         const { edge, unit, model, step, list } = sheet, up = GL.CAP + 14, tall = unit * (GL.CAP + GL.DEEP + 34);
-        // A single row leaves room to write it again beneath, up to three times.
-        const each = list.length === 1 ? clamp(Math.floor((hh - 8 - model * (GL.CAP + GL.DEEP + 26)) / tall), 1, 3) : 1;
-        sheet.each = each;
+        // A single row leaves room to write it again beneath, up to three times. Where there is room for fewer, the last ones are seen: among them the one that is being written.
+        const each = list.length === 1 ? clamp(Math.floor((hh - 8 - model * (GL.CAP + GL.DEEP + 26)) / tall), 1, 3) : 1, first = Math.max(0, turn - each + 1);
+        Object.assign(sheet, { each, first });
         const cells = [];
         let y = Math.max(8, Math.min(40, (hh - list.length * step - (each - 1) * tall) * 0.3));
         list.forEach((t, k) => {
           const base = y + model * up;
           y += model * (GL.CAP + GL.DEEP + 26);
-          for (let i = 0; i < each; i++) { cells.push({ x: edge, y, w: w - 2 * edge, h: tall, row: k, turn: i, text: t, modelBase: base, f: { base: y + unit * up, unit, left: edge + 8 } }); y += tall; }
+          for (let i = first; i < first + each; i++) { cells.push({ key: `${k}/${i}`, x: edge, y, w: w - 2 * edge, h: tall, row: k, turn: i, shut: i !== turn, text: t, modelBase: base, f: { base: y + unit * up, unit, left: edge + 8 } }); y += tall; }
         });
-        cells.forEach(c => { c.shut = c.turn !== turn; });
         return cells;
       },
       paint(ctx, p) {
-        const c = D.palette(), { edge, model, list } = sheet;
+        const c = D.palette(), { edge, model, first } = sheet;
         for (const cell of p.cells) {
           ctx.save(); if (cell.turn > turn) ctx.globalAlpha = 0.4;
           D.lines(ctx, cell.f, cell.x, cell.x + cell.w);
           ctx.restore();
-          if (cell.turn === 0) D.text(ctx, cell.text, { base: cell.modelBase, unit: model, left: edge + 8 }, { colour: c.text, width: 10, style: s.style });
+          if (cell.turn === first) D.text(ctx, cell.text, { base: cell.modelBase, unit: model, left: edge + 8 }, { colour: c.text, width: 10, style: s.style });
         }
       },
       over(ctx, p) { if (state === 'show' && found && !looking) marks(ctx, p); },
@@ -97,10 +110,13 @@
         s.cancel(timer);
         return true;
       },
-      up(cell, run, ok) { if (ok && state === 'write') timer = s.after(1800, () => look(false)); },
+      // A stroke that the system took is waited after as well: what stood there before it may be all of the text.
+      up() { if (state !== 'write') return; s.cancel(timer); if (own().some(c => c.strokes.length)) timer = s.after(1800, () => look(false)); },
     });
 
     const own = () => pad.cells.filter(c => c.turn === turn);
+    /** Something has been taken away: with nothing left the rows are laid out for the window there is now. */
+    const less = () => { if (inked()) pad.draw(); else pad.fit(true); };
 
     const ask = () => s.say(opt.head || (sheet.list.length > 1 || text.includes(' ') ? 'Skriv av raderna' : 'Skriv av ordet'), ghost ? 'Bläcket är osynligt tills du är klar. Lita på handen!' : opt.text || 'Skriv i din egen takt. Tryck på Klar när du är färdig.');
     function begin() {
@@ -108,7 +124,7 @@
       s.strip();
       ask();
       s.tools([{ icon: 'ghost', aria: 'Osynligt bläck', title: 'Osynligt bläck', pressed: ghost, act: () => { ghost = !ghost; begin(); pad.draw(); } }]);
-      s.buttons([{ icon: 'undo', label: 'Ångra', key: 'undo', act: () => { s.cancel(timer); pad.undo(); } }, { icon: 'erase', label: 'Sudda', act: () => { s.cancel(timer); own().forEach(c => { c.strokes = []; }); pad.draw(); ask(); } }, { icon: 'check', label: 'Klar', go: true, act: () => look(true) }]);
+      s.buttons([{ icon: 'undo', label: 'Ångra', key: 'undo', act: () => { s.cancel(timer); pad.undo(own()); less(); } }, { icon: 'erase', label: 'Sudda', act: () => { s.cancel(timer); own().forEach(c => { c.strokes = []; }); less(); ask(); } }, { icon: 'check', label: 'Klar', go: true, act: () => look(true) }]);
       pad.repaint();
     }
 
@@ -125,7 +141,7 @@
       if (bad) {
         const [head, why] = WHY[bad.cell.strokes.length ? bad.r.why : 'few'];
         s.say(head, why, 'other');
-        if (bad.cell.strokes.length && bad.r.why === 'other') { bad.cell.strokes = []; pad.draw(); }
+        if (bad.cell.strokes.length && bad.r.why === 'other') { bad.cell.strokes = []; less(); }
         return;
       }
       found = got.flatMap(g => g.r.letters.map(l => ({ ...l, cell: g.cell, known: S.peek(s.me, l.char).level > 0, good: l.v.way === 'right' || l.v.way === 'almost' })));
@@ -160,9 +176,9 @@
       s.buttons([{ icon: 'again', label: 'En gång till', act: again }, { icon: 'go', after: true, label: opt.more || 'Nästa', go: true, act: () => finish(r) }]);
     }
     function again() {
-      if (turn + 1 < sheet.each) turn++; else { turn = 0; pad.cells.forEach(c => { c.strokes = []; }); }
-      pad.cells.forEach(c => { c.shut = c.turn !== turn; });
-      begin(); pad.paint(); pad.draw();
+      pad.stop();
+      if (turn + 1 < sheet.each) turn++; else { turn = 0; pad.clear(); }
+      begin(); pad.fit(true);
     }
 
     /** A dot under every letter: green for the right way, orange for another, pale for one that is not practised yet. */
@@ -174,34 +190,36 @@
       }
     }
 
-    /** Pointing at a letter shows how it was written, and how it goes. */
+    /** Pointing at a letter shows how it was written, and how it goes: where it stands now, for the tablet may be turned meanwhile. */
     async function pointed(q, cell) {
       const l = found.filter(o => o.cell === cell).find(o => q.x > o.full.x0 - 12 && q.x < o.full.x1 + 12);
       if (!l) return;
-      const e = SAY.explain(l.v), f = l.cell.f, runs = l.strokes.map(i => l.cell.strokes[i].pts), back = D.replay(runs, { least: 0.8, most: 1.8 }), c = D.palette(), colour = l.good ? c.good : c.other;
+      const mine = ++seen, e = SAY.explain(l.v), runs = l.strokes.map(i => l.cell.strokes[i].pts), back = D.replay(runs, { least: 0.8, most: 1.8 }), c = D.palette(), colour = l.good ? c.good : c.other;
       const tip = l.good ? SAY.tip(l.n, l.char) : '';
       s.say(l.good ? `${SAY.cap(SAY.theOne(l.char))}: rätt väg` : e.head, l.good ? tip || SAY.rhythm(l.v.glyph) : e.text, l.good ? 'good' : 'other');
-      const keep = l.strokes.map(i => l.cell.strokes[i]);
-      keep.forEach(r => { r.alpha = 0.18; });
+      // Pale while it is shown. Another may have been pointed at just before, or the same one.
+      for (const o of pad.cells) for (const r of o.strokes) delete r.alpha;
+      for (const i of l.strokes) l.cell.strokes[i].alpha = 0.18;
       looking = true;
       let ok = await pad.play((ctx, t) => {
-        const a = back.at(t);
+        const a = back.at(t), { f } = l.cell;
         runs.forEach((r, i) => { if (i <= a.stroke) D.ink(ctx, r, f, colour, { upto: i < a.stroke ? undefined : a.upto }); });
         if (!a.done && a.q) D.pen(ctx, { ...a.q, down: a.down }, f, { size: 0.45, left: s.left });
         return t < back.length + 0.5;
       });
       if (ok && !l.good) {
         // The way it goes, over what was written and in its size.
-        const m = P.film(l.v.glyph, 250), b = l.v.glyph.body, k = f.unit, to = { base: f.base, unit: k, left: f.left + ((l.box.x0 + l.box.x1) / 2 - (b.x0 + b.x1) / 2) * k };
+        const m = P.film(l.v.glyph, 250), b = l.v.glyph.body;
         ok = await pad.play((ctx, t) => {
-          const a = m.at(Math.max(0, t - 0.3));
+          const a = m.at(Math.max(0, t - 0.3)), { f } = l.cell, to = { ...f, left: f.left + ((l.box.x0 + l.box.x1) / 2 - (b.x0 + b.x1) / 2) * f.unit };
           m.lanes.forEach((q2, i) => { const upto = i < a.stroke || a.done ? q2.pts.length : i === a.stroke && t > 0.3 ? Math.round(a.i) + 1 : 0; if (upto) D.ink(ctx, q2.pts, to, c.good, { upto }); });
           D.starts(ctx, l.v.glyph, to, { size: 9, only: a.stroke, numbers: false });
           if (!a.done) D.pen(ctx, a, to, { size: 0.45, left: s.left });
           return t < m.length + 1;
         });
       }
-      keep.forEach(r => { delete r.alpha; });
+      if (mine !== seen) return;
+      for (const i of l.strokes) if (l.cell.strokes[i]) delete l.cell.strokes[i].alpha;
       looking = false; pad.draw();
     }
 
@@ -308,15 +326,18 @@
       label: 'Rader att skriva vad du vill på',
       layout: (w, hh) => { const edge = w < 500 ? 10 : 26, base = 8 + (GL.CAP + 10) * unit; return [{ x: 0, y: 0, w, h: hh, edge, many: Math.max(1, Math.floor((hh - base - GL.DEEP * unit - 6) / (STEP * unit)) + 1), f: { base, unit, left: edge } }]; },
       paint(ctx, p) { const c = p.cells[0]; lines(ctx, c.f, p.w, c.many, c.edge); },
-      up: () => { if (++made === 6) s.note(me => S.practised(me, S.dayOf())); later(); },
+      up: (c, run, ok) => { if (!ok) return; if (++made === 6) s.note(me => S.practised(me, S.dayOf())); later(); },
     });
     const cell = () => pad.cells[0], put = () => { s.cancel(timer); keep.set(cell().strokes); };
-    const lay = strokes => { cell().strokes = strokes; pad.count = Math.max(0, ...strokes.map(r => r.no)); pad.draw(); };
+    // Numbered anew: what comes from two papers would have the same numbers twice, and Ångra goes by them.
+    const lay = strokes => { strokes.forEach((r, i) => { r.no = i + 1; }); cell().strokes = strokes; pad.count = strokes.length; pad.draw(); };
     function later() { s.cancel(timer); timer = s.after(1200, put); buttons(); }
+    const own = { id: s.me.id, add(was) { lay([...was, ...cell().strokes]); later(); } };
     function fresh() {
       const was = cell().strokes;
       lay([]); put(); buttons();
-      root.BK_DOM.toast('Ett nytt papper.', { label: 'Ångra', act: () => { if (s.over) keep.set(was); else { lay([...was, ...cell().strokes]); later(); } } });
+      // It may be undone when the paper has been left, and even when it has been taken out again. What was written meanwhile stays too.
+      root.BK_DOM.toast('Ett nytt papper.', { label: 'Ångra', act: () => { const now = free.open; if (now && now.id === own.id) now.add(was); else keep.set([...was, ...keep.get()]); } });
     }
     /** All that has been written, on as many rows as it needs. */
     function whole() {
@@ -333,7 +354,7 @@
       s.buttons([{ icon: 'undo', label: 'Ångra', key: 'undo', disabled: !some, act: () => { pad.undo(); later(); } }, { icon: 'page', label: 'Nytt papper', disabled: !some, act: fresh }, { icon: 'image', label: 'Spara som bild', disabled: !some, act: () => picture(whole()) }, { icon: 'check', label: 'Klar', go: true, act: () => end() }]);
     }
     lay(keep.get()); buttons();
-    try { await s.until(over); } finally { keep.set(pad.cells[0] ? pad.cells[0].strokes : []); }
+    try { free.open = own; await s.until(over); } finally { if (free.open === own) free.open = null; keep.set(pad.cells[0] ? pad.cells[0].strokes : []); }
   }
 
   root.BK_PLAY = { word, words, own, blitz, riddle, free, meters, lacking, rows, under, SIZE };

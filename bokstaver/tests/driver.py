@@ -97,11 +97,20 @@ STAND_INS = r"""
 PENCIL = r"""((pts, down, up) => {
   const at = (q, on) => ({ clientX: q[0], clientY: q[1], bubbles: true, cancelable: true, composed: true, view: window, pointerId: 71, pointerType: 'pen', isPrimary: true, pressure: on ? .5 : 0, button: 0, buttons: on ? 1 : 0 });
   if (down) window.__under = document.elementFromPoint(pts[0][0], pts[0][1]) || document.body;
-  const to = window.__under || document.elementFromPoint(pts[0][0], pts[0][1]) || document.body, held = down || window.__down;
-  if (down) to.dispatchEvent(new PointerEvent('pointerdown', at(pts[0], true)));
-  for (const q of down ? pts.slice(1) : pts) to.dispatchEvent(new PointerEvent('pointermove', { ...at(q, held), button: -1 }));
+  // What the pen was put down on hears of it until it is lifted. If that is gone from the page by then, it is what lies there now.
+  const to = q => (window.__under && window.__under.isConnected ? window.__under : document.elementFromPoint(q[0], q[1]) || document.body), held = down || window.__down, last = pts[pts.length - 1];
+  if (down) to(pts[0]).dispatchEvent(new PointerEvent('pointerdown', at(pts[0], true)));
+  for (const q of down ? pts.slice(1) : pts) to(q).dispatchEvent(new PointerEvent('pointermove', { ...at(q, held), button: -1 }));
   window.__down = held && !up;
-  if (up) { to.dispatchEvent(new PointerEvent('pointerup', at(pts[pts.length - 1], false))); window.__under = null; }
+  if (up) { to(last).dispatchEvent(new PointerEvent('pointerup', at(last, false))); window.__under = null; }
+})"""
+
+# A stroke that the system takes for something else in the middle of it: no browser can be told to do so, so its events are made in the page.
+TAKEN = r"""(pts => {
+  const f = BK.inspect().stage.pad.front, ev = (kind, q, on) => f.dispatchEvent(new PointerEvent(kind, { clientX: q[0], clientY: q[1], bubbles: true, cancelable: true, composed: true, view: window, pointerId: 72, pointerType: 'pen', isPrimary: true, pressure: on ? .5 : 0, button: kind === 'pointermove' ? -1 : 0, buttons: on ? 1 : 0 }));
+  ev('pointerdown', pts[0], true);
+  for (const q of pts.slice(1)) ev('pointermove', q, true);
+  ev('pointercancel', pts[pts.length - 1], false);
 })"""
 
 KEYS = {'Enter': ('Enter', 13, '\r'), 'Escape': ('Escape', 27, None), 'Tab': ('Tab', 9, None), ' ': ('Space', 32, ' '),
@@ -374,6 +383,10 @@ class Page:
             await self.ev(f'{PENCIL}([[{x}, {y}]], false, true)')
         else:
             await self.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left', 'clickCount': 1, 'pointerType': 'pen'})
+
+    async def taken(self, pts):
+        """A stroke of the pen that the system takes away before it is lifted."""
+        await self.ev(f'{TAKEN}({json.dumps(pts)})')
 
     async def write(self, ch, k=0, how='right', **opt):
         """A letter in box k."""

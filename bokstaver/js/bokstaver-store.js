@@ -166,8 +166,8 @@
       if (!s.before) s.before = { ink: pack(f.ink), way: f.way, kind: f.kind || '', day };
       else s.after = { ink: pack(f.ink), way: f.way, kind: f.kind || '', day };
       if (s.level === 0 && (f.way === 'right' || f.way === 'almost')) { s.level = 2; s.due = day + 2 + (ch.charCodeAt(0) % 4); s.last = day; }
-      // Known before, and now another way: it is not learned any more.
-      if (s.level > 1 && f.way === 'other') { s.level = 1; s.due = day; }
+      // Known before, and now another way: it is not learned any more. One that has been practised today comes back tomorrow, as they all do.
+      if (s.level > 1 && f.way === 'other') { s.level = 1; s.due = s.last === day ? day + 1 : day; }
     }
     if (whole && !w.checked) w.checked = day;
     practised(w, day);
@@ -215,11 +215,12 @@
     those that were written another way before the rest.
 
     With much to come back to there is less that is new; on a first day there
-    are two. A letter that was written later than today was written when the
-    clock was wrong: it is not known when it is due, so it is due now.
+    are two. One that has been practised today is done for today, whatever else
+    is said of it. A letter that was written later than today was written when
+    the clock was wrong: it is not known when it is due, so it is due now.
   */
   function plan(w, day) {
-    const all = taught(w), review = all.filter(ch => { const s = peek(w, ch); return s.level > 0 && (s.due <= day || s.last > day); });
+    const all = taught(w), review = all.filter(ch => { const s = peek(w, ch); return s.level > 0 && s.last !== day && (s.due <= day || s.last > day); });
     review.sort((a, b) => peek(w, a).due - peek(w, b).due || peek(w, a).level - peek(w, b).level || often(a) - often(b));
     const [most, news] = DOSE[w.dose] || DOSE.lagom, back = review.slice(0, most);
     // One that would not come today has been told that it comes back tomorrow.

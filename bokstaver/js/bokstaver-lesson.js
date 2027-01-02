@@ -45,7 +45,7 @@
   */
   function learn(s, ch, opt = {}) {
     const g = s.glyph(ch), said = beats(g), film = P.film(g, 185), slowly = P.film(g, 85), top = Math.max(GL.CAP + 6, 14 - g.box.y0);
-    let round = -1, f = null, way = null, hint = null, faults = 0, all = 0, watching = true, done = null, arrow = false, slow = false, asked = 0;
+    let round = -1, f = null, way = null, hint = null, faults = 0, all = 0, watching = true, done = null, arrow = false, slow = false, asked = 0, soon = 0;
     const end = new Promise(ok => { done = ok; });
 
     const pad = s.paper({
@@ -95,7 +95,8 @@
       up(cell, run, ok) {
         if (!way) return;
         run.k = way.state.stroke;
-        if (!ok) { pad.repaint(); return; }
+        // Off the track, or taken by the system: the dot says where to begin again.
+        if (!ok) { way.state.on = false; pad.repaint(); return; }
         const r = way.up();
         if (r.letter) finished(); else if (r.lifted && way.state.i > 3) wrong('lift'); else if (r.lifted) cell.strokes = cell.strokes.filter(k => k !== run);
         pad.repaint();
@@ -110,7 +111,7 @@
       if (why === 'turn') arrow = true;
       beckon();
       pad.repaint();
-      if (faults >= 4 && asked < 2) { asked++; faults = 0; s.after(500, () => watch(true)); }
+      if (faults >= 4 && asked < 2) { asked++; faults = 0; soon = s.after(500, () => watch(true)); }
     }
     /** The dot breathes until the pen comes. */
     function beckon() {
@@ -123,6 +124,7 @@
     /** The pen shows it. */
     async function watch(slower) {
       const m = slower ? slowly : film, before = round;
+      s.cancel(soon);
       watching = true; way = null; hint = null; pad.cells[0].strokes = []; pad.paint(); pad.draw();
       s.say(`Så skrivs ${SAY.theOne(ch)}`, g.tip || '');
       s.word(-1);
@@ -140,6 +142,7 @@
 
     /** The pen is the writer's own. */
     function follow(r) {
+      s.cancel(soon);
       round = r; watching = false; faults = 0; arrow = false; s.word(-1);
       way = P.follow(g, { wide: root.BK_PAD.hand.pen ? 26 : 32, near: root.BK_PAD.hand.pen ? 32 : 38 });
       pad.cells[0].strokes = [];
@@ -150,6 +153,7 @@
 
     function finished() {
       const hard = way.faults();
+      s.cancel(soon);
       s.word(said.length);
       hint = null;
       const t0 = performance.now(), ends = round === ROUNDS.length - 1;
@@ -169,7 +173,7 @@
       s.buttons([
         { icon: watching ? 'again' : 'play', label: watching ? 'Igen' : 'Visa', act: () => watch(slow), title: 'Visa hur bokstaven skrivs' },
         { icon: 'slow', label: 'Långsamt', pressed: slow, act: (e, b) => { slow = !slow; b.setAttribute('aria-pressed', String(slow)); watch(slow); } },
-        watching ? { label: 'Nu jag', icon: 'go', after: true, go: true, act: () => { pad.stop(); follow(Math.max(round, 0)); } } : { label: 'Skriv själv', icon: 'go', after: true, act: () => done(all) },
+        watching ? { label: 'Nu jag', icon: 'go', after: true, go: true, act: () => { pad.stop(); follow(Math.max(round, 0)); } } : { label: 'Skriv själv', icon: 'go', after: true, act: () => { s.cancel(soon); done(all); } },
       ]);
     }
     watch(false);
@@ -251,7 +255,7 @@
 
   /** Gives { ch: { right, all } }, and puts each letter down in the store when it has been written for the last time: whoever leaves in the middle has done those that are done. */
   async function mix(s, chars, opt = {}) {
-    const times = opt.times || (chars.length > 3 ? 2 : 3), list = shuffle(chars, times), out = {}, day = S.dayOf();
+    const times = opt.times || (chars.length > 3 ? 2 : 3), list = shuffle(chars, times), out = {};
     s.words([]);
     s.say('Minns handen vägen?', 'Skriv bokstaven som står över rutan.');
     let run = null;
@@ -261,7 +265,7 @@
       done: (q, k) => {
         const o = out[q.ch] || (out[q.ch] = { right: 0, all: 0 });
         o.all++; if (q.first) o.right++;
-        if (o.all === times) s.note(me => S.mark(me, q.ch, o.right, o.all, day));
+        if (o.all === times) s.note(me => S.mark(me, q.ch, o.right, o.all, S.dayOf()));
         if (opt.steps) opt.steps((k + 1) / list.length);
       },
     });

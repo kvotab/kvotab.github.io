@@ -544,7 +544,7 @@ body.bk-body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior:
   .bk { padding: 10px 12px 28px; gap: 12px; }
   .bk-top { flex-wrap: wrap; gap: 8px; }
   .bk-who { order: 3; max-width: 100%; }
-  .bk-tabs { display: flex; align-self: stretch; }
+  .bk-tabs { display: flex; flex-wrap: wrap; align-self: stretch; }  /* with a large text in the browser all four do not stand in one row */
   .bk-tabs button { flex: 1 1 auto; padding: 6px 4px; font-size: .98rem; }
   .bk-card { padding: 14px 14px 16px; }
   .bk-hero h2 { font-size: 1.45rem; }

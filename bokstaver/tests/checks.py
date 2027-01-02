@@ -189,6 +189,13 @@ async def days(p, sel='#bk-settings button'):
     await p.when("document.getElementById('bk-days').open && !document.getElementById('bk-days').textContent.includes('Ett ögonblick')", 'the copies')
 
 
+async def at_rest(p):
+    """All of the page is kept for use without a connection, and it asks for nothing more. What is lost on the way, a file or the
+    worker itself, the page asks for again at the next visit; here that is now, for a busy computer may lose one. An answer that
+    does not come is not waited for."""
+    await p.when('BK_KEPT.whole() || Promise.race([BK_OFFLINE.register(), new Promise(ok => setTimeout(ok, 5000, false))])', 'the page to be kept')
+
+
 async def home(p):
     """The first page, from an exercise or from what comes after one."""
     await p.when("!document.getElementById('bk-home').hidden", 'the first page')
@@ -199,6 +206,15 @@ async def toast(p, text):
     itself: one that has come and gone since the last that was waited for will do."""
     return await p.when(f"""((e, all) => {{ const k = all.findIndex(t => t.includes({json.dumps(text)}));
       return k >= 0 ? all.splice(0, k + 1).pop() : !e.hidden && e.textContent.includes({json.dumps(text)}) && e.textContent; }})(document.getElementById('bk-toast'), __said.toasts)""", f'it to be said: {text}')
+
+
+async def own_word(p, text, size='mellan'):
+    """A text of one's own on the lines."""
+    await writer(p, own=[text], size=size)
+    await p.press('Skriv', '.bk-tabs button')
+    await p.press('Egna ord')
+    await p.press('Börja skriva')
+    await p.when('!!BK.inspect().stage')
 
 
 async def skip_film(p):

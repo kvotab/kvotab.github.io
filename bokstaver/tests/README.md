@@ -1,12 +1,13 @@
 # Tests for bokstaver.html (Bokstäver)
 
-Seventeen suites. Twelve run in Node and need nothing else:
+Eighteen suites. Thirteen run in Node and need nothing else:
 
     node bokstaver/tests/test-glyphs.js   # the letters themselves
     node bokstaver/tests/test-path.js     # the pen that shows, and the pen that follows
     node bokstaver/tests/test-judge.js    # which way a letter was written
     node bokstaver/tests/test-say.js      # what is said about it
     node bokstaver/tests/test-line.js     # words on a line
+    node bokstaver/tests/test-draw.js     # letters side by side, in a word that is copied
     node bokstaver/tests/test-store.js    # what is remembered, and when a letter comes back
     node bokstaver/tests/test-words.js    # the words and the riddles
     node bokstaver/tests/test-family.js   # what a family's devices share
@@ -45,6 +46,12 @@ letter; `test-say.js all` writes them out to be read. `test-line.js` writes
 words in an uneven hand, with dots that come last and tails that reach in
 under the letter before, and asks which letter each stroke belongs to; another
 word than the one that stands there is refused.
+
+`test-draw.js` sets every letter before every small one and measures the ink and
+the white between them, by a measure of its own: none may run into another, and
+none may stand adrift, as the letter after an f or an r would if only what reaches
+furthest were counted. Whoever copies a word just as it stands has three dots for
+it.
 
 `test-store.js` looks at what is remembered, too: that nothing that was won or
 done goes by itself, whatever the clock says and however much there is; that
@@ -105,12 +112,14 @@ brings them in step with the family link's own code
     python3 resources/tests/serve.py 8878
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
       --headless=new --remote-debugging-port=9378 --no-first-run \
-      --user-data-dir=/some/empty/folder --disable-gpu --mute-audio about:blank
+      --user-data-dir=/some/empty/folder --disable-gpu --mute-audio \
+      --disable-renderer-backgrounding --disable-background-timer-throttling \
+      --disable-backgrounding-occluded-windows about:blank
 
     python3 bokstaver/tests/test-ui.py                # all of it
     python3 bokstaver/tests/test-ui.py lesson word    # these parts
 
-It has forty parts, each in a browser context of its own and four at work
+It has forty-six parts, each in a browser context of its own and four at work
 at once (`BK_TOGETHER`); `--list` names them:
 
 | Part | What it does |
@@ -118,26 +127,28 @@ at once (`BK_TOGETHER`); `--list` names them:
 | `hello` | the first time: name and hand, the tabs, the word about the home screen on an iPad |
 | `look`, `look_on` | the first look at how somebody writes, with four letters that go another way; and one that is broken off and goes on where it was |
 | `lesson` | a letter from the film to the finest of six: begun at the wrong end, turned back, outside the track, lifted, written backwards, with the model covered; and that it is kept at once |
-| `shown` | *Visa*, *Långsamt*, *Skriv själv*, *Sudda*; the pen that stops the film; something else than the letter |
+| `shown`, `rubbed` | *Visa*, *Långsamt*, *Skriv själv*, *Sudda*; the pen that stops the film; something else than the letter; on to the boxes just as the film is to come; and a stroke too many in the last box |
 | `taps` | quick taps, and a press that comes just as the buttons change |
 | `marks` | dots, rings and bars that are forgotten can still be put there |
 | `day`, `day_on` | the day's round from beginning to end; one that is left in the middle and goes on; how much it holds |
 | `picking` | several letters picked out, to be practised together or printed |
-| `word`, `sentence`, `waits` | words and sentences on lines: what is said of them, invisible ink, an uneven row, letters that hang together, three sizes; and that a word is not read before the bar of its t, its dots and its full stop are there |
-| `own_words` | words of one's own, kept however the box is shut |
+| `word`, `sentence`, `waits` | words and sentences on lines: what is said of them, invisible ink, an uneven row, letters that hang together, three sizes, the longest sentences on the smallest phone; and that a word is not read before the bar of its t, its dots and its full stop are there |
+| `own_words` | words of one's own, kept however the box is shut; and that a text marked with the mouse does not shut it |
 | `same` | the same sentence, then and now |
-| `blank` | the blank paper: there when it is come back to, a new one, and the old one had back |
+| `blank` | the blank paper: there when it is come back to, a new one, and the old one had back, also when the paper has been left; one for each who writes |
 | `riddle`, `minute` | the riddles, and the minute against the clock |
-| `palm` | the pencil, a finger, and a hand that lies on the glass before it, during it and after it |
+| `palm` | the pencil, a finger, and a hand that lies on the glass before it, during it and after it; and which of them write, chosen for good |
+| `lifted`, `taken` | a pencil that is lifted where there is no paper any more, or beside it: fingers press as before; a stroke that the system takes away, and a palm that lay on a button before the pencil came |
 | `steady_tablet`, `steady_phone` | the paper stands still while a letter is learned, at six sizes of window, and nothing lies over it |
-| `turned`, `turned_boxes` | a tablet turned in the middle of a word, while letters stand in boxes, and while the pen shows one; and what is drawn on the page, in a box over it and under that box, drawn anew when a phone is turned |
+| `turned`, `turned_rows`, `turned_tries`, `turned_boxes` | a tablet turned in the middle of a word, of a sentence and at a word's second or third try, while letters stand in boxes, and while the pen shows one; and what is drawn on the page, in a box over it and under that box, drawn anew when a phone is turned |
 | `clear` | what is said of a row never lies over what was written, in any window |
 | `writers`, `files`, `settings`, `called` | several who write, the file (also one from another device, or with more children than there is room for), and what is chosen: each kept at once; somebody who is to be called something else |
-| `night` | a page left open over night, and in two windows |
+| `night` | a page left open over night, also with a box open; midnight in the middle of a round; and two windows |
 | `mine`, `diploma` | one's own handwriting; and what comes of a whole set that sits |
 | `overview` | what is told whoever helps, in the page and on paper |
 | `paper` | what a printer gets, as PDFs, for every choice in the box; no paper is nearly empty |
 | `everybody` | in each theme: the contrast of every text, a name for everything to press, nothing too small for a finger |
+| `large` | with the browser's text half as large again, everything to press is in a phone's window |
 | `keys`, `undo_keys` | without a pointer; Cmd-Z and Ctrl-Z |
 | `stays` | the keyboard is never lost: on what is drawn anew it stays, what is gone hands it on, and Enter that is held down is one press; the ring round what has it is for whoever uses it |
 | `typing` | with a tablet's own keyboard over the window (a stand-in for `window.visualViewport`), in seven windows: the box, what is typed in and what to press next are above it |
@@ -152,12 +163,14 @@ opened no box of the browser's own.
 | Part | What it does |
 |---|---|
 | `copies` | the day's copy and the one from before a change: how one is got back, undone, and taken away; pressed twice; one that has gone meanwhile; a browser that is slow with them or has none |
-| `gone` | somebody is taken away: had back at once, from a copy, and when there can be no copy |
+| `late` | a browser that does not answer in time as the page begins has its copies all the same |
+| `gone` | somebody is taken away: had back at once, with the blank paper, from a copy, and when there can be no copy |
 | `put_away` | a tablet that is put away right after something was written has the day's copy; all of them taken away while one is on its way, which does not come then, and a browser that will not take them away |
 | `from_help` | the copies and the overview, opened from Help and shut again |
 | `of_two` | a file of two children read in where nobody writes: the page asks who it is |
 | `damaged` | what was kept is cut short: put aside, told of, and had back |
 | `refused` | a browser that keeps nothing, and one that is full |
+| `papers` | everybody's blank paper, and the single one there was when the page first came out |
 | `broken` | an exercise that breaks in the middle: the page says so and goes on |
 | `lacking` | each of the page's scripts and styles in turn does not come: it says so, or does as well without |
 | `newer` | a page that has been open for long hears that there is a newer one |
@@ -203,7 +216,8 @@ through the stand-ins for Chrome's debugging port in PyLAB's tests:
     python3 pylab/tests/firefox.py 9413
     BK_CDP_PORT=9413 BK_TOGETHER=2 python3 bokstaver/tests/test-ui.py
 
-There is no pencil to be had in them, so there its events are made in the page.
+There is no pencil to be had in them, so there its events are made in the page (as
+a stroke that the system takes away is everywhere).
 Each page is a Firefox of its own there, which may take minutes to start on a
 busy computer: `BK_WAIT=100` waits for it.
 
@@ -215,7 +229,11 @@ where a part stopped. The page makes no sound, but start the test Chrome with
 
 On a computer with much else to do, have fewer parts at once (`BK_TOGETHER=2`)
 and a slower clock in the page (`BK_FAST=2`): a line that stands for fourteen
-seconds is there for less than three at five times the pace.
+seconds is there for less than three at five times the pace. On a very busy one
+the minute against the clock is over before the letters are written: for `minute`
+the clock may be slower than the one on the wall (`BK_FAST=0.25`). And without the
+three `--disable-…background…` switches above, Chrome gives a page that nobody
+looks at next to nothing of a busy computer, and every one of these is such a page.
 
 `test-family-ui.py` has several devices at once: browser contexts with a
 storage of their own, in a Chrome without sound that the test starts itself, with

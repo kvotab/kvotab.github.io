@@ -86,7 +86,8 @@
     const way = new Mini(wayC), own = new Mini(inkC), text = h('p', { class: 'bk-look-text', role: 'status' });
     let at = list.length - 1;
     $('look-title').textContent = SAY.cap(SAY.theOne(ch));
-    const judged = i => { const runs = S.unpack(list[i][1].ink), v = J.judge(runs, ch, { frame: FRAME, left: me.left, style }); return { runs, v, e: SAY.explain(v), good: v.way === 'right' || v.way === 'almost' }; };
+    // Judged as it was in its box, among the letters it may be taken for: what is said here is what its tile says.
+    const judged = i => { const runs = S.unpack(list[i][1].ink), v = J.judge(runs, ch, { frame: FRAME, left: me.left, style, rivals: GL.SETS[GL.setOf(ch)] }); return { runs, v, e: SAY.explain(v), good: v.way === 'right' || v.way === 'almost' }; };
     async function play(i) {
       at = i;
       const { runs, e, good } = judged(i), c = D.palette();

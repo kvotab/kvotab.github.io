@@ -63,8 +63,10 @@
   const NAME = 'bokstaver-copies', SLOW = 4000;
   const live = new Set();                     // of each thing under way, what takes it back
   let base = null, left = false;
-  const here = () => { if (left) throw new Error('the page has been left'); };
-  const within = p => { let timer = 0; return Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(new Error('no answer')), SLOW); })]).finally(() => clearTimeout(timer)); };
+  /** An error that does not say that this browser can have no copies (`later`): another time there may be an answer. */
+  const notNow = text => Object.assign(new Error(text), { later: true });
+  const here = () => { if (left) throw notNow('the page has been left'); };
+  const within = p => { let timer = 0; return Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(notNow('no answer')), SLOW); })]).finally(() => clearTimeout(timer)); };
 
   function open() {
     if (!base) {
@@ -102,7 +104,7 @@
         live.add(back);
         const over = (f, x) => () => { live.delete(back); f(x()); };
         tx.oncomplete = over(yes, () => out);
-        tx.onabort = tx.onerror = over(no, () => tx.error || new Error('not done'));
+        tx.onabort = tx.onerror = over(no, () => tx.error || notNow('not done'));
         what(tx.objectStore('copies'), x => { out = x; });
       });
     }
