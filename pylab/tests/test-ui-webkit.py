@@ -25,6 +25,12 @@ after the last script:
 - figure: Copy to Clipboard in a figure's save menu.
 - boxes: the five places that open a box for files open it.
 
+And what this engine does to SciPy (pylab/py/plab/webkit.py):
+
+- distributions: the first 60,000 values of betainc, tcdf, tinv, fcdf, finv,
+  betainv, binocdf and binoinv in a page, and in each worker of a parallel
+  pool: none is NaN.
+
 Start a server on the repository root and Safari's engine,
 
     python3 resources/tests/serve.py 8811 &
@@ -309,7 +315,23 @@ async def sec_boxes():
         await leave(page, 'boxes')
 
 
-SECTIONS = {'copy': sec_copy, 'paste': sec_paste, 'web': sec_web, 'sound': sec_sound, 'workspace': sec_workspace, 'grid': sec_grid, 'figure': sec_figure, 'boxes': sec_boxes}
+async def sec_distributions():
+    """SciPy's distributions, which this engine compiles wrongly when they begin to be used much (webkit.py)."""
+    calls = ('betainc(u, 2, 9)', 'tcdf(-9*u, 7.5)', 'tinv(u, 12)', 'fcdf(9*u, 3, 40)', 'finv(u, 3, 40)', 'betainv(u, 2, 5)', 'binocdf(round(40*u), 40, 0.3)', 'binoinv(u, 40, 0.3)')
+    bad = ' '.join(f'nnz(~isfinite({c}))' for c in calls)
+    page = await fresh()
+    try:
+        out = await command(page, f"u = linspace(0.001, 0.999, 60000); fprintf('<%s>\\n', num2str([{bad}]))")
+        check('distributions: of the first 60,000 values of each in a page none is missing', out.split('<')[-1].split('>')[0].split(), ['0'] * len(calls))
+        out = await command(page, f"far = max(abs(tcdf(-9*u, 7.5) - betainc(7.5./(7.5 + 81*u.^2), 3.75, 0.5)/2)); fprintf('<%d>\\n', far < 1e-12)")
+        check('distributions: tcdf is what betainc makes of it', out.split('<')[-1].split('>')[0], '1')
+        out = await command(page, "parpool(2); n = zeros(1, 4); parfor i = 1:4, n(i) = nnz(~isfinite(tcdf(-9*linspace(0.001, 0.999, 60000), 7.5))); end, fprintf('<%s>\\n', num2str(n)); delete(gcp);")
+        check('distributions: nor in the workers of a parallel pool', out.split('<')[-1].split('>')[0].split(), ['0'] * 4)
+    finally:
+        await leave(page, 'distributions')
+
+
+SECTIONS = {'copy': sec_copy, 'paste': sec_paste, 'web': sec_web, 'sound': sec_sound, 'workspace': sec_workspace, 'grid': sec_grid, 'figure': sec_figure, 'boxes': sec_boxes, 'distributions': sec_distributions}
 
 
 if __name__ == '__main__':

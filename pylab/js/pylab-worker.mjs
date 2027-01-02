@@ -683,11 +683,13 @@ async function boot(base, version, role, index, again, held) {
   py.FS.mkdirTree('/home/pyodide/plab/builtins');
   for (const [f, text] of files) py.FS.writeFile(`/home/pyodide/plab/${f}`, text);
   compiled.lay(await known);
+  py.runPython("import sys\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')");
+  // (Safari's engine goes wrong in SciPy's distributions at first)
+  if ((await storeModule()).WEBKIT) py.runPython('import plab.webkit');
 
   if (role === 'pool') {
     // a worker of the parallel pool: no folder of its own to keep; the files come with each loop
     py.FS.mkdirTree(HOME);
-    py.runPython("import sys\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')");
     api = py.pyimport('plab.worker_api');
     api.pool_setup((t) => post({ type: 'py', msg: JSON.parse(t) }), HOME, index);
     self.fetch = laterFetch;
@@ -723,7 +725,6 @@ async function boot(base, version, role, index, again, held) {
     scheduleSync();
   }
   way.step('Starting…', 0.92);
-  py.runPython("import sys\nif '/home/pyodide' not in sys.path: sys.path.insert(0, '/home/pyodide')");
   api = py.pyimport('plab.worker_api');
   const info = JSON.parse(api.setup((s) => post({ type: 'py', msg: JSON.parse(s) }), HOME));
   const versions = JSON.parse(py.runPython(

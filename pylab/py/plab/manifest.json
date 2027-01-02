@@ -36,6 +36,7 @@
     "names.py",
     "desk.py",
     "errorhelp.py",
+    "webkit.py",
     "beside.py",
     "texmath.py",
     "worker_api.py",

@@ -12,6 +12,7 @@ import itertools
 import json
 import math
 import os
+import subprocess
 import sys
 
 import numpy as np
@@ -774,5 +775,15 @@ W, _ = run("try, chi2gof(1:6, 'Frequency', [25 18 21 14 23 19], 'Expected', 20*o
 C('chi2gof: expected counts without their bins are refused, saying why', W['m'].str().startswith('Expected has 6 counts for 10 bins'), W['m'].str())
 near("chi2gof: a die's counts against 20 each, with the bins given (statistic and df)", [W['s'].get1('chi2stat'), W['s'].get1('df'), W['p']],
      [3.8, 5.0, st.chi2.sf(3.8, 5)], rtol=1e-12)
+
+# in Safari's engine the worker has webkit.py put SciPy's distributions right as they are loaded; here in Pythons of their own
+def alone(code):
+    r = subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv[1])\n' + code, os.path.join(HERE, '..', 'py')], capture_output=True, text=True)
+    return r.stdout.split(), r.stderr
+SAID = "was = w.settle; w.settle = lambda: print('settled', 'scipy.special' in sys.modules, was())\n"
+got = alone('import plab.webkit as w\n' + SAID + 'print(len(w.FAMILY), "scipy.special" in sys.modules)\nimport scipy.stats\nfrom scipy import special\nprint(special.betainc(2, 9, 0.5) > 0.9)')
+C("webkit: the family is used as scipy.special is loaded, once, and gives SciPy's answers", got == (['14', 'False', 'settled', 'True', 'True', 'True'], ''), got)
+got = alone('import plab.webkit as w, numpy as np\nX = w.X\nw.FAMILY = w.FAMILY + [("gammaln", (-X * 0,), 1.0), ("entr", (X * np.nan,), 1.0)]\nprint(w.wrong(w.pieces(), 9), w.settle(3))')
+C('webkit: infinite and NaN values are seen, and what stays wrong is said', got[0] == ['2', 'False'] and got[1].startswith('PyLAB: this browser does not compute'), got)
 
 sys.exit(C.done())
