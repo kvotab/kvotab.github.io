@@ -32,7 +32,7 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from driver import Browser, mark, step_right, walk   # noqa: E402
+from driver import URL, Browser, mark, step_right, walk   # noqa: E402
 
 AT_ONCE = int(os.environ.get('BM_ATONCE', '4'))
 KEYS = 'ABCD'                                         # the blocks of a model
@@ -561,18 +561,123 @@ async def keys(t):
     await p.tab_to('.bm-node[data-id="brak-2"]')
     await p.key('Enter')
     s = await p.until(lambda s: s['view'] == 'lesson')
-    said, places = [], None
+    said, places, drawing = [], None, None
     while not s['play']['answered']:
         if s['play']['step'] == 'place' and not s['go']:
+            drawing = await p.js("(e => [e.getAttribute('role'), e.getAttribute('aria-label').length > 30])(document.querySelector('#bm-screen .bm-model'))")
             places = await p.js("[...document.querySelectorAll('#bm-screen .bm-model [data-slot]')].map(e => [e.getAttribute('role'), e.tabIndex, e.getAttribute('aria-label').length > 4 && e.getAttribute('aria-label') !== e.dataset.slot])")
         s = await by_keys(p, said)
     t.check('a fraction too, its bits marked with the space bar', [s['run']['results'][0]['how'], said], ['first', []])
+    t.check('the model is a group of them while there is something to press in it: in a picture they would not be told of', drawing, ['group', True])
     t.check('every place in the model is a button with a name', bool(places) and all(x == ['button', 0, True] for x in places))
     await p.ev('document.activeElement.blur()')
     at = await p.focus()
     await p.key('Enter')
     s = await p.until(lambda s: s['run']['i'] == 1, 'Enter goes on from nowhere')
     t.check('nothing has the keyboard: Enter goes on all the same', [at, s['play']['step']], ['body', 'read'])
+
+
+# What has the keyboard: a name for it, and whether it is anything to be seen and used.
+PLACE = """(e => !e || e === document.body ? 'lost' : !e.getClientRects().length ? 'hidden' : e.disabled ? 'dead'
+  : e.id || (e.matches('.bm-steptitle, .bm-order > h2') ? 'the title' : '') || e.getAttribute('aria-label') || e.textContent.trim())(document.activeElement)"""
+
+
+async def place(t):
+    """The keyboard keeps its place when what it stood on goes away."""
+    p = await t.page()
+    await p.load('#rita')
+    await p.tab_to('.bm-start[data-type="delhel"]')
+    await p.key('Enter')
+    s = await p.until(lambda s: own_in(s)['rows'][0]['x'] == 2)
+    went = []
+
+    async def do(what, sel, pred):
+        await p.tab_to(f'.bm-board {sel}')
+        await p.key('Enter')
+        await p.until(pred, what)
+        went.append([what, await p.ev(PLACE)])
+    await do('a block more', '[data-do="add"]', lambda s: len(own_in(s)['rows']) == 2)
+    await do('taken away', '[data-do="drop"][data-row="B"]', lambda s: len(own_in(s)['rows']) == 1)
+    await do('a bit more', '[data-row="A"][data-what="bits"][data-d="1"]', lambda s: own_in(s)['rows'][0]['bits'] == 1)
+    for n in (2, 3):
+        await do('a bit more', '[data-row="A"][data-what="bits"][data-d="1"]', lambda s: own_in(s)['rows'][0]['bits'] == n)
+    await do('one marked', '[data-row="A"][data-what="mark"][data-d="1"]', lambda s: own_in(s)['rows'][0]['mark'] == 1)
+    await do('the rest by itself', '[data-do="rest"][data-on="1"]', lambda s: own_in(s)['rest'])
+    await do('and not', '[data-do="rest"][data-on="0"]', lambda s: not own_in(s)['rest'])
+    t.check('on the board: it goes to what came in the place of what was pressed, or to what brings it back', went, [
+        ['a block more', 'Namn på block 2'], ['taken away', 'Ett block till'], ['a bit more', 'Lika stora bitar: en till'], ['a bit more', 'Lika stora bitar: en till'], ['a bit more', 'Lika stora bitar: en till'],
+        ['one marked', 'Markerade bitar: en till'], ['the rest by itself', 'Lika stora delar: en till'], ['and not', 'Dela resten i ett eget block']])
+    await p.tab_to('.bm-board [data-do="undo"]')
+    at = []
+    while not await p.ev("""document.querySelector('.bm-board [data-do="undo"]').disabled"""):
+        was = own_in(await p.state())
+        await p.key('Enter')
+        await p.until(lambda s: own_in(s) != was, 'something is taken back')
+        at.append(await p.ev(PLACE))
+    t.check('Ångra until there is nothing left to take back: on it all the way, then on what is being done', [len(at) > 6, set(at[:-1]), at[-1]], [True, {'Ångra'}, 'Rita blocken'])
+    await p.tab_to('.bm-board [data-do="add"]')
+    await p.key('Enter')
+    await p.tab_to('.bm-board [data-do="add"]')
+    await p.key('Enter')
+    await p.until(lambda s: len(own_in(s)['rows']) == 3)
+    await p.tab_to('.bm-board [data-do="drop"][data-row="C"]')
+    await p.key('Enter', times=6, held=True)
+    t.check('a key held down takes away one block, and puts none back', len(own_in(await p.state())['rows']), 2)
+
+    # The eight steps, in order; one out of turn.
+    await p.load('#start-2')
+    await p.key('Enter')
+    await p.when("document.querySelectorAll('.bm-order-card').length === 8")
+    at = [await p.ev(PLACE)]
+    await p.tab_to('.bm-order-card[data-n="5"]')
+    await p.key('Enter')
+    await p.until(lambda s: s['feedbackState'] == 'bad')
+    t.check('the eight steps: on their title first; a wrong one, and it is where it was', [at, await p.ev('document.activeElement.dataset.n')], [['the title'], '5'])
+    at = []
+    for n in range(1, 9):
+        if not await p.ev(f"document.activeElement.matches('.bm-order-card[data-n=\"{n}\"]')"):
+            await p.ev(f"document.querySelector('.bm-order-card[data-n=\"{n}\"]').focus()")
+        await p.key('Enter', times=4, held=True)
+        await p.when(f"document.querySelectorAll('.bm-order-slot.is-done').length === {n}")
+        at.append(await p.ev("document.activeElement.matches('.bm-order-card') ? 'a card' : document.activeElement.id"))
+    s = await p.state()
+    t.check('a right one goes: on the next card, and last on the button that goes on', at, ['a card'] * 7 + ['bm-go'])
+    t.check('and a key held down does not press the next one too', s['run']['items'], [False] + [True] * 7)
+
+    # Which model fits.
+    await p.load('#mix-1', seed=3)
+    await p.key('Enter')
+    s = await p.until(lambda s: s['play'] and s['play']['step'] == 'choose')
+    at = [await p.ev(PLACE)]
+    await p.key('Tab')
+    at.append(await p.ev("document.activeElement.matches('.bm-choice')"))
+    wrong = next(k for k in s['play']['choices'] if k != s['play']['type'])
+    await p.tab_to(f'.bm-choice[data-type="{wrong}"]')
+    await p.key('Enter', times=4, held=True)
+    s = await p.until(lambda s: s['feedbackState'] == 'bad')
+    at += [await p.ev("document.activeElement.matches('.bm-choice:not(:disabled)')"), await p.count('.bm-choice:disabled')]
+    t.check('which model fits: on the title, Tab to the first one; after a wrong one, on another, once only', at, ['the title', True, True, 1])
+    await p.tab_to(f'.bm-choice[data-type="{s["play"]["type"]}"]')
+    await p.key('Enter')
+    await p.until(lambda s: s['go'])
+    t.check('after the right one, on the button that goes on', await p.ev(PLACE), 'bm-go')
+
+    # Out of a lesson, and out of one that is done.
+    await p.tab_to('[data-on-click="bm:quit"]')
+    await p.key('Enter')
+    await p.until(lambda s: s['view'] == 'home')
+    at = [await p.ev(PLACE)]
+    await p.ev("location.hash = '#start-2'")
+    await walk(p, lambda s: s['view'] == 'finish')
+    await p.tab_to('[data-on-click="bm:home"]')
+    await p.key('Enter')
+    await p.until(lambda s: s['view'] == 'home')
+    at.append(await p.ev(PLACE))
+    t.check('the cross, and Till start: on the tab that is open', at, ['bm-tab-path'] * 2)
+    await p.click('[data-tab="path"]')
+    await press(p, '.bm-node[data-id="jmf-2"]')
+    s = await press(p, '#bm-go')
+    t.check('step 2, the words of the text: on the text, and Tab to its first word', [s['play']['step'], await p.ev(PLACE), await p.key('Tab'), await p.ev("document.activeElement.matches('.bm-w')")], ['who', 'bm-text', None, True])
 
 
 async def solve(t):
@@ -698,7 +803,28 @@ async def mixed(t):
     await close(p)
     s = await walk(p, lambda s: s['view'] == 'finish')
     t.check('solved: no longer tricky, and a badge', [s['store']['tricky'], [b['id'] for b in s['finish']['badges']]], [{}, ['again']])
-    await p.click('[data-on-click="bm:home"]')
+    solved = s['finish']['screens'][0]
+    t.check('what is next then', await p.text('.bm-finish .bm-btn-go'), 'Fler uppgifter')
+    s = await press(p, '.bm-finish .bm-btn-go')
+    t.check('Fler uppgifter, with none of them tricky any more: the same kind once more, with new numbers', [s['view'], s['run']['type'], s['play']['tid'], s['play']['seed'] != solved['seed']], ['lesson', 'tricky', solved['tid'], True])
+    await walk(p, lambda s: s['view'] == 'finish')
+    await p.key('Enter')
+    s = await p.until(lambda s: s['view'] == 'lesson', 'Enter does the same')
+    # two of them solved, both begun again, and that round left after the first
+    two = ['br-hel', 'gg-hur']
+    await leave(p)
+    await p.keep({**s['store'], 'open': None, 'tricky': {k: '2026-12-21' for k in two}})
+    await p.click('[data-tab="train"]')
+    await press(p, '.bm-mixcard[data-type="tricky"]')
+    await walk(p, lambda s: s['view'] == 'finish')
+    s = await press(p, '.bm-finish .bm-btn-go')
+    await answer(p, s['play']['answer'])
+    await leave(p)
+    await p.click('[data-tab="path"]')
+    s = await press(p, '[data-on-click="bm:restart"]')
+    t.check('and Börja om, on the start page, begins it again', [s['view'], s['run']['type'], s['run']['i'], sorted(x.split(':')[1] for x in s['run']['screens']), s['store']['tricky']], ['lesson', 'tricky', 0, two, {}])
+    await leave(p)
+    await p.click('[data-tab="train"]')
     await p.click('button[data-seg="way"][data-value="draw"]')
     await p.click('button[data-seg="level"][data-value="3"]')
     s = await press(p, '.bm-type [data-type="ggr"]')
@@ -831,6 +957,26 @@ async def rita(t):
     s = await own()
     t.check('Ångra takes back the number whole, not a digit, and not the title written after it', [own_in(s)['values'], own_in(s)['title']], [{}, 'Sidan 46'])
     await p.write('#bm-own-title', 'Sidan 45, uppgift 12')
+
+    # The same place written in twice is two steps back, and so is a name.
+    async def back():
+        was = own_in(await own())
+        await p.click('.bm-board [data-do="undo"]')
+        return own_in(await p.until(lambda s: own_in(s) != was, 'something is taken back'))
+    await put_in(p, 'A', 12)
+    await p.click('.bm-board .bm-model [data-slot="A"]')
+    await p.when("document.activeElement.matches('.bm-write .bm-input')")
+    await p.ev('document.activeElement.select()')
+    await p.type('15')
+    await p.key('Enter')
+    s = await p.until(lambda s: own_in(s)['values'] == {'A': 15})
+    t.check('Ångra, the same place written in twice: first the one number, then the other', [(await back())['values'], (await back())['values']], [{'A': 12}, {}])
+    await p.click('.bm-board [data-do="mode"][data-mode="shape"]')
+    for name in ('Eva', 'Ida'):
+        await p.write('.bm-board .bm-nameinput[data-do="name"][data-row="A"]', name)
+        await p.key('Tab')
+    t.check('and a name written twice', [(await back())['rows'][0]['name'], (await back())['rows'][0]['name']], ['Eva', 'Ada'])
+    await p.click('.bm-board [data-do="mode"][data-mode="write"]')
     await put_in(p, 'A', 48)
     await check()
     await put_in(p, 'T', '?')
@@ -1054,7 +1200,9 @@ async def paper(t):
             await p.click('#bm-work-key')
         n, out = await printed(f'{count} problems{"" if key else ", no answers"}', '[data-on-click="bm:printWork"]')
         t.check(f'Arbetsblad: {count} problems, three to a page{", and their answers" if key else ""}', [out['kind'], out['rooms'], out['models'], 'facit' in out['text']], ['work', count, count if key else 0, key])
-        t.check('on so many sheets', count // 3 < n <= count // 3 + 2 if key else n == count // 3)
+        # the answers on pages of their own, at least four to a page: how long their working is differs
+        fewest, most = count // 3 + key, count // 3 + key * -(-count // 4)
+        t.check('on so many sheets', n, min(max(n, fewest), most))
     await p.click('[data-on-click="bm:sheet"]')
     await p.ev("(e => { e.value = 'brak'; e.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('#bm-work-type'))")
     await p.click('button[data-seg="work-level"][data-value="3"]')
@@ -1064,6 +1212,19 @@ async def paper(t):
     t.check('the dialog is closed', await p.count('dialog[open]'), 0)
     n, out = await printed('afterwards')
     t.check('and afterwards the browser\'s own menu prints what is on screen', out['kind'], 'sheet')
+
+    # Safari lays a page out a quarter wider than its paper and makes it smaller, and puts a head and a foot on it; and the paper can be another.
+    for what, how in {'as Safari prints it': {'scale': 1.25}, 'the same, with a head and a foot': {'scale': 1.25, 'paper': (8.27, 10.7)}, 'on US Letter': {'paper': (8.5, 11)}}.items():
+        await p.click('[data-tab="sheet"]')
+        pdf = await p.pdf(None, press='#bm-sheet [data-on-click="bm:printSheet"]', **how)
+        t.check(f'the cheat sheet {what}: two sides', pages_of(pdf), 2)
+        await p.click('[data-tab="train"]')
+        await p.click('[data-on-click="bm:sheet"]')
+        await p.click('button[data-seg="work-n"][data-value="9"]')
+        if await p.ev("document.querySelector('#bm-work-key').checked"):
+            await p.click('#bm-work-key')
+        pdf = await p.pdf(None, press='[data-on-click="bm:printWork"]', **how)
+        t.check(f'nine problems {what}: three to a page', pages_of(pdf), 3)
 
     # On white, in the dark theme too, and nothing of the page.
     await p.ev("document.documentElement.setAttribute('data-theme', 'dark')")
@@ -1077,7 +1238,7 @@ async def paper(t):
       }
       return [out.length, Math.round(3 * Math.max(...out) + document.querySelector('.bm-ws-head').getBoundingClientRect().height + 10)];
     })()""")
-    t.check('three problems fit on a paper, whichever they are', [high[0], high[1] <= 1032 or high[1]], [376, True])
+    t.check('three problems fit on a paper, whichever they are, with a head and a foot of the browser\'s too', [high[0], high[1] <= 937 or high[1]], [376, True])
     t.check('the paper to draw on has its squares, from edge to edge', await p.js("""(() => {
       const room = document.querySelector('.bm-ws-room').getBoundingClientRect(), line = document.querySelector('.bm-ws-room path'), r = line.getBoundingClientRect();
       return [r.width >= room.width - 2, r.height >= room.height - 2, (line.getAttribute('d').match(/V/g) || []).length > 36, getComputedStyle(line).stroke !== 'none'];
@@ -1104,6 +1265,12 @@ async def settings(t):
     await p.click('input[name="bm-pron"][value="hon"]')
     s = await p.until(lambda s: s['store']['settings']['pron'] == 'hon')
     t.check('the name and how to say it are kept', [s['store']['settings']['name'], s['store']['settings']['pron']], ['Lisa', 'hon'])
+    shown = []
+    for typed in ('Ella123', '  eva  ', '42', 'lisa'):
+        await p.write('#bm-set-name', typed)
+        await p.key('Tab')
+        shown.append([(await p.state())['store']['settings']['name'], await p.ev("document.querySelector('#bm-set-name').value")])
+    t.check('the field shows the name as it is kept', shown, [[x, x] for x in ('Ella', 'Eva', '', 'Lisa')])
     await close(p)
     await p.click('[data-tab="train"]')
     texts = []
@@ -1237,6 +1404,9 @@ async def progress(t):
     await p.load()
     await p.click('#bm-stat-stars')
     t.check('nothing done yet: said what will be there', [await p.text('.bm-cal-line'), await p.count('.bm-meters li'), 'när du har löst några uppgifter' in await p.text('#bm-badge-body')], ['Här fylls de dagar i som du övar.', 0, True])
+    await p.keep({'solved': 1, 'lessons': {'start-1': {'stars': 1, 'times': 1}}})
+    await p.click('#bm-stat-stars')
+    t.check('one of each is "1 stjärna" and "1 löst uppgift"', (await p.js("[...document.querySelectorAll('#bm-badge-body .bm-tile')].map(e => e.textContent)"))[1:], ['1stjärna', '1löst uppgift'])
     await p.keep({
         'solved': 23, 'days': {'2026-12-22': 12, '2026-12-21': 5, '2026-12-20': 1, '2026-12-01': 0, '2026-11-02': 4}, 'streak': {'count': 3, 'last': '2026-12-22', 'best': 5},
         'lessons': {'start-1': {'stars': 3, 'times': 1}, 'jmf-1': {'stars': 2, 'times': 1}}, 'types': {'ggr': {'tries': 10, 'right': 9}, 'brak': {'tries': 5, 'right': 2}},
@@ -1574,6 +1744,138 @@ async def nameless(p):
     return [n['role']['value'] for n in r['nodes'] if not n.get('ignored') and n.get('role', {}).get('value') in want and not (n.get('name') or {}).get('value')]
 
 
+# What is wider than its room, or cut, at any size of the text.
+TIGHT = """(() => {
+  const all = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length), out = [], name = e => e.id || (e.textContent || '').trim().slice(0, 20) || e.className;
+  for (const e of [document.documentElement, ...all('.bm, .bm-content, .bm-foot, dialog[open] .bm-dialog-body, .bm-field')]) if (e.scrollWidth > e.clientWidth + 1) out.push(`${name(e)} is ${e.scrollWidth - e.clientWidth} px too wide`);
+  for (const e of all('#bm button, dialog[open] button, dialog[open] input')) { const r = e.getBoundingClientRect(); if (r.left < -1 || r.right > innerWidth + 1) out.push(`${name(e)} is out of the window`); }
+  const text = e => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); };
+  for (const e of all('#bm-tabs button')) { const r = text(e), b = e.parentElement.getBoundingClientRect(); if (r.right > b.right + 1 || r.left < b.left - 1) out.push(`the tab ${name(e)} is cut`); }
+  for (const e of all('.bm-node-title')) { const r = text(e), b = e.closest('li').getBoundingClientRect(); if (r.right > b.right + 1) out.push(`${name(e)} runs over what is beside it`); }
+  return out;
+})()"""
+
+
+async def large(t):
+    """The browser's own text made larger."""
+    async def at(w, h, size, touch):
+        p = await t.page(w, h, touch=touch)
+        await p.call('Page.setFontSizes', {'fontSizes': {'standard': size, 'fixed': size}})
+        await p.still()
+        await p.load(seed=71)
+        found = [f'the text is {x}' for x in [await p.ev('getComputedStyle(document.documentElement).fontSize')] if x != f'{size}px']
+
+        async def look(where):
+            found.extend(f'{where}: {x}' for x in await p.js(TIGHT))
+        for tab in ('path', 'train', 'own', 'sheet'):
+            await p.click(f'[data-tab="{tab}"]')
+            await look(tab)
+        for box in ('help', 'settings', 'badges'):
+            await p.click(f'.bm [data-on-click="bm:{box}"]')
+            await look(box)
+            await close(p)
+        for lesson in ('#jmf-3', '#jmf-2', '#mix-1', '#ova-blandat'):
+            await p.load(lesson, seed=71)
+            for _ in range(12):
+                await look(f'{lesson} {(await p.state())["play"] and (await p.state())["play"]["step"]}')
+                if await p.seen('#bm-hint'):
+                    await p.click('#bm-hint')
+                    await look(f'{lesson}, a hint')
+                s = await p.state()
+                if s['view'] != 'lesson' or s['run']['i'] > 1:
+                    break
+                await step_right(p)
+        t.check(f'text of {size} px, {w} px wide: nothing wider than its room, and nothing cut', found, [])
+    await asyncio.gather(*[at(*x) for x in ((390, 844, 24, True), (320, 568, 24, True), (1280, 860, 24, False), (1280, 860, 32, False))])
+
+
+async def broken(t):
+    """A part of the page that does not come, and a browser that keeps nothing."""
+    p = await t.page()
+    up = "typeof BM !== 'undefined' && document.querySelectorAll('.bm-node').length > 20"
+    look = """({ said: (e => e.getClientRects().length ? e.textContent.replace(/\\s+/g, ' ').trim() : '')(document.querySelector('#bm-oops')),
+      tabs: !!document.querySelector('#bm-tabs').getClientRects().length, lessons: [...document.querySelectorAll('.bm-node')].filter(e => e.getClientRects().length).length > 20 })"""
+    await p.load()
+    files = [f.split('?')[0].split('/')[-1] for f in await p.js("[...document.querySelectorAll('script[src], link[rel=stylesheet]')].map(e => e.getAttribute('src') || e.getAttribute('href'))")]
+    mine = [f for f in files if f.startswith('blockmodellen') and f != 'blockmodellen-family.js']
+    t.check('(the page\'s own scripts and style)', len(mine), 12)
+
+    async def without(names, q):
+        await q.call('Network.setBlockedURLs', {'urls': [f'*/{f}*' for f in names]})
+        await q.call('Page.navigate', {'url': 'about:blank'})
+        await q.call('Page.navigate', {'url': URL})
+        await q.when(f"document.readyState === 'complete' && !!document.querySelector('#bm-oops') && (!!document.querySelector('#bm-oops').getClientRects().length || {up})")
+        out = await q.js(look)
+        q.errors.clear()                              # that it did not come is in the console, as it should be
+        return out
+    PARTS_GONE = {'said': 'En del av sidan kom inte fram. Kontrollera att du har internet och försök igen. Det du har gjort är kvar. Försök igen', 'tabs': False, 'lessons': False}
+    WORKS = {'said': '', 'tabs': True, 'lessons': True}
+    pages = [p] + [await t.page() for _ in range(3)]
+
+    async def some(q, k):
+        return [[f, got] for f in (mine + ['kvot-actions.js', 'kvot.css'])[k::len(pages)] for got in [await without([f], q)] if got != PARTS_GONE]
+    odd = await asyncio.gather(*[some(q, k) for k, q in enumerate(pages)])
+    t.check('without any one of the files it is made of: that is said, and there are no tabs with nothing under them', sum(odd, []), [])
+    t.check('without the site\'s own frame, or the family\'s scripts, it works', [await without(['site.js'], p), await without([f for f in files if f.startswith('family') or f == 'blockmodellen-family.js'], p)], [WORKS, WORKS])
+
+    # Försök igen: everything asked for anew, and there it is.
+    await without(['blockmodellen-draw.js'], p)
+    await p.call('Network.setBlockedURLs', {'urls': []})
+    await p.ev('window.__old = true')
+    await p.click('#bm-oops-again')
+    await p.when(f"typeof __old === 'undefined' && {up}", 'the page comes up when it is tried again')
+    t.check('Försök igen: it is there', await p.js(look), WORKS)
+
+    # A file that came and was empty; one that does not come, and then does.
+    q = pages[1]
+    await q.call('Network.setBlockedURLs', {'urls': []})
+    await q.call('Page.addScriptToEvaluateOnNewDocument', {'source': '(s => { window.setTimeout = (f, ms, ...a) => s(f, ms === 20000 ? 0 : ms, ...a); })(window.setTimeout)'})
+    wait = asyncio.Event()
+
+    async def empty(r):
+        await q.call('Fetch.fulfillRequest', {'requestId': r['requestId'], 'responseCode': 200, 'responseHeaders': [{'name': 'Content-Type', 'value': 'text/javascript'}], 'body': ''})
+
+    async def late(r):
+        await wait.wait()
+        await q.call('Fetch.continueRequest', {'requestId': r['requestId']})
+    await q.call('Fetch.enable', {'patterns': [{'urlPattern': '*/blockmodellen-game.js*'}]})
+    q.held = empty
+    t.check('an empty file is as one that did not come', await without([], q), PARTS_GONE)
+    q.held = late
+    await q.call('Page.navigate', {'url': 'about:blank'})
+    nav = asyncio.ensure_future(q.call('Page.navigate', {'url': URL}))
+    await q.when("!!document.querySelector('#bm-oops') && !!document.querySelector('#bm-oops').getClientRects().length")
+    said = [await q.js(look)]
+    wait.set()
+    await nav
+    await q.when(up)
+    said.append(await q.js(look))
+    t.check('one that is long in coming: said, until it is there', said, [dict(PARTS_GONE, said='Det tar lång tid att hämta sidan. Vänta lite till, eller försök igen. Det du har gjort är kvar. Försök igen'), WORKS])
+    await q.call('Fetch.disable')
+    q.errors.clear()
+
+    # Nothing can be kept: turned off, or full. Then there is room again.
+    line = 'Det du gör nu kan inte sparas i den här webbläsaren.'
+    say = "[...document.querySelectorAll('.bm-unkept')].filter(e => e.getClientRects().length).map(e => e.textContent)"
+    for what, js, r in (('turned off', "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } })", pages[2]),
+                        ('full', "(f => { window.__full = true; Storage.prototype.setItem = function (k, v) { if (window.__full) throw new DOMException('full', 'QuotaExceededError'); f.call(this, k, v); }; })(Storage.prototype.setItem)", pages[3])):
+        await r.call('Network.setBlockedURLs', {'urls': []})
+        await r.call('Page.addScriptToEvaluateOnNewDocument', {'source': js})
+        await r.load('', seed=3)
+        await press(r, '.bm-node[data-id="start-2"]')
+        await walk(r, lambda s: s['view'] == 'finish')
+        said = [await r.js(say)]
+        await r.click('[data-on-click="bm:home"]')
+        s = await r.until(lambda s: s['view'] == 'home')
+        said.append(await r.js(say))
+        t.check(f'what is kept {what}: it works, and says at the end and on the start page that it is not kept', [[x[0].startswith(line) if len(x) == 1 else x for x in said], len(s['store']['lessons'])], [[True, True], 1])
+    await r.ev('__full = false')
+    await r.click('[data-tab="train"]')
+    await r.click('button[data-seg="level"][data-value="2"]')
+    t.check('room again: it is kept, and no longer said', [await r.js(say), len((await r.js("JSON.parse(localStorage.getItem('blockmodellen.v1'))"))['lessons'])], [[], 1])
+    t.check('and where all is well nothing is said of it', await p.js(say), [])
+
+
 async def looks(t, dark=False):
     """Every view in one theme: the contrast of its text, names for a screen
     reader, one of each id."""
@@ -1893,7 +2195,7 @@ async def drawings(t):
     await asyncio.gather(*[at(w) for w in (260, 300, 340, 460, 660)])
 
 
-PARTS = [every, rita, settings, looks, dark, solve, mixed, exam, phone, guided, start, home, keys, paper, resume, progress, drawings]
+PARTS = [every, rita, settings, looks, dark, solve, mixed, exam, phone, guided, start, home, keys, place, paper, resume, progress, large, broken, drawings]
 
 
 async def main(names):

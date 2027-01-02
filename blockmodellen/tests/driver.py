@@ -127,6 +127,7 @@ class Page:
         self.browser, self.ctx, self.tid, self.sid = browser, ctx, tid, sid
         self.errors = []
         self.boxes = 0
+        self.held = None                              # told of each request held back (Fetch.enable)
 
     def heard(self, r):
         m = r['method']
@@ -141,6 +142,8 @@ class Page:
         elif m == 'Page.javascriptDialogOpening':
             self.boxes += 1
             asyncio.create_task(self.call('Page.handleJavaScriptDialog', {'accept': True}))
+        elif m == 'Fetch.requestPaused' and self.held:
+            asyncio.create_task(self.held(r['params']))
 
     def call(self, method, params=None, timeout=90):
         return self.browser.call(method, params, self.sid, timeout)
@@ -298,8 +301,11 @@ class Page:
 
     async def tab_to(self, sel, each=None, limit=120):
         """The keyboard's own way to a thing: Tab, until it is there. each: an
-        expression asked at every stop on the way; what it came to there."""
+        expression asked at every stop on the way; what it came to there.
+        Where the page has put the keyboard there already, no key is needed."""
         said = []
+        if await self.ev(f'!!document.activeElement && document.activeElement.matches({json.dumps(sel)})'):
+            return [await self.ev(each)] if each else said
         for _ in range(limit):
             await self.key('Tab')
             if each:
@@ -328,14 +334,15 @@ class Page:
         with open(os.path.join(SHOTS, name), 'wb') as f:
             f.write(base64.b64decode(r['data']))
 
-    async def pdf(self, name=None, press=None):
+    async def pdf(self, name=None, press=None, scale=1, paper=(8.27, 11.69)):
         """What the printer would get, as a PDF: what is on screen, or what
-        the button `press` prints."""
+        the button `press` prints. Of `scale` 1.25 the page is laid out a
+        quarter wider than the paper and made smaller, as Safari does."""
         if press:
             n = await self.ev('(__said.hold = true, __said.asked)')
             await self.click(press)
             await self.when(f'__said.asked > {n}')
-        r = await self.call('Page.printToPDF', {'preferCSSPageSize': True, 'printBackground': False, 'paperWidth': 8.27, 'paperHeight': 11.69})
+        r = await self.call('Page.printToPDF', {'preferCSSPageSize': True, 'printBackground': False, 'scale': scale, 'paperWidth': paper[0], 'paperHeight': paper[1]})
         if press:
             await self.ev('__said.hold = false')
         data = base64.b64decode(r['data'])

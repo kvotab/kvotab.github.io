@@ -86,9 +86,13 @@ const BM_BOARD = (() => {
       if (o.change) o.change(own);
       return true;
     }
+    /* What is typed from here on is a step of its own, also where it is typed
+       in the same place as before: the field was left, or something taken back. */
+    function seal() { if (past.length) past[past.length - 1].key = null; }
     function undo() {
       const last = past.pop();
       if (!last) return;
+      seal();
       // what it is called, and the answer, are not drawn on the board
       own = Object.assign(O.copy(last.own), { title: own.title, answer: own.answer });
       if (at && !O.places(own).includes(O.placeOf(own, at))) at = null;
@@ -168,6 +172,7 @@ const BM_BOARD = (() => {
     }
 
     function choose(slot) {
+      seal();
       mode = 'write';
       at = slot;
       controls();
@@ -189,6 +194,7 @@ const BM_BOARD = (() => {
       side.querySelector('[data-do="erase"]').disabled = t === '';
     }
     function done() {
+      seal();
       const slot = at;
       at = null;
       controls();
@@ -206,7 +212,7 @@ const BM_BOARD = (() => {
     /* ── What the pupil does ────────────────────────────────────────────── */
 
     const doing = {
-      mode(b) { mode = b.getAttribute('data-mode'); at = null; controls(); draw(); },
+      mode(b) { seal(); mode = b.getAttribute('data-mode'); at = null; controls(); draw(); },
       undo() { undo(); },
       count(b) {
         const k = b.getAttribute('data-row'), what = b.getAttribute('data-what'), d = Number(b.getAttribute('data-d'));
@@ -232,9 +238,25 @@ const BM_BOARD = (() => {
       erase() { put(O.write(own, at, null)); done(); },
       done() { done(); },
     };
+    /* Where the keyboard goes on when the button it was on is gone with what
+       it did, or can do no more: to what came in its place, or else to what
+       brings it back. */
+    const goesTo = {
+      add: () => side.querySelector('.bm-shape:last-child .bm-stepbtn:not(:disabled)'),
+      drop: () => side.querySelector('.bm-addrow'),
+      rest: () => side.querySelector('.bm-shape[data-row="R"] .bm-stepbtn:not(:disabled)') || side.querySelector('[data-do="rest"]') || side.querySelector('.bm-addrow'),
+      undo: () => modes.querySelector('[aria-pressed="true"]'),
+    };
     root.addEventListener('click', e => {
-      const b = e.target.closest('button[data-do]');
-      if (b && doing[b.getAttribute('data-do')]) { doing[b.getAttribute('data-do')](b); return; }
+      const b = e.target.closest('button[data-do]'), what = b && b.getAttribute('data-do');
+      if (b && doing[what]) {
+        const had = document.activeElement === b;
+        doing[what](b);
+        const lost = b.isConnected ? b.disabled && document.activeElement === b : !root.contains(document.activeElement);
+        const to = had && lost && goesTo[what] && goesTo[what]();
+        if (to) { to.focus({ preventScroll: true }); to.scrollIntoView({ block: 'nearest' }); }
+        return;
+      }
       const s = e.target.closest('[data-slot]');
       if (s) choose(s.getAttribute('data-slot'));
     });
@@ -244,6 +266,7 @@ const BM_BOARD = (() => {
       else if (what === 'piece') put(O.setPiece(own, f.getAttribute('data-row'), Number(f.getAttribute('data-j')), f.value), { key: `piece ${f.getAttribute('data-row')} ${f.getAttribute('data-j')}` });
       else if (what === 'value') typed();
     });
+    root.addEventListener('change', e => { if (e.target.closest('.bm-nameinput')) seal(); });
     root.addEventListener('keydown', e => {
       const s = e.target.closest('[data-slot]');
       if (s && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) choose(s.getAttribute('data-slot')); return; }

@@ -24,11 +24,73 @@
         document.documentElement.setAttribute('data-theme', t);
       } catch (e) { /* storage unavailable — site.js will apply the default */ }
     })();
+    // Whether the page has come up. When a part of it is missing (the connection broke, or the server gave an
+    // empty file), is long in coming, or the start itself fails, it is said in words, with a way on: the page
+    // would else stand there with its four tabs and nothing under them. The site's own frame, and the link to the
+    // family's devices, can be done without.
+    var BM_START = (function () {
+      var up = false, lost = [];
+      window.addEventListener('error', function (e) {
+        var t = e.target, from = t && t.tagName ? t.src || t.href || '' : '';
+        if (/\/blockmodellen\/|\/kvot\.css/.test(from) && !/-family\.js/.test(from)) lost.push(from);
+      }, true);
+      function $(id) { return document.getElementById(id); }
+      var SAY = {
+        parts: 'En del av sidan kom inte fram. Kontrollera att du har internet och försök igen. Det du har gjort är kvar.',
+        slow: 'Det tar lång tid att hämta sidan. Vänta lite till, eller försök igen. Det du har gjort är kvar.',
+        crash: 'Något gick fel när sidan öppnades. Försök igen. Det du har gjort är kvar.'
+      };
+      function down(why, error) {
+        if (error) console.error('Blockmodellen could not start:', error);
+        $('bm-oops-text').textContent = SAY[why];
+        $('bm-oops').hidden = false;
+        $('bm-home').hidden = true;
+        $('bm-oops-again').onclick = again;
+      }
+      // All that the page is made of is fetched anew, past the browser's own copies (one of them may be what is empty),
+      // for twelve seconds at the most; then the page is loaded again.
+      function again() {
+        var parts = document.querySelectorAll('script[src], link[rel="stylesheet"]'), all = [];
+        $('bm-oops-again').disabled = true;
+        for (var i = 0; i < parts.length; i++) {
+          var u = parts[i].src || parts[i].href;
+          if (u.indexOf(location.origin) === 0) all.push(fetch(u, { cache: 'reload' }).then(function (r) { return r.blob(); }).catch(function () { return null; }));
+        }
+        Promise.race([Promise.all(all), new Promise(function (r) { setTimeout(r, 12000); })]).then(function () { location.reload(); });
+      }
+      // Whether a script has given what it is to give. (Asked for by name: one that broke half way leaves a name that
+      // cannot even be asked what it is.)
+      function has(what) { try { return !!what(); } catch (e) { return false; } }
+      // Every script has run by now, or never will.
+      function go() {
+        try {
+          KVOT.renderHeader('Blockmodellen');
+          KVOT.renderNav('blockmodellen.html');
+          KVOT.renderFooter();
+          KVOT.initMap('kvotmap');
+        } catch (e) { console.error('Blockmodellen: the site\'s own frame', e); }
+        if (lost.length || !getComputedStyle(document.body).getPropertyValue('--bm-c0') || !has(function () {
+          return registerActions && BM_PROBLEMS && BM_DRAW && BM_GAME && BM_OWN && BM_DOM && BM_SHEET && BM_RESULTS && BM_BOARD && BM_PAPER && BM_RITA && BM;
+        })) { down('parts'); return; }
+        $('bm-oops').hidden = true;
+        $('bm-home').hidden = false;
+        try { BM.init(); } catch (e) { down('crash', e); return; }
+        up = true;
+        try { BM_FAMILY.init(); } catch (e) { console.error('Blockmodellen: the family', e); }
+      }
+      function late() {
+        if (up) return;
+        if (!$('bm-home')) setTimeout(late, 1000);   // not even the place to say it in is here yet
+        else if ($('bm-oops').hidden) down('slow');
+      }
+      setTimeout(late, 20000);
+      return { go: go };
+    })();
   </script>
   <link rel="stylesheet" href="./resources/css/kvot.css?v=20261227">
   <link rel="stylesheet" href="./resources/css/kvot-fullwin.css?v=20261124">
   <script src="./resources/js/kvot-fullwin.js?v=20261124"></script>
-  <link rel="stylesheet" href="./blockmodellen/css/blockmodellen.css?v=20261225">
+  <link rel="stylesheet" href="./blockmodellen/css/blockmodellen.css?v=20270102">
   <link rel="stylesheet" href="./family/css/family.css?v=20261225">
   <!-- The page's own mark, in the kvot mark's language (see
        blockmodellen-icon.svg): a block model of a comparison, two bars and
@@ -73,9 +135,16 @@
     </div>
   </div>
 
+  <!-- What is said when the page cannot start (BM_START). -->
+  <div class="bm-oops" id="bm-oops" role="alert" hidden>
+    <p id="bm-oops-text"></p>
+    <button type="button" class="bm-btn bm-btn-go" id="bm-oops-again">Försök igen</button>
+  </div>
+
   <!-- Home: the chapters and their lessons, practice, models of one's own,
        the cheat sheet. -->
   <section class="bm-home" id="bm-home">
+    <p class="bm-unkept" id="bm-unkept" role="status" hidden>Det du gör nu kan inte sparas i den här webbläsaren. Stjärnor och modeller försvinner när sidan stängs. Be en vuxen titta: lagringen kan vara avstängd eller full.</p>
     <div class="bm-tabs" id="bm-tabs" role="tablist" aria-label="Blockmodellen">
       <button type="button" role="tab" id="bm-tab-path" aria-controls="bm-path" aria-selected="true" data-on-click="bm:tab" data-tab="path">Lektioner</button>
       <button type="button" role="tab" id="bm-tab-train" aria-controls="bm-train" aria-selected="false" data-on-click="bm:tab" data-tab="train" tabindex="-1">Träna</button>
@@ -267,17 +336,17 @@
 <script src="./resources/js/kvot-actions.js?v=20260902"></script>
 <script src="./resources/js/kvot-icons.js?v=20260902"></script>
 <script src="./resources/js/site.js?v=20261226"></script>
-<script src="./blockmodellen/js/blockmodellen-problems.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen-draw.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-problems.js?v=20270102"></script>
+<script src="./blockmodellen/js/blockmodellen-draw.js?v=20270102"></script>
 <script src="./blockmodellen/js/blockmodellen-game.js?v=20261225a"></script>
 <script src="./blockmodellen/js/blockmodellen-own.js?v=20261225"></script>
 <script src="./blockmodellen/js/blockmodellen-dom.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-sheet.js?v=20261222"></script>
 <script src="./blockmodellen/js/blockmodellen-results.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen-board.js?v=20261222"></script>
-<script src="./blockmodellen/js/blockmodellen-paper.js?v=20261222"></script>
+<script src="./blockmodellen/js/blockmodellen-board.js?v=20270102"></script>
+<script src="./blockmodellen/js/blockmodellen-paper.js?v=20270102"></script>
 <script src="./blockmodellen/js/blockmodellen-rita.js?v=20261225a"></script>
-<script src="./blockmodellen/js/blockmodellen.js?v=20261225a"></script>
+<script src="./blockmodellen/js/blockmodellen.js?v=20270102"></script>
 <script src="./cyklar/js/cyklar-qr.js?v=20261208"></script>
 <script src="./family/js/family-merge.js?v=20261225"></script>
 <script src="./family/js/family-lock.js?v=20261225"></script>
@@ -285,13 +354,6 @@
 <script src="./family/js/family-words.js?v=20261225"></script>
 <script src="./family/js/family.js?v=20261225"></script>
 <script src="./blockmodellen/js/blockmodellen-family.js?v=20261225a"></script>
-<script>
-  KVOT.renderHeader('Blockmodellen');
-  KVOT.renderNav('blockmodellen.html');
-  KVOT.renderFooter();
-  KVOT.initMap('kvotmap');
-  BM.init();
-  BM_FAMILY.init();
-</script>
+<script>BM_START.go();</script>
 </body>
 </html>

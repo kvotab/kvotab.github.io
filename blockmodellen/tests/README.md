@@ -13,6 +13,9 @@ itself: every number written into the model is what the pieces under its place
 add up to, the question mark's place adds up to the answer, every line of
 working is the arithmetic it shows and ends in the answer, the blocks the pupil
 is asked to draw are the model's, and no answer stands in the text to be copied.
+All that is said on the way, the hints and the questions too, is held to the
+Swedish it should be: "hälften av" and not "en halv av", more money is "60 kr mer"
+and more things are "60 fler", and a block is "blocket för pojkarna", not "Pojkar".
 
 `test-own.js` asks what a drawn model says about its question mark, three ways:
 every problem of the page drawn as a pupil's own model must give the problem's
@@ -21,7 +24,8 @@ pieces add up to, and be found not to be enough exactly where a second reckoning
 finds the same; and the cases a pupil runs into are written out by hand. It also
 holds the kinds against each other: what each kind begins with looks as its
 problems do, and *Vilken modell passar?* never counts a kind as wrong that is
-drawn just as the problem is.
+drawn just as the problem is. The words a screen reader gets for a drawing have
+every number that stands in it, and the question mark.
 
 `test-family.js` has the devices of a family without any page, brought in step by
 the family link's own code (`family/js/family-sync.js`). What has been done goes
@@ -48,7 +52,7 @@ The fifth drives the page in headless Chrome, with real presses and keys:
     python3 blockmodellen/tests/test-ui.py              # all of it
     python3 blockmodellen/tests/test-ui.py exam rita    # these parts
 
-It has seventeen parts, each in a browser context of its own and four at work at
+It has twenty parts, each in a browser context of its own and four at work at
 once (`BM_ATONCE`):
 
 | Part | What it does |
@@ -57,15 +61,18 @@ once (`BM_ATONCE`):
 | `start` | *Kom igång*: the cards, the worked example forward and back, the eight steps |
 | `guided` | a problem drawn step by step, with a mistake at every step |
 | `keys` | problems done with the keyboard alone, its place shown all the way |
+| `place` | where the keyboard goes when what it stood on goes away: a block, the last thing to take back, a card, a model that does not fit, a lesson; and a key held down presses one thing |
 | `solve` | the answer first: a hint, step by step, the board beside the problem |
 | `mixed` | which model fits; practice of one kind; what was missed |
 | `exam` | the test, until it is handed in |
 | `rita` | models of one's own: the board, what is said of them, print, picture, link |
 | `resume` | a lesson left, and gone on with |
-| `paper` | what a printer gets, as PDFs |
+| `paper` | what a printer gets, as PDFs: on A4 and US Letter, and laid out a quarter wider than the paper and made smaller, as Safari does |
 | `settings` | the name, reading aloud (a stand-in for the browser's voices), the number keys, another device |
 | `progress` | *Så går det*: the days, the kinds, the tests, the badges |
 | `phone` | a phone upright (390 x 664) and on its side (844 x 390), and a low one each way: as every step of every kind begins, what there is to press in it is in sight, and stays so when the footer has more to say |
+| `large` | the browser's own text made half as large again, and twice: nothing is wider than its room, and nothing is cut |
+| `broken` | each file of the page blocked in turn, an empty one and one that is long in coming: it is said, and *Försök igen* brings the page up; and a browser that keeps nothing |
 | `looks`, `dark` | every view in each theme: the contrast of every text, a name for everything to press; and less motion where that is asked for |
 | `every` | every kind of problem in every mode, by a robot that presses at random before it does the right thing: there must always be a way on |
 | `drawings` | every kind of model at five widths: nothing on top of anything, no name cut that could stand elsewhere, no piece a sliver, and the names in one place from the first bit to the answer |

@@ -474,20 +474,51 @@ const BM_DRAW = (() => {
     return out;
   }
 
-  /* The model in words, for a screen reader. */
+  /* The model in words, for a screen reader: of each block what it is made
+     of, with every number and question mark where it stands, then its whole,
+     and the runs of pieces that have a name or a number of their own.
+
+       Ella: 3 lika stora bitar och en annan bit som är 25. Hela blocket är 85
+  */
+  const isOf = v => (v === undefined ? '' : v === '?' ? ' med frågetecken' : ` som är ${v}`);
+  const listed = a => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} och ${a[a.length - 1]}`);
+  const nbits = (n, part) => (n === 1 ? (part ? '1 del' : '1 bit') : `${n} lika stora ${part ? 'delar' : 'bitar'}`);
   function describe(m) {
     const values = m.values || {};
-    const parts = [];
-    for (const rw of m.rows) {
-      const nbits = rw.pieces.filter(p => p.k === 'bit').length;
-      const ndel = rw.pieces.length - nbits;
-      let s = `${rw.label}: ${nbits === 1 ? '1 bit' : `${nbits} bitar`}${ndel ? ` och ${ndel === 1 ? 'en annan bit' : `${ndel} andra bitar`}` : ''}`;
-      const v = values[rw.key];
-      if (v !== undefined) s += `, ${v === '?' ? 'frågetecken' : v}`;
-      parts.push(s);
-    }
-    if (values.T !== undefined) parts.push(`Tillsammans: ${values.T === '?' ? 'frågetecken' : values.T}`);
-    return parts.join('. ');
+    const groups = (m.groups || []).filter(g => !g.link);
+    const alone = m.rows.filter(rw => !rw.under).length < 2;
+    const out = [];
+    m.rows.forEach((rw, i) => {
+      const at = j => (rw.pieces.length === 1 && values[rw.key] !== undefined ? values[rw.key] : values[`${rw.key}.${j}`]);
+      const all = rw.pieces.map((p, j) => Object.assign({ j, v: at(j) }, p));
+      const bits = all.filter(p => p.k === 'bit'), others = all.filter(p => p.k !== 'bit');
+      const made = [];
+      if (bits.length === 1) made.push(`${nbits(1, rw.under)}${isOf(bits[0].v)}`);
+      else if (bits.length) {
+        const own = bits.filter(p => p.v !== undefined).map(p => (p.v === '?' ? 'en har frågetecken' : `en är ${p.v}`));
+        made.push(`${nbits(bits.length, rw.under)}${own.length ? ` där ${listed(own)}` : ''}`);
+      }
+      const plain = others.filter(p => !p.name && p.v === undefined), a = bits.length ? 'annan bit' : 'del';
+      for (const p of others) {
+        if (p.name) made.push(`${p.name}${isOf(p.v)}`);
+        else if (p.v !== undefined) made.push(`en ${a}${isOf(p.v)}`);
+      }
+      if (plain.length) made.push(plain.length === 1 ? `en ${a}` : `${plain.length} ${bits.length ? 'andra bitar' : 'delar'}`);
+      const where = rw.under ? `, extrablock under ${nbits(rw.under.to - rw.under.from + 1)}` : '';
+      out.push(`${rw.label || (alone ? 'Blocket' : `Block ${i + 1}`)}${where}: ${listed(made)}`);
+      if (rw.pieces.length > 1 && values[rw.key] !== undefined) out.push(`Hela ${rw.under ? 'extrablocket' : 'blocket'}${values[rw.key] === '?' ? isOf('?') : ` är ${values[rw.key]}`}`);
+      // the pieces marked one by one, as they are while the pupil marks them
+      const marked = rw.pieces.filter((p, j) => p.marked && !groups.some(g => g.row === rw.key && g.mark && g.pieces.includes(j))).length;
+      if (marked) out.push(marked === 1 ? '1 bit är markerad' : `${marked} bitar är markerade`);
+      for (const g of groups.filter(q => q.row === rw.key)) {
+        const n = g.pieces.length, v = n > 1 && n < rw.pieces.length ? values[g.id] : undefined, part = rw.under ? 'del' : 'bit';
+        if (!g.label && !g.mark && v === undefined) continue;
+        const what = `${n} ${g.label ? '' : g.mark ? (n === 1 ? 'markerad ' : 'markerade ') : 'omarkerade '}${part}${n === 1 ? '' : 'ar'}`;
+        out.push(`${g.label ? `${g.label[0].toUpperCase()}${g.label.slice(1)}: ` : ''}${what}${isOf(v)}`);
+      }
+    });
+    if (values.T !== undefined) out.push(`Tillsammans${values.T === '?' ? isOf('?') : `: ${values.T}`}`);
+    return out.join('. ');
   }
 
   return { render, layout, describe, measure, braceH, braceV };

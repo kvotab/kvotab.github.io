@@ -37,11 +37,13 @@ const BM_PAPER = (() => {
   }
   const foot = () => h('p', { class: 'bm-paper-foot', text: 'Blockmodellen · kvotab.se/blockmodellen' });
 
-  /* Room to draw in: squared paper, 5 mm a square. Lines of their own, since
-     a printer is given only some of the lines of a pattern in the style. */
+  /* Room to draw in, so many mm high: squared paper, 5 mm a square. Lines of
+     their own, since a printer is given only some of the lines of a pattern in
+     the style; and no higher than they show, since Safari moves to the next
+     page what would not have had room for all of them. */
   const NS = 'http://www.w3.org/2000/svg';
-  function room() {
-    const W = 220, H = 100;
+  function room(H) {
+    const W = 220;
     let d = '';
     for (let x = 5; x < W; x += 5) d += `M${x} 0V${H}`;
     for (let y = 5; y < H; y += 5) d += `M0 ${y}H${W}`;
@@ -49,10 +51,27 @@ const BM_PAPER = (() => {
     for (const [k, v] of Object.entries({ class: 'bm-ws-squares', viewBox: `0 0 ${W} ${H}`, width: `${W}mm`, height: `${H}mm`, 'aria-hidden': 'true' })) svg.setAttribute(k, v);
     path.setAttribute('d', d);
     svg.append(path);
-    return h('div', { class: 'bm-ws-room' }, svg);
+    const box = h('div', { class: 'bm-ws-room' }, svg);
+    box.style.height = `${H}mm`;
+    return box;
   }
 
-  function sheet() { return put('sheet', ...BM_SHEET.full(), foot()); }
+  /* Side by side, n to a row: a page ends between two rows and never through
+     one. (A grid would not do: Safari cuts what stands in it in two.) */
+  function rows(n, cls, kids) {
+    const out = [];
+    for (let i = 0; i < kids.length; i += n) out.push(h('div', { class: cls }, ...kids.slice(i, i + n)));
+    return out;
+  }
+
+  function sheet() {
+    const kids = BM_SHEET.full();
+    for (const box of kids.flatMap(k => [...k.querySelectorAll('.bm-sheet-models')])) {
+      box.replaceChildren(...rows(3, 'bm-sheet-row', [...box.children]));
+      box.closest('.bm-sheet-sec').classList.add('is-long');
+    }
+    return put('sheet', ...kids, foot());
+  }
 
   /* more: { title, model: the model as far as it is drawn (or null),
      done: with the working and the answer } */
@@ -61,7 +80,7 @@ const BM_PAPER = (() => {
     return put('task',
       h('h1', { class: 'bm-paper-title', text: o.title || 'Blockmodellen' }),
       h('p', { class: 'bm-paper-text' }, textEl(p)),
-      o.model && o.model.rows.length ? h('div', { class: 'bm-paper-model' }, model(o.model, WIDE)) : room(),
+      o.model && o.model.rows.length ? h('div', { class: 'bm-paper-model' }, model(o.model, WIDE)) : room(90),
       o.done ? workEl(p) : null,
       o.done ? answerEl(p) : answerEl(p, h('i', { class: 'bm-ws-line' })),
       o.done ? h('p', { class: 'bm-paper-check', text: p.check }) : null,
@@ -87,10 +106,10 @@ const BM_PAPER = (() => {
       name ? h('p', {}, 'Namn ', h('i', { class: 'bm-ws-line is-long' }), ' Datum ', h('i', { class: 'bm-ws-line' })) : null);
     const kids = [head(o.title, true), ...list.map((p, i) => h('section', { class: 'bm-ws-item' },
       h('p', { class: 'bm-paper-text' }, h('b', { text: `${i + 1}. ` }), textEl(p)),
-      room(),
+      room(50),
       answerEl(p, h('i', { class: 'bm-ws-line' }))))];
     if (o.key) {
-      kids.push(h('div', { class: 'bm-ws-key' }, head(`${o.title}: facit`), h('div', { class: 'bm-ws-keys' }, ...list.map((p, i) => h('section', { class: 'bm-ws-answer' },
+      kids.push(h('div', { class: 'bm-ws-key' }, head(`${o.title}: facit`), ...rows(2, 'bm-ws-pair', list.map((p, i) => h('section', { class: 'bm-ws-answer' },
         h('h2', { text: `${i + 1}. ${P.TYPES.find(t => t.id === p.type).title}` }),
         h('div', { class: 'bm-paper-model' }, model(P.doneModel(p, true), HALF)),
         workEl(p), answerEl(p))))));

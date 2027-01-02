@@ -110,6 +110,8 @@ const BM_PROBLEMS = (() => {
     if (!w) return `${n}/${d}`;
     return n === 1 ? `en ${w[0]}` : `${WORDS[n] || n} ${w[1]}`;
   }
+  /* The same before "av": half of something is "hälften av", not "en halv av". */
+  const fracOf = (n, d) => (n === 1 && d === 2 ? 'hälften' : fracWords(n, d));
 
   /* "dubbelt så många", "tre gånger så många" */
   const times = k => (k === 2 ? 'dubbelt' : `${WORDS[k]} gånger`);
@@ -243,15 +245,13 @@ const BM_PROBLEMS = (() => {
   const SAID = { ':': 'till', '%': 'procent', kr: 'kronor', cm: 'centimeter', dl: 'deciliter', min: 'minuter' };
 
   /* A sentence as text: on the screen ("3/5", "1 200", "2 : 3") or to be
-     read aloud ("tre femtedelar", "2 till 3"). Half of something is
-     "hälften av", not "en halv av". */
+     read aloud ("tre femtedelar", "2 till 3"). */
   function plain(sentence, speak) {
     let s = '';
     sentence.forEach((tok, i) => {
       const next = sentence[i + 1];
-      const half = tok.t === 'f' && tok.n === 1 && tok.d === 2 && next && next.s === 'av';
       let txt = tok.t === 'n' ? (speak ? String(tok.v) : fmt(tok.v))
-        : tok.t === 'f' ? (speak ? (half ? 'hälften' : fracWords(tok.n, tok.d)) : `${tok.n}/${tok.d}`)
+        : tok.t === 'f' ? (speak ? (next && next.s === 'av' ? fracOf : fracWords)(tok.n, tok.d) : `${tok.n}/${tok.d}`)
           : tok.s;
       if (speak && tok.t === 'w' && SAID[tok.s]) txt = SAID[tok.s];
       if (speak && !s) txt = cap(txt);
@@ -579,6 +579,7 @@ const BM_PROBLEMS = (() => {
     const d = money ? r.step(15, 120, 5) : r.int(6, 35);
     const b = a + d;
     if (a === d) return null;
+    const much = money ? 'mycket' : 'många', more = money ? 'mer' : 'fler', dd = money ? sv`${d} kr` : fmt(d);
     const text = money ? [
       S`${nm(A, 0)} har ${a} kr.`,
       S`${nm(B, 1)} har ${d} kr mer än ${nm(A, 0)}.`,
@@ -596,21 +597,21 @@ const BM_PROBLEMS = (() => {
         { key: 'B', label: B.name, pieces: [bit(a), del(d)] },
       ],
       build: [shape({ A: { bits: 1 }, B: { bits: 1, x: 1 } }, {
-        why: sv`${B.name} har lika ${money ? 'mycket' : 'många'} som ${A.name} och ${d} till. Blocket för ${B.name} är lika långt som blocket för ${A.name}, med en annan bit till.`,
+        why: `${B.name} har lika ${much} som ${A.name} och ${dd} till. Blocket för ${B.name} är lika långt som blocket för ${A.name}, med en annan bit till.`,
         msg: {
           A: `${A.name} har ett tal, inget mer. Ett block med en bit räcker.`,
-          B: sv`${B.name} har ${d} fler. Är det lika mycket till, eller en annan bit till?`,
+          B: `${B.name} har ${dd} ${more}. Är det lika ${much} till, eller en annan bit till?`,
         },
       })],
       facts: [fact(0, a, 'A'), fact(1, d, 'B.1')],
       ask: { slot: 'B' },
-      calc: [line(B.name, plus(a, d), b, { hint: sv`${B.name} har lika mycket som ${A.name} och ${d} till.` })],
+      calc: [line(B.name, plus(a, d), b, { hint: `${B.name} har lika ${much} som ${A.name} och ${dd} till.` })],
       answer: { pre: `${B.name} har`, v: b, post: money ? 'kr.' : `${th.pl}.`, traps: {
-        [a]: `Det är så mycket ${A.name} har. ${B.name} har mer.`,
-        [d]: sv`${d} är skillnaden, biten som sticker ut. Hur mycket har ${B.name} i allt?`,
-        [a - d]: `${B.name} har fler, inte färre. Ska du lägga till eller ta bort?`,
+        [a]: `Det är så ${much} ${A.name} har. ${B.name} har ${more}.`,
+        [d]: `${dd} är skillnaden, biten som sticker ut. Hur ${much} har ${B.name} i allt?`,
+        [a - d]: `${B.name} har ${more}, inte ${money ? 'mindre' : 'färre'}. Ska du lägga till eller ta bort?`,
       } },
-      check: sv`Kolla: ${b} ${MINUS} ${a} = ${d}. ${B.name} har ${d} fler. Det stämmer!`,
+      check: sv`Kolla: ${b} ${MINUS} ${a} = ${d}. ${B.name} har ${dd} ${more}. Det stämmer!`,
     };
   });
 
@@ -623,6 +624,7 @@ const BM_PROBLEMS = (() => {
     const d = money ? r.step(15, 70, 5) : r.int(8, 30);
     const b = a - d;
     if (b < 10 || b === d) return null;
+    const much = money ? 'mycket' : 'många', less = money ? 'mindre' : 'färre';
     const text = money ? [
       S`${nm(A, 0)} har ${a} kr.`,
       S`${nm(B, 1)} har ${d} kr mindre än ${nm(A, 0)}.`,
@@ -640,18 +642,18 @@ const BM_PROBLEMS = (() => {
         { key: 'B', label: B.name, pieces: [bit(b)] },
       ],
       build: [shape({ A: { bits: 1, x: 1 }, B: { bits: 1 } }, {
-        why: sv`${B.name} har ${money ? 'mindre' : 'färre'}. Blocket för ${A.name} är längst: lika långt som blocket för ${B.name} och en annan bit till, skillnaden.`,
+        why: `${B.name} har ${less}. Blocket för ${A.name} är längst: lika långt som blocket för ${B.name} och en annan bit till, skillnaden.`,
         msg: {
-          A: sv`${A.name} har ${d} mer än ${B.name}. Vems block ska vara längst?`,
-          B: sv`${B.name} har ${money ? 'mindre' : 'färre'} än ${A.name}. Ska blocket för ${B.name} då vara längst?`,
+          A: sv`${A.name} har ${d} ${money ? 'kr mer' : 'fler'} än ${B.name}. Vems block ska vara längst?`,
+          B: `${B.name} har ${less} än ${A.name}. Ska blocket för ${B.name} då vara längst?`,
         },
       })],
       facts: [fact(0, a, 'A'), fact(1, d, 'A.1')],
       ask: { slot: 'B' },
       calc: [line(B.name, minus(a, d), b, { hint: `Ta bort skillnaden från det ${A.name} har.` })],
       answer: { pre: `${B.name} har`, v: b, post: money ? 'kr.' : `${th.pl}.`, traps: {
-        [a + d]: `${money ? 'Mindre' : 'Färre'} betyder att ${B.name} har mindre än ${A.name}. Ska du lägga till eller ta bort?`,
-        [a]: `Det är så mycket ${A.name} har.`,
+        [a + d]: `${B.name} har ${less} än ${A.name}, inte ${money ? 'mer' : 'fler'}. Ska du lägga till eller ta bort?`,
+        [a]: `Det är så ${much} ${A.name} har.`,
         [d]: 'Det är skillnaden, biten som sticker ut.',
       } },
       check: sv`Kolla: ${b} + ${d} = ${a}. Det stämmer!`,
@@ -792,7 +794,7 @@ const BM_PROBLEMS = (() => {
         line('Alla tre', sv`${a} + ${b} + ${cc}`, W, { hint: 'Lägg ihop alla tre blocken.' }),
       ],
       answer: { pre: 'De har', v: W, post: `${th.pl} tillsammans.`, traps: {
-        [a + d + e]: sv`${d} och ${e} är bara det de har mer än ${A.name}. Hur många har var och en?`,
+        [a + d + e]: sv`${d} och ${e} är bara det de har fler än ${A.name}. Hur många har var och en?`,
         [b + cc]: `Du har glömt ${A.name}.`,
         [W + d]: `${C.name} har fler än ${A.name}, inte fler än ${B.name}.`,
       } },
@@ -896,7 +898,7 @@ const BM_PROBLEMS = (() => {
       ],
       answer: { pre: `${B.name} ska ge`, v: h, post: `${money ? 'kr' : th.pl} till ${A.name}.`, traps: {
         [2 * h]: `Ger ${B.name} bort hela skillnaden får ${A.name} mest i stället. Bara halva ska flyttas.`,
-        [a + h]: 'Så mycket har var och en efteråt. Frågan gäller hur mycket som ges.',
+        [a + h]: money ? 'Så mycket har var och en efteråt. Frågan gäller hur mycket som ges.' : 'Så många har var och en efteråt. Frågan gäller hur många som ges.',
       } },
       check: sv`Kolla: ${b} ${MINUS} ${h} = ${b - h} och ${a} + ${h} = ${a + h}. Lika ${money ? 'mycket' : 'många'}. Det stämmer!`,
     };
@@ -1287,7 +1289,8 @@ const BM_PROBLEMS = (() => {
       answer: { pre: 'De har', v: (k + 1) * u, post: `${th.pl} tillsammans.`, traps: {
         [u]: `Det är så många ${A.name} har. Frågan gäller båda tillsammans.`,
         [b]: `Det är så många ${B.name} har. Frågan gäller båda tillsammans.`,
-        [b + 2 * b]: `${A.name} har ${word} så många, inte ${times(k)} så många.`,
+        [k * b]: `${A.name} har ${word} så många, inte ${times(k)} så många.`,
+        [b + k * b]: `${A.name} har ${word} så många, inte ${times(k)} så många.`,
       } },
       check: sv`Kolla: ${u} + ${b} = ${(k + 1) * u}, och ${u} är ${word} av ${b}. Det stämmer!`,
     };
@@ -1395,6 +1398,7 @@ const BM_PROBLEMS = (() => {
       const D = money ? r.step(6, 40, 2) : r.int(4, 25);
       const W = 2 * u + D;
       const X = askBig ? A : B;
+      const more = money ? 'mer' : 'fler', less = money ? 'mindre' : 'färre';
       if (u === D || W % 2 === 0 && W / 2 === u) return null;
       const say = money ? [
         S`${nm(A, 0)} och ${nm(B, 1)} har tillsammans ${W} kr.`,
@@ -1413,10 +1417,10 @@ const BM_PROBLEMS = (() => {
         line(nb(2), minus(W, D), W - D, { hint: sv`Ta bort skillnaden, ${D}, så blir blocken lika långa.` }),
         line('1 bit', div(W - D, 2), u, { hint: sv`Två lika stora bitar är ${W - D}.` }),
       ];
-      if (askBig) calc.push(line(A.name, plus(u, D), u + D, { hint: sv`${A.name} har en bit och ${D} till.` }));
+      if (askBig) calc.push(line(A.name, plus(u, D), u + D, { hint: sv`${A.name} har en bit och ${D}${money ? ' kr' : ''} till.` }));
       const traps = {
         [W - D]: 'Det är två bitar. Hur mycket är en bit?',
-        [askBig ? u : u + D]: askBig ? `Det är vad ${B.name} har. ${A.name} har mer.` : `Det är vad ${A.name} har. ${B.name} har mindre.`,
+        [askBig ? u : u + D]: askBig ? `Det är vad ${B.name} har. ${A.name} har ${more}.` : `Det är vad ${A.name} har. ${B.name} har ${less}.`,
       };
       if (W % 2 === 0) traps[W / 2] = sv`Blocken är inte lika långa, så det går inte att dela ${W} mitt itu. Ta först bort skillnaden.`;
       return {
@@ -1427,9 +1431,9 @@ const BM_PROBLEMS = (() => {
           { key: 'B', label: B.name, pieces: [bit(u)] },
         ],
         build: [shape({ A: { bits: 1, x: 1 }, B: { bits: 1 } }, {
-          why: sv`${A.name} har ${D} ${money ? 'kr mer' : 'fler'}: lika mycket som ${B.name} och en annan bit till. Klammern runt båda blocken är ${W}.`,
+          why: sv`${A.name} har ${D} ${money ? 'kr mer' : 'fler'}: lika ${money ? 'mycket' : 'många'} som ${B.name} och en annan bit till. Klammern runt båda blocken är ${W}.`,
           msg: {
-            A: `${A.name} har mer än ${B.name}. Behövs det en annan bit, skillnaden?`,
+            A: `${A.name} har ${more} än ${B.name}. Behövs det en annan bit, skillnaden?`,
             B: `${B.name} har minst. Ett block med en bit räcker.`,
           },
         })],
@@ -1457,13 +1461,13 @@ const BM_PROBLEMS = (() => {
     const W = has[0] + has[1] + has[2];
     const x = r.pick([0, 0, 1, 2]);
     if (new Set([u, d, e]).size < 3) return null;
-    const what = money ? 'kr' : th.pl;
+    const what = money ? 'kr' : th.pl, more = money ? 'mer' : 'fler';
     const calc = [
       line('Skillnaderna', plus(d, e), d + e, { hint: 'Lägg ihop de två bitarna som sticker ut.' }),
       line(nb(3), minus(W, d + e), 3 * u, { hint: 'Ta bort dem, så blir de tre blocken lika långa.' }),
       line('1 bit', div(3 * u, 3), u, { hint: sv`Tre lika stora bitar är ${3 * u}.` }),
     ];
-    if (x) calc.push(line(ppl[x].name, plus(u, has[x] - u), has[x], { hint: sv`${ppl[x].name} har en bit och ${has[x] - u} till.` }));
+    if (x) calc.push(line(ppl[x].name, plus(u, has[x] - u), has[x], { hint: sv`${ppl[x].name} har en bit och ${has[x] - u}${money ? ' kr' : ''} till.` }));
     const traps = { [3 * u]: 'Det är tre bitar. Hur mycket är en bit?' };
     if (W % 3 === 0) traps[W / 3] = 'Blocken är inte lika långa. Ta först bort det som sticker ut.';
     ppl.forEach((q, i) => { if (i !== x) traps[has[i]] = `Det är vad ${q.name} har.`; });
@@ -1481,11 +1485,11 @@ const BM_PROBLEMS = (() => {
         { key: 'C', label: C.name, pieces: [bit(u), del(e)] },
       ],
       build: [shape({ A: { bits: 1 }, B: { bits: 1, x: 1 }, C: { bits: 1, x: 1 } }, {
-        why: `Alla tre har en lika stor bit. ${B.name} och ${C.name} har en annan bit till var, det de har mer än ${A.name}.`,
+        why: `Alla tre har en lika stor bit. ${B.name} och ${C.name} har en annan bit till var, det de har ${more} än ${A.name}.`,
         msg: {
           A: `${A.name} har minst: ett block med en bit räcker.`,
-          B: `${B.name} har mer än ${A.name}. Behövs det en annan bit?`,
-          C: `${C.name} har mer än ${A.name}. Behövs det en annan bit?`,
+          B: `${B.name} har ${more} än ${A.name}. Behövs det en annan bit?`,
+          C: `${C.name} har ${more} än ${A.name}. Behövs det en annan bit?`,
         },
       })],
       facts: [fact(0, W, 'T'), fact(1, d, 'B.1'), fact(1, e, 'C.1')],
@@ -1668,7 +1672,7 @@ const BM_PROBLEMS = (() => {
         [P]: 'Det är bara de markerade bitarna. Frågan gäller hela blocket.',
         [(b - a) * u]: 'Det är bitarna som inte är markerade. Frågan gäller hela blocket.',
       } },
-      check: sv`Kolla: ${fracWords(a, b)} av ${W}: ${W} / ${b} = ${u}, och ${a} ${DOT} ${u} = ${P}. Det stämmer!`,
+      check: sv`Kolla: ${fracOf(a, b)} av ${W}: ${W} / ${b} = ${u}, och ${a} ${DOT} ${u} = ${P}. Det stämmer!`,
     };
   });
 
@@ -1781,7 +1785,7 @@ const BM_PROBLEMS = (() => {
         [a * u]: 'Det är de markerade bitarna. Frågan gäller hela blocket.',
         ...(K * b % a === 0 ? { [K * b / a]: `${fmt(K)} är det som är kvar, inte de markerade bitarna.` } : {}),
       } },
-      check: sv`Kolla: ${a * u} + ${K} = ${W}, och ${a * u} är ${fracWords(a, b)} av ${W}. Det stämmer!`,
+      check: sv`Kolla: ${a * u} + ${K} = ${W}, och ${a * u} är ${fracOf(a, b)} av ${W}. Det stämmer!`,
     };
   });
 
@@ -1833,9 +1837,9 @@ const BM_PROBLEMS = (() => {
       answer: { pre: 'Det finns', v: n * u, post: `${askFew ? few : many}${noun}.`, traps: {
         [u]: 'Det är 1 bit.',
         [(a + b - n) * u]: `Det är så många ${askFew ? many : few} det finns.`,
-        ...(W * a % b === 0 ? { [askFew ? W * a / b : W - W * a / b]: `${cap(fracWords(a, b))} av ${beads ? 'alla kulor' : 'alla djur'} är inte samma sak som ${fracWords(a, b)} av ${manyDef}.` } : {}),
+        ...(W * a % b === 0 ? { [askFew ? W * a / b : W - W * a / b]: `${cap(fracWords(a, b))} av ${beads ? 'alla kulor' : 'alla djur'} är inte samma sak som ${fracOf(a, b)} av ${manyDef}.` } : {}),
       } },
-      check: sv`Kolla: ${a * u} + ${b * u} = ${W}, och ${a * u} är ${fracWords(a, b)} av ${b * u}. Det stämmer!`,
+      check: sv`Kolla: ${a * u} + ${b * u} = ${W}, och ${a * u} är ${fracOf(a, b)} av ${b * u}. Det stämmer!`,
     };
   });
 
@@ -1917,7 +1921,7 @@ const BM_PROBLEMS = (() => {
         [rest]: 'Det är hela resten. Frågan gäller bara de markerade delarna.',
         [f]: cc > 1 ? 'Det är 1 del. Hur många delar markerade du?' : null,
       } },
-      check: sv`Kolla: ${e} + ${rest} = ${W}, och ${cc * f} är ${fracWords(cc, d)} av ${rest}. Det stämmer!`,
+      check: sv`Kolla: ${e} + ${rest} = ${W}, och ${cc * f} är ${fracOf(cc, d)} av ${rest}. Det stämmer!`,
     };
   });
 
@@ -1956,9 +1960,9 @@ const BM_PROBLEMS = (() => {
           msg: 'Täljaren i det första bråket säger hur många bitar presenten är.',
         }),
         mark('A', 'A:g', cc, {
-          why: `Resten är ${d} bitar, så ${fracWords(cc, d)} av resten är ${nb(cc)}. Här behövs inget extrablock.`,
-          ask: `Markera bitarna för ${g}: ${fracWords(cc, d)} av resten.`,
-          msg: `Resten är ${d} bitar. Hur många av dem är ${fracWords(cc, d)} av resten?`,
+          why: `Resten är ${d} bitar, så ${fracOf(cc, d)} av resten är ${nb(cc)}. Här behövs inget extrablock.`,
+          ask: `Markera bitarna för ${g}: ${fracOf(cc, d)} av resten.`,
+          msg: `Resten är ${d} bitar. Hur många av dem är ${fracOf(cc, d)} av resten?`,
         }),
       ],
       facts: [fact(0, W, 'A')],
@@ -2014,9 +2018,9 @@ const BM_PROBLEMS = (() => {
           msg: 'Täljaren i det första bråket säger hur många bitar presenten är.',
         }),
         mark('A', 'A:g', cc, {
-          why: `Resten är ${d} bitar, så ${fracWords(cc, d)} av resten är ${nb(cc)}. Det som är kvar är ${nb(left)}.`,
-          ask: `Markera bitarna för ${g}: ${fracWords(cc, d)} av resten.`,
-          msg: `Resten är ${d} bitar. Hur många av dem är ${fracWords(cc, d)} av resten?`,
+          why: `Resten är ${d} bitar, så ${fracOf(cc, d)} av resten är ${nb(cc)}. Det som är kvar är ${nb(left)}.`,
+          ask: `Markera bitarna för ${g}: ${fracOf(cc, d)} av resten.`,
+          msg: `Resten är ${d} bitar. Hur många av dem är ${fracOf(cc, d)} av resten?`,
         }),
       ],
       facts: [fact(1, K, left > 1 ? 'A:kvar' : `A.${b - 1}`, { hint: `${fmt(K)} är det som är kvar till sist, efter båda köpen.` })],
@@ -2167,7 +2171,7 @@ const BM_PROBLEMS = (() => {
       build: [shape({ F: { bits: 1, x: 1 }, E: { bits: 1 } }, {
         why: `Före hade ${A.name} det som är kvar och det ${A.he} gav bort: blocket före är längst.`,
         msg: {
-          F: `Före hade ${A.name} mer än nu. Behövs det en annan bit, det ${A.he} gav bort?`,
+          F: `Före hade ${A.name} fler än nu. Behövs det en annan bit, det ${A.he} gav bort?`,
           E: 'Efter finns bara det som är kvar. Ett block med en bit räcker.',
         },
       })],
@@ -2212,9 +2216,9 @@ const BM_PROBLEMS = (() => {
           },
         }),
         mark('A', 'A:gav', k - 1, {
-          why: `Efteråt hade de lika många. Då har ${A.name} 1 bit kvar, lika mycket som ${B.name}. ${k === 2 ? 'Den andra biten' : `De andra ${k - 1} bitarna`} gav ${A.he} bort.`,
+          why: `Efteråt hade de lika många. Då har ${A.name} 1 bit kvar, precis som ${B.name}. ${k === 2 ? 'Den andra biten' : `De andra ${k - 1} bitarna`} gav ${A.he} bort.`,
           ask: `Markera bitarna som ${A.name} gav bort.`,
-          msg: `Efteråt hade de lika många. Hur mycket måste ${A.name} då ha gett bort?`,
+          msg: `Efteråt hade de lika många. Hur många måste ${A.name} då ha gett bort?`,
         }),
       ],
       facts: [fact(1, G, 'A:gav')],
@@ -2360,21 +2364,21 @@ const BM_PROBLEMS = (() => {
       pre = 'Det behövs'; post = 'dl koncentrat.'; unit = 'dl';
     }
     const calc = [given(nb(q), q * u), line('1 bit', div(q * u, q), u, { hint: sv`${q} bitar är ${q * u}. Dela med ${q}.` })];
-    if (p > 1) calc.push(line(nb(p), mul(p, u), p * u, { hint: `Den första sorten har ${p} bitar.` }));
+    if (p > 1) calc.push(line(nb(p), mul(p, u), p * u, { hint: `${cap(who[0].label)} har ${p} bitar.` }));
     return {
       text, unit, who, rows,
       build: [shape({ A: { bits: p }, B: { bits: q } }, {
         why: `Förhållandet ${p} : ${q} betyder ${nb(p)} mot ${nb(q)}, och alla bitarna är lika stora.`,
         msg: {
-          A: `Det första talet i förhållandet säger hur många bitar ${rows[0].label.toLowerCase()} ska ha.`,
-          B: `Det andra talet i förhållandet säger hur många bitar ${rows[1].label.toLowerCase()} ska ha.`,
+          A: `Det första talet i förhållandet säger hur många bitar ${who[0].label} ska ha.`,
+          B: `Det andra talet i förhållandet säger hur många bitar ${who[1].label} ska ha.`,
         },
       })],
       facts: [fact(1, q * u, 'B')],
       ask: { slot: 'A' },
       calc,
       answer: { pre, v: p * u, post, traps: {
-        [u]: p > 1 ? `Det är 1 bit. Hur många bitar har ${rows[0].label.toLowerCase()}?` : null,
+        [u]: p > 1 ? `Det är 1 bit. Hur många bitar har ${who[0].label}?` : null,
         [(p + q) * u]: 'Det är båda tillsammans.',
       } },
       check: sv`Kolla: ${p * u} : ${q * u} är samma förhållande som ${p} : ${q}. Det stämmer!`,
@@ -2499,7 +2503,7 @@ const BM_PROBLEMS = (() => {
       ],
       build: [
         shape({ A: { bits: n } }, {
-          why: `Hela blocket är 100 %. ${100 / n} % är en ${PARTS[n] ? PARTS[n][0] : 'halv'}: blocket delas i ${n} lika stora bitar.`,
+          why: `Hela blocket är 100 %. ${100 / n} % är ${fracOf(1, n)}: blocket delas i ${n} lika stora bitar.`,
           msg: { A: `Hur många gånger får ${100 / n} % plats i 100 %? Så många bitar behövs.` },
           ask: `Dela priset i bitar som är ${100 / n} % var.`,
         }),
@@ -2545,7 +2549,7 @@ const BM_PROBLEMS = (() => {
       ],
       build: [
         shape({ A: { bits: n } }, {
-          why: `Hela blocket är priset före rean, 100 %. ${100 / n} % är en ${PARTS[n] ? PARTS[n][0] : 'halv'}: blocket delas i ${n} lika stora bitar.`,
+          why: `Hela blocket är priset före rean, 100 %. ${100 / n} % är ${fracOf(1, n)}: blocket delas i ${n} lika stora bitar.`,
           msg: { A: `Hur många gånger får ${100 / n} % plats i 100 %? Så många bitar behövs.` },
           ask: `Hela blocket är priset före rean. Dela det i bitar som är ${100 / n} % var.`,
         }),
@@ -2684,6 +2688,16 @@ const BM_PROBLEMS = (() => {
   }
 
   const blocksOf = p => p.rows.filter(rw => !rw.under).length;
+  /* A block in a sentence: "blocket för Ella", and for what is no person the
+     word the problem has for it, "blocket för pojkarna" (on the drawing it
+     says "Pojkar"). */
+  function blockOf(p, row) {
+    if (row.ref) return row.ref;
+    if (row.under) return 'extrablocket';
+    if (!p.multi) return 'blocket';
+    const whose = p.who.find(x => x.rows.length === 1 && x.rows[0] === row.key);
+    return `blocket för ${whose ? whose.label : row.label}`;
+  }
   const theBlocks = p => (blocksOf(p) > 2 ? 'alla blocken' : 'båda blocken');
 
   /* What a place is, as a noun: "Där står ___." */
@@ -2692,7 +2706,7 @@ const BM_PROBLEMS = (() => {
     const sp = slotPieces(p, id);
     if (!sp) return 'den platsen';
     const row = sp.row;
-    const whole = row.ref || (p.multi ? `blocket för ${row.label}` : 'hela blocket');
+    const whole = p.multi ? blockOf(p, row) : 'hela blocket';
     if (!sp.pieces) return 'en av bitarna';
     if (sp.pieces.length === row.pieces.length) return row.under ? 'hela extrablocket' : whole;
     const g = p.groups.find(gr => gr.row === row.key && gr.pieces.length === sp.pieces.length && gr.pieces.every(i => sp.pieces.includes(i)));
@@ -2727,14 +2741,14 @@ const BM_PROBLEMS = (() => {
       const row = rowOf(p, key);
       const msg = sub.msg && sub.msg[key];
       if (want.n !== undefined) {
-        if (got.bits + got.x !== want.n) return { ok: false, row: key, msg: msg || `Hur många delar ska blocket för ${row.label} ha?` };
+        if (got.bits + got.x !== want.n) return { ok: false, row: key, msg: msg || `Hur många delar ska ${blockOf(p, row)} ha?` };
         continue;
       }
       if (got.bits !== want.bits) {
-        return { ok: false, row: key, msg: msg || (got.bits < want.bits ? `Behöver blocket för ${row.label} fler lika stora bitar?` : `Har blocket för ${row.label} för många lika stora bitar?`) };
+        return { ok: false, row: key, msg: msg || (got.bits < want.bits ? `Behöver ${blockOf(p, row)} fler lika stora bitar?` : `Har ${blockOf(p, row)} för många lika stora bitar?`) };
       }
       if (got.x !== (want.x || 0)) {
-        return { ok: false, row: key, msg: msg || (got.x < (want.x || 0) ? `Behöver ${row.label} en annan bit, till exempel en skillnad?` : `Behöver ${row.label} verkligen en annan bit?`) };
+        return { ok: false, row: key, msg: msg || (got.x < (want.x || 0) ? `Behöver ${blockOf(p, row)} en annan bit, till exempel en skillnad?` : `Behöver ${blockOf(p, row)} verkligen en annan bit?`) };
       }
     }
     return { ok: true };
@@ -2877,7 +2891,7 @@ const BM_PROBLEMS = (() => {
         '**2 : 3** betyder 2 bitar för det första och 3 lika stora bitar för det andra.',
       ], pic: pic([{ key: 'A', label: 'Pojkar', pieces: bits(2, 5) }, { key: 'B', label: 'Flickor', pieces: bits(3, 5) }], { B: '15', A: '?' }) },
       { title: 'Procent', text: [
-        'Hela blocket är **100 %**. 50 % är en halv: 2 bitar. 25 % är en fjärdedel: 4 bitar. 20 % är en femtedel: 5 bitar. 10 % är en tiondel: 10 bitar.',
+        'Hela blocket är **100 %**. 50 % är hälften: 2 bitar. 25 % är en fjärdedel: 4 bitar. 20 % är en femtedel: 5 bitar. 10 % är en tiondel: 10 bitar.',
       ], pic: pic([{ key: 'A', label: 'Priset', pieces: bits(4, 150) }], { A: '600' }, [{ id: 'A:g', row: 'A', pieces: [0], label: '25 %', mark: true }]) },
     ],
     mix: [

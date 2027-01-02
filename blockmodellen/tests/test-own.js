@@ -237,6 +237,40 @@ every('a model of the page\'s can be drawn, and a tap on each of its places find
   return !(L.H > 0 && Number.isFinite(L.H)) && `${m.tag}: ${L.H}`;
 });
 
+/* ── The model in words, for a screen reader ─────────────────────────── */
+
+const said = (id, seed, answered) => D.describe(P.doneModel(P.make(id, seed, null), answered));
+/* Every number of the model and every question mark is said, as often as it stands there. */
+function unsaid(m, text) {
+  const want = Object.values(m.values).map(String).sort(), got = [];
+  text.replace(/(?:som är|en är|är|Tillsammans:) (\d[\d\s]*\d|\d)(?=[.,]| och|$)|(frågetecken)/g, (_, n, q) => { got.push(n || '?'); return ''; });
+  return JSON.stringify(got.sort()) === JSON.stringify(want) ? null : `${JSON.stringify(want)} in "${text}"`;
+}
+every('each number that stands in a model is said, and so is the question mark, whatever it stands in', P.TEMPLATES.flatMap(t => Array.from({ length: 12 }, (_, i) => [t.id, i + 1])), ([id, seed]) => {
+  const p = P.make(id, seed, null);
+  for (const answered of [false, true]) { const m = P.doneModel(p, answered), why = unsaid(m, D.describe(m)); if (why) return `${id} ${seed}: ${why}`; }
+  return null;
+});
+every('the same on the board', clean, m => { const v = O.view(m.c), why = unsaid(v, D.describe(v)); return why && `${m.tag}: ${why}`; });
+every('and no word is missing or doubled', P.TEMPLATES.flatMap(t => [1, 2, 3, 4].map(s => [t.id, s])), ([id, seed]) => {
+  const t = said(id, seed, false);
+  return /undefined|null|NaN|\s\s|,,|\.\.|: \.|:$/.test(t) && `${id}: ${t}`;
+});
+const pieces = (bits, ...dels) => [...Array.from({ length: bits }, () => ({ k: 'bit', w: 1 })), ...dels.map(name => ({ k: 'del', w: 0.5, name }))];
+const inWords = (rows, values, groups) => D.describe({ rows, values: values || {}, groups: groups || [] });
+check('a block with nothing in it yet', inWords([{ key: 'A', label: 'Ella', pieces: pieces(1) }]), 'Ella: 1 bit');
+check('two blocks, a number inside a piece and the question mark at the end', inWords([{ key: 'A', label: 'Ella', pieces: pieces(1) }, { key: 'B', label: 'Moa', pieces: pieces(3, '') }], { A: '58', 'B.3': '17', B: '?' }),
+  'Ella: 1 bit som är 58. Moa: 3 lika stora bitar och en annan bit som är 17. Hela blocket med frågetecken');
+check('numbers in several of the bits, and all together', inWords([{ key: 'A', label: 'Ella', pieces: pieces(3) }, { key: 'B', label: 'Moa', pieces: pieces(1) }], { 'A.0': '12', 'A.2': '?', T: '48' }),
+  'Ella: 3 lika stora bitar där en är 12 och en har frågetecken. Moa: 1 bit. Tillsammans: 48');
+check('parts that have names, and parts that have none', [inWords([{ key: 'A', label: 'Sidor', pieces: pieces(0, 'lördag', 'söndag') }], { 'A.0': '128', A: '?' }), inWords([{ key: 'A', label: '', pieces: pieces(0, '', '') }], { 'A.1': '9' }), inWords([{ key: 'A', label: '', pieces: pieces(2, '', '') }])],
+  ['Sidor: lördag som är 128 och söndag. Hela blocket med frågetecken', 'Blocket: en del som är 9 och en del', 'Blocket: 2 lika stora bitar och 2 andra bitar']);
+check('runs with a name, and marked ones without', [inWords([{ key: 'A', label: 'Ella', pieces: pieces(5) }], { 'A:x': '45' }, [{ id: 'A:x', row: 'A', pieces: [0, 1, 2], label: 'skridskor', mark: true }]), inWords([{ key: 'A', label: 'Ella', pieces: pieces(5) }], { 'A:u': '?' }, [{ id: 'A:m', row: 'A', pieces: [0, 1, 2], mark: true }, { id: 'A:u', row: 'A', pieces: [3, 4] }])],
+  ['Ella: 5 lika stora bitar. Skridskor: 3 bitar som är 45', 'Ella: 5 lika stora bitar. 3 markerade bitar. 2 omarkerade bitar med frågetecken']);
+check('bits being marked, one after the other', inWords([{ key: 'A', label: 'Ella', pieces: pieces(5).map((p, i) => Object.assign({ marked: i < 2 }, p)) }]), 'Ella: 5 lika stora bitar. 2 bitar är markerade');
+check('a block under a part of another', inWords([{ key: 'A', label: 'Ella', pieces: pieces(3) }, { key: 'R', label: 'Resten', under: { row: 'A', from: 1, to: 2 }, pieces: pieces(4) }], { 'R.0': '5', R: '20' }, [{ id: 'A:rest', row: 'A', pieces: [1, 2], link: 'R' }]),
+  'Ella: 3 lika stora bitar. Resten, extrablock under 2 lika stora bitar: 4 lika stora delar där en är 5. Hela extrablocket är 20');
+
 /* ── What a pupil runs into ─────────────────────────────────────────── */
 
 const model = (rows, values, rest) => O.clean({ rows, values, rest });

@@ -107,19 +107,27 @@ const BM = (() => {
 
   /* ── What is kept ─────────────────────────────────────────────────────── */
 
+  /* Where the browser lets nothing be kept (it is turned off, or full), the
+     page works as ever until it is closed, and says so. */
+  const unkept = new Set();
+  function keeps(key, ok) {
+    if (ok) unkept.delete(key); else unkept.add(key);
+    for (const e of document.querySelectorAll('.bm-unkept')) e.hidden = !unkept.size;
+  }
+
   /* What the browser has under a key: the store here, and the models of the tab
      Rita. news() is what another tab has put there since it was read or written
      here, or null. */
   function stored(key) {
     let known = null;
-    const now = () => { try { return localStorage.getItem(key); } catch (e) { return known; } };
+    const now = () => { try { return localStorage.getItem(key); } catch (e) { keeps(key, false); return known; } };
     const read = () => { known = now(); try { return JSON.parse(known); } catch (e) { return null; } };
     return {
       read,
       news: () => (now() === known ? null : read()),
       write(x) {
         const text = JSON.stringify(x);
-        try { localStorage.setItem(key, text); known = text; } catch (e) { /* private mode: kept for this visit */ }
+        try { localStorage.setItem(key, text); known = text; keeps(key, true); } catch (e) { keeps(key, false); }
         if (typeof KVOT_FAMILY !== 'undefined') KVOT_FAMILY.changed('blockmodellen');
       },
     };
@@ -176,11 +184,14 @@ const BM = (() => {
   }
 
   function goHome(o) {
+    const on = document.activeElement, had = on && (dom.lesson.contains(on) || dom.finish.contains(on));
     stopSpeech();
     run = null;
     play = null;
     show('home');
     renderHome();
+    // what had the keyboard is gone with the lesson: it goes to the tab that is open
+    if (had) dom.tabs.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
     if (!o || !o.stay) leaveAddress();
     document.title = TITLE;
   }
@@ -586,7 +597,11 @@ const BM = (() => {
     const level = opt.level || store.settings.level, way = opt.way || store.settings.way;
     let items = [];
     if (type === 'test') items = pickItems('mix', 6, level);
-    else if (type === 'tricky') items = G.trickyList(store).filter(t => P.templateById[t]).slice(0, 5).map(t => [t]);
+    else if (type === 'tricky') {
+      items = G.trickyList(store).filter(t => P.templateById[t]).slice(0, 5).map(t => [t]);
+      // all of them can be solved by now, when it is the run just done that is begun again: then the same kinds, with new numbers
+      if (!items.length) items = (opt.tids || []).filter(t => P.templateById[t]).map(t => [t]);
+    }
     else if (type === 'missed') items = (opt.tids || []).map(t => [t]);
     else if (type === 'mix') items = pickItems('mix', 6, level);
     else if (typeOf(type)) items = pickItems(type, 5, level);
@@ -669,14 +684,31 @@ const BM = (() => {
   /* When what was pressed has been dealt with: the number keys are shown
      where there is a number to write, what there is to press is brought in
      sight, and a focus that was lost with what it stood on goes to the
-     button that goes on, so that Enter does. */
+     button that goes on, so that Enter does; or, where there is something to
+     be found first, to the head of it, so that Tab goes there. */
   function settle() {
     if (view !== 'lesson') return;
     showKeys();
     bringUp();
     const a = document.activeElement;
-    const lost = !a || a === document.body || !a.isConnected || !a.getClientRects().length;
-    if (lost && !dom.go.hidden && !dom.go.disabled && !document.querySelector('dialog[open]')) dom.go.focus({ preventScroll: true });
+    const lost = !a || a === document.body || !a.isConnected || a.disabled || !a.getClientRects().length;
+    const to = dom.go.hidden || dom.go.disabled ? headNow() : dom.go;
+    if (lost && to && !document.querySelector('dialog[open]')) to.focus({ preventScroll: true });
+  }
+  /* The problem's text while its words are what is pressed, else the title
+     over what there is to do. */
+  function headNow() {
+    const e = play ? (seeking() ? dom.pl.text : dom.pl.title) : dom.screen.querySelector('.bm-order > h2');
+    if (e) e.tabIndex = -1;
+    return e;
+  }
+  /* A button among others goes, or can no more be pressed: if the keyboard
+     was on it, it goes to the next one, or else to the one before. */
+  function stepAside(b) {
+    if (document.activeElement !== b) return;
+    const all = [...b.parentElement.children], i = all.indexOf(b);
+    const to = all.slice(i + 1).concat(all.slice(0, i).reverse()).find(x => !x.disabled);
+    if (to) to.focus({ preventScroll: true });
   }
   /* On a small screen the model, and what there is to press, can end under
      the footer. They are brought up, but never so far that the problem's
@@ -777,7 +809,7 @@ const BM = (() => {
     const slot = dom.screen.querySelector(`.bm-order-slot[data-n="${n}"]`);
     slot.querySelector('.bm-order-text').textContent = P.STEPS[n - 1].title;
     slot.classList.add('is-done');
-    if (card) card.remove();
+    if (card) { stepAside(card); card.remove(); }
     st.next++;
     if (st.next > 8) {
       setFoot({ text: st.slips ? 'Alla åtta på plats! Läs dem en gång till högt.' : 'Alla åtta rätt utan ett enda fel!', state: 'good', go: { label: 'Nästa', strong: true }, alt: orderBack() });
@@ -1013,6 +1045,7 @@ const BM = (() => {
       const again = dom.pl.svg.querySelector(`[data-slot="${focused}"], [data-piece="${focused}"]`);
       if (again) again.focus({ preventScroll: true });
     }
+    dom.pl.svg.setAttribute('role', m.targets || m.markRow ? 'group' : 'img'); // the buttons in a picture are not told of
     dom.pl.svg.setAttribute('aria-label', `Modellen. ${D.describe(m)}`);
     dom.pl.svg.classList.toggle('is-marking', !!m.markRow);
     dom.pl.svg.classList.toggle('is-targets', !!m.targets);
@@ -1737,7 +1770,7 @@ const BM = (() => {
       return;
     }
     play.wrong++;
-    if (btn) { btn.classList.add('is-wrong'); btn.disabled = true; }
+    if (btn) { btn.classList.add('is-wrong'); stepAside(btn); btn.disabled = true; }
     setFoot({ text: play.wrong >= 2 ? TYPE_HINT[p.type] : 'Inte den. Läs uppgiften igen: vad är det som händer?', state: 'bad', hint: true });
   }
 
@@ -1908,6 +1941,7 @@ const BM = (() => {
       f.items && !test ? tile(`${f.first}/${f.items}`, 'rätt på första försöket') : null,
       tile(String(streak), streak === 1 ? 'dag i rad' : 'dagar i rad', f.streak && f.streak.grew),
       f.problems ? tile(String(test ? f.right : f.problems), (test ? f.right : f.problems) === 1 ? 'löst uppgift' : 'lösta uppgifter') : null));
+    kids.push(h('p', { class: 'bm-unkept', hidden: unkept.size ? null : true, text: dom.unkept.textContent }));
     if (lesson && f.best > f.stars) kids.push(h('p', { class: 'bm-finish-note', text: `Ditt bästa på den här lektionen är ${f.best} stjärnor.` }));
     if (f.badges.length) {
       kids.push(h('p', { class: 'bm-finish-note', text: f.badges.length === 1 ? 'Nytt märke!' : 'Nya märken!' }));
@@ -1948,7 +1982,7 @@ const BM = (() => {
     dom.badgeBody.replaceChildren(
       h('div', { class: 'bm-summary' },
         tile(streak, `${streak === 1 ? 'dag' : 'dagar'} i rad${store.streak.best > streak ? ` (bästa: ${store.streak.best})` : ''}`),
-        tile(G.totalStars(store), 'stjärnor'), tile(store.solved, store.solved === 1 ? 'löst uppgift' : 'lösta uppgifter')),
+        tile(G.totalStars(store), G.totalStars(store) === 1 ? 'stjärna' : 'stjärnor'), tile(store.solved, store.solved === 1 ? 'löst uppgift' : 'lösta uppgifter')),
       h('h3', { text: 'Dagar du har övat' }), R.calendar(store, today()),
       h('h3', { text: 'Rätt på första försöket' }), R.kinds(store),
       ...(store.tests.length ? [h('h3', { text: 'Dina senaste prov' }), R.tests(store, today())] : []),
@@ -1971,7 +2005,7 @@ const BM = (() => {
     // The number keys and the voice are the device's, whoever practises here.
     if (!reread() && !['bm-pad', 'bm-speech'].includes(name)) return;
     const s = store.settings;
-    if (name === 'bm-name') { s.name = G.cleanName(el.value); el.defaultValue = el.value; }
+    if (name === 'bm-name') { s.name = G.cleanName(el.value); el.value = s.name; el.defaultValue = s.name; }
     else if (name === 'bm-pron') s.pron = el.value;
     else if (name === 'bm-pad') { s.pad = el.value; showKeys(); if (tab === 'own' && view === 'home') rita.board().refresh(); }
     else if (name === 'bm-speech') { s.speech = el.checked; if (!s.speech) stopSpeech(); renderSpeak(); }
@@ -2202,6 +2236,8 @@ const BM = (() => {
      has a use for Enter of its own. A key held down goes on once. */
   function onKey(e) {
     if (e.defaultPrevented || rowKeys(e)) return;
+    // held down it does not go on to the next one, either, where the keyboard is moved along
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('.bm-choice, .bm-order-card, .bm-board button:not(.bm-stepbtn)')) { e.preventDefault(); return; }
     if (e.key !== 'Enter' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open]')) return;
     const main = view === 'lesson' ? dom.go : view === 'finish' ? dom.finish.querySelector('.bm-finish-btns .bm-btn-go') : null;
     if (!main) return;
@@ -2216,7 +2252,7 @@ const BM = (() => {
     const id = x => document.getElementById(x);
     dom = {
       content: document.querySelector('.bm-content'),
-      home: id('bm-home'), lesson: id('bm-lesson'), finish: id('bm-finish'),
+      home: id('bm-home'), lesson: id('bm-lesson'), finish: id('bm-finish'), unkept: id('bm-unkept'),
       tabs: id('bm-tabs'), path: id('bm-path'), train: id('bm-train'), own: id('bm-own'), sheet: id('bm-sheet'),
       statStreak: id('bm-stat-streak'), statStars: id('bm-stat-stars'), statSolved: id('bm-stat-solved'),
       progress: id('bm-progress'), progressFill: id('bm-progress-fill'), counter: id('bm-counter'), ltitle: id('bm-ltitle'), testNav: id('bm-testnav'), cheat: id('bm-cheat'),

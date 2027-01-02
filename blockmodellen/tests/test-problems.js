@@ -189,6 +189,42 @@ every('read aloud, a problem has no signs and no words cut short', probs, m => {
 });
 every('and half of something is "hälften av"', probs, m => { const said = P.plainText(m.p, true); return /\ben halv av\b/i.test(said) && `${tag(m)}: ${said}`; });
 check('(half of something is asked about)', probs.some(m => /\bhälften av\b/i.test(P.plainText(m.p, true)) && /1\/2/.test(P.plainText(m.p))));
+/* All that is said of a problem while it is solved, a sentence at a time. */
+function sayings(p) {
+  const all = [P.plainText(p), P.plainText(p, true), p.check, p.tip, p.blocks, ...p.calc.flatMap(l => [l.left, l.hint]), ...Object.values(p.answer.traps || {})];
+  for (const b of p.build) all.push(b.why, b.ask, ...(b.msg && typeof b.msg === 'object' ? Object.values(b.msg) : [b.msg]));
+  return all.filter(s => typeof s === 'string').flatMap(s => s.split(/(?<=[.?!:]) /));
+}
+every('nor is it "en halv av" in a hint, a question or a check, and 50 % is "hälften"', probs, m => {
+  const bad = sayings(m.p).find(s => /(?<!\p{L})en halv(?= av|[.:,?]|$)/iu.test(s));
+  return bad && `${tag(m)}: ${bad}`;
+});
+every('people have "fler" or "färre" of what is counted, and "mer" or "mindre" money', probs, m => {
+  const money = /\bkr\b/.test(P.plainText(m.p));
+  const odd = money ? /\b(har|hade)\b.*(?<!\p{L})(fler|färre)(?!\p{L})/u : /\b(har|hade)\b.*(?<!\p{L})(mycket|mer|mindre)(?!\p{L}) *(än|som|\.)/u;
+  const bad = sayings(m.p).find(s => odd.test(s.replace(/(fler|färre)( lika stora| andra)? (bitar|delar)|inget mer/g, '')));
+  return bad && `${tag(m)}: ${bad}`;
+});
+every('more money is so many kronor more, not so many more', probs, m => {
+  if (!/\bkr\b/.test(P.plainText(m.p))) return null;
+  const bad = sayings(m.p).find(s => /\b(har|och) \d[\d\s]*(mer|mindre|till)(?!\p{L})/u.test(s));
+  return bad && `${tag(m)}: ${bad}`;
+});
+every('a block of no person is called by its word in a sentence, "pojkarna", and not by its name on the drawing, "Pojkar"', probs.filter(m => m.p.multi), m => {
+  const odd = m.p.rows.filter(rw => m.p.who.some(w => w.rows.length === 1 && w.rows[0] === rw.key && w.label !== rw.label));
+  if (!odd.length) return null;
+  const said = sayings(m.p).concat(m.p.rows.flatMap(rw => [rw.key, ...rw.pieces.map((_, i) => `${rw.key}.${i}`)]).map(k => P.slotNoun(m.p, k)),
+    m.p.build.filter(b => b.do === 'shape').flatMap(b => Object.entries(b.rows).flatMap(([k, want]) => {
+      const n = want.n !== undefined ? want.n : want.bits, x = want.x || 0, bare = { rows: { [k]: want } };
+      return [[n + 1, x], [n - 1, x], [n, x + 1], [n, x - 1]].map(([bits, dels]) => P.checkShape(m.p, bare, { [k]: { bits, x: dels } }).msg).filter(Boolean);
+    })));
+  for (const rw of odd) {
+    const bad = said.find(s => new RegExp(`(?<!\\p{L})(blocket för|bitar har|bitar|behöver|har) ${rw.label}(?!\\p{L})`, 'iu').test(s));
+    if (bad) return `${tag(m)}: ${bad}`;
+  }
+  return null;
+});
+check('(there are such blocks, and they are named so)', ['fh-del', 'fh-tills'].filter(id => P.templateById[id]).map(id => P.make(id, 5, null)).map(p => P.slotNoun(p, 'A')).every(s => /^(hela )?blocket för \p{Ll}/u.test(s)));
 every('a hint and what step 2 says are whole sentences where a problem has its own', probs, m => {
   for (const k of ['tip', 'blocks']) if (m.p[k] !== undefined && !/^[A-ZÅÄÖ].*[.?]$/.test(m.p[k])) return `${tag(m)}: ${k} "${m.p[k]}"`;
   return null;
@@ -210,6 +246,12 @@ every('a line of working given is a number the model shows', probs, m => {
 });
 every('the check says the answer', probs, m => !m.p.check.includes(P.fmt(m.p.answer.v)) && `${tag(m)}: ${m.p.check}`);
 every('no trap is the answer', probs, m => Object.keys(m.p.answer.traps || {}).some(k => Number(k) === m.p.answer.v) && `${tag(m)}: ${JSON.stringify(m.p.answer.traps)}`);
+
+every('a third as many taken for three times as many, and half for twice, is explained: with what the other has, and without', probs.filter(m => m.t.id === 'gg-half'), m => {
+  const b = m.p.facts[0].v, k = m.p.rows[1].pieces.length;
+  const bad = [k * b, b + k * b].find(v => !/ så många, inte (dubbelt|tre gånger) så många\.$/.test((m.p.answer.traps || {})[v] || ''));
+  return bad && `${tag(m)}: ${bad} is not explained (${P.plainText(m.p)})`;
+});
 
 every('the bits of a model are all the same size, and an extra block\'s parts are too', probs, m => {
   const sizes = new Set(m.p.rows.filter(r => !r.under).flatMap(r => r.pieces.filter(pc => pc.k === 'bit').map(pc => pc.w)));
