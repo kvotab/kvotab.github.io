@@ -1,6 +1,7 @@
 # Pianoskolan
 
-Learn to play the piano in short lessons, with Christmas songs along the way.
+Learn to play the piano in short lessons, with well-known melodies along the
+way: songs for the whole year, and Christmas songs that wait for Christmas.
 The page listens to the piano through the microphone and shows whether the note
 was right; the keys on the screen, the computer's keyboard and a MIDI keyboard
 work as well. Points, stars and days in a row make it fun to practise a little

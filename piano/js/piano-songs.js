@@ -12,7 +12,7 @@
      parse             a melody written as text (see THE NOTATION);
      SONGS             the melodies;
      UNITS             the path: units of lessons, in the order they are shown,
-                       each with the unit that opens it;
+                       each with the unit or the lesson that opens it;
      nextLesson        the lesson to do next: on with the unit under way, then
                        what the season asks for;
      taught            the keys and the notes that some finished lessons have
@@ -347,6 +347,54 @@ const PN_SONGS = (() => {
              F C F2 | F C F2`,
     },
     {
+      id: 'saints',
+      title: 'When the Saints Go Marching In',
+      by: 'Amerikansk spiritual',
+      time: 4, bpm: 112, level: 1, fingers: 'C4',
+      // Checked against the score in German Wikipedia's "When the Saints Go
+      // Marching In", in its key (every note is twice as long here).
+      text: `R C E F | G4 | R C E F | G4 //
+             R C E F | G2 E2 | C2 E2 | D4 //
+             R E E D | C4 | E2 G2 | G F3 //
+             R2 E F | G2 E2 | C2 D2 | C4`,
+    },
+    {
+      id: 'largo',
+      title: 'Largo ur Nya världen',
+      by: 'Antonín Dvořák, 1893',
+      time: 4, bpm: 76, level: 1, fingers: 'C4',
+      // The cor anglais's tune as it begins. Checked against the score in
+      // French Wikipedia's "Symphonie no 9 de Dvořák" (there in A flat major,
+      // and every note half as long).
+      text: `E. G- G2 | E. D- C2 | D. E- G. E- | D4 //
+             E. G- G2 | E. D- C2 | D E D. C- | C4`,
+    },
+    {
+      id: 'morgon',
+      title: 'Morgonstämning',
+      by: 'Edvard Grieg, 1875',
+      time: 3, bpm: 100, level: 1,
+      // The flute's tune from Peer Gynt as it begins. Checked against the
+      // score in Norwegian Wikipedia's "Morgenstemning" (there in E major; here
+      // every eighth note is a beat, and the small grace notes are left out).
+      text: `G E D | C D E | G E D | C D- E- D- E- //
+             G E G | A E A | G E D | C3`,
+    },
+    {
+      id: 'varen',
+      title: 'Våren',
+      by: 'Antonio Vivaldi, 1725',
+      time: 4, pickup: 1, bpm: 100, level: 1,
+      // The opening of La primavera. Checked against the Mutopia Project's
+      // edition, no. 301, the solo violin (there in E major, and every note
+      // half as long). What is played twice there is played twice here but for
+      // the beginning.
+      text: `C | E E E D- C- | G3 G- F- | E E E D- C- | G3 //
+             G- F- | E F- G- F E | D2 R //
+             C | G F- E- F G | A G2 C | G F- E- F G | A G2 //
+             C | A G2 F | E D- C- D2 | C3`,
+    },
+    {
       id: 'jama',
       title: 'Ja, må hon leva',
       by: 'Svensk melodi, 1700-talet',
@@ -370,6 +418,116 @@ const PN_SONGS = (() => {
              Bb- Bb- | A F G | F2`,
     },
     {
+      id: 'vaggvisa',
+      title: 'Brahms vaggvisa',
+      by: 'Johannes Brahms, 1868',
+      time: 3, pickup: 1, bpm: 84, level: 2,
+      // Checked against the score in Wikipedia's "Wiegenlied (Brahms)" (there
+      // in E flat major; its two ornaments are left out).
+      text: `E- E- | G. E- E | G R E- G- | C' B. A- | A G //
+             D- E- | F D D- E- | F R D- F- | B- A- G B | C' R //
+             C- C- | C'2 A- F- | G2 E- C- | F G A | G2 //
+             C- C- | C'2 A- F- | G2 E- C- | F E D | C2`,
+    },
+    {
+      id: 'amazing',
+      title: 'Amazing Grace',
+      by: 'Amerikansk melodi, 1829',
+      time: 3, pickup: 1, bpm: 84, level: 2,
+      // Checked against the score in Wikipedia's "Amazing Grace" (there in G
+      // major; here a tone lower, from C to C on white keys only).
+      text: `C | F2 A- F- | A2 G | F2 D | C2 //
+             C | F2 A- F- | A2 G | C'2 //
+             A | C'. A- C'- A- | F2 C | D. F- F- D- | C2 //
+             C | F2 A- F- | A2 G | F2`,
+    },
+    {
+      id: 'dugamla',
+      title: 'Du gamla, du fria',
+      by: 'Folkmelodi från Västmanland',
+      time: 4, pickup: 0.5, bpm: 84, level: 2,
+      // Checked against the scores in Swedish and English Wikipedia's "Du
+      // gamla, du fria" (there in G and in B flat major). Its three dotted
+      // pairs are even eighths here.
+      text: `A- | A F- F- F G- A- | A G- F- E R- //
+             G- | G E- F- G- E- A- F- | D2 C R- //
+             C- | F F- G- E E- F- | D- C- D- E- C R- //
+             C- | F- E- F- G- A- F- Bb- A- | G2 F R- //
+             C- | F- E- F- G- A- F- Bb- A- | G2 F R-`,
+    },
+    {
+      id: 'baba',
+      title: 'Bä, bä, vita lamm',
+      by: 'Alice Tegnér, 1892',
+      time: 4, bpm: 96, level: 2,
+      // Checked against her own edition: Sjung med oss, mamma! I, no. 5
+      // (Projekt Runeberg), in its key (there in 2/4; here two bars are one).
+      text: `F C' A- A- F | G- G- C- C- F R //
+             F C' A- A- F | G- G- C- C- F R //
+             D'- Bb- Bb- Bb- C'. A- | Bb- G- G- G- A. //
+             F- | D' Bb C' A- A- | Bb- E- E- E- F R`,
+    },
+    {
+      id: 'olle',
+      title: 'Mors lilla Olle',
+      by: 'Alice Tegnér, 1895',
+      time: 4, bpm: 96, level: 2,
+      // Checked against her own edition: Sjung med oss, mamma! III, no. 8,
+      // "Olle i skogen" (Projekt Runeberg; there in G major).
+      text: `F C- C- F C- C- | E D C R //
+             C F- G- A A- D'- | C' G- G- G R //
+             A A- A- A G- A- | Bb Bb- A- G R //
+             E E- F- G G- A- | F F- C- F R`,
+    },
+    {
+      id: 'svansjon',
+      title: 'Svansjön',
+      by: 'Pjotr Tjajkovskij, 1876',
+      time: 4, bpm: 84, level: 2,
+      // The oboe's tune from act II. Checked against the score "Theme lac des
+      // cygnes hautbois.svg", Wikimedia Commons (there in B minor; here a tone
+      // lower, on white keys only). The long note of the fourth bar is let go
+      // half a beat early.
+      text: `E'2 A- B- C'- D'- | E'. C'- E'. C'- | E'. A- C'- A- F- C'- | A2 R- D'- C'- B- //
+             E'2 A- B- C'- D'- | E'. C'- E'. C'- | E'. A- C'- A- F- C'- | A3 R`,
+    },
+    {
+      id: 'auld',
+      title: 'Auld Lang Syne',
+      by: 'Skotsk melodi, 1700-talet',
+      time: 4, pickup: 1, bpm: 96, level: 2,
+      // Checked against the score in Wikipedia's "Auld Lang Syne", in its key, F.
+      text: `C | F. F- F A | G. F- G A | F. F- A C' | D'3 //
+             D' | C'. A- A F | G. F- G A | F. D- D C | F3 //
+             D' | C'. A- A F | G. F- G D' | C'. A- A C' | D'3 //
+             D' | C'. A- A F | G. F- G A | F. D- D C | F3`,
+    },
+    {
+      id: 'blomstertid',
+      title: 'Den blomstertid nu kommer',
+      by: 'Svensk psalm, 1690-talet',
+      time: 4, pickup: 1, bpm: 96, level: 2,
+      // Checked against Alice Tegnér's Sjung med oss, mamma! III, where it
+      // stands as in the chorale book of 1697 (Projekt Runeberg), in its key
+      // (there in 2/4; here every eighth note is a beat).
+      text: `A | A G F E | F2 F A | C' C' Bb. A- | A3 //
+             A | A G F E | F2 F A | C' C' Bb. A- | A3 //
+             C' | D' C' Bb A | G2 G A | Bb Bb A. G- | G3 //
+             G | A G F E | D2 D C | D F F. E- | F3`,
+    },
+    {
+      id: 'videvisan',
+      title: 'Videvisan',
+      by: 'Alice Tegnér, 1895',
+      time: 4, bpm: 96, level: 2,
+      // Checked against her own edition: Sjung med oss, mamma! III, no. 12
+      // (Projekt Runeberg), in its key, C.
+      text: `E. F- G C' | B G G2 | F. E- D F | E2 E R //
+             E. F- G C' | B G G R | A. G- F# A | G2 G R //
+             D'. C'- B D' | C' G G R | B. A- G A | G E E2 //
+             E. D- E G | F2 F R | D. C- D E | C2 C R`,
+    },
+    {
       id: 'elise',
       title: 'Till Elise',
       by: 'Ludwig van Beethoven, 1810',
@@ -382,6 +540,57 @@ const PN_SONGS = (() => {
              R- C- E- A- | B R- E- G#- B- | C' //
              R- E- E'- D#'- | E'- D#'- E'- B- D'- C'- | A //
              R- C- E- A- | B R- E- C'- B- | A2`,
+    },
+    {
+      id: 'korobejniki',
+      title: 'Korobejniki',
+      by: 'Rysk folkvisa, 1800-talet',
+      time: 4, bpm: 108, level: 3,
+      // Checked against The Session's tune no. 13747, whose two settings agree
+      // on it (one in D minor, as here); the second half against the score in
+      // Wikipedia's "Korobeiniki" too.
+      text: `A E- F- G F- E- | D D- F- A G- F- | E. F- G A | F D D R //
+             G. Bb- D' C'- Bb- | A. F- A G- F- | E E- F- G A | F D D R`,
+    },
+    {
+      id: 'menuett',
+      title: 'Menuett',
+      by: 'Christian Petzold, 1700-talet',
+      time: 3, bpm: 104, level: 3,
+      // The one in G from Anna Magdalena Bach's notebook: its first half, the
+      // right hand alone. Checked against the Mutopia Project's edition, no.
+      // 102 (here a tone lower).
+      text: `C' F- G- A- Bb- | C' F F | D' Bb- C'- D'- E'- | F' F F //
+             Bb C'- Bb- A- G- | A Bb- A- G- F- | E F- G- A- F- | G3 //
+             C' F- G- A- Bb- | C' F F | D' Bb- C'- D'- E'- | F' F F //
+             Bb C'- Bb- A- G- | A Bb- A- G- F- | G A- G- F- E- | F3`,
+    },
+    {
+      id: 'ekorrn',
+      title: 'Ekorrn satt i granen',
+      by: 'Alice Tegnér, 1892',
+      time: 4, bpm: 88, level: 3,
+      // Checked against her own edition: Sjung med oss, mamma! I, no. 8,
+      // "Ekorren" (Projekt Runeberg; there in D major). Its dotted pairs are
+      // even eighths here.
+      text: `F- G- A- Bb- C' F' | E'- D'- Bb- D'- C' A //
+             G- G- A- B- C' E' | F'- D'- A- B- D' C' //
+             Bb- G- D- E- F- A- C' | Bb- G- D- E- F- A- C'- //
+             C'= D'= | C'- A- F- A- G F- R-`,
+    },
+    {
+      id: 'bergakungen',
+      title: 'I bergakungens sal',
+      by: 'Edvard Grieg, 1875',
+      time: 4, bpm: 96, level: 3,
+      // The trolls' tune from Peer Gynt, twice over as there. Checked against
+      // the score in Wikipedia's "In the Hall of the Mountain King" (there in B
+      // minor, for the cellos). Its A sharp is written as the B flat that the
+      // lessons have taught: the same key.
+      text: `E- F#- G- A- B- G- B | Bb- F#- Bb A- F- A //
+             E- F#- G- A- B- G- B- E'- | D'- B- G- B- D' R //
+             E- F#- G- A- B- G- B | Bb- F#- Bb A- F- A //
+             E- F#- G- A- B- G- B- E'- | D'- B- G- B- D' R`,
     },
   ];
 
@@ -412,10 +621,12 @@ const PN_SONGS = (() => {
      stage says how much help a unit gives: 0 letters under the notes and the
      next key lit, 1 letters only, 2 the letters only the first time through.
 
-     needs is the unit that opens this one, when its last lesson is done; the
-     units after the first few hang on what they need and not on one another,
-     so that somebody may take the songs in the order they like. The list is
-     the order they are shown in.
+     needs is what opens a unit: another unit, when its last lesson is done,
+     or one lesson ('u4-skala'). Most of them hang on the lesson that teaches
+     the keys they need, and not on one another, so that somebody may take the
+     songs in the order they like - and so that the keys taught beside a
+     Christmas song can be learnt in the spring, and the song left for
+     Christmas. The list is the order they are shown in.
 
      A lesson for the left hand has clef: 'bass' and left: true; octave: -1
      plays a song's notes an octave lower than they are written above. fingers
@@ -482,6 +693,19 @@ const PN_SONGS = (() => {
       ],
     },
     {
+      id: 'u17', needs: 'u1', title: 'Världskänt med fem fingrar', sub: 'When the Saints och Largo ur Nya världen', stage: 0,
+      lessons: [
+        { id: 'sm1', title: 'When the Saints, början', kind: 'phrase', song: 'saints', parts: [0, 1] },
+        { id: 'sm2', title: 'When the Saints, slutet', kind: 'phrase', song: 'saints', parts: [2, 3] },
+        { id: 'sm3', title: 'Hela When the Saints', kind: 'song', song: 'saints' },
+        { id: 'sm4', title: 'Konsert: When the Saints', kind: 'concert', song: 'saints' },
+        { id: 'la1', title: 'Largo, början', kind: 'phrase', song: 'largo', parts: [0] },
+        { id: 'la2', title: 'Largo, slutet', kind: 'phrase', song: 'largo', parts: [1] },
+        { id: 'la3', title: 'Hela Largo', kind: 'song', song: 'largo' },
+        { id: 'la4', title: 'Konsert: Largo', kind: 'concert', song: 'largo' },
+      ],
+    },
+    {
       id: 'u3', needs: 'u1', title: 'Läsa noter', sub: 'Linjer, mellanrum och en stjärna', stage: 2,
       lessons: [
         {
@@ -512,6 +736,56 @@ const PN_SONGS = (() => {
         { id: 'bl2', title: 'Blinka lilla stjärna, mitten', kind: 'phrase', song: 'blinka', parts: [1] },
         { id: 'bl3', title: 'Hela Blinka lilla stjärna', kind: 'song', song: 'blinka' },
         { id: 'bl4', title: 'Konsert: Blinka lilla stjärna', kind: 'concert', song: 'blinka' },
+      ],
+    },
+    {
+      id: 'u18', needs: 'u3', title: 'Morgonstämning', sub: 'Tretakt och Griegs soluppgång', stage: 2,
+      lessons: [
+        {
+          id: 'tre', title: 'Tretakt', kind: 'patterns', time: 3,
+          info: {
+            title: 'Räkna till tre',
+            text: 'De raka strecken delar noterna i takter. Den övre siffran efter klaven säger hur många slag varje takt har – här är det tre. Räkna 1, 2, 3 och låt ettan väga lite mer. Det kallas tretakt.',
+            keys: ['C4', 'D4', 'E4', 'F4', 'G4', 'A4'],
+          },
+          items: [
+            ['echo', 'C E G'],
+            ['play', 'C E G | G E C | D3'],
+            ['echo', 'G2 E | D2 C'],
+            ['play', 'G2 E | D2 E | C3'],
+            ['play', 'C D E | G E D | C3'],
+            ['tempo', 'C E G | A G E | D2 E | C3', { bpm: 84 }],
+          ],
+        },
+        { id: 'mo1', title: 'Morgonstämning, början', kind: 'phrase', song: 'morgon', parts: [0] },
+        { id: 'mo2', title: 'Morgonstämning, slutet', kind: 'phrase', song: 'morgon', parts: [1] },
+        { id: 'mo3', title: 'Hela Morgonstämning', kind: 'song', song: 'morgon' },
+        { id: 'mo4', title: 'Konsert: Morgonstämning', kind: 'concert', song: 'morgon' },
+      ],
+    },
+    {
+      id: 'u19', needs: 'u3', title: 'Våren', sub: 'Åttondelar och en melodi av Vivaldi', stage: 2,
+      lessons: [
+        {
+          id: 'par', title: 'Två toner på ett slag', kind: 'patterns',
+          info: {
+            title: 'Åttondelar',
+            text: 'Två noter som sitter ihop med en balk är åttondelar. Båda får plats på ett taktslag. Räkna ”ett och två och”: den första kommer på siffran och den andra på ”och”.',
+            keys: ['C4', 'D4', 'E4', 'F4', 'G4', 'A4'],
+          },
+          items: [
+            ['echo', 'E E D- C- G'],
+            ['play', 'E E D- C- G | G4'],
+            ['tempo', 'E E D- C- G | G4', { bpm: 76 }],
+            ['echo', 'G F- E- F G'],
+            ['play', 'G F- E- F G | A4'],
+            ['tempo', 'C- D- E D- E- F | G F- E- D2 | C4', { bpm: 76 }],
+          ],
+        },
+        { id: 'va1', title: 'Våren, början', kind: 'phrase', song: 'varen', parts: [0, 1] },
+        { id: 'va2', title: 'Våren, slutet', kind: 'phrase', song: 'varen', parts: [2, 3] },
+        { id: 'va3', title: 'Hela Våren', kind: 'song', song: 'varen' },
+        { id: 'va4', title: 'Konsert: Våren', kind: 'concert', song: 'varen' },
       ],
     },
     {
@@ -606,7 +880,20 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u5', needs: 'u4', title: 'Den första svarta tangenten', sub: 'Nu tändas tusen juleljus', stage: 2, xmas: true,
+      id: 'u20', needs: 'u4-skala', title: 'Två stilla sånger', sub: 'Brahms vaggvisa och Amazing Grace', stage: 2,
+      lessons: [
+        { id: 'bv1', title: 'Brahms vaggvisa, början', kind: 'phrase', song: 'vaggvisa', parts: [0, 1] },
+        { id: 'bv2', title: 'Brahms vaggvisa, slutet', kind: 'phrase', song: 'vaggvisa', parts: [2, 3] },
+        { id: 'bv3', title: 'Hela Brahms vaggvisa', kind: 'song', song: 'vaggvisa' },
+        { id: 'bv4', title: 'Konsert: Brahms vaggvisa', kind: 'concert', song: 'vaggvisa' },
+        { id: 'ag1', title: 'Amazing Grace, början', kind: 'phrase', song: 'amazing', parts: [0, 1] },
+        { id: 'ag2', title: 'Amazing Grace, slutet', kind: 'phrase', song: 'amazing', parts: [2, 3] },
+        { id: 'ag3', title: 'Hela Amazing Grace', kind: 'song', song: 'amazing' },
+        { id: 'ag4', title: 'Konsert: Amazing Grace', kind: 'concert', song: 'amazing' },
+      ],
+    },
+    {
+      id: 'u5', needs: 'u4-skala', title: 'Den första svarta tangenten', sub: 'Nu tändas tusen juleljus', stage: 2, xmas: true,
       lessons: [
         {
           id: 'bb', title: 'Tonen {Bb}', kind: 'notes', staff: true, fresh: ['Bb4'], known: ['G4', 'A4', 'C5'],
@@ -639,7 +926,16 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u6', needs: 'u5', title: 'En julsång i tretakt', sub: 'We Wish You a Merry Christmas', stage: 2, xmas: true,
+      id: 'u21', needs: 'u5-flage', title: 'Du gamla, du fria', sub: 'Sveriges nationalsång', stage: 2,
+      lessons: [
+        { id: 'dg1', title: 'Du gamla, du fria, början', kind: 'phrase', song: 'dugamla', parts: [0, 1] },
+        { id: 'dg2', title: 'Du gamla, du fria, slutet', kind: 'phrase', song: 'dugamla', parts: [2, 3] },
+        { id: 'dg3', title: 'Hela Du gamla, du fria', kind: 'song', song: 'dugamla' },
+        { id: 'dg4', title: 'Konsert: Du gamla, du fria', kind: 'concert', song: 'dugamla' },
+      ],
+    },
+    {
+      id: 'u6', needs: 'u5-flage', title: 'En julsång i tretakt', sub: 'We Wish You a Merry Christmas', stage: 2, xmas: true,
       lessons: [
         {
           id: 'atta', title: 'Åttondelar och tretakt', kind: 'patterns', time: 3,
@@ -664,7 +960,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u7', needs: 'u6', title: 'Stilla natt', sub: 'Högre upp och noter med punkt', stage: 2, xmas: true,
+      id: 'u7', needs: 'u5-flage', title: 'Högre upp', sub: 'Noter med punkt och Stilla natt', stage: 2, xmas: true,
       lessons: [
         {
           id: 'hog', title: 'Höga D, E och F', kind: 'notes', staff: true, fresh: ['D5', 'E5', 'F5'], known: ['B4', 'C5'],
@@ -698,7 +994,42 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u12', needs: 'u7', title: 'Sånger för ett kalas', sub: 'Ja, må hon leva och Happy Birthday', stage: 2,
+      id: 'u22', needs: 'u7-punkt', title: 'Visor av Alice Tegnér', sub: 'Bä, bä, vita lamm och Mors lilla Olle', stage: 2,
+      lessons: [
+        { id: 'ba1', title: 'Bä, bä, vita lamm, början', kind: 'phrase', song: 'baba', parts: [0] },
+        { id: 'ba2', title: 'Bä, bä, vita lamm, slutet', kind: 'phrase', song: 'baba', parts: [2, 3] },
+        { id: 'ba3', title: 'Hela Bä, bä, vita lamm', kind: 'song', song: 'baba' },
+        { id: 'ba4', title: 'Konsert: Bä, bä, vita lamm', kind: 'concert', song: 'baba' },
+        { id: 'ol1', title: 'Mors lilla Olle, början', kind: 'phrase', song: 'olle', parts: [0, 1] },
+        { id: 'ol2', title: 'Mors lilla Olle, slutet', kind: 'phrase', song: 'olle', parts: [2, 3] },
+        { id: 'ol3', title: 'Hela Mors lilla Olle', kind: 'song', song: 'olle' },
+        { id: 'ol4', title: 'Konsert: Mors lilla Olle', kind: 'concert', song: 'olle' },
+      ],
+    },
+    {
+      id: 'u23', needs: 'u7-punkt', title: 'Svansjön', sub: 'Ur Tjajkovskijs balett', stage: 2,
+      lessons: [
+        { id: 'sv1', title: 'Svansjön, början', kind: 'phrase', song: 'svansjon', parts: [0] },
+        { id: 'sv2', title: 'Svansjön, slutet', kind: 'phrase', song: 'svansjon', parts: [1] },
+        { id: 'sv3', title: 'Hela Svansjön', kind: 'song', song: 'svansjon' },
+        { id: 'sv4', title: 'Konsert: Svansjön', kind: 'concert', song: 'svansjon' },
+      ],
+    },
+    {
+      id: 'u24', needs: 'u7-punkt', title: 'Nyår och skolavslutning', sub: 'Auld Lang Syne och Den blomstertid nu kommer', stage: 2,
+      lessons: [
+        { id: 'au1', title: 'Auld Lang Syne, versen', kind: 'phrase', song: 'auld', parts: [0, 1] },
+        { id: 'au2', title: 'Auld Lang Syne, refrängen', kind: 'phrase', song: 'auld', parts: [2, 3] },
+        { id: 'au3', title: 'Hela Auld Lang Syne', kind: 'song', song: 'auld' },
+        { id: 'au4', title: 'Konsert: Auld Lang Syne', kind: 'concert', song: 'auld' },
+        { id: 'bt1', title: 'Den blomstertid nu kommer, början', kind: 'phrase', song: 'blomstertid', parts: [0] },
+        { id: 'bt2', title: 'Den blomstertid nu kommer, slutet', kind: 'phrase', song: 'blomstertid', parts: [2, 3] },
+        { id: 'bt3', title: 'Hela Den blomstertid nu kommer', kind: 'song', song: 'blomstertid' },
+        { id: 'bt4', title: 'Konsert: Den blomstertid nu kommer', kind: 'concert', song: 'blomstertid' },
+      ],
+    },
+    {
+      id: 'u12', needs: 'u7-punkt', title: 'Sånger för ett kalas', sub: 'Ja, må hon leva och Happy Birthday', stage: 2,
       lessons: [
         { id: 'jm1', title: 'Ja, må hon leva, början', kind: 'phrase', song: 'jama', parts: [0] },
         { id: 'jm2', title: 'Ja, må hon leva, slutet', kind: 'phrase', song: 'jama', parts: [1] },
@@ -711,7 +1042,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u13', needs: 'u7', title: 'Broder Jakob', sub: 'En kanon från Frankrike', stage: 2,
+      id: 'u13', needs: 'u7-punkt', title: 'Broder Jakob', sub: 'En kanon från Frankrike', stage: 2,
       lessons: [
         { id: 'bk1', title: 'Broder Jakob, början', kind: 'phrase', song: 'jakob', parts: [0, 1] },
         { id: 'bk2', title: 'Broder Jakob, slutet', kind: 'phrase', song: 'jakob', parts: [2, 3] },
@@ -720,7 +1051,20 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u16', needs: 'u7', title: 'Till Elise', sub: 'Två svarta tangenter och en berömd början', stage: 2,
+      id: 'u25', needs: 'u7-punkt', title: 'Två danser', sub: 'Korobejniki och en menuett', stage: 2,
+      lessons: [
+        { id: 'kb1', title: 'Korobejniki, början', kind: 'phrase', song: 'korobejniki', parts: [0] },
+        { id: 'kb2', title: 'Korobejniki, slutet', kind: 'phrase', song: 'korobejniki', parts: [1] },
+        { id: 'kb3', title: 'Hela Korobejniki', kind: 'song', song: 'korobejniki' },
+        { id: 'kb4', title: 'Konsert: Korobejniki', kind: 'concert', song: 'korobejniki' },
+        { id: 'mn1', title: 'Menuetten, början', kind: 'phrase', song: 'menuett', parts: [0, 1] },
+        { id: 'mn2', title: 'Menuetten, slutet', kind: 'phrase', song: 'menuett', parts: [3] },
+        { id: 'mn3', title: 'Hela menuetten', kind: 'song', song: 'menuett' },
+        { id: 'mn4', title: 'Konsert: Menuetten', kind: 'concert', song: 'menuett' },
+      ],
+    },
+    {
+      id: 'u16', needs: 'u7-punkt', title: 'Till Elise', sub: 'Två svarta tangenter och en berömd början', stage: 2,
       lessons: [
         {
           id: 'diss', title: 'Tonerna {D#} och {G#}', kind: 'notes', staff: true, fresh: ['D#5', 'G#4'], known: ['D5', 'E5', 'A4'],
@@ -737,7 +1081,7 @@ const PN_SONGS = (() => {
       ],
     },
     {
-      id: 'u8', needs: 'u7', title: 'Sankta Lucia', sub: 'En svart tangent till', stage: 2, xmas: true,
+      id: 'u8', needs: 'u7-punkt', title: 'En svart tangent till', sub: 'Sankta Lucia', stage: 2, xmas: true,
       lessons: [
         {
           id: 'fiss', title: 'Tonen {F#}', kind: 'notes', staff: true, fresh: ['F#4'], known: ['E4', 'F4', 'G4'],
@@ -753,6 +1097,28 @@ const PN_SONGS = (() => {
         { id: 'lu4', title: 'Sankta Lucia, slutet', kind: 'phrase', song: 'lucia', parts: [3] },
         { id: 'lu5', title: 'Hela Sankta Lucia', kind: 'song', song: 'lucia' },
         { id: 'lu6', title: 'Konsert: Sankta Lucia', kind: 'concert', song: 'lucia' },
+      ],
+    },
+    {
+      id: 'u26', needs: 'u8-fiss', title: 'Fler visor av Alice Tegnér', sub: 'Videvisan och Ekorrn satt i granen', stage: 2,
+      lessons: [
+        { id: 'vi1', title: 'Videvisan, början', kind: 'phrase', song: 'videvisan', parts: [0, 1] },
+        { id: 'vi2', title: 'Videvisan, slutet', kind: 'phrase', song: 'videvisan', parts: [2, 3] },
+        { id: 'vi3', title: 'Hela Videvisan', kind: 'song', song: 'videvisan' },
+        { id: 'vi4', title: 'Konsert: Videvisan', kind: 'concert', song: 'videvisan' },
+        { id: 'ek1', title: 'Ekorrn satt i granen, början', kind: 'phrase', song: 'ekorrn', parts: [0, 1] },
+        { id: 'ek2', title: 'Ekorrn satt i granen, slutet', kind: 'phrase', song: 'ekorrn', parts: [2, 3] },
+        { id: 'ek3', title: 'Hela Ekorrn satt i granen', kind: 'song', song: 'ekorrn' },
+        { id: 'ek4', title: 'Konsert: Ekorrn satt i granen', kind: 'concert', song: 'ekorrn' },
+      ],
+    },
+    {
+      id: 'u27', needs: 'u8-fiss', title: 'I bergakungens sal', sub: 'Trollen smyger närmare', stage: 2,
+      lessons: [
+        { id: 'bg1', title: 'I bergakungens sal, början', kind: 'phrase', song: 'bergakungen', parts: [0] },
+        { id: 'bg2', title: 'I bergakungens sal, slutet', kind: 'phrase', song: 'bergakungen', parts: [1] },
+        { id: 'bg3', title: 'Hela I bergakungens sal', kind: 'song', song: 'bergakungen' },
+        { id: 'bg4', title: 'Konsert: I bergakungens sal', kind: 'concert', song: 'bergakungen' },
       ],
     },
     {
@@ -813,11 +1179,13 @@ const PN_SONGS = (() => {
      after } - after is the lesson that opens it (null: always open). */
   const ORDER = [];
   for (const unit of UNITS) {
-    unit.lessons.forEach((lesson, k) => {
-      const before = k > 0 ? unit : UNITS.find(u => u.id === unit.needs) || null;
-      const last = !before ? null : k > 0 ? unit.lessons[k - 1] : before.lessons[before.lessons.length - 1];
-      ORDER.push({ id: `${unit.id}-${lesson.id}`, unit, lesson, index: ORDER.length, after: last ? `${before.id}-${last.id}` : null });
-    });
+    const whole = UNITS.find(u => u.id === unit.needs);
+    let after = whole ? `${whole.id}-${whole.lessons[whole.lessons.length - 1].id}` : unit.needs || null;
+    for (const lesson of unit.lessons) {
+      const id = `${unit.id}-${lesson.id}`;
+      ORDER.push({ id, unit, lesson, index: ORDER.length, after });
+      after = id;
+    }
   }
 
   function lessonById(id) {
@@ -831,19 +1199,31 @@ const PN_SONGS = (() => {
     return d >= '11-15' || d <= '01-13';
   }
 
+  /* Whether a lesson is on a Christmas song, and not on what the song needs. */
+  function ofXmas(entry) {
+    const song = entry.lesson.song && songById(entry.lesson.song);
+    return !!song && !!song.xmas;
+  }
+
   /**
    * The lesson to do next. done(id): whether a lesson is finished; at: the
-   * lesson finished last; day: today. On with the unit under way; when that
-   * is finished, a unit of the season - Christmas songs before Christmas,
-   * the others the rest of the year - and then whatever is open.
+   * lesson finished last; day: today. On with the unit under way - but a
+   * Christmas song not yet begun is left for Christmas. Then the first lesson
+   * that is on a song of the season, or on the way to one: Christmas songs
+   * before Christmas, the others the rest of the year. Then whatever is open.
    */
   function nextLesson(done, at, day) {
     const waiting = ORDER.filter(e => !done(e.id) && (!e.after || done(e.after)));
+    const xmas = isXmas(day);
     const here = lessonById(at);
-    const wants = isXmas(day);
-    return (here && waiting.find(e => e.unit === here.unit))
-      || waiting.find(e => !!e.unit.xmas === wants)
-      || waiting[0] || null;
+    const on = here && waiting.find(e => e.unit === here.unit);
+    if (on && (xmas || !ofXmas(on) || on.lesson.song === here.lesson.song)) return on;
+    const way = new Set();
+    for (const song of ORDER) {
+      if (!song.lesson.song || ofXmas(song) !== xmas) continue;
+      for (let e = song; e && !done(e.id) && !way.has(e); e = lessonById(e.after)) way.add(e);
+    }
+    return waiting.find(e => way.has(e)) || on || waiting[0] || null;
   }
 
   /**
@@ -1098,7 +1478,7 @@ const PN_SONGS = (() => {
   return {
     pitch, fromMidi, nameOf, sayName, fillNames, parse, fromUser, userToken,
     SONGS, UNITS, ORDER, songById, songNotes, partNotes, lessonById, buildLesson,
-    isXmas, nextLesson, taught, shifted, line, walk, choices, shuffled, halves, sounding, rng, hash,
+    isXmas, ofXmas, nextLesson, taught, shifted, line, walk, choices, shuffled, halves, sounding, rng, hash,
   };
 })();
 

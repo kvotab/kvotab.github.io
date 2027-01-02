@@ -2,7 +2,7 @@
 
 Twelve suites. Seven run in Node and need nothing else:
 
-    node piano/tests/test-songs.js    # the notes, the songs, the 92 lessons
+    node piano/tests/test-songs.js    # the notes, the songs, the 162 lessons and the way through them
     node piano/tests/test-game.js     # right and wrong, stars, points, days in a row, two stores joined
     node piano/tests/test-train.js    # what to practise: the repetition, the games' notes, the ladder, the hard places
     node piano/tests/test-write.js    # songs of one's own: notes as text, played in to the beat, packed into an address

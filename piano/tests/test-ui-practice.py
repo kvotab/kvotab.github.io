@@ -58,7 +58,8 @@ async def home_suite(page):
     g = await page.state()
     units = await page.js(UNITS)
     next_unit = await page.ev(f"PN_SONGS.lessonById({g['next']!r}).unit.id")
-    check('path: the unit with the next lesson is open, the finished and the locked ones are folded', [[u for u, wide, seen in units if wide and seen], len(units) > 10], [[next_unit], True])
+    # with u1 and u2 done, u17 and u3 are neither finished nor locked
+    check('path: the units with something to do are open, the finished and the locked ones are folded', [[u for u, wide, seen in units if wide and seen], next_unit, len(units) > 10], [['u17', 'u3'], 'u3', True])
     check('path: that lesson is in sight', await page.ev(IN_SIGHT), True)
     head = '.pn-unit[data-unit="u1"] .pn-unit-head'
     check('path: a folded unit says how much of it is done, and its stars', [await page.ev(f"document.querySelector('{head} .pn-unit-count').textContent"), await page.ev(f"document.querySelector('{head} .pn-unit-stars').textContent")],
@@ -72,8 +73,10 @@ async def home_suite(page):
     check('path: pressed again, it is folded', dict((u, seen) for u, _, seen in await page.js(UNITS))['u1'], False)
     locked = await page.js("[...document.querySelectorAll('.pn-unit.is-locked')].map(u => u.dataset.unit)")
     subs = await page.js("[...document.querySelectorAll('.pn-unit.is-locked .pn-unit-sub')].map(e => e.textContent)")
-    needs = await page.js(f"{locked}.map(id => PN_SONGS.UNITS.find(u => u.id === id)).map(u => (n => (n ? `Öppnas efter ”${{n.title}}”` : u.sub))(PN_SONGS.UNITS.find(x => x.id === u.needs)))")
+    needs = await page.js(f"{locked}.map(id => PN_SONGS.UNITS.find(u => u.id === id).needs).map(n => [PN_SONGS.UNITS.find(u => u.id === n), PN_SONGS.lessonById(n)])"
+                          ".map(([unit, one]) => unit ? `Öppnas efter ”${unit.title}”` : `Öppnas efter ”${PN_SONGS.fillNames(one.lesson.title, 'h')}” i ”${one.unit.title}”`)")
     check('path: a locked unit says what opens it', [len(locked) > 3, subs], [True, needs])
+    check('path: be it a whole unit or one lesson of it', [dict(zip(locked, subs)).get(u) for u in ('u18', 'u20')], ['Öppnas efter ”Läsa noter”', 'Öppnas efter ”C-durskalan” i ”Upp till höga C”'])
 
     # What is next: on with the unit under way, or else what the season asks for.
     got = []
@@ -81,7 +84,17 @@ async def home_suite(page):
         await page.load(store=after(await lessons(page, 'u1', 'u3') + ['u15-lcde', 'u2-bj1'], at=at))
         await page.ev(f"PN.test.today('{day}')")
         got.append([(await page.state())['next'], await page.ev("document.querySelector('.pn-node[data-state=current]').dataset.id")])
-    check('path: the lesson to do next, in a unit that is begun, before Christmas and in the summer', got, [['u15-lfg'] * 2, ['u2-bj2'] * 2, ['u14-lg'] * 2])
+    check('path: the lesson to do next, in a unit that is begun, before Christmas and in the summer', got, [['u15-lfg'] * 2, ['u2-bj2'] * 2, ['u17-sm1'] * 2])
+
+    # Outside Christmas its songs wait, folded away, with what is taught beside them done.
+    got = []
+    for day in ('2026-12-10', '2027-03-10'):
+        await page.load(store=after(await lessons(page, 'u1', 'u17', 'u3', 'u18', 'u19', 'u14', 'u15') + ['u4-hc', 'u4-skala'], at='u4-skala'))
+        await page.ev(f"PN.test.today('{day}')")
+        wide = {u: w for u, w, _ in await page.js(UNITS)}
+        got.append([(await page.state())['next'], wide['u2'], wide['u4'], wide['u20'], wide['u5']])
+    check('path: when the keys are learnt, the Christmas song before Christmas, and in the spring one for the spring, the Christmas ones folded',
+          got, [['u4-sa1', True, True, True, True], ['u20-bv1', False, False, True, True]])
     await home(page, 'u1', 'u2')
 
     # The row of tabs, by keyboard.

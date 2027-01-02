@@ -40,7 +40,7 @@ check('a decimal comma is a decimal point', S.fromUser('C1,5 D0,5', 'h').text, '
 
 /* ── The songs ─────────────────────────────────────────────────────────── */
 
-check('sixteen songs, nine of them for Christmas', [S.SONGS.length, S.SONGS.filter(s => s.xmas).length], [16, 9]);
+check('thirty-three songs, nine of them for Christmas', [S.SONGS.length, S.SONGS.filter(s => s.xmas).length], [33, 9]);
 check('song ids are unique', new Set(S.SONGS.map(s => s.id)).size, S.SONGS.length);
 for (const song of S.SONGS) {
   const p = S.songNotes(song);
@@ -53,7 +53,7 @@ for (const song of S.SONGS) {
   check(`${song.id}: within the keys the page listens for and draws (low G to high F)`, [Math.min(...keys) >= 55, Math.max(...keys) <= 77], [true, true]);
   if (song.fingers) {
     const thumb = S.pitch(song.fingers).step;
-    check(`${song.id}: lies under five fingers`, p.notes.every(n => n.step - thumb >= 0 && n.step - thumb <= 4), true);
+    check(`${song.id}: lies under five fingers`, S.sounding(p.notes).every(n => n.step - thumb >= 0 && n.step - thumb <= 4), true);
   }
   check(`${song.id}: has a name, an origin, a tempo and a level`, [!!song.title, !!song.by, song.bpm >= 60 && song.bpm <= 130, [1, 2, 3].includes(song.level)], [true, true, true, true]);
 }
@@ -77,6 +77,23 @@ const SHAPE = {
   jama: ['F F F F C A A A A F C C C D C B A A G G G A', 'G G G F E D E F A C F'],
   happy: ['C C D C F E C C D C G F C C C A F E D', 'B B A F G F'],
   elise: ['E D E D E B D C A R C E A B R E G B C', 'A R C E A B R E C B A'],
+  saints: ['R C E F G R C E F G R C E F G E C E D', 'R E F G E C D C'],
+  largo: ['E G G E D C D E G E D', 'E D C D E D C C'],
+  morgon: ['G E D C D E G E D C D E D E', 'G E G A E A G E D C'],
+  varen: ['C E E E D C G G F E E E D C G', 'C A G F E D C D C'],
+  vaggvisa: ['E E G E E G R E G C B A A G', 'C C C A F G E C F E D C'],
+  amazing: ['C F A F A G F D C C F A F A G C', 'C F A F A G F'],
+  dugamla: ['A A F F F G A A G F E R G G E F G E A F D C R', 'C F E F G A F B A G F R'],
+  baba: ['F C A A F G G C C F R', 'F D B C A A B E E E F R'],
+  olle: ['F C C F C C E D C R C F G A A D C G G G R', 'E E F G G A F F C F R'],
+  svansjon: ['E A B C D E C E C E A C A F C A R D C B', 'E A B C D E C E C E A C A F C A R'],
+  auld: ['C F F F A G F G A F F A C D', 'D C A A F G F G A F D D C F'],
+  blomstertid: ['A A G F E F F A C C B A A', 'G A G F E D D C D F F E F'],
+  videvisan: ['E F G C B G G F E D F E E R', 'E D E G F F R D C D E C C R'],
+  korobejniki: ['A E F G F E D D F A G F E F G A F D D R', 'G B D C B A F A G F E E F G A F D D R'],
+  menuett: ['C F G A B C F F D B C D E F F F', 'B C B A G A B A G F G A G F E F'],
+  ekorrn: ['F G A B C F E D B D C A', 'B G D E F A C C D C A F A G F R'],
+  bergakungen: ['E F G A B G B B F B A F A', 'E F G A B G B E D B G B D R'],
 };
 for (const song of S.SONGS) {
   const all = S.songNotes(song).notes.map(n => n.letter);
@@ -86,7 +103,12 @@ for (const song of S.SONGS) {
 check('Nu tändas tusen juleljus has its two B flats, Sankta Lucia its two F sharps',
   [S.songNotes(S.songById('juleljus')).notes.filter(n => n.acc < 0).length, S.songNotes(S.songById('lucia')).notes.filter(n => n.acc > 0).length], [2, 2]);
 check('Till Elise has its four D sharps up high and its one G sharp', (n => [n.filter(x => x.midi === 75).length, n.filter(x => x.midi === 68).length, n.filter(x => x.acc).length])(S.songNotes(S.songById('elise')).notes), [4, 1, 5]);
-check('the other songs are on white keys only', S.SONGS.filter(s => !['juleljus', 'wewish', 'lucia', 'juligen', 'jakob', 'jama', 'happy', 'elise'].includes(s.id)).every(s => S.songNotes(s).notes.every(n => n.acc === 0)), true);
+/* The black keys each song asks for, as they are written; the others have none. */
+const BLACK = {
+  juleljus: 'Bb', wewish: 'Bb', lucia: 'F#', juligen: 'Bb', jakob: 'Bb', jama: 'Bb', happy: 'Bb', dugamla: 'Bb', baba: 'Bb', olle: 'Bb',
+  blomstertid: 'Bb', videvisan: 'F#', elise: 'D# G#', korobejniki: 'Bb', menuett: 'Bb', ekorrn: 'Bb', bergakungen: 'Bb F#',
+};
+check('the black keys of each song, and the others on white keys only', Object.fromEntries(S.SONGS.map(s => [s.id, [...new Set(S.sounding(S.songNotes(s).notes).filter(n => n.acc).map(n => n.letter + (n.acc > 0 ? '#' : 'b')))].sort().join(' ')]).filter(([, keys]) => keys)), BLACK);
 {
   const jul = S.songNotes(S.songById('juligen')).notes.filter(n => !n.rest);
   check('Nu är det jul igen: twelve B flats, and under middle C at the low A four times', [jul.filter(n => n.acc < 0).length, jul.filter(n => n.midi < 60).map(n => n.midi).join()], [12, '57,57,57,57']);
@@ -97,13 +119,16 @@ check('the other songs are on white keys only', S.SONGS.filter(s => !['juleljus'
 /* ── The path ──────────────────────────────────────────────────────────── */
 
 check('lesson ids are unique', new Set(S.ORDER.map(e => e.id)).size, S.ORDER.length);
-check('sixteen units, 92 lessons', [S.UNITS.length, S.ORDER.length], [16, 92]);
+check('twenty-seven units, 162 lessons', [S.UNITS.length, S.ORDER.length], [27, 162]);
 check('the first Christmas song comes in the second unit', S.UNITS[1].lessons[0].song, 'bjallerklang');
 check('every song has its concert', S.SONGS.filter(s => s.id !== 'noak').every(s => S.ORDER.some(e => e.lesson.kind === 'concert' && e.lesson.song === s.id)), true);
 /* The lessons that must be done before one, itself not among them. */
 const before = e => { const out = []; for (let a = e.after; a; a = S.lessonById(a).after) out.push(S.lessonById(a)); return out; };
 check('one lesson is open from the start, and every other hangs on it', [S.ORDER.filter(e => !e.after).map(e => e.id), S.ORDER.every(e => !e.after || before(e).pop().id === 'u1-cde')], [['u1-cde'], true]);
 check('a lesson is shown after the one that opens it', S.ORDER.filter(e => e.after && S.lessonById(e.after).index >= e.index).map(e => e.id), []);
+/* A song for the whole year, and the keys it takes, can be learnt in the spring. */
+check('no way to a song for the whole year goes through a Christmas song', S.ORDER.filter(e => !e.unit.xmas && before(e).some(S.ofXmas)).map(e => e.id), []);
+check('in a Christmas unit the song comes after what it takes', S.UNITS.filter(u => u.xmas && u.lessons.findLastIndex(l => !l.song) > u.lessons.findIndex(l => l.song)).map(u => u.id), []);
 const TYPES = ['info', 'find', 'name', 'echo', 'play', 'tempo'];
 const PRACTISED = new Map();       // lesson -> the keys its exercises ask for
 for (const e of S.ORDER) {
@@ -121,6 +146,7 @@ for (const e of S.ORDER) {
       if (x.choices.length < 3) bad.push('fewer than three choices');
     }
     if (x.fing && x.fing.length !== midis(x.notes).length) bad.push('a finger is missing');
+    if (x.fingers && x.notes && S.sounding(x.notes).some(n => n.step - S.fromMidi(x.fingers).step < 0 || n.step - S.fromMidi(x.fingers).step > 4)) bad.push('a key no finger is on');
     if (x.type === 'info' && /\{/.test(S.fillNames(`${x.title} ${x.text}`, 'h'))) bad.push('an unfilled name');
   }
   if (e.lesson.kind === 'concert' && !(ex.length === 2 && ex[1].type === 'tempo' && ex[1].grade)) bad.push('a concert is a card and the song in time');
@@ -128,9 +154,13 @@ for (const e of S.ORDER) {
   // A melody never asks for a key that the lessons before it have not shown.
   const here = new Set(ex.flatMap(x => (x.notes ? midis(x.notes) : x.note ? [x.note.midi] : [])));
   const shows = l => l.kind === 'notes' || l.kind === 'read' || l.kind === 'patterns';
-  if (shows(e.lesson)) PRACTISED.set(e.id, here);
-  else {
-    const known = new Set(before(e).filter(b => shows(b.lesson)).flatMap(b => [...PRACTISED.get(b.id)]));
+  const known = new Set(before(e).filter(b => shows(b.lesson)).flatMap(b => [...PRACTISED.get(b.id)]));
+  if (shows(e.lesson)) {
+    PRACTISED.set(e.id, here);
+    const { kind, fresh, notes } = e.lesson;
+    const fromHere = kind === 'notes' ? fresh : kind === 'read' ? notes.filter(p => !known.size || known.has(S.pitch(p).midi)) : [];
+    check(`${e.id}: what it teaches aside, asks only for keys already taught`, [...here].filter(m => !known.has(m) && !fromHere.some(p => S.pitch(p).midi === m)), []);
+  } else {
     check(`${e.id}: plays only keys already taught`, [...here].filter(m => !known.has(m)), []);
   }
 }
@@ -176,11 +206,17 @@ check('Christmas is from the middle of November to Knut', ['2026-11-14', '2026-1
     }
     return [units.join(' '), S.nextLesson(id => done.has(id), at, day)];
   };
-  check('in December the Christmas songs come first', walk('2026-12-01'), ['u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u14 u15 u12 u13 u16', null]);
-  check('in March the others do', walk('2027-03-01'), ['u1 u3 u14 u15 u2 u4 u5 u6 u7 u12 u13 u16 u8 u9 u10 u11', null]);
+  check('in December the Christmas songs come first, and what they take', walk('2026-12-01'), ['u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u17 u18 u19 u14 u15 u20 u21 u22 u23 u24 u12 u13 u25 u16 u26 u27', null]);
+  check('in March the others do: of u4, u5, u7 and u8 only the keys, and their songs last of all', walk('2027-03-01'),
+    ['u1 u17 u3 u18 u19 u14 u15 u4 u20 u5 u21 u7 u22 u23 u24 u12 u13 u25 u16 u8 u26 u27 u2 u4 u5 u6 u7 u8 u9 u10 u11', null]);
   const upTo = id => { const ids = S.ORDER.slice(0, S.lessonById(id).index + 1).map(e => e.id); return x => ids.includes(x); };
   check('a unit begun is gone on with, whatever the season', S.nextLesson(upTo('u14-lg'), 'u14-lg', '2026-12-10').id, 'u14-od1');
   check('nothing done: the first lesson', S.nextLesson(() => false, null, '2027-03-01').id, 'u1-cde');
+  const next = (ids, at, day) => S.nextLesson(id => ids.includes(id), at, day).id;
+  const scale = [...before(S.lessonById('u4-skala')).map(e => e.id), 'u4-skala'];
+  check('the scale is learnt: then the Christmas song of its unit before Christmas, and in the spring a song for the spring',
+    [next(scale, 'u4-skala', '2026-12-10'), next(scale, 'u4-skala', '2027-03-10')], ['u4-sa1', 'u17-sm1']);
+  check('a Christmas song begun is gone on with in the spring too', next([...scale, 'u4-sa1'], 'u4-sa1', '2027-03-10'), 'u4-sa2');
   const t = S.taught(upTo('u5-bb'));
   check('taught: the keys', t.keys.map(e => e.note.midi), [48, 50, 52, 53, 55, 60, 62, 64, 65, 67, 69, 70, 71, 72]);
   check('taught: low G is read on both staffs', t.read.filter(e => e.note.midi === 55).map(e => e.clef).sort(), ['bass', 'treble']);

@@ -826,11 +826,21 @@ const PN = (() => {
   }
 
   /* A unit is folded to its heading while there is nothing to do in it: all
-     of it done, or none of it open yet. A press on the heading says otherwise
-     for as long as the page is open. */
-  function isFolded(unit, entries) {
+     of it done, none of it open yet, or no more than a Christmas song left
+     when it is not Christmas - unless the lesson to do next is there. A press
+     on the heading says otherwise for as long as the page is open. */
+  function isFolded(unit, entries, next) {
     if (folded.has(unit.id)) return folded.get(unit.id);
-    return entries.every(e => isDone(e.id)) || !entries.some(isOpen);
+    if (next && next.unit === unit) return false;
+    const xmas = S.isXmas(today());
+    return !entries.some(isOpen) || entries.every(e => isDone(e.id) || (!xmas && S.ofXmas(e)));
+  }
+
+  /* What a unit not yet open waits for: a whole unit, or one lesson of it. */
+  function opensAfter(unit, entries) {
+    const opener = S.lessonById(entries[0].after);
+    if (!opener) return unit.sub;
+    return opener.unit.id === unit.needs ? `Öppnas efter ”${opener.unit.title}”` : `Öppnas efter ”${fill(opener.lesson.title)}” i ”${opener.unit.title}”`;
   }
 
   function unitNode(unit, next) {
@@ -838,7 +848,7 @@ const PN = (() => {
     const done = entries.filter(e => isDone(e.id));
     const stars = done.reduce((n, e) => n + store.lessons[e.id].stars, 0);
     const open = entries.some(isOpen);
-    const shut = isFolded(unit, entries);
+    const shut = isFolded(unit, entries, next);
     const list = h('ol', { class: 'pn-lessons', id: `pn-unit-${unit.id}`, hidden: shut });
     entries.forEach((e, k) => {
       const got = store.lessons[e.id];
@@ -855,7 +865,6 @@ const PN = (() => {
         h('span', { class: 'pn-node-title', text: fill(e.lesson.title) }),
         got ? starRow(got.stars) : current ? h('span', { class: 'pn-node-go', text: 'Starta' }) : null))));
     });
-    const before = S.UNITS.find(u => u.id === unit.needs);
     return h('section', { class: 'pn-unit' + (unit.xmas ? ' is-xmas' : '') + (open ? '' : ' is-locked'), 'data-unit': unit.id },
       h('h2', { class: 'pn-unit-h' }, h('button', {
         type: 'button', class: 'pn-unit-head', 'aria-expanded': shut ? 'false' : 'true', 'aria-controls': list.id,
@@ -864,7 +873,7 @@ const PN = (() => {
       h('span', { class: 'pn-unit-mark', icon: open ? (unit.xmas ? 'tree' : 'keys') : 'lock' }),
       h('span', { class: 'pn-unit-text' },
         h('span', { class: 'pn-unit-title', text: unit.title }),
-        h('span', { class: 'pn-unit-sub', text: open || !before ? unit.sub : `Öppnas efter ”${before.title}”` })),
+        h('span', { class: 'pn-unit-sub', text: open ? unit.sub : opensAfter(unit, entries) })),
       stars ? h('span', { class: 'pn-unit-stars', role: 'img', 'aria-label': `${stars} av ${3 * entries.length} stjärnor` }, h('span', { icon: 'star' }), String(stars)) : null,
       h('span', { class: 'pn-unit-count', role: 'img', 'aria-label': `${done.length} av ${entries.length} lektioner klara`, text: `${done.length}/${entries.length}` }),
       h('span', { class: 'pn-unit-fold', icon: 'chevron' }))),
