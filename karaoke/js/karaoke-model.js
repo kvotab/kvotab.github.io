@@ -23,6 +23,7 @@
      KA_MODEL.compile(lines, opts)       the lines as they are sung: rows
      KA_MODEL.at(rows, t)                what is sung at a moment
      KA_MODEL.stretches(rows, join)      where in the song there is singing
+     KA_MODEL.canRepeat(rows, i, dur)    whether a line can be sung over and over
      KA_MODEL.repeatEnd(rows, i, dur)    until when lines sung over and over
                                          are played, the row i the last of them
      KA_MODEL.song(obj)                  a song as the page keeps it, from
@@ -130,6 +131,62 @@ const KA_MODEL = (() => {
       .replace(/^\s*(?:(?:\d{1,2}-)?0\d{1,2}(?:\s*[.)\-–]\s*|\s+)|\d{1,2}-\d{1,3}(?:\s*[.)\-–]\s*|\s+)|\d{1,3}(?:[.)]\s+|\s+[\-–]\s+))(?=\S)/, ''));
   }
 
+  // The tag that an MP3 begins with (ID3, its versions 2.2, 2.3 and 2.4): {title, artist}. Some programs write it so that
+  // no player can take a part of it for sound ("unsynchronisation": a nought put in after every 255), for the whole tag or,
+  // in 2.4, frame by frame; and a tag may have more of a head, and a frame something before its text.
+  function id3(file) {
+    const out = { title: '', artist: '' };
+    const ver = file[3], flags = file[5];
+    const safe = (b, i) => ((b[i] & 127) << 21) | ((b[i + 1] & 127) << 14) | ((b[i + 2] & 127) << 7) | (b[i + 3] & 127);      // seven bits a byte
+    const plain = (b, i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+    const ascii = (b, i, k) => String.fromCharCode(...b.subarray(i, i + k));
+    const whole = (b) => {      // without the noughts put in
+      const to = new Uint8Array(b.length);
+      let k = 0;
+      for (let i = 0; i < b.length; i++) { to[k++] = b[i]; if (b[i] === 0xff && b[i + 1] === 0) i++; }
+      return to.subarray(0, k);
+    };
+    const says = (d) => {       // a frame's text: how its letters are written, and the letters
+      const enc = d[0], little = d[1] === 0xff && d[2] === 0xfe, marked = little || (d[1] === 0xfe && d[2] === 0xff);
+      const how = enc === 1 ? (little || !marked ? 'utf-16le' : 'utf-16be') : enc === 2 ? 'utf-16be' : enc === 3 ? 'utf-8' : '';
+      const d1 = d.subarray(enc === 1 && marked ? 3 : 1, 2000);
+      if (!how) return Array.from(d1, (c) => String.fromCharCode(c)).join('');
+      try { return new TextDecoder(how).decode(how === 'utf-8' ? d1 : d1.subarray(0, d1.length & ~1)); } catch (e) { return ''; }
+    };
+    let tag = file.subarray(10, Math.min(file.length, 10 + safe(file, 6)));
+    if (ver === 2 && flags & 0x40) return out;                 // pressed together in a way that was never settled
+    if (ver < 4 && flags & 0x80) tag = whole(tag);
+    let at = 0;
+    if (ver > 2 && flags & 0x40 && tag.length > 4) at = ver === 4 ? safe(tag, 0) : 4 + plain(tag, 0);
+    const head = ver === 2 ? 6 : 10;
+    for (let guard = 0; guard < 400 && at + head <= tag.length; guard++) {
+      const id = ascii(tag, at, ver === 2 ? 3 : 4);
+      if (!/^[A-Z0-9]+$/.test(id)) break;
+      const len = ver === 2 ? (tag[at + 3] << 16) | (tag[at + 4] << 8) | tag[at + 5] : ver === 4 ? safe(tag, at + 4) : plain(tag, at + 4);
+      const a = at + head, b = a + len;
+      if (len <= 0 || b > tag.length) break;
+      if (id === 'TIT2' || id === 'TT2' || id === 'TPE1' || id === 'TP1') {
+        const how = ver === 2 ? 0 : tag[at + 9];
+        const shut = ver === 4 ? how & 0x0c : how & 0xc0;      // pressed together, or in cipher
+        let d = tag.subarray(a, b);
+        if (ver === 4) {
+          if (how & 0x02 || flags & 0x80) d = whole(d);
+          d = d.subarray((how & 0x40 ? 1 : 0) + (how & 0x01 ? 4 : 0));
+        } else if (how & 0x20) d = d.subarray(1);
+        const s = shut || !d.length ? '' : text(says(d).split('\u0000')[0], 200);
+        if (id === 'TIT2' || id === 'TT2') out.title = s; else out.artist = firstOf(s);
+      }
+      at = b;
+    }
+    return out;
+  }
+  // Several performers are written "The Larks/The Wrens", and the first of them is asked for. But a name may have the sign
+  // in it, as AC/DC has: where a part is no longer than three letters it is taken for one.
+  function firstOf(by) {
+    const parts = by.split('/').map((x) => x.trim());
+    return parts.every((x) => x.length > 3) ? parts[0] : by;
+  }
+
   // What a music file says of itself: {title, artist}, either of them ''
   // where the file names none. Read: ID3v2 (MP3), the atoms of an MP4 (M4A),
   // and the comments of FLAC and Ogg files. Nothing else of a file is read
@@ -139,11 +196,6 @@ const KA_MODEL = (() => {
     const n = bytes.length;
     const utf8 = (a, b) => { try { return new TextDecoder('utf-8').decode(bytes.subarray(a, b)); } catch (e) { return ''; } };
     const latin = (a, b) => { let s = ''; for (let i = a; i < b; i++) s += String.fromCharCode(bytes[i]); return s; };
-    const utf16 = (a, b, little) => {
-      let s = '';
-      for (let i = a; i + 1 < b; i += 2) s += String.fromCharCode(little ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1]);
-      return s;
-    };
     const clean = (s) => text(String(s || '').split('\u0000')[0], 200);
     const be32 = (i) => ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
     const le32 = (i) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
@@ -169,36 +221,7 @@ const KA_MODEL = (() => {
         at += len;
       }
     };
-    if (n > 10 && latin(0, 3) === 'ID3') {
-      const ver = bytes[3];
-      const size = ((bytes[6] & 127) << 21) | ((bytes[7] & 127) << 14) | ((bytes[8] & 127) << 7) | (bytes[9] & 127);
-      const end = Math.min(n, 10 + size);
-      let at = 10;
-      const head = ver === 2 ? 6 : 10;
-      for (let guard = 0; guard < 400 && at + head <= end; guard++) {
-        const id = latin(at, at + (ver === 2 ? 3 : 4));
-        if (!/^[A-Z0-9]+$/.test(id)) break;
-        const len = ver === 2 ? (bytes[at + 3] << 16) | (bytes[at + 4] << 8) | bytes[at + 5]
-          : ver === 4 ? ((bytes[at + 4] & 127) << 21) | ((bytes[at + 5] & 127) << 14) | ((bytes[at + 6] & 127) << 7) | (bytes[at + 7] & 127)
-            : be32(at + 4);
-        const a = at + head, b = a + len;
-        if (len <= 0 || b > end) break;
-        if (id === 'TIT2' || id === 'TT2' || id === 'TPE1' || id === 'TP1') {
-          const enc = bytes[a];
-          let s;
-          if (enc === 1) {
-            const little = bytes[a + 1] === 0xff && bytes[a + 2] === 0xfe;
-            const marked = little || (bytes[a + 1] === 0xfe && bytes[a + 2] === 0xff);
-            s = utf16(a + (marked ? 3 : 1), b, little || !marked);
-          } else if (enc === 2) s = utf16(a + 1, b, false);
-          else if (enc === 3) s = utf8(a + 1, b);
-          else s = latin(a + 1, b);
-          if (id === 'TIT2' || id === 'TT2') out.title = clean(s); else out.artist = clean(s.split('/')[0]);
-        }
-        at = b;
-      }
-      return out;
-    }
+    if (n > 10 && latin(0, 3) === 'ID3') return id3(bytes);
     if (n > 42 && latin(0, 4) === 'fLaC') {
       let at = 4;
       for (let guard = 0; guard < 64 && at + 4 <= n; guard++) {
@@ -257,7 +280,7 @@ const KA_MODEL = (() => {
   // What a video's title says beside the song: left out when the words are
   // looked for.
   const JUNK = new RegExp('\\b(?:official|offici[ae]l[lt]?|video|videoclip|clip|audio|lyrics?|letra|paroles|songtext|hd|hq|4k|8k|uhd|'
-    + 'remaster(?:ed)?|karaoke|instrumental|backing track|sing[- ]?along|version|visuali[sz]er|mv|explicit|clean|full song|'
+    + 'remaster(?:ed)?|karaoke|instrumental|backing track|sing[- ]?along|version|visuali[sz]er|m/?v|explicit|clean|full song|'
     + 'med text|musikvideo|music|live|performance|premiere|original|radio edit|edit|remix|restored|stereo|mono|'
     + 'from|ur filmen|soundtrack|ost|eurovision|melodifestivalen|\\d{4})\\b', 'i');
   const VOICELESS = /\b(?:karaoke|instrumental|backing track|minus one|sing[- ]?along|no vocals?|off vocal|utan sång)\b/i;
@@ -269,9 +292,18 @@ const KA_MODEL = (() => {
     // (Official Video), [HD], (feat. Somebody): gone; (I Can't Get No) stays
     s = s.replace(/[([{（【]([^)\]}）】]*)[)\]}）】]/g, (m, inner) => (JUNK.test(inner) || /^\s*(?:feat|ft|featuring|with|med)\b/i.test(inner) ? ' ' : m));
     for (let i = 0; i < 4; i++) {
-      s = s.replace(/[\s\-–—|:,]+(?:official\s+)?(?:music\s+|lyric\s+)?(?:video|audio|lyrics?|hd|hq|4k|karaoke(?:\s+version)?|instrumental|musikvideo)\s*$/i, '');
+      s = s.replace(/[\s\-–—|:,]+(?:official\s+)?(?:music\s+|lyric\s+)?(?:video|audio|lyrics?|hd|hq|4k|m\/?v|karaoke(?:\s+version)?|instrumental|musikvideo)\s*$/i, '');
     }
     return s.replace(/\s+/g, ' ').trim();
+  }
+  // A name that stands there twice, in Latin letters and in others ("BTS (방탄소년단)", "aespa 에스파"): the first is what
+  // the database has it under. What says more than the name stays ("Prince (and the Revolution)"), and so does a name that
+  // has no Latin letters at all. A song's name loses only a bracket: its other letters may be a part of it.
+  const LATIN = /\p{Script=Latin}/u, OTHER = /(?!\p{Script=Latin})\p{L}/u;
+  function oneScript(s, all) {
+    if (!OTHER.test(s) || !LATIN.test(s)) return s;
+    const bare = s.replace(/\s*[([]([^()[\]]*)[)\]]/g, (m, inner) => (OTHER.test(inner) && !LATIN.test(inner) ? ' ' : m));
+    return tidy(all ? bare.replace(/(?!\p{Script=Latin})[\p{L}\p{M}]+/gu, ' ').replace(/^[\s([]+|[\s)\]]+$/g, '') : bare);
   }
   const noFeat = (s) => String(s || '').replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, '');
 
@@ -305,22 +337,23 @@ const KA_MODEL = (() => {
   function guessSong(title, author) {
     const out = [];
     const add = (artist, track) => {
-      artist = tidy(noFeat(artist));
-      track = tidy(noFeat(track));
+      artist = oneScript(tidy(noFeat(artist)), true);
+      track = oneScript(tidy(noFeat(track)), false);
       if (!track) return;
       if (!out.some((o) => fold(o.artist) === fold(artist) && fold(o.track) === fold(track))) out.push({ artist, track });
     };
     const chan = channelName(author);
     const s = stripJunk(title);
     if (/\s-\s+Topic$/i.test(String(author || ''))) add(chan, s);          // a track from YouTube Music: the title is the song's
-    const parts = s.split(/\s+-\s+|\s*[–—]\s*|\s+\|\s+|\s*\/\/\s*/).map(tidy).filter(Boolean);
+    const parts = s.split(/\s+-\s+|\s*[–—]\s*|\s+[|_]\s+|\s*\/\/\s*/).map(tidy).filter(Boolean);
     if (parts.length >= 2) {
       const [a, b] = parts;
       if (chan && sameName(chan, a)) add(a, b);
       else if (chan && sameName(chan, b)) add(b, a);
       else { add(a, b); add(b, a); }
     } else {
-      const quoted = s.match(/^(.+?)\s*[“"«]([^”"»]+)[”"»]/);
+      // The Larks “Morning Train”; or 'Morning Train', where the sign is no apostrophe: a space before it, and one after the last (nor Rock 'n' Roll)
+      const quoted = s.match(/^(.+?)\s*[“"«]([^”"»]+)[”"»]/) || s.match(/^(.+?)\s+['‘’](?=\S)(?!n['’])(.*?\S)['’](?=$|[\s,.!?)])/);
       if (quoted) add(quoted[1], quoted[2]);
       const by = s.match(/^(.+?)\s+by\s+(.+)$/i);
       if (by) add(by[2], by[1]);
@@ -741,6 +774,7 @@ const KA_MODEL = (() => {
   const COUNT_SECS = 3;     // over this many seconds
   const BREAK_GAP = 9;      // a silence this long is shown as a break in the song
   const LEAD = 3;           // a line is shown this long before it begins, at the most
+  const REPEAT_TAIL = 0.4;  // what is repeated leaves off this long before the song's very end
 
   // A word with a time of its own fills until the next one begins, and no longer than this: what is left is
   // a pause, not a note held (nothing says when a word ends).
@@ -818,7 +852,13 @@ const KA_MODEL = (() => {
   function repeatEnd(rows, i, dur) {
     const r = rows[i], next = rows[i + 1];
     const to = Math.min(r.t1 + 0.4, next ? Math.max(r.t1, next.t0 - 0.05) : Infinity);
-    return dur > 0 ? Math.min(to, dur - 0.4) : to;
+    return dur > 0 ? Math.min(to, dur - REPEAT_TAIL) : to;
+  }
+  // A line that begins when the song is over, or so near its end that nothing of it would be heard, cannot be repeated:
+  // the words may be those of a longer recording.
+  function canRepeat(rows, i, dur) {
+    const r = rows[i];
+    return !!r && r.kind === 'line' && !(dur > 0 && r.t0 > dur - REPEAT_TAIL - 0.1);
   }
 
   // What is sung at time t. focus is the row to look at: the one being
@@ -1178,7 +1218,7 @@ const KA_MODEL = (() => {
   return {
     ID, FILE_ID, isFile, fileId, fileTitle, audioTags, fold, videoId, stripJunk, channelName, songName, guessSong, lyricQueries, likeness, rank, fit, firstSung, VOICELESS,
     clock, stamp, shortStamp, parseTime, parseLrc, toLrc, yaml, wordFile, answerLines, byWord,
-    syllables, syllablesOf, wordsOf, compile, at, stretches, repeatEnd, COUNT_SECS, LEAD, KEY_MOST, TEMPO_LEAST, TEMPO_MOST,
+    syllables, syllablesOf, wordsOf, compile, at, stretches, canRepeat, repeatEnd, COUNT_SECS, LEAD, KEY_MOST, TEMPO_LEAST, TEMPO_MOST,
     song, linesOf, fromOld, fromFile, toFile, toBook, lean, edited, keep, sorted, merged, turn, turns, TURNS_MOST, sift, wav, voicelessName, wikidataHits, wikidataNames,
   };
 })();

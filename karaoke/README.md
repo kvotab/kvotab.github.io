@@ -97,7 +97,8 @@ line before or after. Under the bar that moves in the song a thinner one shows
 where there is singing, and the bar pointed at, or dragged, says what is sung
 there. "Repeat from here", or the key R, pressed at one line and again at
 another, plays the lines from the one to the other over and over, for whoever
-is practising. While a song plays the browser is asked to leave the screen lit
+is practising; a line that the song ends before is not among them. While a song
+plays the browser is asked to leave the screen lit
 (the Screen Wake Lock API, where there is one).
 
 **The player's time and the page's.** YouTube's player tells its time a few
@@ -179,13 +180,15 @@ deflated (`js/karaoke-link.js`). A check of what it holds goes with it: a
 link that has lost something on the way is told from a whole one, and the
 page says so, as it does where the browser is too old to unpack one (Safari
 before 16.4). Where the song is in the list already with other words, the
-page asks before the link's take their place. A music file has no link, since
+page asks before the link's take their place, and lets go of those that are
+there only when it has the link's. A music file has no link, since
 the music is only with its owner. The song can also be written to a file, to
 be opened here again, or its words alone to an `.lrc` file, which other
 karaoke programs read too: with a time for each line, or for each word where
 there are such times. "Save all your songs in a file", in the foyer, writes
 the whole list to one file; opened, it adds the songs that are not in the
-list there and leaves the others alone.
+list there and leaves the others alone, as several saved songs do that are
+dropped on the page together.
 
 **Without the singer.** A page cannot take the voice out of a YouTube video:
 the sound plays inside YouTube's player, where a page cannot reach it, and
@@ -199,7 +202,10 @@ page, plays a file that the browser can read (MP3, M4A, FLAC, WAV, Ogg) in
 the page itself. The song is named by what the file says of itself in its
 tags (ID3v2, the atoms of an MP4, the comments of FLAC and Ogg), or else by
 its name without a track's number, and its words are looked up as a video's
-are, by that name and the file's own length. In the video's place there is a
+are, by that name and the file's own length. Of a file with more than two
+channels, as a film's sound has, those in the middle and behind are mixed into
+the two, since the singer is as a rule in the one in the middle. In the video's
+place there is a
 low strip with the song's name and the music's own bars, so the words have
 the room. A file is told from any other by a number worked out from its
 bytes (`karaoke.html#v=file-<sixteen digits>`): the same file opened again
@@ -228,7 +234,8 @@ the one to the other.
 **Several music files at once**, chosen or dropped together, are read one
 after the other and put in "Your songs", with their music kept; none of them
 is played before it is pressed. What could not be read, and what there was no
-room to keep, is said.
+room to keep, is said. Of a single file too the page says when the browser
+does not keep it.
 
 **Two models.** The dialog has two to choose between, and the page remembers
 which. Spleeter's is the one above, small and quick, and the one chosen
@@ -291,16 +298,22 @@ clear it by itself when the device runs short of room.
 seen in the other, and where both have changed something neither writes over
 the other (`KA_MODEL.merged`). The song on the stage is left as it is.
 
-**When something goes wrong** the page says so where it matters. A browser
-that takes no more to keep, and a connection that is gone, are said in a row
-under the bar until they are over or somebody shuts it; when the connection is
-back, words and a video that could not be fetched are asked for again.
-YouTube's player is given up when it has not answered in twenty seconds (a
-blocked script says nothing), and "Try again" makes a new one. A video that
-its owner lets nobody show elsewhere has YouTube's search for another upload
-of the song beside it. Sound that the device takes away, as for a phone call,
-pauses the song where it was. What is in the storage and cannot be read is put
-aside under another name before anything is written.
+**When something goes wrong** the page says so where it matters. A browser that
+takes no more to keep, and a connection that is gone, are said in a row under
+the bar until they are over or somebody shuts it; when the connection is back,
+words and a video that could not be fetched are asked for again. What there is
+to say of a file opened while a song is on stands in the same row, for twenty
+seconds. YouTube's player is given up when it has not answered in twenty
+seconds (a blocked script says nothing), and "Try again" makes a new one. Where
+the worklet that moves the key does not come, the song sounds on as it is, and
+the next press asks for it again. The browser's database is given fifteen
+seconds to answer, and is opened again when the browser has shut it; what the
+page is writing as it is left is taken back and written when the page is shown
+again, since in Safari the next page would otherwise wait for it without an
+end. A video that its owner lets nobody show elsewhere has YouTube's search for
+another upload of the song beside it. Sound that the device takes away, as for
+a phone call, pauses the song where it was. What is in the storage and cannot
+be read is put aside under another name before anything is written.
 
 ## Where it all comes from
 
@@ -457,7 +470,9 @@ in as an older browser has it (`send`), the editor's undoing (`undo`), what
 may go wrong (`safe`: two tabs, no room, a store that cannot be read, no
 connection, a player that never answers, answers that come late, the sound
 taken away), several files, links, the order, the help and what is kept
-(`ways`), and the guests' phones, with a relay on this machine (`guests`);
+(`ways`), the guests' phones, with a relay on this machine (`guests`), and
+the faults found in January 2027, each met the way it was found (`mended`, and
+`mended-files` for those of music files);
 `about-sizes` and `tonight-sizes` are
 the same at the nine window sizes. It takes ten minutes or more in one
 browser, and a section at a time can be run by name, in several browsers at
@@ -539,7 +554,10 @@ the way past it, a line gone to, the bar and its tip, lines repeated, a link
 packed and read there and one that was packed elsewhere, tonight's list, and
 the worklet that moves the key, given a tone and rendered to memory. `file`
 is a music file, from the reading of it to the saving of its music without
-the singer. A scripted call counts as a press in that engine, which has no
+the singer; `guests` a guest's phone at a page, both in that engine; and
+`mended` a page left by a link while it keeps a music file, which that engine
+keeps with what it was writing, and a time written in the editor. A scripted
+call counts as a press in that engine, which has no
 switch for silence, so the test first shuts the page's way out for sound; no
 sound is made. `real`, by name only, runs the two real models there (Demucs
 on the graphics processor, on the Mac it was tried on).

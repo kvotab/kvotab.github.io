@@ -69,6 +69,15 @@ check('the last guess names no performer', M.guessSong('The Larks - Morning Trai
 check('Swedish letters are kept as written', first('Trastarna - Sång till våren (Officiell video)', 'Trastarna'), { artist: 'Trastarna', track: 'Sång till våren' });
 check('a title of junk alone gives a guess of nothing', M.guessSong('(Official Video)', ''), []);
 check('a hyphen inside a word splits nothing', first('The Jay-Birds - Up-Town (Audio)', 'x'), { artist: 'The Jay-Birds', track: 'Up-Town' });
+// Names as they stand in the titles of music videos from Korea and Japan, and what must not be taken for them.
+const abroad = { artist: 'Larks', track: 'Morning Train' };
+check('“MV” and “M/V” say what the video is, in brackets or not', ["Larks - Morning Train MV", "Larks - Morning Train M/V", "Larks - Morning Train (MV)", "Larks - Morning Train [M/V]", "Larks - Morning Train Official MV", "[MV] Larks - Morning Train", "[MV] Larks _ Morning Train"].map((x) => first(x, 'A Label')), Array(7).fill(abroad));
+check('a song’s name in single marks is its name', ["Larks 'Morning Train' MV", "Larks 'Morning Train' Official MV", "Larks \u2018Morning Train\u2019 M/V"].map((x) => first(x, 'A Label')), Array(3).fill(abroad));
+check('an apostrophe is none of them', ["Larks - Don't Say 'No' Again", "The Larks - Rock 'n' Roll Train", "The Birds' Nest - Singin' and Swingin' Along"].map((x) => first(x, 'A Label')),
+  [{ artist: 'Larks', track: "Don't Say 'No' Again" }, { artist: 'The Larks', track: "Rock 'n' Roll Train" }, { artist: "The Birds' Nest", track: "Singin' and Swingin' Along" }]);
+check('a performer named twice, in Latin letters and in others, is asked for by the first', ['Larks (\uc885\ub2ec\uc0c8) - Morning Train', "Larks \uc885\ub2ec\uc0c8 'Morning Train' MV", 'Larks - Morning Train (\uc544\uce68 \uae30\ucc28)'].map((x) => first(x, 'A Label')), Array(3).fill(abroad));
+check('one named only in other letters keeps them, and so does a bracket that says more', [first('\u0416\u0430\u0432\u043e\u0440\u043e\u043d\u043e\u043a - \u0423\u0442\u0440\u043e', 'x'), first('Larks (and the Wrens) - Morning Train', 'x')],
+  [{ artist: '\u0416\u0430\u0432\u043e\u0440\u043e\u043d\u043e\u043a', track: '\u0423\u0442\u0440\u043e' }, { artist: 'Larks (and the Wrens)', track: 'Morning Train' }]);
 check('what is asked of the database: the name and performer, then freely',
   M.lyricQueries(M.guessSong('The Larks - Morning Train (Official Video)', 'Sing Along Co'), 'x'),
   [{ track_name: 'Morning Train', artist_name: 'The Larks' }, { q: 'The Larks Morning Train' }, { track_name: 'The Larks', artist_name: 'Morning Train' }]);
@@ -348,6 +357,9 @@ check('no rows, no stretches', [M.stretches([], 3), M.stretches(null, 3)], [[], 
   check('lines sung over and over are played until a moment after the last word of the last of them, but not into the next line: not when it begins sooner than that, nor when it begins as that word ends',
     [to(2, 60), to(0, 60), to(1, 60)], [9.4, 3.15, 6]);
   check('and never to the song’s very end, as far as that is known', [to(4, 60), to(4, 23.1), to(4, 0), to(4, NaN), to(2, 23.1)], [23.4, 22.7, 23.4, 23.4, 9.4]);
+  check('a line that begins when the song is over, or as it ends, is not repeated, and neither is a silence; where the length is not known every line may be',
+    [some.map((r, i) => M.canRepeat(some, i, 60)), some.map((r, i) => M.canRepeat(some, i, 15)), [20.4, 20.6].map((dur) => M.canRepeat(some, 4, dur)), [0, NaN].map((dur) => M.canRepeat(some, 4, dur)), M.canRepeat(some, 5, 60), M.canRepeat(some, -1, 60)],
+    [[true, true, true, false, true], [true, true, true, false, false], [false, true], [true, true], false, false]);
 }
 
 // ── a song, kept and filed ─────────────────────────────────────────────────
@@ -481,6 +493,20 @@ check('MP3: an ID3v2.4 tag (UTF-8, lengths of seven bits a byte) and an ID3v2.2 
   [M.audioTags(id3(4, [frame4('TIT2', bytesOf(3, u8(NAME))), frame4('COMM', bytesOf(3, u8('x'.repeat(300)))), frame4('TPE1', bytesOf(3, u8(BAND), 0))])),
     M.audioTags(id3(2, [frame2('TT2', bytesOf(0, 'Morning Train')), frame2('TP1', bytesOf(0, 'The Larks'))]))],
   [{ title: NAME, artist: BAND }, { title: 'Morning Train', artist: 'The Larks' }]);
+// A tag as other programs write it: a nought after every 255 (for the whole tag, or frame by frame), a longer head, and what a frame may have before its text.
+{
+  const noughts = (b) => bytesOf(...[...b].map((x, i, a) => (x === 0xff && (i + 1 === a.length || a[i + 1] >= 0xe0 || a[i + 1] === 0) ? [0xff, 0] : [x])));
+  const tag = (ver, flags, body) => bytesOf('ID3', ver, 0, flags, safe32(body.length), body, 0xff, 0xfb, 0x90, 0x00);
+  const wide = (s) => bytesOf(1, 0xff, 0xfe, u16(s, true)), latin = (s) => bytesOf(0, s);
+  const frame = (ver, id, how, body, size) => bytesOf(id, (ver === 4 ? safe32 : be32)(size || body.length), 0, how, body);
+  const pair = (ver, how, dress) => bytesOf(frame(ver, 'TIT2', how, dress(wide(NAME))), frame(ver, 'TPE1', how, dress(wide(BAND))));
+  const want = { title: NAME, artist: BAND };
+  check('MP3: a tag written so that no part of it can be taken for sound, as a whole in 2.3 and frame by frame in 2.4, or said to be so for all of it', [M.audioTags(tag(3, 0x80, noughts(pair(3, 0, (x) => x)))), M.audioTags(tag(4, 0, pair(4, 0x02, noughts))), M.audioTags(tag(4, 0x80, pair(4, 0x02, noughts)))], [want, want, want]);
+  check('MP3: a tag with more of a head than the usual', [M.audioTags(tag(3, 0x40, bytesOf(be32(6), 0, 0, be32(0), pair(3, 0, (x) => x)))), M.audioTags(tag(4, 0x40, bytesOf(safe32(6), 1, 0, pair(4, 0, (x) => x))))], [want, want]);
+  check('MP3: frames with something before their text: how long it is, and what group it is of', [M.audioTags(tag(4, 0, pair(4, 0x01, (x) => bytesOf(safe32(x.length), x)))), M.audioTags(tag(4, 0, pair(4, 0x41, (x) => bytesOf(7, safe32(x.length), x)))), M.audioTags(tag(3, 0, pair(3, 0x20, (x) => bytesOf(7, x))))], [want, want, want]);
+  check('MP3: a frame that is pressed together, or in cipher, is not read as text, and the next one is', [0x08, 0x04].map((how) => M.audioTags(tag(4, 0, bytesOf(frame(4, 'TIT2', how, latin('x\u009cK')), frame(4, 'TPE1', 0, latin('The Larks')))))).concat([0x80, 0x40].map((how) => M.audioTags(tag(3, 0, bytesOf(frame(3, 'TIT2', how, latin('x\u009cK')), frame(3, 'TPE1', 0, latin('The Larks'))))))), Array(4).fill({ title: '', artist: 'The Larks' }));
+  check('MP3: a name with a stroke in it is one name', ['AB/CD', 'The Larks/The Wrens', 'The Larks / The Wrens'].map((by) => M.audioTags(tag(3, 0, frame(3, 'TPE1', 0, latin(by)))).artist), ['AB/CD', 'The Larks', 'The Larks']);
+}
 check('MP3: of several performers the first; UTF-16 without a mark; a tag with only a title',
   [M.audioTags(id3(3, [frame3('TPE1', bytesOf(0, 'The Larks/The Wrens')), frame3('TIT2', bytesOf(2, u16('Duet', false)))])), M.audioTags(id3(3, [frame3('TIT2', bytesOf(0, 'Alone'))]))],
   [{ title: 'Duet', artist: 'The Larks' }, { title: 'Alone', artist: '' }]);

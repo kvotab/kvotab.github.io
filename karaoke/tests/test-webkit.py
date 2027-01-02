@@ -3,7 +3,7 @@
 
 A page in Safari's engine is a WKWebView: the program of the drawing game's
 tests (cyklar/tests/webkit-phone.swift, built here with swiftc), a window off
-every screen that does what it is told over its pipes. Four sections:
+every screen that does what it is told over its pipes. Five sections:
 
 song     A video's song on a phone's screen, with test-ui.py's stand-ins for
          YouTube's player and the lyrics database: its words found and
@@ -30,6 +30,13 @@ guests   A guest's phone in Safari's engine at a page in Safari's engine: the
          room opened, the phone in by its code, a song put on the list and
          taken back, the page of the phone within its screen; and the
          words' undoing. The relay is run on this machine (node). Run by
+         default.
+
+mended   Two faults of January 2027 that are Safari's in particular: the
+         page left by a link while it keeps a music file (Safari keeps a
+         page that is left, and what it was writing with it, and the next
+         page then got no answer from the database), and come back to; and
+         the keyboard after a time is written in the editor. Run by
          default.
 
 real     The voice told from the music by the real thing, in Safari's
@@ -501,6 +508,58 @@ async def guests():
 
 # ── The voice told from the music by the real thing, in Safari's engine ─────
 
+# ── Two faults that were Safari's in particular ─────────────────────────────
+
+# What the page writes of a music file is under way until the page goes, once: as where the disk is slow, or the file long.
+SLOW_PUT = """{ let once = false; const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) {
+  const r = put.apply(this, a), store = this;
+  if (store.name === 'audio' && !once) { once = true; window.__writing = true; (function more() { try { store.get('nothing').onsuccess = more; } catch (e) { window.__writing = false; } })(); }
+  return r; }; }
+addEventListener('pagehide', (e) => { sessionStorage.setItem('left', JSON.stringify([e.persisted, window.__writing === true])); });
+return "1";"""
+# Another page asks the same database for something: what it is told, or nothing in five seconds.
+ASKED = """Promise.race([new Promise((r) => setTimeout(() => r('no answer'), 5000)), new Promise((done) => {
+  const q = indexedDB.open('karaoke', 1); q.onerror = () => done('error');
+  q.onsuccess = () => { const t = q.result.transaction(['audio', 'meta'], 'readwrite').objectStore('meta').getAllKeys(); t.onsuccess = () => done(t.result.length); t.onerror = () => done('error'); }; })])"""
+
+
+async def mended():
+    w = None
+    try:
+        w = await Webkit.open(build(), T.URL, '1100x800', 'safari left')
+        await stand_ins(w)
+        await w.run(SLOW_PUT)
+        await w.js(OPEN + '(' + WAV + f"('The Larks - Morning Train.wav', 5, [[{T.MUSIC_HZ}, 0.25]]))")
+        await w.until("window.__writing === true", 20)
+        await w.run(f"setTimeout(() => {{ location.href = '{T.URL}?next'; }}, 20); return '1';")
+        await w.until("location.search === '?next' && document.readyState === 'complete' && typeof KA === 'object'", 20)
+        check('the page left by a link while it keeps a music file: Safari keeps it, and the next page has its answer from the database all the same', [await w.js("JSON.parse(sessionStorage.getItem('left'))"), await w.js(ASKED, 20)], [[True, True], 0])
+        await w.js("(setTimeout(() => history.back(), 20), 1)")
+        await w.until("location.search === '' && !!window.__quiet", 15)
+        check('back at the first, which was kept as it stood: the file is written after all', [await w.until("KA.inspect().kept.length === 1 && KA.inspect().kept[0].file > 0", 10), (await w.state())['view'], await w.js(ASKED, 20)], [True, 'stage', 1])
+        await silent(w)
+        await w.ended('a page left and come back to')
+        await w.quit()
+
+        w = await Webkit.open(build(), T.URL, '1100x800', 'safari editor')
+        await stand_ins(w)
+        await w.js("(localStorage.setItem('karaoke.v2', " + json.dumps(json.dumps({'old': True, 'songs': [T.a_file_song('file-0123456789abcdef')]})) + "), window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage, key: 'karaoke.v2', newValue: localStorage.getItem('karaoke.v2') })), 1)")
+        await w.until("!!document.querySelector('#ka-minelist .ka-song-go')", 5)
+        await w.click('#ka-minelist .ka-song-go')
+        await w.until("KA.inspect().view === 'stage' && KA.inspect().words === 'ok'", 8)
+        await w.click('#ka-editbtn')
+        # written as with the keys (the field tells of it as it is left), and the keyboard goes on to the words beside it
+        goes = """((n, time, to) => { const field = (k, c) => document.querySelector(`#ka-rows .ka-row:nth-child(${k}) ${c}`), a = field(n, '.ka-row-t'), b = field(to, '.ka-row-text'), says = b.value;
+          a.focus(); a.select(); document.execCommand('insertText', false, time); b.focus();
+          const on = document.activeElement; return [on === b && b.isConnected, on.value === says, [...document.querySelectorAll('.ka-row-text')].map((e) => e.value).join() === KA.song().lines.map((l) => l.text).join()]; })"""
+        check('a time written in the editor, and on to the words of the same line: the keyboard is there', [await w.js(goes + "(2, '0:08.2', 2)"), await w.js("KA.song().lines[1].t")], [[True, True, True], 8.2])
+        check('and where the line goes to another place by it, whether its own words are gone on to or another line’s', [await w.js(goes + "(2, '0:12', 2)"), await w.js(goes + "(1, '0:13', 4)")], [[True, True, True], [True, True, True]])
+        await w.ended('the editor')
+    finally:
+        if w:
+            await w.quit()
+
+
 async def real():
     w = None
     try:
@@ -557,10 +616,10 @@ async def real():
 
 
 async def main():
-    which = sys.argv[1:] or ['song', 'file', 'guests']
+    which = sys.argv[1:] or ['song', 'file', 'guests', 'mended']
     for name in which:
-        if name not in ('song', 'file', 'guests', 'real'):
-            sys.exit(f'no section {name}: song, file, guests, real')
+        if name not in ('song', 'file', 'guests', 'mended', 'real'):
+            sys.exit(f'no section {name}: song, file, guests, mended, real')
     for name in which:
         print(f'\n== {name}')
         try:

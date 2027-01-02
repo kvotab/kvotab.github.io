@@ -61,7 +61,7 @@ const KA = (() => {
   // The guests' phones: the connection and the square code are the party games', fetched when somebody asks for them, and
   // the pages that the relay takes (RELAY_PAGES in cyklar-net.js; tests/test-room.mjs sees that the two say the same).
   const RELAY_PAGES = ['https://kvotab.se'];
-  const ROOM_SCRIPTS = ['./cyklar/js/cyklar-net.js?v=20261220', './cyklar/js/cyklar-qr.js?v=20261208'];
+  const ROOM_SCRIPTS = ['./cyklar/js/cyklar-net.js?v=20270102', './cyklar/js/cyklar-qr.js?v=20261208'];
   const ROOM_KEPT = 'karaoke.room';       // in the tab's own storage: the room, for the page loaded anew
   const VOICE_CACHE = 'karaoke-split-1';  // where the worker keeps the models it has fetched
 
@@ -70,6 +70,8 @@ const KA = (() => {
   const MAX_SECS = 20 * 60;           // a file longer than this is no song for this page
   const MAX_BYTES = 400e6;
   const DB = 'karaoke';
+  const ANSWER_SECS = 15;             // so long the browser's database is given to answer
+  const PEACE_MS = 30000;             // and is then not asked for so long; twice as long after the next time
   const KEEP_BYTES = 600e6;           // the sound kept in the browser, in all: beyond it the songs sung longest ago lose theirs
   // What tells the singer from the music: the worker, and the files it fetches, each with the bytes it must
   // have (a file that has others is not used). ONNX Runtime Web from its npm package, as jsDelivr serves it;
@@ -96,7 +98,7 @@ const KA = (() => {
   };
   const MODELS = { spleeter: 'Spleeter', demucs: 'Demucs' };
 
-  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, split: null, splitFiles: null, demucsFiles: null, splitWorker: '', splitEngine: '', splitWait: 0, shiftWorklet: '', shiftMs: 0, readyMs: 0, keepBytes: 0, maxSecs: 0, maxBytes: 0, missed: [] };
+  const test = { YT: null, fetch: null, onSave: null, blockMs: 0, lengthMs: 0, split: null, splitFiles: null, demucsFiles: null, splitWorker: '', splitEngine: '', splitWait: 0, shiftWorklet: '', shiftMs: 0, readyMs: 0, secondMs: 0, toldMs: 0, keepBytes: 0, maxSecs: 0, maxBytes: 0, missed: [] };
 
   const WORDS = {
     en: {
@@ -117,7 +119,7 @@ const KA = (() => {
       saveLink: 'A link to it', saveLinkHint: 'Whoever opens it gets the video with these words: to send to somebody to sing with', linkCopied: 'The link is copied: paste it in a message. Whoever opens it gets the video with these words.', linkHere: 'The browser did not let the page copy it. Here is the link:',
       linkBroken: 'The link is not whole: something of it was lost on the way, and the words with it. The video is in the field here; for the words, ask for the link again.',
       linkOld: 'This browser is too old to read the words in the link: open it in a newer one to get them. The video is in the field here.',
-      linkAsk: 'Other words to {name}', linkText: 'The song is in your list with other words than the link has. Take the link’s in their place?', linkYes: 'Take the link’s', linkNo: 'Keep mine', wordsLink: 'Words from a link',
+      linkAsk: 'Other words to {name}', linkText: 'The song is in your list with other words than the link has. Take the link’s in their place?', linkYes: 'Take the link’s', linkNo: 'Keep mine', linkLost: 'The link’s words could not be fetched. Yours are as they were: open the link again to try once more.', wordsLink: 'Words from a link',
       openMusic: 'Open a music file…',
       openMusicHint: 'A file of your own (MP3, M4A, FLAC, WAV…) plays here, and its singer can be turned down. Several can be opened at once. They stay in this browser.',
       creditFiles: 'A music file you open is sent nowhere.',
@@ -126,7 +128,9 @@ const KA = (() => {
       fileTooLong: 'That file is longer than {m} minutes: too long for a song here.',
       fileTooBig: 'That file is too big for this page.',
       failedFile: 'This file cannot be played by this browser.',
-      failedKept: 'The music of this song is not kept in this browser any more. Open its file again: {name}',
+      failedKept: 'The music of this song is not kept in this browser. Open its file again: {name}',
+      failedSilent: 'This browser’s storage, where the music is kept, gives no answer. Closing the browser and opening it again puts that right. Or open the song’s file: {name}',
+      notKept: 'The browser does not keep this music (there may be no room for it): next time the song asks for its file.', voiceNotKept: 'The browser does not keep the singer’s voice (there may be no room for it): next time it has to be told from the music again.',
       failedKeptNoName: 'The music of this song is not in this browser. Open its file.',
       failedSound: 'This browser lets the page play no sound.',
       wordsNoneFile: 'No words were found for this song.',
@@ -173,6 +177,7 @@ const KA = (() => {
       keyGroup: 'The key', keyVal: 'Key {k}', keyDown: 'Lower by a semitone', keyUp: 'Higher by a semitone', keyOwn: 'Back to the song’s own key',
       tempoGroup: 'The tempo', tempoVal: 'Tempo {p} %', tempoDown: 'Slower', tempoUp: 'Faster', tempoOwn: 'Back to the song’s own tempo',
       tuneNone: 'This browser cannot change the key or the tempo of a music file.',
+      tuneLost: 'The key and the tempo could not be changed: a part of the page did not come. Press again to try once more.',
       shiftGroup: 'When the words come', sooner: 'The words sooner', later: 'The words later', shiftVal: 'Words {s} s',
       syncNow: 'First line now', syncTitle: 'Press as the first line is sung: all the words move to fit',
       syncDone: 'The words now start at {at}.', undo: 'Undo',
@@ -183,6 +188,7 @@ const KA = (() => {
       looking: 'Looking for the words…',
       wordsNone: 'No words were found for this video.',
       wordsFailed: 'The words could not be fetched: the lyrics database did not answer.',
+      wordsNoName: 'The words could not be looked for: YouTube did not say what the video is called.',
       wordsPlain: 'The words are here, but nothing says when each line is sung.',
       findWords: 'Search for the words', ownWords: 'Write your own', tryAgain: 'Try again', timeThem: 'Time the lines',
       wordsBy: 'Words: {track} · {artist}, from LRCLIB', wordsByNoArtist: 'Words: {track}, from LRCLIB', wordsByWord: ', timed word by word', wordsChanged: '(changed by you)', wordsOwn: 'Your own words', otherWords: 'Other words…',
@@ -196,7 +202,7 @@ const KA = (() => {
       skip: 'Skip to the singing', roll: 'Roll with the song',
       repeatFrom: 'Repeat from here', repeatTo: 'Repeat to here', repeatStop: 'Stop repeating',
       repeatFromTitle: 'Some lines over and over: from the one that is sung now', repeatToTitle: 'To the line that is sung now',
-      blocked: 'Press play to start.',
+      blocked: 'Press play to start.', blockedThere: 'Press the video itself to start it.',
       failed: 'This video cannot be played here.',
       failedEmbed: 'This video cannot be played here: its owner does not let it play outside YouTube. Another upload of the song may work.',
       failedGone: 'This video is not there: it may be private, or removed.',
@@ -206,7 +212,7 @@ const KA = (() => {
       editTitle: 'The words', songName: 'Song', songBy: 'By',
       tap: 'Time the lines', tapStop: 'Done timing',
       tapNote: 'The song plays. Press Space, or the button, the moment each line begins. Backspace goes back a line, Esc ends.',
-      tapNow: 'Now', tapEnd: 'Every line has its time.',
+      tapNow: 'Now',
       newWords: 'New words…', findOther: 'Find the words…', original: 'The original words',
       save: 'Save or send…', saveSong: 'The song', saveSongHint: 'Video, words and times, to open here again (.json)', saveSongHintFile: 'Words and times, to open here again with the music file (.json)', saveLrc: 'The words', saveLrcHint: 'The words and their times, as other players read them (.lrc)',
       saveLrcw: 'The words, word by word', saveLrcwHint: 'With a time for each word too, for players that fill the words one by one (.lrc)',
@@ -233,7 +239,7 @@ const KA = (() => {
       otherUpload: 'Look for another upload',
       unsaved: 'What you do now is not kept: this browser has no room left for your songs, or keeps nothing for this page. Save them in a file before you close it.',
       offline: 'No connection to the internet. Music files kept here play as usual; videos, searches and new words have to wait.',
-      several: 'Reading file {i} of {n}…', severalDone: 'Music files put in “Your songs”: {n}.', severalBad: 'No music that this browser can play: {n}.', severalRoom: 'There was no room to keep the music of {n} of your songs: they ask for their file when they are picked.',
+      several: 'Reading file {i} of {n}…', severalDone: 'Music files put in “Your songs”: {n}.', severalBad: 'No music that this browser can play: {n}.', severalRoom: 'There was no room to keep the music of {n} of your songs: they ask for their file when they are picked.', textsBad: 'Not opened, since they hold no song of this page’s: {n}.',
       sort: 'Order', sortAt: 'Sung last first', sortName: 'By name', sortBy: 'By performer',
       undoEdit: 'Undo the last change', redoEdit: 'Do it again', undone: 'The change is undone.', redone: 'The change is made again.', tapBack: 'Back a line',
       phones: 'The guests’ phones…', phonesHint: 'Everybody puts songs on tonight’s list from a phone of their own.', joinHere: 'Join with a code',
@@ -314,7 +320,7 @@ const KA = (() => {
       saveLink: 'En länk till den', saveLinkHint: 'Den som öppnar länken får videon med den här texten: att skicka till någon att sjunga med', linkCopied: 'Länken är kopierad: klistra in den i ett meddelande. Den som öppnar den får videon med den här texten.', linkHere: 'Webbläsaren lät inte sidan kopiera den. Här är länken:',
       linkBroken: 'Länken är inte hel: något av den har försvunnit på vägen, och texten med det. Videon står i fältet här; be om länken igen för att få texten.',
       linkOld: 'Den här webbläsaren är för gammal för att läsa texten i länken: öppna den i en nyare för att få den. Videon står i fältet här.',
-      linkAsk: 'En annan text till {name}', linkText: 'Låten finns i din lista med en annan text än länkens. Ska länkens text ersätta den?', linkYes: 'Ta länkens', linkNo: 'Behåll min', wordsLink: 'Text från en länk',
+      linkAsk: 'En annan text till {name}', linkText: 'Låten finns i din lista med en annan text än länkens. Ska länkens text ersätta den?', linkYes: 'Ta länkens', linkNo: 'Behåll min', linkLost: 'Länkens text kunde inte hämtas. Din är som den var: öppna länken igen för att försöka på nytt.', wordsLink: 'Text från en länk',
       openMusic: 'Öppna en musikfil…',
       openMusicHint: 'En egen fil (MP3, M4A, FLAC, WAV…) spelas här, och sångaren kan sänkas. Flera kan öppnas på en gång. De stannar i den här webbläsaren.',
       creditFiles: 'En musikfil du öppnar skickas ingenstans.',
@@ -323,7 +329,9 @@ const KA = (() => {
       fileTooLong: 'Den filen är längre än {m} minuter: för lång för en låt här.',
       fileTooBig: 'Den filen är för stor för den här sidan.',
       failedFile: 'Den här filen kan inte spelas av den här webbläsaren.',
-      failedKept: 'Musiken till den här låten finns inte kvar i den här webbläsaren. Öppna filen igen: {name}',
+      failedKept: 'Musiken till den här låten finns inte i den här webbläsaren. Öppna filen igen: {name}',
+      failedSilent: 'Webbläsarens lagring, där musiken finns, svarar inte. Det brukar hjälpa att stänga webbläsaren och öppna den igen. Eller öppna låtens fil: {name}',
+      notKept: 'Webbläsaren sparar inte den här musiken (kanske saknas plats): nästa gång ber låten om sin fil.', voiceNotKept: 'Webbläsaren sparar inte sångrösten (kanske saknas plats): nästa gång måste den skiljas från musiken igen.',
       failedKeptNoName: 'Musiken till den här låten finns inte i den här webbläsaren. Öppna dess fil.',
       failedSound: 'Den här webbläsaren låter inte sidan spela något ljud.',
       wordsNoneFile: 'Ingen text hittades för den här låten.',
@@ -370,6 +378,7 @@ const KA = (() => {
       keyGroup: 'Tonarten', keyVal: 'Tonart {k}', keyDown: 'Ett halvt tonsteg lägre', keyUp: 'Ett halvt tonsteg högre', keyOwn: 'Tillbaka till låtens egen tonart',
       tempoGroup: 'Tempot', tempoVal: 'Tempo {p} %', tempoDown: 'Långsammare', tempoUp: 'Snabbare', tempoOwn: 'Tillbaka till låtens eget tempo',
       tuneNone: 'Den här webbläsaren kan inte ändra tonarten eller tempot i en musikfil.',
+      tuneLost: 'Tonarten och tempot gick inte att ändra: en del av sidan kom inte fram. Tryck igen för att försöka på nytt.',
       shiftGroup: 'När texten kommer', sooner: 'Texten tidigare', later: 'Texten senare', shiftVal: 'Text {s} s',
       syncNow: 'Första raden nu', syncTitle: 'Tryck när första raden sjungs: hela texten flyttas så att den stämmer',
       syncDone: 'Texten börjar nu vid {at}.', undo: 'Ångra',
@@ -380,6 +389,7 @@ const KA = (() => {
       looking: 'Letar efter texten…',
       wordsNone: 'Ingen text hittades för den här videon.',
       wordsFailed: 'Texten kunde inte hämtas: textdatabasen svarade inte.',
+      wordsNoName: 'Texten gick inte att leta efter: YouTube sade inte vad videon heter.',
       wordsPlain: 'Texten finns, men inget säger när varje rad sjungs.',
       findWords: 'Sök efter texten', ownWords: 'Skriv din egen', tryAgain: 'Försök igen', timeThem: 'Tidsätt raderna',
       wordsBy: 'Text: {track} · {artist}, från LRCLIB', wordsByNoArtist: 'Text: {track}, från LRCLIB', wordsByWord: ', tidsatt ord för ord', wordsChanged: '(ändrad av dig)', wordsOwn: 'Din egen text', otherWords: 'En annan text…',
@@ -393,7 +403,7 @@ const KA = (() => {
       skip: 'Hoppa till sången', roll: 'Rulla med låten',
       repeatFrom: 'Repetera härifrån', repeatTo: 'Repetera hit', repeatStop: 'Sluta repetera',
       repeatFromTitle: 'Några rader om och om igen: från den som sjungs nu', repeatToTitle: 'Till raden som sjungs nu',
-      blocked: 'Tryck på spela för att börja.',
+      blocked: 'Tryck på spela för att börja.', blockedThere: 'Tryck på själva videon för att starta den.',
       failed: 'Den här videon kan inte spelas här.',
       failedEmbed: 'Den här videon kan inte spelas här: dess ägare låter den inte spelas utanför YouTube. En annan uppladdning av låten kan fungera.',
       failedGone: 'Den här videon finns inte: den kan vara privat eller borttagen.',
@@ -403,7 +413,7 @@ const KA = (() => {
       editTitle: 'Texten', songName: 'Låt', songBy: 'Av',
       tap: 'Tidsätt raderna', tapStop: 'Klar med tiderna',
       tapNote: 'Låten spelas. Tryck på mellanslag, eller på knappen, i samma stund som varje rad börjar. Backsteg går tillbaka en rad, Esc avslutar.',
-      tapNow: 'Nu', tapEnd: 'Varje rad har sin tid.',
+      tapNow: 'Nu',
       newWords: 'Ny text…', findOther: 'Hitta texten…', original: 'Originaltexten',
       save: 'Spara eller skicka…', saveSong: 'Låten', saveSongHint: 'Video, text och tider, att öppna här igen (.json)', saveSongHintFile: 'Text och tider, att öppna här igen med musikfilen (.json)', saveLrc: 'Texten', saveLrcHint: 'Texten och dess tider, så som andra spelare läser dem (.lrc)',
       saveLrcw: 'Texten, ord för ord', saveLrcwHint: 'Med en tid för varje ord också, för spelare som fyller orden ett i taget (.lrc)',
@@ -430,7 +440,7 @@ const KA = (() => {
       otherUpload: 'Leta efter en annan uppladdning',
       unsaved: 'Det du gör nu sparas inte: webbläsaren har inte plats för fler låtar, eller sparar inget åt den här sidan. Spara dem i en fil innan du stänger den.',
       offline: 'Ingen anslutning till internet. Musikfiler som finns här spelas som vanligt; videor, sökningar och nya texter får vänta.',
-      several: 'Läser fil {i} av {n}…', severalDone: 'Musikfiler som lagts bland ”Dina låtar”: {n}.', severalBad: 'Ingen musik som webbläsaren kan spela: {n}.', severalRoom: 'Musiken till {n} av dina låtar fick inte plats: de ber om sin fil när de väljs.',
+      several: 'Läser fil {i} av {n}…', severalDone: 'Musikfiler som lagts bland ”Dina låtar”: {n}.', severalBad: 'Ingen musik som webbläsaren kan spela: {n}.', severalRoom: 'Musiken till {n} av dina låtar fick inte plats: de ber om sin fil när de väljs.', textsBad: 'Inte öppnade, eftersom de inte innehåller någon låt från den här sidan: {n}.',
       sort: 'Ordning', sortAt: 'Senast sjungna först', sortName: 'Efter namn', sortBy: 'Efter artist',
       undoEdit: 'Ångra den senaste ändringen', redoEdit: 'Gör om den', undone: 'Ändringen är ångrad.', redone: 'Ändringen är gjord igen.', tapBack: 'Tillbaka en rad',
       phones: 'Gästernas telefoner…', phonesHint: 'Var och en sätter upp låtar på kvällens lista från sin egen telefon.', joinHere: 'Gå med med en kod',
@@ -504,7 +514,7 @@ const KA = (() => {
     rows: [],             // its lines as they are sung (KA_MODEL.compile)
     words: 'none',        // 'looking' | 'ok' | 'plain' (words with no times) | 'none' | 'failed'
     play: 'idle',         // 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'blocked' | 'failed'
-    fail: 0,              // why a video failed: YouTube's number, or -1 for a player that did not load
+    fail: 0,              // why a video failed: YouTube's number, or -1 for a player that did not load; of a music file, -2 to -5 (renderWords)
     edit: false, tap: false, tapAt: -1, tapLast: -1, tapFrom: 0, sel: -1,
     found: [],            // the database's answers at the last lookup
     auto: [],             // those of the page's own lookup for this song (found may be a search's, in "Other words")
@@ -519,6 +529,7 @@ const KA = (() => {
     query: '', busy: false, note: '',
     flash: '',            // said for a moment where the song's name stands
     unsaved: false,       // the browser did not take what was last to be kept
+    told: '',             // what there is to say over the show for a while: of a file opened meanwhile, of what did not come
     offline: false, hushed: '',      // no connection; and what the page had to say of either that somebody has shut
   };
   const view = { focus: -2, state: '', count: -1, fillRow: -1, fillTo: 0, lineEls: [], wordEls: [], clock: '', dur: '', seekHeld: false, seekAt: 0, editRow: -1, wait: 0, mapFor: -1, shape: '' };
@@ -653,15 +664,23 @@ const KA = (() => {
   }
   // What concerns the whole page: a row under the bar, until it is over or somebody shuts it.
   function renderNotice() {
-    const what = st.unsaved ? 'unsaved' : st.offline ? 'offline' : '';
-    const on = !!what && st.hushed !== what;
+    const what = st.told ? 'told' : st.unsaved ? 'unsaved' : st.offline ? 'offline' : '';
+    const on = !!what && st.hushed !== what, text = !on ? '' : st.told || t(what);
     const box = byId('ka-notice');
-    if (box.hidden === !on && (!on || box.dataset.what === what && byId('ka-notice-text').textContent === t(what))) return;
+    if (box.hidden === !on && (!on || box.dataset.what === what && byId('ka-notice-text').textContent === text)) return;
     box.hidden = !on;
     box.dataset.what = what;
-    byId('ka-notice-text').textContent = on ? t(what) : '';
+    byId('ka-notice-text').textContent = text;
     byId('ka-notice-do').hidden = what !== 'unsaved' || !store.songs.length;
     centre();
+  }
+  // What a song that is on has to say of itself, or of a file somebody has opened meanwhile: in the same row, for as long as
+  // it takes to read it. (The bar's own place for such things is not there in a narrow window.)
+  function sayOver(s) {
+    clearTimeout(sayOver.timer);
+    st.told = s;
+    renderNotice();
+    if (s) sayOver.timer = setTimeout(() => sayOver(''), test.toldMs || 20000);
   }
   function online(on) {
     st.offline = !on;
@@ -727,17 +746,18 @@ const KA = (() => {
   // or else from the player, which knows them once it has the video (a few
   // seconds at the most).
   async function videoMeta(v) {
+    let lost = false;
     try {
       const o = await getJson(query(OEMBED, { format: 'json', url: YT_WATCH + v }));
       if (o && o.title) return { title: String(o.title), author: String(o.author_name || '') };
-    } catch (e) { /* the player may know */ }
+    } catch (e) { lost = !/^HTTP 4/.test(String(e && e.message)); }      // the player may know
     return new Promise((done) => {
       const end = performance.now() + PLAYER_MS;
       (function look() {
         let d = null;
         try { d = tube.v === v && tube.player && tube.player.getVideoData ? tube.player.getVideoData() : null; } catch (e) { d = null; }
         if (d && d.title && d.video_id === v) done({ title: String(d.title), author: String(d.author || '') });
-        else if (performance.now() >= end || tube.v !== v) done({ title: '', author: '' });     // nobody knows, or another video is on
+        else if (performance.now() >= end || tube.v !== v) done({ title: '', author: '', lost });     // nobody knows (lost: or YouTube was not reached), or another video is on
         else setTimeout(look, 150);
       })();
     });
@@ -773,6 +793,7 @@ const KA = (() => {
     resume: false,        // paused because a dialog came over it: to play on when that is gone
     pending: null,        // a video to hand over once no dialog is in the way
     blockTimer: 0,
+    pressed: false,       // asked to play by this page's own button
     rate: 1,              // how fast it plays, as it tells it itself
     asked: null,          // where it was asked to be, {to, from, at}, until it tells that it is there; from: the places it may still tell
     handed: 0,            // when it was handed its video
@@ -853,6 +874,7 @@ const KA = (() => {
       tube.asked = { to: Math.max(0, at || 0), from: null, at: Infinity };
       tube.handed = Infinity;
       tube.resume = false;
+      tube.pressed = false;
       clearTimeout(tube.blockTimer);
       st.fail = 0;
       setPlay(play ? 'loading' : 'idle');
@@ -871,19 +893,26 @@ const KA = (() => {
         if (!play) { tube.player.cueVideoById(what); tube.setPace(); return; }
         tube.player.loadVideoById(what);
         tube.setPace();
-        tube.blockTimer = setTimeout(() => {
-          // neither started nor refused aloud: a browser that wants a press first
-          const s = tube.player.getPlayerState ? tube.player.getPlayerState() : null;
-          if (tube.v === v && st.play === 'loading' && (s === -1 || s === 5)) setPlay('blocked');
-        }, test.blockMs || BLOCK_MS);
+        tube.watch();
       };
       tube.ensure().then(hand, () => { if (tube.v === v) { st.fail = -1; setPlay('failed'); } });
     },
     play() {
       if (!tube.live()) { if (st.play === 'failed' && st.fail === -1 && st.song) tube.load(vidNow(), 0, true); return; }
       if (st.play === 'ended') tube.go(0);
-      if (st.play === 'blocked' || st.play === 'idle' || st.play === 'ended') setPlay('loading');
+      if (st.play === 'blocked' || st.play === 'idle' || st.play === 'ended') { tube.pressed = true; setPlay('loading'); }
+      if (st.play === 'loading') tube.watch();
       tube.player.playVideo();
+    },
+    // Asked to play and in a while neither started nor refused aloud: a browser that wants a press first, or, where this
+    // page's own button was pressed, one on the video itself.
+    watch() {
+      const v = tube.v;
+      clearTimeout(tube.blockTimer);
+      tube.blockTimer = setTimeout(() => {
+        const s = tube.player && tube.player.getPlayerState ? tube.player.getPlayerState() : null;
+        if (tube.v === v && st.play === 'loading' && [-1, 0, 2, 5].includes(s)) setPlay('blocked');
+      }, test.blockMs || BLOCK_MS);
     },
     pause() { if (tube.live()) tube.player.pauseVideo(); },
     seek(s) {
@@ -958,57 +987,120 @@ const KA = (() => {
   // many bytes each song has there and when it was last sung, so that the
   // oldest can go when there is more than KEEP_BYTES. A browser that keeps
   // nothing (a private window) plays the song all the same, this once.
+  //
+  // A page left by a link is kept by the browser as it stands, for the way back, and Safari keeps with it what it was
+  // writing, half done: whatever the next page asks of the same database then waits for that, for as long as the first
+  // is kept. So what is under way as the page goes is taken back, and is asked again should the page be shown once more.
+  // And no answer is waited for for ever, whatever may be behind it.
   const vault = {
     opening: null,
     kept: new Map(),      // song id -> {id, at, file, voice, pair}: the bytes kept of each
+    under: new Set(),     // what takes back each thing that is under way
+    away: null,           // while the page is gone: {back, come}, the promise that it is shown again and what keeps it
+    peace: 0,             // nothing is asked before this moment
+    deaf: 0,              // how many questions in a row have had no answer
+    // Something asked of the browser: {ok, value}, or {why}: 'left' (the page went), 'silent' (no answer), 'closed' (the
+    // browser has shut the database) or 'refused'. The seconds are counted one by one, so that those a device sleeps
+    // through are not among them. ask(end) begins it, and gives what undoes it.
+    answered(ask) {
+      return new Promise((done) => {
+        let undo = null, over = false, waited = 0, clock = 0;
+        const end = (did) => {
+          if (over) return;
+          over = true;
+          clearInterval(clock);
+          vault.under.delete(back);
+          if (did.ok) vault.deaf = 0;
+          done(did);
+        };
+        const give = (why) => { end({ ok: false, why }); try { if (undo) undo(); } catch (e) { /* it is over in the browser too */ } };
+        const back = () => give('left');
+        vault.under.add(back);
+        clock = setInterval(() => {
+          if (++waited < ANSWER_SECS) return;
+          vault.peace = Date.now() + PEACE_MS * Math.pow(2, Math.min(5, vault.deaf++));
+          give('silent');
+        }, test.secondMs || 1000);
+        undo = ask(end);
+      });
+    },
     open() {
       if (vault.opening) return vault.opening;
-      vault.opening = new Promise((done) => {
-        let req;
-        try { req = indexedDB.open(DB, 1); } catch (e) { done(null); return; }
+      const mine = vault.opening = vault.answered((end) => {
+        let req, late = false;
+        try { req = indexedDB.open(DB, 1); } catch (e) { end({ ok: false, why: 'refused' }); return null; }
         req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio');
-          if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+          try {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio');
+            if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+          } catch (e) { /* taken back before this was heard */ }
         };
-        req.onsuccess = () => done(req.result);
-        req.onerror = () => done(null);
-        req.onblocked = () => done(null);
+        req.onsuccess = () => {
+          const db = req.result;
+          if (late) { db.close(); return; }
+          db.onclose = () => { if (vault.opening === mine) vault.opening = null; };      // the browser has shut it itself
+          db.onversionchange = () => { db.close(); db.onclose(); };                      // another page wants it gone
+          end({ ok: true, value: db });
+        };
+        req.onerror = req.onblocked = () => end({ ok: false, why: 'refused' });
+        return () => { late = true; if (req.transaction) req.transaction.abort(); };
       });
-      return vault.opening;
+      mine.then((did) => { if (!did.ok && vault.opening === mine) vault.opening = null; });      // asked anew the next time
+      return mine;
     },
-    // One transaction: work(t, set) asks, and what set() was handed is the answer once all of it is done (null where it is not).
+    // One transaction: work(t, set) asks, and what set() was handed is the answer's value once all of it is done. Asked
+    // again when the page is back, and once more where the browser had shut the database, as it may while a device sleeps.
     async tx(stores, mode, work) {
-      const db = await vault.open();
-      if (!db) return null;
-      return new Promise((done) => {
-        let out = null, t;
-        try { t = db.transaction(stores, mode); } catch (e) { done(null); return; }
-        t.oncomplete = () => done(out);
-        t.onabort = () => done(null);
-        t.onerror = () => done(null);
-        try { work(t, (v) => { out = v; }); } catch (e) { try { t.abort(); } catch (x) { /* done with already */ } }
-      });
+      for (let anew = false; ;) {
+        while (vault.away) await vault.away.back;
+        if (Date.now() < vault.peace) return { ok: false, why: 'silent' };
+        const got = await vault.open();
+        if (got.why === 'left' || vault.away) continue;
+        if (!got.ok) return got;
+        const did = await vault.answered((end) => {
+          let value = null, t;
+          try { t = got.value.transaction(stores, mode); } catch (e) { end({ ok: false, why: 'closed' }); return null; }
+          t.oncomplete = () => end({ ok: true, value });
+          t.onabort = t.onerror = () => end({ ok: false, why: 'refused' });
+          try { work(t, (v) => { value = v; }); } catch (e) { try { t.abort(); } catch (x) { /* done with already */ } }
+          return () => t.abort();
+        });
+        if (did.why === 'left') continue;
+        if (did.why !== 'closed' || anew) return did;
+        anew = true;
+        vault.opening = null;
+      }
+    },
+    leave(e) {
+      if (!e.persisted || vault.away) return;      // one that is not kept stands in nobody's way
+      vault.away = {};
+      vault.away.back = new Promise((come) => { vault.away.come = come; });
+      for (const back of [...vault.under]) back();
+    },
+    back() {
+      const was = vault.away;
+      vault.away = null;
+      if (was) was.come();
     },
     async load() {
       const all = await vault.tx('meta', 'readonly', (t, set) => { const r = t.objectStore('meta').getAll(); r.onsuccess = () => set(r.result); });
-      vault.kept = new Map((all || []).filter((m) => m && M.FILE_ID.test(String(m.id))).map((m) => [m.id, m]));
+      if (all.ok) vault.kept = new Map((all.value || []).filter((m) => m && M.FILE_ID.test(String(m.id))).map((m) => [m.id, m]));
     },
     has(id) { const m = vault.kept.get(id); return !!(m && m.file > 0); },
     read(id, part) {
       return vault.tx('audio', 'readonly', (t, set) => { const r = t.objectStore('audio').get(id + '/' + part); r.onsuccess = () => set(r.result || null); });
     },
-    // part: 'file' {bytes, name}, 'voice' {l, r} (16 bits a sample, 44.1 kHz) or 'pair' {bytes, name}
+    // Whether it was. part: 'file' {bytes, name}, 'voice' {l, r} (16 bits a sample, 44.1 kHz) or 'pair' {bytes, name}
     async keep(id, part, value, bytes) {
       const m = Object.assign({ id, at: 0, file: 0, voice: 0, pair: 0 }, vault.kept.get(id));
       m[part] = bytes;
       m.at = Date.now();
-      const ok = await vault.tx(['audio', 'meta'], 'readwrite', (t, set) => {
+      const did = await vault.tx(['audio', 'meta'], 'readwrite', (t) => {
         t.objectStore('audio').put(value, id + '/' + part);
         t.objectStore('meta').put(m);
-        set(true);
       });
-      if (!ok) return false;
+      if (!did.ok) return false;
       vault.kept.set(id, m);
       await vault.trim(id);
       return true;
@@ -1047,7 +1139,10 @@ const KA = (() => {
     },
   };
 
-  // A music file's bytes as sound: two channels at 44.1 kHz, whatever the file has.
+  // A music file's bytes as sound: two channels at 44.1 kHz, whatever the file has. A film's sound has more of them, and its
+  // singer as a rule in the one in the middle: what each beyond the first two is for, the middle (c), the left (l), the
+  // right (r), or the lowest notes alone (-), which small loudspeakers do without.
+  const CHANNELS = { 3: 'c', 4: 'lr', 5: 'clr', 6: 'c-lr', 7: 'c-clr', 8: 'c-lrlr' };
   function decode(bytes) {
     const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     if (!OC) return Promise.reject(new Error('no Web Audio'));
@@ -1059,8 +1154,16 @@ const KA = (() => {
       if (!a || !(a.length > 0)) throw new Error('no sound');
       if (a.numberOfChannels === 2 && a.sampleRate === RATE) return a;
       const out = ctx.createBuffer(2, a.length, a.sampleRate);
-      out.copyToChannel(a.getChannelData(0), 0);
-      out.copyToChannel(a.getChannelData(a.numberOfChannels > 1 ? 1 : 0), 1);
+      const n = a.numberOfChannels, own = [a.getChannelData(0), a.getChannelData(n > 1 ? 1 : 0)];
+      const more = (CHANNELS[n] || '').split('').map((to, i) => [to, i + 2]).filter(([to]) => to !== '-').map(([to, i]) => [to, a.getChannelData(i)]);
+      let top = 1;
+      [0, 1].forEach((side) => {
+        const x = out.getChannelData(side), from = more.filter(([to]) => to === 'c' || to === 'lr'[side]).map(([, d]) => d);
+        x.set(own[side]);
+        for (const d of from) for (let i = 0; i < x.length; i++) x[i] += d[i] * Math.SQRT1_2;
+        if (from.length) for (let i = 0; i < x.length; i++) top = Math.max(top, Math.abs(x[i]));
+      });
+      if (top > 1) for (const side of [0, 1]) { const x = out.getChannelData(side); for (let i = 0; i < x.length; i++) x[i] /= top; }      // as loud as it can be without being cut off
       return out;
     });
   }
@@ -1122,6 +1225,8 @@ const KA = (() => {
     late: 0,              // by how many seconds the sound comes later through it
     making: null,         // a promise of it
     noShift: false,       // this browser has none
+    lost: false,          // it did not come, or did not answer: until somebody asks for it again, or picks a song
+    script: 0,            // its script: how many times it has been asked for, or true once it is in
     through: false,       // what sounds now goes through it
     id: null,             // the song whose sound is in hand
     mix: null,            // the file's sound
@@ -1132,6 +1237,7 @@ const KA = (() => {
     from: 0,              // where in the song it stands while nothing sounds
     way: [],              // where in the song the sound is, while there is any: [{at, from, rate}], each from the moment at on
     on: false, run: 0, asked: 0, blockTimer: 0,
+    turn: 0,              // the song being read: one picked anew while it is read is another turn
 
     // The sound's way out. Made, and started, at a press: a browser lets a page make no sound before one.
     wake() {
@@ -1176,7 +1282,7 @@ const KA = (() => {
     still() { return false; },
     // Whether a song is in another key than its own, or at another pace; and how it is played for it: how fast (rate),
     // and how many times higher the sound of that has to be made (ratio).
-    moved(sg) { return !deck.noShift && (sg.key !== 0 || sg.tempo !== 100); },
+    moved(sg) { return !deck.noShift && !deck.lost && (sg.key !== 0 || sg.tempo !== 100); },
     tune(sg) {
       const rate = deck.moved(sg) ? sg.tempo / 100 : 1;
       return { rate, ratio: deck.moved(sg) ? Math.pow(2, sg.key / 12) / rate : 1 };
@@ -1186,7 +1292,13 @@ const KA = (() => {
       if (deck.shift || deck.noShift) return Promise.resolve(!!deck.shift);
       if (!deck.making) {
         deck.making = (async () => {
-          await deck.ctx.audioWorklet.addModule(test.shiftWorklet || SHIFT_WORKLET);
+          if (!deck.ctx.audioWorklet || typeof AudioWorkletNode !== 'function') throw new SyntaxError('no worklets');
+          if (deck.script !== true) {
+            // (a script that did not come is asked for by another address the next time: a browser may remember that it did not)
+            const at = test.shiftWorklet || SHIFT_WORKLET, nth = deck.script++;
+            await deck.ctx.audioWorklet.addModule(nth ? at + (at.includes('?') ? '&' : '?') + 'again=' + nth : at);
+            deck.script = true;
+          }
           const node = new AudioWorkletNode(deck.ctx, 'ka-shift', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
           await new Promise((done, fail) => {
             node.port.onmessage = (e) => { deck.late = Number(e.data && e.data.delay) / deck.ctx.sampleRate || 0; done(); };
@@ -1195,7 +1307,13 @@ const KA = (() => {
           node.connect(deck.meter);
           deck.shift = node;
           return true;
-        })().catch(() => { deck.noShift = true; renderTune(); return false; });
+        })().catch((e) => {
+          deck.making = null;
+          if (e && e.name === 'SyntaxError') deck.noShift = true;      // a browser that has none, or cannot read it
+          else { deck.lost = true; if (M.isFile(st.song)) sayOver(t('tuneLost')); }
+          renderTune();
+          return false;
+        });
       }
       return deck.making;
     },
@@ -1306,7 +1424,7 @@ const KA = (() => {
     },
     play() {
       const sg = st.song;
-      if (!deck.live()) { if (st.play === 'failed' && sg && st.fail === -2) deck.load(sg, 0, true); return; }
+      if (!deck.live()) { if (st.play === 'failed' && sg && (st.fail === -2 || st.fail === -5)) deck.again(); return; }
       if (!deck.wake()) { st.fail = -4; setPlay('failed'); return; }
       if (st.play === 'ended' || deck.from >= deck.mix.duration - 0.05) deck.from = 0;
       const mine = ++deck.asked;
@@ -1382,42 +1500,47 @@ const KA = (() => {
     },
     // A song takes the stage: its sound from what is in hand or what is kept, then what it has beside its file.
     async load(sg, at, play) {
-      const id = sg.v;
+      const id = sg.v, mine = ++deck.turn, over = () => mine !== deck.turn || st.song !== sg;
       deck.stop();
+      deck.lost = false;
       st.fail = 0;
       deck.from = Math.max(0, at || 0);
       setPlay('loading');
       if (deck.id !== id || !deck.mix) {
         deck.id = null;
         deck.mix = null; deck.voice = null; deck.rest = null; deck.second = null;
-        const kept = await vault.read(id, 'file');
-        if (st.song !== sg) return;
-        if (!kept || !kept.bytes) { st.fail = -3; setPlay('failed'); return; }
+        const got = await vault.read(id, 'file');
+        if (over()) return;
+        if (!got.value || !got.value.bytes) { st.fail = got.why === 'silent' ? -5 : -3; setPlay('failed'); return; }
         let buf = null;
-        try { buf = await decode(kept.bytes); } catch (e) { buf = null; }
-        if (st.song !== sg) return;
+        try { buf = await decode(got.value.bytes); } catch (e) { buf = null; }
+        if (over()) return;
         if (!buf) { st.fail = -2; setPlay('failed'); return; }
         deck.id = id;
         deck.mix = buf;
         vault.touch(id);
       }
       await deck.dress(sg);
-      if (st.song !== sg || deck.id !== id) return;
+      if (over() || deck.id !== id) return;
       renderSinger();
       paint();
       if (play) deck.play(); else setPlay('idle');
     },
-    // What a song has beside its file, from what is kept. What is not there any more is no longer the song's.
+    // Asked for once more by somebody: the browser's database too, whether or not it is in peace.
+    again() { vault.peace = 0; deck.load(st.song, 0, true); },
+    // What a song has beside its file, from what is kept. What is not there any more is no longer the song's; but where
+    // nothing could be asked, it is the song's still, and is there another time.
     async dress(sg) {
       const id = sg.v;
       if (sg.voice === 'split' && !deck.voice) {
-        const v = await vault.read(id, 'voice');
-        if (deck.id !== id) return;
+        const got = await vault.read(id, 'voice'), v = got.value;
+        if (deck.id !== id || !got.ok) return;
         const l = v && v.l ? new Int16Array(v.l) : null, r = v && v.r ? new Int16Array(v.r) : null;
         if (l && r && l.length === deck.mix.length && r.length === l.length) deck.setVoice(l, r);
         else { sg.voice = ''; saveSoon(); }
       } else if (sg.voice === 'file' && !deck.second) {
-        const p = await vault.read(id, 'pair');
+        const got = await vault.read(id, 'pair'), p = got.value;
+        if (!got.ok) return;
         let buf = null;
         if (p && p.bytes) { try { buf = await decode(p.bytes); } catch (e) { buf = null; } }
         if (deck.id !== id) return;
@@ -1519,7 +1642,7 @@ const KA = (() => {
     sg.pair = null;
     sg.singer = 0;
     saveSoon();
-    vault.keep(sg.v, 'voice', { l: l.buffer.slice(0), r: r.buffer.slice(0) }, l.byteLength + r.byteLength).then(() => vault.drop(sg.v, 'pair'));
+    vault.keep(sg.v, 'voice', { l: l.buffer.slice(0), r: r.buffer.slice(0) }, l.byteLength + r.byteLength).then((ok) => { if (!ok && st.song === sg) sayOver(t('voiceNotKept')); return vault.drop(sg.v, 'pair'); });
     if (deck.id === sg.v && deck.mix && deck.mix.length === l.length) {
       deck.setVoice(l, r);
       if (st.song === sg) deck.retrack();
@@ -1582,22 +1705,30 @@ const KA = (() => {
     return sg;
   }
 
-  // A music file is opened: read, told from any other by what is in it, and on the stage.
-  async function openMusic(file) {
-    const note = (s) => { st.note = s; if (st.view === 'start') renderStart(); };
+  // Said of a file that somebody has opened, where they look: under the field while a song is picked, or over the show.
+  function tell(s) { if (picking()) { st.note = s; renderStart(); } else sayOver(s); }
+  // And while it is read: in the bar over the show, where nothing is moved by it.
+  function telling(s) { if (picking()) { st.note = s; byId('ka-qnote').textContent = s; } else flash(s); }
+
+  // A music file is opened: read, told from any other by what is in it, and on the stage. also: what there is to say of
+  // other files opened with it.
+  async function openMusic(file, also) {
     if (!file) return;
-    if (file.size > (test.maxBytes || MAX_BYTES)) { note(t('fileTooBig')); return; }
+    const no = (s) => tell([s, also].filter(Boolean).join(' '));
+    if (file.size > (test.maxBytes || MAX_BYTES)) { no(t('fileTooBig')); return; }
     deck.wake();
     const mine = ++reading;
     hunt++;
     st.busy = true;
-    note(t('reading'));
+    telling(t('reading'));
+    byId('ka-qgo').disabled = true;
     let bytes = null, buf = null;
     try { bytes = await file.arrayBuffer(); buf = await decode(bytes); } catch (e) { buf = null; }
     if (mine !== reading) return;
     st.busy = false;
-    if (!buf) { note(t('fileNoMusic')); return; }
-    if (buf.duration > (test.maxSecs || MAX_SECS)) { note(t('fileTooLong', { m: Math.round(MAX_SECS / 60) })); return; }
+    if (st.flash) flash('');
+    if (!buf) { no(t('fileNoMusic')); return; }
+    if (buf.duration > (test.maxSecs || MAX_SECS)) { no(t('fileTooLong', { m: Math.round(MAX_SECS / 60) })); return; }
     const u8 = new Uint8Array(bytes);
     const id = M.fileId(u8);
     let sg = songOf(id);
@@ -1606,21 +1737,23 @@ const KA = (() => {
     st.note = '';
     st.results = null;
     deck.take(id, buf);
-    vault.keep(id, 'file', { bytes, name: sg.file.name }, bytes.byteLength).then(() => { if (st.view === 'start') renderStart(); });
+    vault.keep(id, 'file', { bytes, name: sg.file.name }, bytes.byteLength).then((ok) => {
+      if (!ok) tell(t('notKept')); else if (st.view === 'start') renderStart();
+    });
     openSong(id, { play: true, song: sg });
+    if (also) sayOver(also);
   }
   let reading = 0;
   // Several at once: each is read, named and kept, and put among the songs to be sung when somebody likes. Nothing is begun.
-  async function openSeveral(files) {
+  async function openSeveral(files, also) {
     const mine = ++reading;
-    const say = (s) => { st.note = s; if (st.view === 'start') byId('ka-qnote').textContent = s; };
     st.busy = true;
     byId('ka-qgo').disabled = true;
     const put = [];
     let bad = 0;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
-      say(t('several', { i: i + 1, n: files.length }));
+      telling(t('several', { i: i + 1, n: files.length }));
       let bytes = null, secs = 0;
       try { if (f.size <= (test.maxBytes || MAX_BYTES)) { bytes = await f.arrayBuffer(); secs = (await decode(bytes)).duration; } } catch (e) { secs = 0; }
       if (mine !== reading) return;
@@ -1637,17 +1770,38 @@ const KA = (() => {
       if (mine !== reading) return;
     }
     st.busy = false;
+    if (st.flash) flash('');
     const out = put.filter((id) => !vault.has(id)).length;
-    st.note = [put.length ? t('severalDone', { n: put.length }) : '', bad ? t('severalBad', { n: bad }) : '', out ? t('severalRoom', { n: out }) : ''].filter(Boolean).join(' ');
-    if (st.view === 'start') renderStart(); else flash(st.note);
+    tell([put.length ? t('severalDone', { n: put.length }) : '', bad ? t('severalBad', { n: bad }) : '', out ? t('severalRoom', { n: out }) : '', also].filter(Boolean).join(' '));
   }
 
-  // Files handed to the page together: the music among them, or the one there is.
-  function takeFiles(list) {
+  // Files handed to the page together: the songs saved from this page are put in the list, and the music is opened.
+  async function takeFiles(list) {
     const files = [...(list || [])];
     if (files.length < 2) { takeFile(files[0]); return; }
     const music = files.filter((f) => !isText(f));
-    if (music.length > 1) openSeveral(music); else takeFile(music[0] || files[0]);
+    if (music.length) deck.wake();
+    const said = music.length < files.length ? await openTexts(files.filter(isText)) : '';
+    if (music.length > 1) openSeveral(music, said); else if (music.length) openMusic(music[0], said); else tell(said);
+  }
+  // Several texts at once: every song in them is put in the list. Answers what there is to say of it.
+  async function openTexts(files) {
+    const songs = [];
+    let bad = 0;
+    for (const f of files) {
+      let got = null;
+      try { got = M.fromFile(await f.text()); } catch (e) { got = null; }
+      if (got && got.kind === 'songs') songs.push(...got.songs); else if (got && got.kind === 'song') songs.push(got.song); else bad++;
+    }
+    return [songs.length ? addSongs(songs) : '', bad ? t('textsBad', { n: bad }) : ''].filter(Boolean).join(' ');
+  }
+  // Songs from files are put after those in the list, and one that is there already stays as it is. Answers what there is to say of it.
+  function addSongs(songs) {
+    const here = store.songs.length, fresh = songs.filter((sg, i) => !songOf(sg.v) && songs.findIndex((x) => x.v === sg.v) === i);
+    store.songs = kept(store.songs.concat(fresh));
+    saveStore();
+    const added = store.songs.length - here;
+    return t('allOpened', { n: added, had: songs.length - fresh.length }) + (added < fresh.length ? ' ' + t('allFull', { n: KEEP }) : '');
   }
   const isText = (f) => /\.(json|lrc|txt)$/i.test(f.name || '') || /^(text\/|application\/json)/.test(f.type || '');
 
@@ -1797,20 +1951,40 @@ const KA = (() => {
     address('#v=' + got.v);
     const bare = (sg) => JSON.stringify(sg.lines.map((l) => [l.t, l.text]));
     const had = songOf(got.v);
-    const take = () => { keepSong(got.song); openSong(got.v, { play: false, number: got.number }); };
+    const take = (answer) => { keepSong(got.song); openSong(got.v, { play: false, number: got.number, answer }); };
     if (!had || !had.lines.length) { take(); return; }
+    // the link may name its words by their number in the database: they are here before one's own are let go
+    const takeOver = async () => {
+      if (!got.number) { take(); return; }
+      let r = null;
+      sayOver(t('looking'));
+      try { r = await getJson(LRCLIB_ONE + got.number); } catch (e) { r = null; }
+      if (st.song !== had) return;      // somebody has gone on to another song
+      if (wordsOf(had, r)) take(r); else sayOver(t('linkLost'));
+    };
     openSong(got.v, { play: false });
     const same = got.number ? !!had.src && had.src.id === got.number && !edited(had) : bare(had) === bare(got.song);
-    if (!same) ask(t('linkAsk', { name: nameOf(had) }), t('linkText'), t('linkYes'), t('linkNo'), take);
+    if (!same) ask(t('linkAsk', { name: nameOf(had) }), t('linkText'), t('linkYes'), t('linkNo'), takeOver);
+  }
+  // Somebody goes back or forward in the browser with a box open: it is shut, for what it asks is about what is left, and an
+  // answer would be taken for the song gone to. Words being written in it are there when it is opened for their song again.
+  let draft = null;      // {v, text}
+  function shutBoxes() {
+    const text = byId('ka-pastetext').value;
+    if (byId('ka-paste').open && st.song && text !== openPaste.was) draft = { v: st.song.v, text };
+    tube.resume = false;
+    tube.pending = null;
+    for (const d of document.querySelectorAll('dialog[open]')) d.close();
+    coverChanged();
   }
   function route() {
     const way = location.hash.match(/^#r=?([A-Za-z]*)$/);      // the way in to somebody's party
-    if (way) { startGuest(way[1]); return; }
-    if (/[#&]w=/.test(location.hash)) { fromLink(); return; }
+    if (way) { shutBoxes(); startGuest(way[1]); return; }
+    if (/[#&]w=/.test(location.hash)) { shutBoxes(); fromLink(); return; }
     const m = location.hash.match(/^#v=([A-Za-z0-9_-]{11}|file-[0-9a-f]{16})$/);
     // a music file's song opens by its address only where the song is in the list here
-    if (m && (m[1].length === 11 || songOf(m[1]))) { if (!st.song || st.song.v !== m[1]) openSong(m[1], { play: false }); }
-    else if (st.view !== 'start') showStart(true);
+    if (m && (m[1].length === 11 || songOf(m[1]))) { if (!st.song || st.song.v !== m[1]) { shutBoxes(); openSong(m[1], { play: false }); } }
+    else if (st.view !== 'start') { shutBoxes(); showStart(true); }
   }
 
   function showStart(quiet) {
@@ -1828,6 +2002,7 @@ const KA = (() => {
     st.list = false;
     st.tap = false;
     st.who = ''; st.whoFrom = '';
+    sayOver('');
     lookup++;
     setPlay('idle');
     if (!quiet) setHash('');
@@ -1851,6 +2026,7 @@ const KA = (() => {
     hunt++;
     st.busy = false;
     st.song = sg;
+    sayOver('');
     st.who = o.who || ''; st.whoFrom = o.from || '';
     histStart(sg);
     st.edit = false; st.list = false; st.tap = false; st.sel = -1; st.found = []; st.auto = []; st.note = ''; st.words = 'none';
@@ -1862,7 +2038,7 @@ const KA = (() => {
     renderStage();
     if (M.isFile(sg)) { tube.stop(); deck.load(sg, 0, !!o.play); }
     else { deck.stop(); tube.load(vidNow(), 0, !!o.play); }
-    if (sg.lines.length) askByWord(sg); else if (o.number) byNumber(sg, o.number); else findWords(sg, o.hint);
+    if (sg.lines.length) askByWord(sg); else if (o.number) byNumber(sg, o.number, o.answer); else findWords(sg, o.hint);
   }
 
   // ── The words: found ─────────────────────────────────────────────────────
@@ -1920,7 +2096,7 @@ const KA = (() => {
     if (hint && hint.name) guesses.push({ artist: hint.artist || '', track: hint.name });
     else if (sg.name) guesses.push({ artist: sg.artist || '', track: sg.name });
     for (const g of M.guessSong(sg.title, sg.by)) guesses.push(g);
-    if (!guesses.length) { st.words = 'none'; renderWords(); return; }
+    if (!guesses.length) { st.words = meta.lost ? 'failed' : 'none'; renderWords(); return; }      // one not reached is asked again when the connection is back
     // a video that waits for a press tells no length yet; one sung before has told it
     const dur = sg.dur > 0 ? sg.dur : sg.useAlt ? 0 : await knownDuration(st.play === 'idle' && !M.isFile(sg) ? 500 : (test.lengthMs || 3000));
     if (stale()) return;
@@ -1945,14 +2121,15 @@ const KA = (() => {
 
   // The words by their number in the database, as a link names them. Where it has no such words any more, they
   // are looked for as those of any other song are.
-  async function byNumber(sg, id) {
+  const wordsOf = (sg, r) => (r ? M.rank([r], { track: r.trackName, artist: r.artistName, dur: sg.dur })[0] : null);
+  async function byNumber(sg, id, answer) {
     const mine = ++lookup;
     st.words = 'looking';
     renderWords();
-    let r = null;
-    try { r = await getJson(LRCLIB_ONE + id); } catch (e) { r = null; }
+    let r = answer || null;
+    if (!r) { try { r = await getJson(LRCLIB_ONE + id); } catch (e) { r = null; } }
     if (mine !== lookup || st.song !== sg) return;
-    const hit = r ? M.rank([r], { track: r.trackName, artist: r.artistName, dur: sg.dur })[0] : null;
+    const hit = wordsOf(sg, r);
     if (hit) useAnswer(sg, hit, true); else findWords(sg, null);
   }
 
@@ -2336,17 +2513,18 @@ const KA = (() => {
   function repeat() {
     if (st.words !== 'ok' || st.tap) return;
     const l = st.loop;
-    const sung = (i) => !!st.rows[i] && st.rows[i].kind === 'line';
+    const sung = (i) => M.canRepeat(st.rows, i, player().duration());
     let i = rowNow();
     if (!l) {
       while (st.rows[i] && !sung(i)) i++;                          // in a silence: the line after it
+      if (!sung(i)) for (i = rowNow(); i >= 0 && !sung(i);) i--;   // none that is sung before the song is over: the one before it
       if (!sung(i)) return;
       st.loop = { a: i, b: -1 };
     } else if (l.b < 0) {
       if (i > l.a) {
         if (!st.goal && M.at(st.rows, songTime()).state === 'up') i--;      // a line that has not begun is not in it yet
-        while (!sung(i)) i--;                                               // nor is a silence
-      } else while (!sung(i)) i++;                                          // gone back to a line before it: from that one to it
+        while (i > l.a && !sung(i)) i--;                                    // nor is a silence
+      } else while (i < l.a && !sung(i)) i++;                                 // gone back to a line before it: from that one to it
       st.loop = { a: Math.min(l.a, i), b: Math.max(l.a, i) };
       goToRow(st.loop.a);
     } else st.loop = null;
@@ -2359,6 +2537,12 @@ const KA = (() => {
     if (!l || l.b < 0 || st.play !== 'playing') return false;
     const end = M.repeatEnd(st.rows, l.b, dur);
     if (tm < end || tm > end + 4) return false;                    // somebody who has gone further on in the song is left there
+    if (st.rows[l.a].t0 - GO_BEFORE >= end) {                      // the song is over before they are sung, as its length shows once it is known
+      st.loop = null;
+      renderLoop();
+      renderMap();
+      return false;
+    }
     goToRow(l.a);
     return true;
   }
@@ -2452,16 +2636,17 @@ const KA = (() => {
     if (st.play === 'failed' && M.isFile(sg)) {
       // a music file: the browser cannot read it, its sound is kept here no more, or the browser plays no sound
       const name = sg.file && sg.file.name;
-      say = st.fail === -3 ? (name ? t('failedKept', { name }) : t('failedKeptNoName')) : st.fail === -4 ? t('failedSound') : t('failedFile');
-      btns = st.fail === -4 ? [] : ['ka-msg-reopen'];
+      say = st.fail === -5 ? t('failedSilent', { name: name || nameOf(sg) }) : st.fail === -3 ? (name ? t('failedKept', { name }) : t('failedKeptNoName')) : st.fail === -4 ? t('failedSound') : t('failedFile');
+      btns = st.fail === -4 ? [] : st.fail === -5 ? ['ka-msg-retry', 'ka-msg-reopen'] : ['ka-msg-reopen'];
     } else if (st.play === 'failed') {
       say = st.fail === -1 ? t('failedPlayer') : st.fail === 101 || st.fail === 150 ? t('failedEmbed') : st.fail === 100 ? t('failedGone') : t('failed');
       btns = st.fail === -1 ? ['ka-msg-retry'] : ['ka-msg-other', 'ka-msg-yt'];
     } else if (st.words === 'looking') say = t('looking');
     else if (st.words === 'none') { say = tk('wordsNone'); btns = ['ka-msg-find', 'ka-msg-own']; }
-    else if (st.words === 'failed') { say = t('wordsFailed'); btns = ['ka-msg-retry', 'ka-msg-own']; }
+    else if (st.words === 'failed') { say = t(!sg || M.isFile(sg) || sg.title || sg.name ? 'wordsFailed' : 'wordsNoName'); btns = ['ka-msg-retry', 'ka-msg-own']; }
     else if (st.words === 'plain' && !st.tap) { say = t('wordsPlain'); btns = ['ka-msg-time', 'ka-msg-find']; }
-    const ended = st.play === 'ended' && !say;
+    const ended = st.play === 'ended';
+    if (ended) { say = ''; btns = []; }      // whatever there is to say of its words: it is the next one's turn
     msg.hidden = !say;
     byId('ka').dataset.tap = st.tap ? '1' : '0';
     msg.dataset.kind = st.play === 'failed' ? 'failed' : st.words;
@@ -2481,7 +2666,10 @@ const KA = (() => {
     if (ended && encore.hidden) confetti();
     encore.hidden = !ended;
     if (ended) renderEncore();
-    byId('ka-blocked').hidden = st.play !== 'blocked';
+    const press = byId('ka-blocked');
+    press.hidden = st.play !== 'blocked';
+    press.dataset.t = tube.pressed && !M.isFile(sg) ? 'blockedThere' : 'blocked';
+    press.textContent = t(press.dataset.t);
     // whose words they are
     const by = byId('ka-wordsby-text');
     let whose = '';
@@ -2569,15 +2757,20 @@ const KA = (() => {
   // The key and the pace: a music file has both; of a video only the pace is in a page's hands.
   const STEP = 5;      // of the pace, in parts of a hundred
   const signed = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + -n : '±0');
+  const canTune = () => !deck.noShift && typeof AudioWorkletNode === 'function';
+  // The two as they are heard: where there is no way to them a music file's song sounds in its own, whatever was chosen for it.
+  function tuneNow() {
+    const sg = st.song, file = M.isFile(sg), own = !sg || (file && (deck.lost || !canTune()));
+    return { key: file && !own ? sg.key : 0, tempo: own ? 100 : sg.tempo };
+  }
   function renderTune() {
     const sg = st.song;
     if (!sg) return;
     const file = M.isFile(sg);
-    const can = !file || (!deck.noShift && typeof AudioWorkletNode === 'function');
+    const can = !file || canTune();
     byId('ka-key').hidden = !file;
     byId('ka-tempo').title = byId('ka-key').title = can ? '' : t('tuneNone');
-    // where this browser has no way to them the song sounds in its own, whatever was chosen for it in another
-    const key = file && can ? sg.key : 0, tempo = can ? sg.tempo : 100;
+    const { key, tempo } = tuneNow();
     const show = (what, val, least, most, own, text, back) => {
       const btn = byId('ka-' + what + 'val');
       btn.textContent = text;
@@ -2596,6 +2789,7 @@ const KA = (() => {
     const sg = st.song;
     if (!sg) return;
     const within = (v, least, most) => Math.max(least, Math.min(most, v));
+    if (M.isFile(sg) && deck.lost) { Object.assign(sg, tuneNow()); deck.lost = false; }      // asked for once more, from what is heard
     if (key !== null && M.isFile(sg)) sg.key = within(key, -M.KEY_MOST, M.KEY_MOST);
     if (tempo !== null) sg.tempo = within(tempo, M.TEMPO_LEAST, M.TEMPO_MOST);
     if (M.isFile(sg)) deck.retune(); else tube.setPace();
@@ -2603,7 +2797,7 @@ const KA = (() => {
     saveSoon();
   }
   // A step of the pace, from wherever it stands (YouTube's own menu has others) to the next that is one.
-  const tempoStep = (by) => { const p = st.song ? st.song.tempo : 100; return by > 0 ? (Math.floor(p / STEP) + 1) * STEP : (Math.ceil(p / STEP) - 1) * STEP; };
+  const tempoStep = (by) => { const p = tuneNow().tempo; return by > 0 ? (Math.floor(p / STEP) + 1) * STEP : (Math.ceil(p / STEP) - 1) * STEP; };
 
   // The singer's control: the switch between two videos for a video; for a file the way to tell the voice
   // from the music, how far that has come, and then the slider.
@@ -2787,6 +2981,7 @@ const KA = (() => {
     if (!q) { st.note = t('qEmpty'); renderStart(); return; }
     const v = M.videoId(q);
     if (v) {
+      if (st.view === 'guest' && !guest.may()) return;      // the link stays in the field
       byId('ka-q').value = '';
       st.note = ''; st.results = null;
       if (add || st.list || st.view === 'guest') lineUpVideo(v); else openSong(v, { play: true });
@@ -2819,18 +3014,21 @@ const KA = (() => {
     return g && g.track ? [g.track, g.artist || ''] : [x.title || t('aVideo'), M.channelName(x.by) || ''];
   }
   function lineUp(o, mine) {
-    if (st.view === 'guest') { guest.add(o); return 0; }
+    if (st.view === 'guest') { guest.add(o, mine); return 0; }
     if (store.tonight.length >= M.TURNS_MOST) { st.note = t('tonightFull', { n: M.TURNS_MOST }); renderStart(); return 0; }
     store.tonight = M.turns(store.tonight.concat([{ v: o.v, name: o.name, artist: o.artist, title: o.title, by: o.by }]));
     const x = store.tonight[store.tonight.length - 1];
     saveSoon();
     st.from = mine ? o.v : '';
     st.note = '';
+    if (!mine) picked();
     renderStart();
     turnFocus(x.id, 'who');
     announce(t('linedUp', { name: turnSays(x)[0], n: store.tonight.length }));
     return x.id;
   }
+  // What was looked for is found, and is on the list: the search is done with.
+  function picked() { st.results = null; byId('ka-q').value = ''; }
   // A link: what its video is called is asked of YouTube, and written on the list when the answer comes.
   async function lineUpVideo(v) {
     const sg = songOf(v);
@@ -3150,13 +3348,20 @@ const KA = (() => {
       guest.songs = guest.drawn = '';
     },
     say(s) { st.note = s; byId('ka-qnote').textContent = s; },
-    add(o) {
-      const who = store.me.name.trim();
-      if (!guest.g || guest.g.state === 'gone') return;
-      if (!who) { guest.say(''); byId('ka-guest-state').textContent = t('guestNoName'); byId('ka-guest-who').focus(); return; }
-      st.results = null;
+    // Whether a song can be sent: the party is there, and it is known who sings. Else the name is asked for.
+    may() {
+      if (!guest.g || guest.g.state === 'gone') return false;
+      if (store.me.name.trim()) return true;
+      guest.say('');
+      byId('ka-guest-state').textContent = t('guestNoName');
+      byId('ka-guest-who').focus();
+      return false;
+    },
+    add(o, mine) {
+      if (!guest.may()) return;      // with what was found still there, to be pressed again
+      if (!mine) picked(); else st.results = null;
       st.note = t('guestSending', { name: nameOf(o) });
-      guest.g.add(o, who);
+      guest.g.add(o, store.me.name.trim());
       renderStart();
     },
     // A link: what its video is called is asked first, so that the list says it at once.
@@ -3167,7 +3372,7 @@ const KA = (() => {
       if (guest.g !== g || !g) return;
       const title = o && o.title ? String(o.title) : '', by = o && o.author_name ? String(o.author_name) : '';
       const s = title ? M.guessSong(title, by)[0] : null;
-      guest.add({ v, title: title || '', by, name: s && s.track ? s.track : title || t('aVideo'), artist: s && s.artist ? s.artist : '' });
+      guest.add({ v, title: title || '', by, name: s && s.track ? s.track : title || t('aVideo'), artist: s && s.artist ? s.artist : '' }, true);
     },
     told(x, m) {
       guest.say(m.t === 'put' ? t('guestPut', { name: x.name, n: m.at }) : m.why === 'full' ? t('guestFull') : m.why === 'many' ? t('guestMany', { n: KA_ROOM.OWN_MOST }) : t('guestBad', { name: x.name }));
@@ -3321,37 +3526,79 @@ const KA = (() => {
   const SVG_PLAY = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M4.5 2.5l9 5.5-9 5.5z"/></svg>';
   const SVG_NOW = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="9" r="5.2"/><path d="M8 6v3.2l2 1.2M6.3 1.8h3.4"/></svg>';
 
+  // What a row says of its place among the rows.
+  const ROW_SAYS = [['.ka-row-go', 'rowGo'], ['.ka-row-t', 'rowTime'], ['.ka-row-text', 'rowText'], ['.ka-row-now', 'rowNow'], ['.ka-row-add', 'rowAdd'], ['.ka-row-del', 'rowDel']];
+  function rowSays(li, i) {
+    li.dataset.i = String(i);
+    for (const [sel, key] of ROW_SAYS) {
+      const e = li.querySelector(sel);
+      e.setAttribute('aria-label', t(key, { n: i + 1 }));
+      if (e.tagName === 'BUTTON') e.title = t(key, { n: i + 1 });
+    }
+  }
+  const rowTime = (li, l) => {
+    const time = li.querySelector('.ka-row-t');
+    time.value = time.defaultValue = l.t === null ? '' : M.shortStamp(l.t);
+    li.classList.toggle('is-untimed', l.t === null);
+  };
   function rowEl(i) {
     const l = st.song.lines[i];
-    const n = i + 1;
     const li = el('li', 'ka-row');
-    li.dataset.i = String(i);
-    if (l.t === null) li.classList.add('is-untimed');
-    const btn = (cls, what, label, html, text) => {
+    const btn = (cls, what, html, text) => {
       const b = el('button', 'ka-rowbtn ' + cls, text);
       b.type = 'button';
       b.dataset.do = what;
-      b.setAttribute('aria-label', label);
-      b.title = label;
       if (html) b.innerHTML = html;      // one of the two drawings above, never anything read from outside
       return b;
     };
     const time = el('input', 'ka-field ka-row-t');
     time.type = 'text';
-    time.value = time.defaultValue = l.t === null ? '' : M.shortStamp(l.t);
     time.placeholder = t('noTime');
-    time.setAttribute('aria-label', t('rowTime', { n }));
     time.autocomplete = 'off';
     time.spellcheck = false;
     const words = el('input', 'ka-field ka-row-text');
     words.type = 'text';
     words.value = l.text;
     words.maxLength = 300;
-    words.setAttribute('aria-label', t('rowText', { n }));
     words.autocomplete = 'off';
-    li.append(btn('ka-row-go', 'go', t('rowGo', { n }), SVG_PLAY), time, words,
-      btn('ka-row-now', 'now', t('rowNow', { n }), SVG_NOW), btn('ka-row-add', 'add', t('rowAdd', { n }), '', '+'), btn('ka-row-del', 'del', t('rowDel', { n }), '', '✕'));
+    li.append(btn('ka-row-go', 'go', SVG_PLAY), time, words, btn('ka-row-now', 'now', SVG_NOW), btn('ka-row-add', 'add', '', '+'), btn('ka-row-del', 'del', '', '✕'));
+    rowTime(li, l);
+    rowSays(li, i);
     return li;
+  }
+
+  // A line that has been given another time takes its place among the lines, and its row among the rows. The rows stay the
+  // same ones, and the one where the keyboard is stays put while the others go round it: a row made anew, or taken out and
+  // put back, would leave the keyboard nowhere. And none of it happens while somebody presses: a time is read as its field is
+  // left, which a press on something else does, and that would no longer be under the finger.
+  const moving = { line: null, sg: null, pressed: false, timer: 0 };
+  function lineMoves(l) {
+    moving.line = l;
+    moving.sg = st.song;
+    if (!moving.pressed) lineMoved();
+  }
+  function lineMoved() {
+    const { line, sg } = moving;
+    moving.line = moving.sg = null;
+    if (!line || st.song !== sg) return;
+    const box = byId('ka-rows'), rows = new Map(st.edit ? sg.lines.map((l, i) => [l, box.children[i]]) : []);
+    sortLines();
+    if (rows.size) {
+      const order = sg.lines.map((l) => rows.get(l)), at = document.activeElement, on = at && box.contains(at) ? at.closest('.ka-row') : rows.get(line);
+      const stays = order.indexOf(on);
+      for (let i = 0; i < stays; i++) if (box.children[i] !== order[i]) box.insertBefore(order[i], box.children[i]);
+      for (let i = order.length - 1; i > stays; i--) if (box.children[i] !== order[i]) box.insertBefore(order[i], box.children[i + 1] || null);
+      order.forEach((li, i) => { rowSays(li, i); li.classList.remove('is-now'); });
+      view.editRow = -1;
+      st.sel = stays;
+    }
+    wordsChanged(true);
+    if (st.tap) renderTap();
+  }
+  function letGo() {
+    clearTimeout(moving.timer);
+    moving.pressed = false;
+    if (moving.line) lineMoved();
   }
 
   function renderEditNote() {
@@ -3548,7 +3795,9 @@ const KA = (() => {
   function openPaste(fresh) {
     const sg = st.song;
     if (!sg) return;
-    byId('ka-pastetext').value = fresh ? '' : sg.lines.filter((l) => l.text).map((l) => l.text).join('\n');
+    openPaste.was = fresh ? '' : sg.lines.filter((l) => l.text).map((l) => l.text).join('\n');
+    byId('ka-pastetext').value = draft && draft.v === sg.v ? draft.text : openPaste.was;
+    draft = null;
     pasteCount();
     openDialog(byId('ka-paste'));
     byId('ka-pastetext').focus();
@@ -3780,17 +4029,9 @@ const KA = (() => {
 
   function opened(text) {
     const f = M.fromFile(text);
-    const note = (s) => { if (st.view === 'start') { st.note = s; renderStart(); } else byId('ka-editnote').textContent = s; };
+    const note = (s) => { if (st.view === 'stage' && st.edit) byId('ka-editnote').textContent = s; else tell(s); };
     if (!f) { note(t('fileNone')); return; }
-    if (f.kind === 'songs') {
-      // those that are not here are added after those that are, and a song that is here stays as it is
-      const here = store.songs.length, fresh = f.songs.filter((s) => !songOf(s.v));
-      store.songs = kept(store.songs.concat(fresh));
-      saveStore();
-      const added = store.songs.length - here;
-      note(t('allOpened', { n: added, had: f.songs.length - fresh.length }) + (added < fresh.length ? ' ' + t('allFull', { n: KEEP }) : ''));
-      return;
-    }
+    if (f.kind === 'songs') { note(addSongs(f.songs)); return; }
     if (f.kind === 'song') {
       const sg = f.song;
       const take = () => {
@@ -3851,9 +4092,8 @@ const KA = (() => {
       const go = e.target.closest('.ka-song-go'), add = e.target.closest('[data-add]');
       if (go || add) {
         const v = go ? go.dataset.v : add.dataset.add;
-        const found = (go || add).closest('#ka-reslist') ? st.results.find((h) => h.v === v) : null;
+        const found = (go || add).closest('#ka-reslist') ? (st.results || []).find((h) => h.v === v) : null;
         if (add || st.list || st.view === 'guest') {
-          if (found) { st.results = null; byId('ka-q').value = ''; }      // what was looked for is found
           lineUp(found || (st.view === 'guest' ? guest.g && guest.g.songs.find((x) => x.v === v) : songOf(v)) || { v }, !found);
         } else openSong(v, { play: true, hint: found ? { name: found.name, artist: found.artist } : null });
         return;
@@ -3970,7 +4210,7 @@ const KA = (() => {
 
     byId('ka-songsbtn').addEventListener('click', () => showStart());
     byId('ka-helpbtn').addEventListener('click', () => { openDialog(byId('ka-help')); byId('ka-help-body').scrollTop = 0; });
-    byId('ka-notice-close').addEventListener('click', () => { st.hushed = byId('ka-notice').dataset.what; renderNotice(); });
+    byId('ka-notice-close').addEventListener('click', () => { if (st.told) sayOver(''); else { st.hushed = byId('ka-notice').dataset.what; renderNotice(); } });
     byId('ka-notice-do').addEventListener('click', saveAll);
     byId('ka-keptbtn').addEventListener('click', openKept);
     byId('ka-kept-list').addEventListener('click', (e) => { const b = e.target.closest('[data-kept]'); if (b) keptDo(b.dataset.kept); });
@@ -4054,8 +4294,8 @@ const KA = (() => {
       deck.volume(store.vol);
       saveSoon();
     });
-    byId('ka-keydown').addEventListener('click', () => { if (st.song) setTune(st.song.key - 1, null); });
-    byId('ka-keyup').addEventListener('click', () => { if (st.song) setTune(st.song.key + 1, null); });
+    byId('ka-keydown').addEventListener('click', () => { setTune(tuneNow().key - 1, null); });
+    byId('ka-keyup').addEventListener('click', () => { setTune(tuneNow().key + 1, null); });
     byId('ka-keyval').addEventListener('click', () => setTune(0, null));
     byId('ka-tempodown').addEventListener('click', () => setTune(null, tempoStep(-1)));
     byId('ka-tempoup').addEventListener('click', () => setTune(null, tempoStep(1)));
@@ -4118,7 +4358,7 @@ const KA = (() => {
     byId('ka-msg-time').addEventListener('click', tapStart);
     byId('ka-msg-retry').addEventListener('click', () => {
       if (!st.song) return;
-      if (st.play === 'failed' && !M.isFile(st.song)) tube.load(vidNow(), 0, true);
+      if (st.play === 'failed') { if (M.isFile(st.song)) deck.again(); else tube.load(vidNow(), 0, true); }
       else findWords(st.song, null);
     });
     byId('ka-encore-again').addEventListener('click', () => { player().seek(0); player().play(); });
@@ -4175,9 +4415,13 @@ const KA = (() => {
       }
       e.target.removeAttribute('aria-invalid');
       l.t = tm === null ? null : round2(tm);
-      sortLines();
-      linesEdited(document.activeElement === e.target ? { line: l, what: '.ka-row-t' } : null);
+      rowTime(li, l);
+      lineMoves(l);
     });
+    // (a finger's press leaves the field it was in only when it is over, and a press that slid off ends with no click)
+    document.addEventListener('pointerdown', () => { letGo(); moving.pressed = true; }, true);
+    for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, () => { clearTimeout(moving.timer); moving.timer = setTimeout(letGo, 400); }, true);
+    for (const k of ['click', 'keydown']) document.addEventListener(k, letGo, true);
     byId('ka-name').addEventListener('input', (e) => { st.song.name = e.target.value.trim(); renderNow(); saveSoon(); });
     byId('ka-artist').addEventListener('input', (e) => { st.song.artist = e.target.value.trim(); renderNow(); saveSoon(); });
     byId('ka-addrow').addEventListener('click', () => {
@@ -4273,8 +4517,11 @@ const KA = (() => {
 
     // the dialogs
     document.querySelectorAll('.ka-dialog').forEach((d) => {
+      // A press beside the box shuts it: one that began there, and not a word marked with the mouse and let go outside.
+      let from = null;
+      d.addEventListener('pointerdown', (e) => { from = e.target; });
       d.addEventListener('click', (e) => {
-        if (e.target.closest('[data-close]') || e.target === d) d.close();
+        if (e.target.closest('[data-close]') || (e.target === d && from === d)) d.close();
       });
       d.addEventListener('close', coverChanged);
     });
@@ -4285,7 +4532,7 @@ const KA = (() => {
       coverChanged();       // at once, not when the dialog says that it has closed: what was asked about may hand the player a video
       if (then) then();
     });
-    byId('ka-ask').addEventListener('close', () => { asked = null; });
+    byId('ka-ask').addEventListener('close', () => { if (!byId('ka-ask').open) asked = null; });      // (told a moment later: another question may stand there by then)
     byId('ka-wordsform').addEventListener('submit', (e) => { e.preventDefault(); pickSearch(); });
     byId('ka-wlist').addEventListener('click', (e) => {
       const go = e.target.closest('.ka-song-go');
@@ -4330,7 +4577,8 @@ const KA = (() => {
 
     window.addEventListener('popstate', route);
     window.addEventListener('hashchange', route);
-    window.addEventListener('pagehide', saveStore);
+    window.addEventListener('pagehide', (e) => { saveStore(); vault.leave(e); });
+    window.addEventListener('pageshow', vault.back);
     window.addEventListener('storage', (e) => { if (e.storageArea === localStorage && e.key === STORE) adopt(e.newValue); });
     window.addEventListener('pageshow', (e) => { if (e.persisted) { try { adopt(localStorage.getItem(STORE)); } catch (x) { /* a browser that keeps nothing */ } } });
     window.addEventListener('online', () => online(true));
@@ -4390,7 +4638,7 @@ const KA = (() => {
       file, voice: file ? sg.voice : '', model: file ? sg.model : '', choice: store.model, singer: file ? sg.singer : 100, hasVoice: file && deck.hasVoice(sg),
       gains: deck.nodes.map((n) => Math.round(n.gain.gain.value * 1000) / 1000), tracks: file && deck.live() ? deck.tracks(sg).length : 0, sounding: deck.on,
       loud: deck.out ? Math.round(deck.out.gain.value * 1000) / 1000 : null,
-      key: file ? sg.key : 0, tempo: sg ? sg.tempo : 100, pace: sg ? player().pace() : 1, through: deck.through, late: deck.late, noShift: deck.noShift,
+      key: file ? sg.key : 0, tempo: sg ? sg.tempo : 100, pace: sg ? player().pace() : 1, through: deck.through, late: deck.late, noShift: deck.noShift, tuneLost: deck.lost,
       split: { on: !!splitter.sg, mine: !!sg && splitter.sg === sg, model: splitter.model, engine: splitter.engine, phase: splitter.phase, done: splitter.done, of: splitter.of, error: splitter.error },
       kept: [...vault.kept.values()].map((m) => ({ id: m.id, file: m.file, voice: m.voice, pair: m.pair })),
       focus: a ? a.focus : -1, state: a ? a.state : '', count: a ? a.count : 0, word: a ? a.word : -1,
