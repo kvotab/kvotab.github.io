@@ -39,6 +39,22 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
   check('no exponents reach the PDF', !/e/i.test(P.parse('M1e-9 2C1e-7 3 4 5 6 7Z').ops), P.parse('M1e-9 2C1e-7 3 4 5 6 7Z').ops);
 }
 
+// ── An SVG's own paths ────────────────────────────────────────────────────────
+{
+  // As the browsers do: what comes before a fault in the data is drawn.
+  const own = (d, more) => P.parse(d, null, false, { lenient: true, ...more });
+  const cut = [['M20 120 90 120 90 190 L', '20 120 m\n90 120 l\n90 190 l'], ['M10 10H50 X 5 5', '10 10 m\n50 10 l'], ['M10 10L20 20 30', '10 10 m\n20 20 l'],
+    ['M10 10L20 20A5 5 0 2 0 9 9', '10 10 m\n20 20 l'], ['M10 10Z 5 5', '10 10 m\nh']];
+  for (const [d, ops] of cut) { let got; try { got = own(d).ops; } catch (e) { got = e.message; } check(`an SVG's path is read up to its fault: ${d}`, got === ops, JSON.stringify(got)); }
+  check('one that does not begin with M has nothing in it', own('L10 10 90 90').bounds === null && own('L10 10 90 90').ops === '');
+  // The points a marker can be at, with the way in and the way out.
+  const at = (d) => { const marks = []; own(d, { marks }); return marks; };
+  const turn = (v) => (v ? Math.round(Math.atan2(v[1], v[0]) * 180 / Math.PI) : null), say = (m) => m.map(p => [p.x, p.y, turn(p.from), turn(p.to)].join(' ')).join(', ');
+  check('the points of a line, and its ways in and out', say(at('M0 0H10V10')) === '0 0  0, 10 0 0 90, 10 10 90 ', say(at('M0 0H10V10')));
+  check('a closed shape comes back to its first point', say(at('M0 0H10V10Z')) === '0 0 -135 0, 10 0 0 90, 10 10 90 -135, 0 0 -135 0', say(at('M0 0H10V10Z')));
+  check('a curve goes the way its control points lie', say(at('M0 0C0 5 10 5 10 0')) === '0 0  90, 10 0 -90 ', say(at('M0 0C0 5 10 5 10 0')));
+}
+
 // ── Curves and arcs ───────────────────────────────────────────────────────────
 
 /* The path's cubic pieces, as [x0, y0, x1, y1, x2, y2, x3, y3]. */
@@ -192,6 +208,8 @@ function readPdf(buf) {
   });
   return { s, objs, count: +xr[1] - 1, trailer: xr[3], badOffsets };
 }
+/* What a form of the PDF has at hand: its dictionary of resources. */
+const resources = (pdf, form) => pdf.objs[/\/Resources (\d+) 0 R/.exec(form.dict)[1]].dict;
 
 /* A PDF's title, out of its UTF-16. */
 const titleOf = (s) => Buffer.from(/\/Title <FEFF([0-9A-F]*)>/.exec(s)[1], 'hex').swap16().toString('utf16le');
@@ -289,7 +307,13 @@ const titleOf = (s) => Buffer.from(/\/Title <FEFF([0-9A-F]*)>/.exec(s)[1], 'hex'
   const pb = readPdf(Buffer.from(await (await P.build({ art: painted, by: 'across', n: 2 })).arrayBuffer()));
   const pform = Object.values(pb.objs).find(o => /\/Subtype \/Form/.test(o.dict || ''));
   check('a painted drawing goes in as it is, with its graphics states', pform.stream === painted.ops + '\n' &&
-    /\/ExtGState << \/A0 << \/ca 0\.5 \/CA 1 >> >>/.test(pform.dict), pform.dict);
+    /\/ExtGState << \/A0 << \/ca 0\.5 \/CA 1 >> >>/.test(resources(pb, pform)), pform.dict);
+  // Groups seen through as wholes are forms of their own, and may have one
+  // another in them.
+  const grouped = readPdf(Buffer.from(await (await P.build({ art: { ...painted, ops: 'q\n/A0 gs /G0 Do\nQ', forms: [{ name: 'G0', ops: '/G1 Do' }, { name: 'G1', ops: '0 0 5 5 re f' }] }, by: 'across', n: 1 })).arrayBuffer()));
+  const forms = Object.values(grouped.objs).filter(o => /\/Subtype \/Form/.test(o.dict || '')), seen = forms.filter(o => /\/Group << \/S \/Transparency \/I true >>/.test(o.dict));
+  const named = (k) => { const m = new RegExp(`/XObject <<[^>]*/${k} (\\d+) 0 R`).exec(resources(grouped, forms[0])); return m && grouped.objs[m[1]].stream; };
+  check('a group seen through is a form and a transparency group', forms.length === 3 && seen.length === 2 && named('G0') === '/G1 Do\n' && named('G1') === '0 0 5 5 re f\n', forms.map(o => o.dict).join('\n'));
 
   // Where sheet (r, c) puts the drawing: its top left at MARGIN + ox - c*sx, MARGIN + oy - r*sy.
   const MM = P.MM;

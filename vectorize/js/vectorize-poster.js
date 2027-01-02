@@ -145,9 +145,13 @@ const KVOT_POSTER = (() => {
     not of their control points, which may lie well outside them.
 
     With a matrix m ({a, b, c, d, e, f}) the bounds are of the path so
-    transformed; with apply, so are the operators' coordinates.
+    transformed; with apply, so are the operators' coordinates. Data with a
+    fault in it is refused or, where lenient, read as far as the fault, which
+    is what browsers draw of it. marks, a list, is given the points the path's
+    commands end at, in its own coordinates, each { x, y, from, to }: the
+    directions it is come to and left in, [dx, dy], null where there is none.
   */
-  function parse(d, m = null, apply = false) {
+  function parse(d, m = null, apply = false, { lenient = false, marks = null } = {}) {
     const s = String(d || '');
     const out = [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -196,31 +200,50 @@ const KVOT_POSTER = (() => {
     // The current point, where the subpath began, and the last control
     // points, which S (cubic) and T (quadratic) reflect.
     let x = 0, y = 0, sx = 0, sy = 0, cx = null, cy = null, qx = null, qy = null, cmd = '';
-    for (;;) {
+    // For marks: the subpath's first point, and the way from the point before
+    // to (px, py), by the control points of a curve between them.
+    let first = null;
+    const way = (...pts) => { for (let k = 2; k < pts.length; k += 2) if (pts[k] !== pts[0] || pts[k + 1] !== pts[1]) return [pts[k] - pts[0], pts[k + 1] - pts[1]]; return null; };
+    const back = (v) => v && [-v[0], -v[1]];
+    const mark = (px, py, a = x, b = y, c = px, e = py) => {
+      if (!marks) return;
+      const was = marks[marks.length - 1];
+      if (!was.to) was.to = way(x, y, a, b, c, e, px, py);
+      marks.push({ x: px, y: py, from: back(way(px, py, c, e, a, b, x, y)), to: null });
+    };
+    const step = () => {
       const c = read(CMD);
       if (c !== null) cmd = c;
       else {
         END.lastIndex = i;
-        if (END.test(s)) break;
+        if (END.test(s)) return false;
         // Numbers without a letter repeat the last command; none may follow Z.
         if (!cmd || cmd === 'Z' || cmd === 'z') throw bad();
       }
+      if (!out.length && cmd !== 'M' && cmd !== 'm') throw bad();   // a path begins with a move
       const rel = cmd >= 'a';
       const ox = rel ? x : 0, oy = rel ? y : 0;
       switch (cmd) {
-        case 'M': case 'm':
-          x = sx = ox + n(); y = sy = oy + n();
+        case 'M': case 'm': {
+          const ex = ox + n(), ey = oy + n();
+          x = sx = ex; y = sy = ey;
           out.push(pt(x, y) + ' m');
+          if (marks) { first = { x, y, from: null, to: null }; marks.push(first); }
           cmd = rel ? 'l' : 'L';   // further pairs are lines
           cx = qx = null;
           break;
-        case 'L': case 'l': case 'H': case 'h': case 'V': case 'v':
-          if (cmd === 'H' || cmd === 'h') x = ox + n();
-          else if (cmd === 'V' || cmd === 'v') y = oy + n();
-          else { x = ox + n(); y = oy + n(); }
+        }
+        case 'L': case 'l': case 'H': case 'h': case 'V': case 'v': {
+          let ex = x, ey = y;
+          if (cmd === 'H' || cmd === 'h') ex = ox + n();
+          else if (cmd === 'V' || cmd === 'v') ey = oy + n();
+          else { ex = ox + n(); ey = oy + n(); }
+          mark(ex, ey);
+          x = ex; y = ey;
           out.push(pt(x, y) + ' l');
           cx = qx = null;
           break;
+        }
         case 'C': case 'c': case 'S': case 's': {
           let a, b;
           if (cmd === 'C' || cmd === 'c') { a = ox + n(); b = oy + n(); }
@@ -228,6 +251,7 @@ const KVOT_POSTER = (() => {
           cx = ox + n(); cy = oy + n();
           const ex = ox + n(), ey = oy + n();
           curve(a, b, cx, cy, ex, ey);
+          mark(ex, ey, a, b, cx, cy);
           x = ex; y = ey; qx = null;
           break;
         }
@@ -236,27 +260,34 @@ const KVOT_POSTER = (() => {
           else { qx = qx === null ? x : 2 * x - qx; qy = qy === null ? y : 2 * y - qy; }
           const ex = ox + n(), ey = oy + n();
           curve(x + 2 / 3 * (qx - x), y + 2 / 3 * (qy - y), ex + 2 / 3 * (qx - ex), ey + 2 / 3 * (qy - ey), ex, ey);
+          mark(ex, ey, qx, qy, qx, qy);
           x = ex; y = ey; cx = null;
           break;
         }
         case 'A': case 'a': {
           const rx = n(), ry = n(), rot = n(), large = flag(), sweep = flag();
           const ex = ox + n(), ey = oy + n();
-          for (const k of arcCurves(x, y, rx, ry, rot, large, sweep, ex, ey)) {
+          const arcs = arcCurves(x, y, rx, ry, rot, large, sweep, ex, ey), last = arcs[arcs.length - 1];
+          for (const k of arcs) {
             if (k.length === 2) out.push(pt(k[0], k[1]) + ' l');
             else curve(...k);
           }
+          if (last && last.length > 2) mark(ex, ey, arcs[0][0], arcs[0][1], last[2], last[3]); else mark(ex, ey);
           x = ex; y = ey; cx = qx = null;
           break;
         }
         case 'Z': case 'z':
           out.push('h');
+          mark(sx, sy);
+          if (marks) { const end = marks[marks.length - 1]; end.to = first.to; first.from = end.from; }   // round and round
           x = sx; y = sy; cx = qx = null;
           break;
         default:
           throw bad();
       }
-    }
+      return true;
+    };
+    try { while (step()); } catch (e) { if (!lenient) throw e; }
     return { ops: out.join('\n'), bounds: x1 >= x0 ? { x0, y0, x1, y1 } : null };
   }
 
@@ -693,7 +724,8 @@ const KVOT_POSTER = (() => {
 
     Text, pictures inside the SVG, filters and masks are left out, and the
     result's notes say so; a gradient is printed as the average colour of
-    its stops. Browser only: it needs a document to lay the SVG out in.
+    its stops. Markers, the heads of arrows, become shapes as the others are.
+    Browser only: it needs a document to lay the SVG out in.
   */
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -701,6 +733,13 @@ const KVOT_POSTER = (() => {
   const GROUPS = new Set(['g', 'svg', 'a', 'switch']);
   const CAPS = { butt: 0, round: 1, square: 2 };
   const JOINS = { miter: 0, 'miter-clip': 0, arcs: 0, round: 1, bevel: 2 };
+  const PARTS = ['fill', 'stroke', 'markers'];
+  const MARKED = new Set(['path', 'line', 'polyline', 'polygon']);
+  const MOST_MARKERS = 5000;      // drawn of one file
+  // What a shape in a marker looks like by where it is in the file, which it is
+  // given as its own where it is drawn.
+  const LOOKS = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
+    'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'visibility', 'display', 'clip-path', 'mask', 'filter', 'overflow', 'paint-order', 'vector-effect'];
 
   async function fromSvg(text) {
     const xml = new DOMParser().parseFromString(String(text), 'image/svg+xml');
@@ -754,7 +793,7 @@ const KVOT_POSTER = (() => {
         if (target && !target.contains(use) && --budget > 0) {
           if (target.localName === 'symbol') {
             const svg = doc.createElementNS(SVG_NS, 'svg');
-            for (const a of ['viewBox', 'preserveAspectRatio']) if (target.hasAttribute(a)) svg.setAttribute(a, target.getAttribute(a));
+            for (const a of target.attributes) if (!a.namespaceURI && !/^(id|x|y|refX|refY)$/.test(a.name)) svg.setAttribute(a.name, a.value);
             svg.setAttribute('width', use.getAttribute('width') || target.getAttribute('width') || '100%');
             svg.setAttribute('height', use.getAttribute('height') || target.getAttribute('height') || '100%');
             for (const ch of target.childNodes) svg.appendChild(ch.cloneNode(true));
@@ -830,20 +869,23 @@ const KVOT_POSTER = (() => {
     const amount = (v, dflt) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : dflt);
 
     /* A computed colour (or paint) as {r, g, b, a}, 0-255 and 0-1. */
-    const probe = document.createElement('canvas').getContext('2d');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const probe = canvas.getContext('2d', { willReadFrequently: true });
+    const part = (v) => (/%$/.test(v) ? parseFloat(v) / 100 : +v);
     const colour = (v) => {
-      let m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(v);
-      if (!m && probe) {
-        // Other colour forms (a colour space, a name) by way of a canvas, which writes hex or rgba().
-        probe.fillStyle = '#000';
-        probe.fillStyle = v;
-        const h = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(probe.fillStyle);
-        if (h) return { r: parseInt(h[1], 16), g: parseInt(h[2], 16), b: parseInt(h[3], 16), a: 1 };
-        m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(probe.fillStyle);
-      }
-      if (!m) return null;
-      const a = m[4] === undefined ? 1 : /%$/.test(m[4]) ? parseFloat(m[4]) / 100 : +m[4];
-      return { r: +m[1], g: +m[2], b: +m[3], a };
+      const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(v);
+      if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : part(m[4]) };
+      if (!probe) return null;
+      // Any other form, oklch() or color(display-p3 ...), is painted and read
+      // back: without what it lets through, which a canvas rounds.
+      const through = /\s*\/\s*([\d.]+%?)\s*\)$/.exec(v), solid = through ? v.slice(0, through.index) + ')' : v;
+      const taken = ['#000', '#fff'].map(c => { probe.fillStyle = c; probe.fillStyle = solid; return probe.fillStyle; });
+      if (taken[0] !== taken[1]) return null;   // no colour to this browser
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+      return { r, g, b, a: a / 255 * (through ? part(through[1]) : 1) };
     };
     const gradientColour = (gr) => {
       for (let k = 0; gr && k < 10; k++) {
@@ -865,7 +907,7 @@ const KVOT_POSTER = (() => {
     const paint = (v) => {
       if (!v || v === 'none') return null;
       const ref = /url\(\s*["']?#([^"')]+)["']?\s*\)\s*(.*)$/.exec(v);
-      if (!ref) return colour(v);
+      if (!ref) { const c = colour(v); if (!c) notes.add('paints'); return c; }
       const target = doc.getElementById(ref[1]);
       if (target && /Gradient$/.test(target.localName)) {
         const c = gradientColour(target);
@@ -875,6 +917,9 @@ const KVOT_POSTER = (() => {
       notes.add(target && target.localName === 'pattern' ? 'patterns' : 'paints');
       return null;
     };
+
+    /* The box both of two are in; null is no box, and all there is. */
+    const both = (a, b) => (!a || !b ? a || b : { x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
 
     /* An element's clip path, in the root's user space, or null. */
     const clipOf = (el, cs) => {
@@ -889,25 +934,149 @@ const KVOT_POSTER = (() => {
         base = base.multiply(new DOMMatrix([bb.width, 0, 0, bb.height, bb.x, bb.y]));
       }
       base = base.multiply(ownTransform(cp));
-      const parts = [];
-      let rule = 'nonzero';
+      const parts = [], box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      let rule = 'nonzero', text = false;
       const take = (node, m) => {
         for (const ch of node.children) {
           if (ch.localName === 'g') { take(ch, m.multiply(ownTransform(ch))); continue; }
+          if (ch.localName === 'text') text = true;
           if (!SHAPES.has(ch.localName)) continue;
-          const d = shapeData(ch, ch.localName);
-          if (!d) continue;
-          const p = parse(d, m.multiply(ownTransform(ch)), true);
-          if (p.ops) parts.push(p.ops);
-          rule = view.getComputedStyle(ch).clipRule;
+          const d = shapeData(ch, ch.localName), cs = view.getComputedStyle(ch);
+          if (!d || cs.display === 'none' || cs.visibility !== 'visible') continue;
+          const p = parse(d, m.multiply(ownTransform(ch)), true, { lenient: true });
+          if (!p.bounds) continue;
+          parts.push(p.ops);
+          box.x0 = Math.min(box.x0, p.bounds.x0); box.y0 = Math.min(box.y0, p.bounds.y0);
+          box.x1 = Math.max(box.x1, p.bounds.x1); box.y1 = Math.max(box.y1, p.bounds.y1);
+          rule = cs.clipRule;
         }
       };
       take(cp, base);
-      return { ops: parts.join('\n'), rule };
+      const its = view.getComputedStyle(cp).clipPath;
+      if (text || (its && its !== 'none')) notes.add('clipping');
+      if (text && !parts.length) return null;   // clipped by letters alone: better whole than gone
+      return { ops: parts.join('\n'), rule, box };
     };
 
-    const walk = (node, opacity, out) => {
-      for (const el of node.children) {
+    /* An <svg> within the SVG shows its own rectangle and no more. */
+    const windowOf = (el, cs) => {
+      if (cs.overflow === 'visible') return null;
+      const [x, y, w, h] = ['x', 'y', 'width', 'height'].map(k => el[k].baseVal.value);
+      const p = parse(`M${x} ${y}h${w}v${h}h${-w}Z`, toRoot(el.parentNode), true);
+      return { ops: w > 0 && h > 0 ? p.ops : '', rule: 'nonzero', box: p.bounds };
+    };
+
+    /* Of a <switch>'s children the first this browser would show. */
+    const speaks = (tags) => tags.split(',').some(t => { const a = t.trim().toLowerCase(), b = (navigator.language || 'en').toLowerCase(); return a && (b === a || b.startsWith(a + '-')); });
+    const chosen = (node) => [...node.children].filter(ch => ch.namespaceURI === SVG_NS && !ch.hasAttribute('requiredExtensions') &&
+      (!ch.hasAttribute('systemLanguage') || speaks(ch.getAttribute('systemLanguage')))).slice(0, 1);
+
+    // ── Markers ─────────────────────────────────────────────────────────────
+
+    /* A marker's shapes, in an <svg> as large as the marker is, looking as they
+       do where they are in the file; context is the shape it is drawn on, whose
+       colours a marker may ask for. */
+    const dressed = new Map();
+    const dress = (marker, context) => {
+      let got = dressed.get(marker);
+      if (!got) {
+        const svg = doc.createElementNS(SVG_NS, 'svg'), asks = [];
+        for (const a of ['viewBox', 'preserveAspectRatio']) if (marker.hasAttribute(a)) svg.setAttribute(a, marker.getAttribute(a));
+        svg.setAttribute('width', marker.markerWidth.baseVal.value);
+        svg.setAttribute('height', marker.markerHeight.baseVal.value);
+        svg.style.overflow = view.getComputedStyle(marker).overflow;
+        const copy = (from, to) => {
+          for (const ch of from.children) {
+            const one = ch.cloneNode(false), cs = view.getComputedStyle(ch);
+            one.removeAttribute('id');
+            if (one.style) for (const k of LOOKS) one.style.setProperty(k, cs.getPropertyValue(k), 'important');
+            if (one.style) for (const k of ['marker-start', 'marker-mid', 'marker-end']) one.style.setProperty(k, 'none', 'important');
+            for (const k of ['fill', 'stroke']) { const m = /^context-(fill|stroke)/.exec(cs.getPropertyValue(k)); if (m) asks.push([one, k, m[1]]); }
+            to.appendChild(one);
+            copy(ch, one);
+          }
+        };
+        copy(marker, svg);
+        got = { svg, asks };
+        dressed.set(marker, got);
+      }
+      for (const [one, k, its] of got.asks) one.style.setProperty(k, context.getPropertyValue(its), 'important');
+      return got.svg.cloneNode(true);
+    };
+
+    /* How far a marker's content is scaled and moved to fit it, as a viewBox
+       does: [kx, ky, x, y]. */
+    const fitOf = (marker) => {
+      const mw = marker.markerWidth.baseVal.value, mh = marker.markerHeight.baseVal.value, vb = marker.viewBox.baseVal;
+      if (!marker.hasAttribute('viewBox') || !vb) return [1, 1, 0, 0];
+      const { align, meetOrSlice } = marker.preserveAspectRatio.baseVal;
+      let kx = mw / vb.width, ky = mh / vb.height;
+      if (align === 1) return [kx, ky, -vb.x * kx, -vb.y * ky];
+      kx = ky = meetOrSlice === 2 ? Math.max(kx, ky) : Math.min(kx, ky);
+      const at = (k) => [0, 0.5, 1][k], a = Math.max(0, align - 2);   // xMinYMin is 2, xMidYMin 3, ... xMaxYMax 10
+      return [kx, ky, (mw - vb.width * kx) * at(a % 3) - vb.x * kx, (mh - vb.height * ky) * at(Math.floor(a / 3)) - vb.y * ky];
+    };
+
+    /* The way a marker is turned at a point, in degrees: along the line, or
+       halfway between the way in and the way out. */
+    const wayAt = ({ from, to }) => {
+      const one = (v) => { const l = Math.hypot(v[0], v[1]); return [v[0] / l, v[1] / l]; };
+      if (!from && !to) return 0;
+      const a = one(from || to), b = one(to || from), mid = [a[0] + b[0], a[1] + b[1]];
+      const v = Math.hypot(mid[0], mid[1]) < 1e-6 ? [-a[1], a[0]] : mid;
+      return Math.atan2(v[1], v[0]) * 180 / Math.PI;
+    };
+
+    /* The markers of shape el, at the points marks: a <g> beside it, gone when
+       draw has been given it. */
+    let markersLeft = MOST_MARKERS;
+    const withMarkers = (el, cs, marks, sw, draw) => {
+      const its = ['markerStart', 'markerMid', 'markerEnd'].map((k) => {
+        const ref = /url\(\s*["']?#([^"')]+)["']?\s*\)/.exec(cs[k] || ''), m = ref && doc.getElementById(ref[1]);
+        return m && m.localName === 'marker' && m.markerWidth.baseVal.value > 0 && m.markerHeight.baseVal.value > 0 ? m : null;
+      });
+      const last = marks.length - 1, parent = el.parentNode;
+      if (last < 0 || !its.some(Boolean)) return;
+      const all = doc.createElementNS(SVG_NS, 'g'), own = mat(parent.getScreenCTM()).inverse().multiply(mat(el.getScreenCTM()));
+      all.setAttribute('transform', `matrix(${[own.a, own.b, own.c, own.d, own.e, own.f].join(' ')})`);
+      const put = (marker, p, start) => {
+        if (--markersLeft < 0) { notes.add('markers'); return; }
+        const g = doc.createElementNS(SVG_NS, 'g'), svg = dress(marker, cs), [kx, ky, x, y] = fitOf(marker);
+        const orient = (marker.getAttribute('orient') || '').trim(), turn = !/^auto/.test(orient) ? marker.orientAngle.baseVal.value : wayAt(p) + (start && orient === 'auto-start-reverse' ? 180 : 0);
+        g.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${turn}) scale(${marker.markerUnits.baseVal === 1 ? 1 : sw})`);
+        svg.setAttribute('x', -(marker.refX.baseVal.value * kx + x));
+        svg.setAttribute('y', -(marker.refY.baseVal.value * ky + y));
+        g.appendChild(svg);
+        all.appendChild(g);
+      };
+      marks.forEach((p, i) => {
+        if (i === 0 && its[0]) put(its[0], p, true);
+        if (i > 0 && i < last && its[1]) put(its[1], p);
+        if (i === last && its[2]) put(its[2], p);
+      });
+      parent.insertBefore(all, el.nextSibling);
+      try { draw(all); } finally { all.remove(); }
+    };
+
+    // ── Through the file ────────────────────────────────────────────────────
+
+    /* A group seen through as a whole: what overlaps in it does not show twice.
+       One piece with one paint has the opacity in its own; an empty one goes. */
+    const through = (list, group) => {
+      const its = group.items.filter(it => !it.items || it.items.length), at = list.indexOf(group);
+      let piece = its.length === 1 ? its[0] : null;
+      while (piece && piece.clip) piece = piece.items.length === 1 ? piece.items[0] : null;
+      if (piece && !piece.items && !(piece.fill && piece.stroke)) {
+        piece.fa *= group.alpha;
+        piece.sa *= group.alpha;
+        list.splice(at, 1, ...its);
+      } else if (!its.length) list.splice(at, 1);
+    };
+
+    /* The shapes under node into out; limit is the box that the clips round
+       them leave, null where there are none. */
+    const walk = (node, out, limit = null) => {
+      for (const el of node.localName === 'switch' ? chosen(node) : [...node.children]) {
         if (el.namespaceURI !== SVG_NS) continue;
         const tag = el.localName;
         if (tag === 'text') { notes.add('text'); continue; }
@@ -917,45 +1086,79 @@ const KVOT_POSTER = (() => {
         if (cs.display === 'none') continue;
         if (cs.filter && cs.filter !== 'none') notes.add('filters');
         if ((cs.mask && cs.mask !== 'none') || (cs.maskImage && cs.maskImage !== 'none')) notes.add('masks');
-        const op = opacity * amount(cs.opacity, 1);
+        const op = amount(cs.opacity, 1);
         if (op <= 0) continue;
-        let into = out;
-        const clip = clipOf(el, cs);
-        if (clip) {
-          if (!clip.ops) continue;   // an empty clip path hides it all
-          const group = { clip, items: [] };
+        if (op < 1) {
+          const group = { alpha: op, items: [] };
           out.push(group);
-          into = group.items;
-        }
-        if (GROUPS.has(tag)) { walk(el, op, into); continue; }
-        if (cs.visibility !== 'visible') continue;
-        const d = shapeData(el, tag);
-        if (!d) continue;
-        const fill = tag === 'line' ? null : paint(cs.fill);
-        const stroke = paint(cs.stroke);
-        const sw = amount(cs.strokeWidth, 1);
-        const fa = fill ? fill.a * amount(cs.fillOpacity, 1) * op : 0;
-        const sa = stroke && sw > 0 ? stroke.a * amount(cs.strokeOpacity, 1) * op : 0;
-        if (fa <= 0 && sa <= 0) continue;
-        const m = toRoot(el);
-        if (!Number.isFinite(m.a + m.b + m.c + m.d + m.e + m.f) || !(m.a * m.d - m.b * m.c)) continue;
-        const p = parse(d, m);
-        if (!p.bounds) continue;
-        const scale = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
-        grow(p.bounds, sa > 0 ? sw * 0.71 * scale : 0);   // half the width, and a corner's reach
-        const dash = (cs.strokeDasharray || 'none').split(/[\s,]+/).map(parseFloat).filter(Number.isFinite);
-        out.push({
-          ops: p.ops, m, rule: cs.fillRule === 'evenodd' ? 'evenodd' : 'nonzero',
-          fill: fa > 0 ? fill : null, fa, stroke: sa > 0 ? stroke : null, sa, sw,
-          cap: cs.strokeLinecap in CAPS ? cs.strokeLinecap : 'butt', join: cs.strokeLinejoin in JOINS ? cs.strokeLinejoin : 'miter',
-          miter: Math.max(1, amount(cs.strokeMiterlimit, 4)),
-          dash: dash.length && dash.some(x => x > 0) && dash.every(x => x >= 0) ? (dash.length % 2 ? dash.concat(dash) : dash) : null,
-          dashOffset: amount(cs.strokeDashoffset, 0),
-        });
+          one(el, tag, cs, group.items, limit);
+          through(out, group);
+        } else one(el, tag, cs, out, limit);
       }
     };
-    const items = [];
-    walk(root, 1, items);
+
+    /* One shape or group, its opacity aside. */
+    const one = (el, tag, cs, out, limit) => {
+      let into = out, within = limit, gone = false;
+      for (const clip of [clipOf(el, cs), tag === 'svg' ? windowOf(el, cs) : null]) {
+        if (!clip) continue;
+        if (!clip.ops) { gone = true; break; }   // an empty clip path hides it all
+        const group = { clip, items: [] };
+        into.push(group);
+        into = group.items;
+        within = both(within, clip.box);
+      }
+      if (gone) return;
+      if (GROUPS.has(tag)) { walk(el, into, within); return; }
+      if (cs.visibility !== 'visible') return;
+      const d = shapeData(el, tag);
+      if (!d) return;
+      const fill = tag === 'line' ? null : paint(cs.fill);
+      const stroke = paint(cs.stroke);
+      const sw = amount(cs.strokeWidth, 1);
+      const fa = fill ? fill.a * amount(cs.fillOpacity, 1) : 0;
+      const sa = stroke && sw > 0 ? stroke.a * amount(cs.strokeOpacity, 1) : 0;
+      const m = toRoot(el);
+      if (!Number.isFinite(m.a + m.b + m.c + m.d + m.e + m.f) || !(m.a * m.d - m.b * m.c)) return;
+      const marks = MARKED.has(tag) ? [] : null, p = parse(d, m, false, { lenient: true, marks });
+      if (!p.bounds) return;
+      const dash = (cs.strokeDasharray || 'none').split(/[\s,]+/).map(parseFloat).filter(Number.isFinite);
+      const shape = {
+        ops: p.ops, m, rule: cs.fillRule === 'evenodd' ? 'evenodd' : 'nonzero',
+        fill: fa > 0 ? fill : null, fa, stroke: sa > 0 ? stroke : null, sa, sw,
+        cap: cs.strokeLinecap in CAPS ? cs.strokeLinecap : 'butt', join: cs.strokeLinejoin in JOINS ? cs.strokeLinejoin : 'miter',
+        miter: Math.max(1, amount(cs.strokeMiterlimit, 4)),
+        dash: dash.length && dash.some(x => x > 0) && dash.every(x => x >= 0) ? (dash.length % 2 ? dash.concat(dash) : dash) : null,
+        dashOffset: amount(cs.strokeDashoffset, 0),
+      };
+      // A line that is as wide whatever the scale is drawn in the pixels the
+      // SVG is laid out in, and its outline with it.
+      const fixed = cs.vectorEffect === 'non-scaling-stroke', by = fixed ? inv : m;
+      const scale = Math.max(Math.hypot(by.a, by.b), Math.hypot(by.c, by.d)), pad = sa > 0 ? sw * 0.71 * scale : 0;   // half the width, and a corner's reach
+      if (fa > 0 || sa > 0) {
+        const b = both({ x0: p.bounds.x0 - pad, y0: p.bounds.y0 - pad, x1: p.bounds.x1 + pad, y1: p.bounds.y1 + pad }, within);
+        if (b.x1 >= b.x0 && b.y1 >= b.y0) grow(b, 0);
+      }
+      const push = (what) => {
+        const it = Object.assign({}, shape, what === 'fill' ? { stroke: null } : what === 'stroke' ? { fill: null } : {});
+        if (!it.fill && !it.stroke) return;
+        // An outline seen through shows the fill under it: in a PDF only
+        // where the two are painted one by one.
+        if (it.fill && it.stroke && (fixed || sa < 1)) { push('fill'); push('stroke'); return; }
+        if (fixed && it.stroke) Object.assign(it, { ops: parse(d, mat(el.getScreenCTM()), true, { lenient: true }).ops, m: inv });
+        into.push(it);
+      };
+      // Fill, stroke and markers, each over the one before, or in the order
+      // paint-order has them.
+      const named = (cs.paintOrder || '').split(/\s+/).filter(k => PARTS.includes(k)), order = named.concat(PARTS.filter(k => !named.includes(k)));
+      for (let k = 0; k < order.length; k++) {
+        if (order[k] === 'markers') { if (marks) withMarkers(el, cs, marks, sw, g => walk(g, into, within)); } else if (order[k] === 'fill' && order[k + 1] === 'stroke') { push('both'); k++; } else push(order[k]);
+      }
+    };
+    const items = [], whole = { alpha: amount(view.getComputedStyle(root).opacity, 1), items: [] };
+    if (whole.alpha < 1) items.push(whole);
+    walk(root, whole.alpha < 1 ? whole.items : items);
+    if (whole.alpha < 1) through(items, whole);
 
     // What the SVG shows is its own viewport; a file that gives it no size
     // is shown whole.
@@ -983,8 +1186,17 @@ const KVOT_POSTER = (() => {
     };
     const pdfColour = (c) => [c.r, c.g, c.b].map(x => num(x / 255)).join(' ');
     const matrix = (m) => `${num(m.a, 6)} ${num(m.b, 6)} ${num(m.c, 6)} ${num(m.d, 6)} ${num(m.e, 4)} ${num(m.f, 4)}`;
+    const forms = [];
     const toPdf = (list, out) => {
       for (const it of list) {
+        if ('alpha' in it) {
+          const ops = [], form = { name: `G${forms.length}`, ops: '' };
+          forms.push(form);
+          toPdf(it.items, ops);
+          form.ops = ops.join('\n');
+          out.push('q', `/${gs(it.alpha, it.alpha)} gs /${form.name} Do`, 'Q');
+          continue;
+        }
         if (it.clip) {
           out.push('q', it.clip.ops, it.clip.rule === 'evenodd' ? 'W* n' : 'W n');
           toPdf(it.items, out);
@@ -1017,6 +1229,12 @@ const KVOT_POSTER = (() => {
     const defs = [];
     const toSvg = (list, out) => {
       for (const it of list) {
+        if ('alpha' in it) {
+          out.push(`<g opacity="${num(it.alpha)}">`);
+          toSvg(it.items, out);
+          out.push('</g>');
+          continue;
+        }
         if (it.clip) {
           const id = `c${defs.length}`;
           defs.push(`<clipPath id="${id}"><path d="${toD(it.clip.ops)}" clip-rule="${it.clip.rule === 'evenodd' ? 'evenodd' : 'nonzero'}"/></clipPath>`);
@@ -1045,9 +1263,9 @@ const KVOT_POSTER = (() => {
       preview = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" preserveAspectRatio="none">` +
         `<defs>${defs.join('')}</defs>${body.join('')}</svg>`;
     }
-    const inColour = (list) => list.some(it => (it.clip ? inColour(it.items) : [it.fill, it.stroke].some(c => c && isColour(c.r, c.g, c.b))));
+    const inColour = (list) => list.some(it => (it.items ? inColour(it.items) : [it.fill, it.stroke].some(c => c && isColour(c.r, c.g, c.b))));
     return {
-      ops: pdf.join('\n'), bounds, painted: true, coloured: inColour(items), preview, notes: [...notes],
+      ops: pdf.join('\n'), bounds, painted: true, coloured: inColour(items), preview, notes: [...notes], forms,
       gstates: [...gstates].map(([key, name]) => ({ name, ca: key.split(' ')[0], CA: key.split(' ')[1] })),
     };
   }
@@ -1171,9 +1389,14 @@ const KVOT_POSTER = (() => {
     // an SVG, bring their own paint.
     const pad = Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.01;
     const states = (art.gstates || []).map(s => `/${s.name} << /ca ${s.ca} /CA ${s.CA} >>`).join(' ');
-    const form = await w.stream(art.painted ? `${art.ops}\n` : `${rgb(opt.color)} rg\n${art.ops}\nf\n`,
-      `/Type /XObject /Subtype /Form /BBox [${num(b.x0 - pad, 4)} ${num(b.y0 - pad, 4)} ${num(b.x1 + pad, 4)} ${num(b.y1 + pad, 4)}] ` +
-      `/Resources << ${states ? `/ExtGState << ${states} >>` : ''} >>`);
+    // The groups seen through as wholes are forms of their own, and may have
+    // one another in them: one list of resources for them all.
+    const shared = w.reserve(), dict = `/Type /XObject /Subtype /Form /Resources ${shared} 0 R ` +
+      `/BBox [${num(b.x0 - pad, 4)} ${num(b.y0 - pad, 4)} ${num(b.x1 + pad, 4)} ${num(b.y1 + pad, 4)}]`;
+    const groups = [];
+    for (const f of art.forms || []) groups.push(`/${f.name} ${await w.stream(`${f.ops}\n`, `${dict} /Group << /S /Transparency /I true >>`)} 0 R`);
+    w.set(shared, `<< ${states ? `/ExtGState << ${states} >>` : ''}${groups.length ? ` /XObject << ${groups.join(' ')} >>` : ''} >>`);
+    const form = await w.stream(art.painted ? `${art.ops}\n` : `${rgb(opt.color)} rg\n${art.ops}\nf\n`, dict);
     const res = `/Resources << /Font << /F1 ${fonts[0]} 0 R /F2 ${fonts[1]} 0 R /F3 ${fonts[2]} 0 R >> /XObject << /Art ${form} 0 R >> >>`;
     const kids = [];
     const add = async (content) => {

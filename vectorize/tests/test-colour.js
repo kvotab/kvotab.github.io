@@ -462,6 +462,14 @@ INK.black = true;
   check('large: in under 15 s of work', took < 15000, `${(took / 1000).toFixed(1)} s`);
 }
 
+// ── Very many shapes ───────────────────────────────────────────────────────
+{
+  // A picture printed in dots: more of them than a call can have arguments.
+  const im = colourImage(1600, 1600, (x, y) => (Math.floor(x) % 4 < 2 && Math.floor(y) % 4 < 2 ? RED : WHITE), 1);
+  const r = open(im)({ specks: 0, smooth: 0 }), dots = layerOf(r, RED);
+  check('160,000 dots: each is a shape', !!dots && dots.to - dots.from === 160000, r.layers.map(l => `${l.color} ${l.to - l.from}`).join(', '));
+}
+
 // ── What kind of picture ─────────────────────────────────────────────────────
 {
   const look = (im, of) => { const posts = [], run = V.makeRunner(m => posts.push(m)); run({ type: 'source', width: im.width, height: im.height, buffer: im.rgba.slice().buffer }); run({ type: 'look', id: 7, of }); return posts[0]; };

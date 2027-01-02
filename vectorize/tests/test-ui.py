@@ -22,7 +22,10 @@ Its parts, each in a tab of its own with storage of its own, some at a time:
     sheet    Straighten: the sheet of paper found, and put straight
     save     the files, their size, the clipboard and the printer
     poster   the poster's dialog and its PDF
+    svg      an SVG opened: its size, and the poster of it as it is
+    waits    files asked for while it is traced, and when that fails
     keep     the last picture, kept for the next visit
+    stays    names, numbers, looks and the keyboard, left as they were put
     view     zooming and moving, the panes, points, the picture under it
     menus    the menus, the (i)s, the full window
     phone    a phone: the layout, fingers, the dialogs
@@ -36,7 +39,12 @@ too:
     python3 resources/tests/serve.py 8861
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \\
       --headless=new --remote-debugging-port=9361 --no-first-run \\
-      --user-data-dir=/tmp/vztest --mute-audio about:blank
+      --user-data-dir=/tmp/vztest --mute-audio \\
+      --disable-background-timer-throttling --disable-renderer-backgrounding \\
+      --disable-backgrounding-occluded-windows about:blank
+
+(Without the last three, a tab that has others before it for some minutes has
+its timers run once a minute, and the drawing "never came".)
 
     python3 -u vectorize/tests/test-ui.py              # all of it
     python3 -u vectorize/tests/test-ui.py edit crop    # or some
@@ -52,6 +60,7 @@ import re
 import struct
 import sys
 import time
+import unicodedata
 import zlib
 
 sys.dont_write_bytecode = True   # no __pycache__ in the repository
@@ -534,6 +543,7 @@ async def edit(p):
     before = [await p.ink(*STEMS[side]) for side in ('left', 'right')]
     a, b = await p.on(*RIGHT_FLOWERS)
     await p.drag(a, b, let_go=False)
+    await p.frames()
     p.check('a box is drawn, and what is wholly in it is red', [await p.until("__t.shown('#vz-boxsel') && __t.id('hl').getAttribute('d').length > 500"), await p.ev("(() => { const b = __t.id('boxsel').getBBox(); return [b.x, b.y, b.width, b.height].map(Math.round); })()")], [True, [452, 304, 80, 82]])
     await p.mouse('mouseReleased', *b)
     await p.done()
@@ -1873,16 +1883,292 @@ async def phone(p):
     p.check('the phone turned: nothing is wider than the window', await p.ev('[document.documentElement.scrollWidth, document.querySelector(".vz-content").scrollWidth]'), [844, 844])
 
 
+# ── An SVG as it is ─────────────────────────────────────────────────────────
+
+ARROWS = ('<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker>'
+          '<marker id="d" markerWidth="8" markerHeight="8" refX="4" refY="4"><circle cx="4" cy="4" r="3" fill="#c33" stroke="#000"/></marker>')
+# Each 200 by 200, and read by every browser alike. What a browser draws of it
+# is what the poster is to have.
+AS_DRAWN = {
+    'arrowheads at both ends of curves': f'<defs>{ARROWS}</defs><g fill="none" stroke="#36c" stroke-width="3"><path d="M30 60C60 0 120 0 170 60" marker-start="url(#a)" marker-end="url(#a)"/><path d="M30 100A60 40 0 0 0 170 100" marker-end="url(#a)"/></g>',
+    'a mark at every point': f'<defs>{ARROWS}</defs><polyline points="20,20 60,90 100,30 140,90 180,20" fill="none" stroke="#2a7" stroke-width="2" marker-start="url(#d)" marker-mid="url(#d)" marker-end="url(#d)"/><path d="M30 120H100V180H170" fill="none" stroke="#000" stroke-width="2" marker-mid="url(#a)"/>',
+    'an arrow in a turned group seen through': f'<defs>{ARROWS}</defs><g transform="translate(100 100) rotate(25) scale(1.4 .8)" opacity=".6"><path d="M-50 0H50" stroke="#000" stroke-width="5" marker-end="url(#a)" marker-start="url(#a)"/></g>',
+    'a clip on a shape in a clipped group': '<defs><clipPath id="c"><circle cx="60" cy="60" r="40"/></clipPath><clipPath id="h"><rect width="200" height="60"/></clipPath></defs><g clip-path="url(#h)"><rect x="10" y="10" width="100" height="100" fill="#c33" clip-path="url(#c)"/><path d="M120 20h60v90h-60z" fill="#36c" stroke="#000" stroke-width="6"/></g>',
+    'an svg within it, cut at its edge, and one that is not': '<svg x="20" y="20" width="60" height="60"><circle cx="60" cy="30" r="30" fill="#2a7"/></svg><svg x="20" y="120" width="60" height="60" overflow="visible"><circle cx="60" cy="30" r="30" fill="#c33"/></svg>',
+    'a symbol with a look of its own': '<defs><symbol id="s" viewBox="0 0 10 10" fill="#c33" stroke="#000"><rect x="1" y="1" width="8" height="8"/></symbol></defs><use href="#s" x="20" y="20" width="60" height="60"/><use href="#s" x="100" y="90" width="90" height="90"/>',
+    'one of a switch': '<switch><g systemLanguage="xx"><rect width="80" height="80" fill="#c33"/></g><g><rect x="90" y="40" width="80" height="80" fill="#36c"/></g><g><rect y="90" width="80" height="80" fill="#2a7"/></g></switch>',
+    'the newer colours, and seen through': '<rect width="200" height="200" fill="#ff0"/><rect x="10" y="10" width="80" height="80" fill="oklch(0.6 0.2 250 / 0.5)"/><rect x="110" y="10" width="80" height="80" style="fill:color(display-p3 0.2 0.7 0.4 / 30%)"/><rect x="10" y="110" width="80" height="80" fill="lab(50% 60 -40)"/>',
+    'paths with faults in them, as far as they are right': '<path d="L10 10 90 90" stroke="#000" stroke-width="9"/><path d="M20 20H90V90H20Z M110 20h60v" fill="#36c"/><path d="M20 120 90 120 90 190 L" fill="#2a7"/><path d="M110 120 C 140 90 170 90 190 120 L 190 190 110" fill="#c33"/>',
+    'a line as wide whatever the scale, under its fill': '<g transform="scale(2 .5)"><rect x="10" y="40" width="70" height="120" fill="#fa0" stroke="#36c" stroke-width="12" vector-effect="non-scaling-stroke" paint-order="stroke"/></g>',
+    'a group seen through, where its shapes overlap': '<rect y="90" width="200" height="20" fill="#333"/><g opacity=".5"><circle cx="70" cy="100" r="50" fill="#c33"/><circle cx="120" cy="100" r="50" fill="#36c"/><g opacity=".4"><rect x="60" y="20" width="80" height="80" fill="#2a7"/><rect x="80" y="40" width="80" height="80" fill="#fa0"/></g></g>',
+    'an outline seen through with its shape, and by itself': '<circle cx="50" cy="100" r="35" fill="#fa0" stroke="#36c" stroke-width="16" opacity=".5"/><circle cx="145" cy="100" r="35" fill="#fa0" stroke="#36c" stroke-width="16" fill-opacity=".5" stroke-opacity=".5"/>',
+}
+# How much of a drawing 400 px wide, in %, is another colour in the poster than
+# the browser draws it: the middles of 3 x 3 px that are, all of them.
+OFF = """(async (text) => {
+  const draw = async (t, x, y, w, h) => {
+    const i = new Image(); i.src = URL.createObjectURL(new Blob([t], { type: 'image/svg+xml' })); await i.decode();
+    const c = document.createElement('canvas'); c.width = c.height = 400; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 400); g.drawImage(i, x, y, w, h); return g.getImageData(0, 0, 400, 400).data;
+  };
+  const a = await KVOT_POSTER.fromSvg(text), b = a.bounds, w = 2 * (b.x1 - b.x0), h = 2 * (b.y1 - b.y0);
+  const one = await draw(text, 0, 0, 400, 400), two = await draw(a.preview.replace('<svg ', `<svg width="${w}" height="${h}" `), 2 * b.x0, 2 * b.y0, w, h);
+  const bad = new Uint8Array(160000); for (let i = 0; i < 160000; i++) bad[i] = [0, 1, 2].some(k => Math.abs(one[4 * i + k] - two[4 * i + k]) > 40) ? 1 : 0;
+  let n = 0; for (let y = 1; y < 399; y++) for (let x = 1; x < 399; x++) { let all = 1; for (let v = -1; v < 2 && all; v++) for (let u = -1; u < 2; u++) all &= bad[(y + v) * 400 + x + u]; n += all; }
+  return [Math.round(n / 16) / 100 > .05 ? Math.round(n / 16) / 100 : 0, a.notes];
+})"""
+LOGO = '<svg xmlns="http://www.w3.org/2000/svg" %s><rect width="100%%" height="100%%" fill="#fff"/><circle cx="60" cy="60" r="40" fill="#111"/></svg>'
+
+
+async def svg(p):
+    await p.open()
+    for name, body in AS_DRAWN.items():
+        text = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="400" height="400">{body}</svg>'
+        p.check(f'on the poster as the browser draws it: {name}', await p.ev(f'{OFF}({json.dumps(text)})'), [0, []])
+    p.check('more arrowheads than it draws are left out, and noted', await p.ev(f"""KVOT_POSTER.fromSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><defs>{ARROWS}</defs><path fill="none" stroke="#000" marker-mid="url(#d)" d="M0 0' + 'L9 9L0 9'.repeat(2600) + '"/></svg>').then(a => a.notes)"""), ['markers'])
+
+    async def open_svg(attributes, name='logo.svg', kind='image/svg+xml'):
+        await p.ev("__t.id('source').textContent = '', 1")
+        await p.ev(f"__t.drop([new File([{json.dumps(LOGO % attributes)}], '{name}', {{ type: '{kind}' }})])")
+        await p.until("__t.text('source') || (__t.id('status').classList.contains('vz-error') ? __t.text('status') : '')", bool)
+        await p.done()
+        s = await p.state()
+        w, h = map(int, re.search(r'— (\d+) × (\d+) px', s['source']).groups()) if ' px' in s['source'] else (0, 0)
+        return round(w / h, 2) if h else s['status'], 'the poster can be printed from it as it is' in s['source'], await p.ev('(() => { const v = __t.id("svg").viewBox.baseVal; return Math.max(v.width, v.height) >= 1000; })()')
+    p.check('an SVG that says no size is as wide for its height as its drawing', await open_svg('viewBox="0 0 120 120"'), (1, True, True))
+    p.check('nor is one squeezed that says its width alone', await open_svg('viewBox="0 0 120 240" width="60"'), (.5, True, True))
+    p.check('one that says both is as it says', await open_svg('viewBox="0 0 200 120" width="1500" height="900"'), (1.67, True, True))
+    p.check('the type a file comes with does not matter', [await open_svg('viewBox="0 0 120 120"', kind=k) for k in ('', 'text/xml', 'text/plain')], [(1, True, True)] * 3)
+
+
+# ── While it is being traced, and when that fails ───────────────────────────
+
+# A PNG is given back when the test lets it.
+HOLD = "(() => { const was = HTMLCanvasElement.prototype.toBlob; window.__held = []; HTMLCanvasElement.prototype.toBlob = function (f, ...a) { was.call(this, b => { if (window.__hold) __held.push(() => f(b)); else f(b); }, ...a); }; })();"
+FAULTS = {
+    'the engine stops': ("__workers[__workers.length - 1].dispatchEvent(new Event('error', { cancelable: true }))", 'The tracing stopped part-way, probably for lack of memory. Try a lower Detail.'),
+    'the engine reports a fault': ("__workers[__workers.length - 1].onmessage({ data: { type: 'error', id: 1, message: 'It did not fit.' } })", 'It did not fit.'),
+}
+
+
+async def waits(p):
+    await p.open(first=HOLD)
+    await p.sample('cartoon')
+    await p.way('black')
+    # Nothing but what was asked for is saved.
+    for how, (fault, said) in FAULTS.items():
+        n = await p.ev("(() => { __lose = true; __t.set('weight', __t.id('weight').value === '30' ? 70 : 30, 'input'); return __saved.length; })()")
+        await p.key('s', CTRL)
+        waiting = await p.until("__t.text('status')", bool)
+        await p.need('!__lose', 'the trace, under way')
+        await p.ev(f'({fault}, 1)')
+        await p.until("__t.id('status').classList.contains('vz-error')")
+        await p.done()     # started again, the engine has looked at the picture
+        await p.frames(4)
+        s = await p.state()
+        p.check(f'{how} while a file is waited for: no file, and why', [waiting, s['status'], s['error'], await p.ev('__saved.length') - n], ['Waiting for the drawing to be traced…', said, True, 0])
+        await p.set('weight', 50, 'input')
+        await p.done()
+    # One that fails when the next is already asked for: the next is what counts.
+    await p.ev("__lose = true, __t.set('weight', 35, 'input'), 1")
+    await p.need('!__lose', 'the trace, under way')
+    await p.ev(f"(__t.set('weight', 55, 'input'), {FAULTS['the engine reports a fault'][0]}, 1)")
+    there = (await p.state())['status']
+    f = await p.saved('#vz-download')
+    s = await p.state()
+    p.check('a fault of the trace before does not stand once the next is there, and its file is saved', [there, s['status'], s['error'], (await p.ev('__t.d()')).strip('|') in f['bytes'].decode()], ['It did not fit.', '', False, True])
+    f = await p.saved('#vz-download')
+    p.check('after the next trace it is saved as ever', [f['name'], (await p.ev('__t.d()')).strip('|') in f['bytes'].decode()], ['sample-cartoon.svg', True])
+    # The poster, asked for more than once.
+    n = await p.ev('__saved.length')
+    await p.ev("(() => { __t.set('weight', 62, 'input'); __t.id('poster').click(); for (let i = 0; i < 3; i++) __t.id('pp-go').click(); })(), 1")
+    await p.need("__t.text('pp-msg').startsWith('Saved')", 'the poster')
+    p.check('Download PDF pressed three times while it is traced: one file', await p.ev('__saved.length') - n, 1)
+    # Save in the dialogs: the poster's own file there, and never the browser's page.
+    await p.ev("window.addEventListener('keydown', e => { if (e.key === 's') window.__took = e.defaultPrevented; }), __t.id('pp-msg').textContent = '', 1")
+    await p.key('s', CTRL)
+    await p.need("__t.text('pp-msg').startsWith('Saved')", 'the poster, by the keys')
+    p.check('Ctrl+S in the poster’s dialog saves the poster', [await p.ev('__took'), await p.ev('__saved.length') - n, (await p.ev(f'__saved[{n + 1}].then(f => f.name)')).endswith('-A4.pdf')], [True, 2, True])
+    await p.ev("__t.id('pp').close(), 1")
+    await p.press('#vz-crop-open')
+    await p.need("__t.id('cr').open", 'Crop and turn')
+    await p.ev('__took = 0, 1')
+    await p.key('s', CTRL)
+    await p.frames(4)
+    p.check('in Crop and turn it does nothing, and the browser does not save the page', [await p.ev('__took'), await p.ev('__saved.length') - n], [True, 2])
+    await p.ev("__t.id('cr').close(), 1")
+    # Another picture, while a file of this one is being made.
+    await p.drop(('first.png', 240, 160, RING))
+    n = await p.ev('(window.__hold = true, __saved.length)')
+    await p.menu('#vz-save-as', '#vz-save-menu')
+    await p.press('#vz-png')
+    await p.need('__held.length === 1', 'the PNG, held back')
+    await p.ev("window.__hold = false, 1")
+    await p.drop(('second.png', 300, 200, RING))
+    await p.ev('__held.shift()(), 1')
+    await p.need(f'__saved.length === {n + 1}', 'the file')
+    p.check('a PNG goes by the name of the picture it is of', await p.ev(f"(async () => {{ const f = await __saved[{n}], b = await createImageBitmap(new Blob([f.bytes])); return [f.name, b.width, b.height]; }})()"), ['first.png', 240, 160])
+    n = await p.ev("(() => { __lose = true; __t.set('faint', 41, 'input'); return __saved.length; })()")
+    await p.key('s', CTRL)
+    await p.until('!__lose')
+    await p.drop(('third.png', 200, 200, RING))
+    await p.until("__t.id('status').classList.contains('vz-error')")
+    p.check('nothing is made of a picture that is gone, and that is said', [(await p.state())['status'], await p.ev('__saved.length') - n], ['Another picture was opened meanwhile, so nothing was made of the one before.', 0])
+    await p.close()
+
+    # The engine's file is not there.
+    await p.open(first="(() => { const W = window.Worker; window.Worker = class extends W { constructor(u, o) { super(String(u).replace('vectorize-trace.js', 'vectorize-trace-gone.js'), o); } }; })();")
+    gone = ['The tracing engine could not be loaded. Check the connection, then load the page again.', True]
+    got = [await p.until("[__t.text('status'), __t.id('status').classList.contains('vz-error')]", gone), await p.ev('__workers.length')]
+    await p.ev("document.querySelector('.vz-empty [data-sample=cartoon]').click(), 1")
+    await p.need("__t.text('source') !== '' && __workers.length > 1", 'the sample')
+    got += [await p.until("[__t.text('status'), __t.id('status').classList.contains('vz-error')]", gone), await p.ev("__t.text('busy')")]
+    await p.frames(20)
+    p.check('an engine that is not loaded is told of, and not started over and over', [*got, await p.ev('__workers.length')], [gone, 1, gone, '', 2])
+    p.errors.clear()   # the browser's own word of the file that is missing
+
+
+# ── What was asked for stays ────────────────────────────────────────────────
+
+# The lines' opacity, and how many of the colours are as faint.
+OPACITY = "__t.id('path').style.opacity"
+FAINT = "[...__t.id('layers').children].filter(q => q.style.opacity === '0.12').length"
+
+
+async def stays(p):
+    await p.open()
+    # Names, addresses, words.
+    for form in ('NFC', 'NFD'):
+        name = unicodedata.normalize(form, 'Målning över ån')
+        await p.ev("__t.id('source').textContent = '', 1")
+        await p.ev(f"(async () => {{ __t.drop([await __t.picture({json.dumps(name + '.png')}, 240, 160, (g, w, h) => {{ {RING} }})]); }})()")
+        await p.need("!!__t.text('source')", 'the picture')
+        await p.done()
+        f = await p.saved('#vz-download')
+        p.check(f'letters with marks over them, written as {form}, are kept in a file’s name', f['name'], 'Målning-över-ån.svg')
+    await p.ev(f"""(async () => {{ const f = await __t.picture('x.png', 240, 160, (g, w, h) => {{ {RING} }}), u = await new Promise(r => {{ const q = new FileReader(); q.onload = () => r(q.result); q.readAsDataURL(f); }});
+      __t.id('source').textContent = ''; const dt = new DataTransfer(); dt.setData('text/html', '<img src="' + u + '">'); dt.setData('text/uri-list', 'https://www.example.com/imgres?q=1');
+      for (const t of ['dragenter', 'dragover', 'drop']) document.querySelector('#vz').dispatchEvent(new DragEvent(t, {{ dataTransfer: dt, bubbles: true, cancelable: true }})); }})()""")
+    await p.need("!!__t.text('source')", 'the picture')
+    await p.done()
+    p.check('a picture whose address is the picture itself has a name, and the box is left empty', [(await p.state())['source'], await p.ev("__t.id('url').value")], ['image — 240 × 160 px', ''])
+    await p.ev("""(() => { const dt = new DataTransfer(); dt.setData('text/html', '<b>hello</b> world'); dt.setData('text/plain', 'hello world');
+      for (const t of ['dragenter', 'dragover', 'drop']) document.querySelector('#vz').dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true })); })(), 1""")
+    await p.until("__t.id('status').classList.contains('vz-error')")
+    p.check('words dropped are no address', [(await p.state())['status'], await p.ev("__t.id('url').value")], ['There is no image in what was dropped.', ''])
+    # A small picture.
+    for w, h in ((24, 24), (100, 60)):
+        await p.drop((f'small{w}.png', w, h, "g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#000'; g.fillRect(w * .25, h * .25, w * .5, h * .5);"))
+        zoom = [await p.ev("parseInt(__t.text('zoom-val')) > 300")]
+        for how in (p.press('#vz-zoom-val'), p.key('0'), p.key('1')):
+            await how
+            await p.frames()
+            zoom.append(await p.ev("[__t.text('zoom-val'), Math.round(new DOMRect(...[__t.at(0, 0), __t.at(1, 0)].flat()).width)][0]"))
+        p.check(f'{w} × {h} px, drawn large: Actual size and 1 give 100 %', [zoom[0], zoom[1], zoom[2] != '100 %', zoom[3]], [True, '100 %', True, '100 %'])
+    # The space bar where the keyboard is, and a key without a name.
+    await p.key('r')
+    was = await p.ev("(__t.id('points').focus(), __t.id('points').checked)")
+    await p.key(' ')
+    await p.done()
+    ticked = await p.ev("__t.id('points').checked") != was
+    z = await p.ev("(__t.id('zoom-in').focus(), __t.text('zoom-val'))")
+    await p.key(' ')
+    await p.frames()
+    p.check('the space bar is for what has the keyboard, with Remove chosen too', [ticked, await p.ev("__t.text('zoom-val')") != z], [True, True])
+    await p.ev("__t.id('points').checked && __t.id('points').click(), __t.id('url').dispatchEvent(new Event('keydown', { bubbles: true, cancelable: true })), 1")
+    await p.frames()
+    p.check('a keydown with no key in it, as a browser sends when it fills in a box', p.errors, [])
+    await p.key('m')
+    # The number of colours, and the lines faded while a colour is pointed at.
+    await p.sample('cartoon')
+    await p.way('colour')
+    await p.press('#vz-fewer')
+    await p.done()
+    look = [await p.ev("__t.text('count')"), await p.ev('__t.d()')]
+    await p.press('#vz-crop-open')
+    await p.need("__t.id('cr').open", 'Crop and turn')
+    await p.frames()
+    c = await p.ev(CORNERS)
+    k = (c[1][0] - c[0][0]) / 560
+    await p.drag(c[2], (c[0][0] + 150 * k, c[0][1] + 90 * k))   # the sky alone
+    await p.press('#vz-cr-go')
+    await p.done()
+    sky = await p.ev("__t.text('count')")
+    await p.key('z', CTRL)
+    await p.done()
+    p.check('a crop undone, the number of colours asked for stands, and the drawing', [int(sky.split()[-1]) < int(look[0]), [await p.ev("__t.text('count')"), await p.ev('__t.d()')] == look], [True, True])
+    x, y = await p.ev("(() => { const r = [...__t.id('swatches').children].at(-3).getBoundingClientRect(); return [r.x + 9, r.y + 9]; })()")
+    await p.mouse('mouseMoved', x, y)
+    await p.need(f"{OPACITY} === '0.12'", 'the lines, faded')
+    faint = await p.ev(FAINT)
+    await p.set('detail', 1.5, 'input')
+    await p.done()
+    again = await p.ev(f'[{OPACITY}, {FAINT}]')
+    await p.ev("__t.id('source').textContent = '', 1")
+    await p.ev("(async () => { const dt = new DataTransfer(); dt.items.add(await __t.picture('x.png', 300, 200, (g, w, h) => { %s })); __t.pasted(dt); })()" % BOXES)
+    await p.opened('pasted-image')
+    p.check('a colour pointed at stands out after the next trace too, and not in another picture', [again, await p.ev(f"[{OPACITY}, ...[...__t.id('layers').children].map(q => q.style.opacity)].join('')")], [['0.12', faint] if p.hovers else ['', 0], ''])
+    await p.need("__t.kept().then(k => !!k && k.name === 'pasted-image')", 'the pasted picture, kept')
+    # Everything dark, chosen in a look of its own.
+    await p.sample('drawing')
+    await p.set('preset', 'logo', 'change')
+    await p.need("__t.id('preset').value === 'logo'", 'Logo')
+    await p.reload()
+    await p.need("__t.shown('#vz-kept')", 'where one left off')   # which moves the samples down as it comes
+    await p.sample('drawing')
+    await p.way('black')
+    await p.way('dark')
+    p.check('back from black lines to everything dark after the page is loaded again: the look that was chosen', (await p.state())['preset'], 'logo')
+    # The keyboard goes to the next button when the one that has it is done with.
+    await p.sample('cartoon')
+    await p.press('[data-tool=remove]')
+    await p.click(*(await p.on(CAT))[0])
+    await p.done()
+    await p.ev("__t.id('undo').focus(), 1")
+    focus, went = 'document.activeElement.id', []
+    for _ in range(2):
+        await p.key('Enter')
+        await p.done()
+        went.append(await p.ev(focus))
+    p.check('Undo, with nothing more to undo, leaves the keyboard to Redo, and that to Undo', went, ['vz-redo', 'vz-undo'])
+    await p.close()
+
+    # A sample that is as it came is nothing to keep.
+    await p.open()
+    await p.sample('cartoon')
+    await p.way('black')
+    await p.press('[data-tool=remove]')
+    await p.click(*(await p.on(CAT))[0])
+    await p.done()
+    await p.need('__t.kept().then(k => !!k && k.edits.ops.length === 1)', 'the edit, kept')
+    await p.key('z', CTRL)
+    await p.done()
+    p.check('a sample’s only edit undone: it is not offered at the next visit', await p.until('__t.kept()', None), None)
+    await p.close()
+
+    # A browser from before popovers.
+    await p.open(first="for (const n of ['showPopover', 'hidePopover', 'togglePopover']) delete HTMLElement.prototype[n];")
+    await p.press('[popovertarget=vz-sample-menu]')
+    there = await p.until("__t.shown('#vz-sample-menu')")
+    await p.press('#vz-sample-menu [data-sample=drawing]')
+    await p.need("__t.text('source').startsWith('sample-drawing')", 'the sample')
+    await p.done()
+    await p.press('#vz-save-as')
+    await p.need("__t.shown('#vz-save-menu')", 'the menu')
+    at = await p.ev("(() => { const b = __t.id('save-as').getBoundingClientRect(), m = __t.id('save-menu').getBoundingClientRect(); return m.width > 100 && (Math.abs(m.top - b.bottom) < 9 || Math.abs(m.bottom - b.top) < 9); })()")
+    await p.key('Escape')
+    p.check('without popovers the menus open by their buttons, and Escape shuts them', [there, at, await p.until("__t.shown('#vz-save-menu')", False), await p.ev("__t.shown('#vz-sample-menu')"), await p.ev(focus)], [True, True, False, False, 'vz-save-as'])
+
+
 # ── When something does not work ────────────────────────────────────────────
 
 async def halt(p):
     await p.open()
     await p.sample('cartoon')
     # The engine stops while it traces, as when the memory runs out.
-    await p.ev("(() => { __t.set('weight', 60, 'input'); })()")
-    await p.need("!__t.done() && !!__t.text('busy')", 'the tracing, under way')
     n = await p.ev('__workers.length')
-    await p.ev("(() => { const e = new Event('error', { cancelable: true }); __workers[__workers.length - 1].dispatchEvent(e); })()")
+    await p.ev("(() => { __lose = true; __t.set('weight', 60, 'input'); })()")
+    await p.need("!__t.done() && !!__t.text('busy')", 'the tracing, under way')
+    await p.ev("(() => { __lose = false; const e = new Event('error', { cancelable: true }); __workers[__workers.length - 1].dispatchEvent(e); })()")
     await p.done()
     s = await p.state()
     p.check('the engine stopping is said, with what to do', [s['status'], s['error'], await shown(p, 'busy')], ['The tracing stopped part-way, probably for lack of memory. Try a lower Detail.', True, []])
@@ -1910,7 +2196,7 @@ async def halt(p):
     p.check('where nothing can be kept the page works the same', [await p.ink(SUN_RING, CAT), (await p.state())['edits'], (await p.state())['error']], [[False, True], '1 part removed.', False])
 
 
-PARTS = [start, get, offers, ink, edit, colour, pen, light, crop, sheet, save, poster, keep, view, menus, phone, halt]
+PARTS = [start, get, offers, ink, edit, colour, pen, light, crop, sheet, save, poster, svg, waits, keep, stays, view, menus, phone, halt]
 
 
 def asked_for(parts):

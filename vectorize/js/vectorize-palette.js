@@ -29,9 +29,12 @@ const KVOT_VZ_PALETTE = (() => {
   const same = (a, b) => (typeof a === 'string' || typeof b === 'string' ? a === b : a.every((v, i) => v === b[i]));
 
   function setup(core) {
-    const { el, settings } = core;
+    const { el, settings, passOn } = core;
     let chosen = null;        // the colour whose swatch is open, as it was read
     let penOf = null;         // and the one the pen has been given
+    let over = null;          // the one pointed at, as it was read
+    let most = 0;             // how many there are to find in what is traced, where more were asked for
+    let asking = false;       // another number has just been asked for
 
     const list = () => (core.result && core.result.palette) || [];
     const entry = (of) => (of ? list().find(c => same(c.of, of)) : undefined);
@@ -64,9 +67,9 @@ const KVOT_VZ_PALETTE = (() => {
     function draw() {
       const r = core.result;
       el.layers.textContent = '';
+      el.path.style.opacity = '';
       if (!r || !r.layers) {
         el.path.setAttribute('d', r ? r.d : '');
-        el.path.style.opacity = '';
         fill();
         return;
       }
@@ -79,6 +82,9 @@ const KVOT_VZ_PALETTE = (() => {
         el.layers.appendChild(p);
       }
       fill();
+      // The pointer may be on a swatch still, as before the drawing was new.
+      if (over && ![el.swatches, el.sameMenu, el.penMenu].some(b => b.querySelector(':hover, :focus-visible'))) over = null;
+      if (over) fade(entry(over));
     }
 
     const pathOf = (j) => (core.result.layers[j].of === 'lines' ? el.path : el.layers.children[j]);
@@ -97,6 +103,7 @@ const KVOT_VZ_PALETTE = (() => {
     /* The others faded, while a swatch is pointed at. */
     function fade(c) {
       const r = core.result;
+      over = c ? c.of : null;
       if (!r || !r.layers) return;
       const at = c ? layerOf(c) : -1;
       r.layers.forEach((l, j) => { pathOf(j).style.opacity = at < 0 || j === at ? '' : '0.12'; });
@@ -123,11 +130,11 @@ const KVOT_VZ_PALETTE = (() => {
       const on = settings.ink === 'colour', all = on ? list() : [];
       el.colours.hidden = !on;
       if (!on) { chosen = null; return; }
-      const n = all.filter(c => c.of !== 'lines').length, asked = core.src ? core.src.colours : 0;
+      const n = all.filter(c => c.of !== 'lines').length, asked = core.src ? most || core.src.colours : 0, had = document.activeElement;
       el.count.textContent = !n ? '–' : asked ? String(asked) : `auto: ${n}`;
       el.countAuto.setAttribute('aria-pressed', String(!asked));
       for (const b of [el.fewer, el.more, el.countAuto]) b.disabled = !n;
-      if (n) { el.fewer.disabled = (asked || n) <= 1; el.more.disabled = (asked || n) >= MOST; }
+      if (n) { el.fewer.disabled = (asked || n) <= 1; el.more.disabled = (asked || n) >= MOST; passOn(had, el.more, el.fewer); }
       // The buttons there are kept, so that the keyboard stays where it is.
       const box = el.swatches;
       while (box.children.length > all.length) box.lastElementChild.remove();
@@ -162,7 +169,9 @@ const KVOT_VZ_PALETTE = (() => {
       el.swatchColour.value = hex(to || asRead(c));
       el.swatchColour.disabled = !to;
       el.swatchName.textContent = `${nameOf(c)}: ${to ? hex(to) : 'left out'}, ${percent(c.share)}`;
+      const keys = document.activeElement;
       el.swatchBack.hidden = !had || !to;
+      passOn(keys, el.swatchOut);
       el.swatchOut.textContent = to ? 'Leave out' : 'Put back';
       el.swatchSame.disabled = !to || list().filter(shown).length < 2;
     }
@@ -200,22 +209,26 @@ const KVOT_VZ_PALETTE = (() => {
     function ask(n) {
       if (!core.src) return;
       core.src.colours = n && Math.max(1, Math.min(MOST, n));
+      most = 0;
+      asking = true;
       show();
       core.keep();
       core.schedule(0);
     }
-    const now = () => core.src.colours || list().filter(c => c.of !== 'lines').length;
+    const now = () => most || core.src.colours || list().filter(c => c.of !== 'lines').length;
     el.fewer.addEventListener('click', () => ask(now() - 1));
     el.more.addEventListener('click', () => ask(now() + 1));
     el.countAuto.addEventListener('click', () => ask(0));
 
     /* A new drawing is here: where fewer colours were found than asked for,
-       there are no more to find. */
+       there are no more to find in it. What was asked for stands all the same:
+       the picture may be cropped, and have them all again when it is not. */
     function drawn() {
       const n = list().filter(c => c.of !== 'lines').length;
-      if (n && core.src.colours > n) {
-        core.src.colours = n;
-        core.setStatus('There are no more colours than these to find.');
+      if (n) {
+        most = core.src.colours > n ? n : 0;
+        if (most && asking) core.setStatus('There are no more colours than these to find.');
+        asking = false;
       }
       draw();
       show();
@@ -249,7 +262,7 @@ const KVOT_VZ_PALETTE = (() => {
       /* What a stroke in this paint is shown in. */
       colourOf(paint) { const c = entry(paint) || entry(nearest(paint || 'lines')) || entry(pen()), to = c && shown(c); return to ? hex(to) : '#000000'; },
       /* For a new picture. */
-      reset() { chosen = null; penOf = null; },
+      reset() { chosen = null; penOf = null; over = null; most = 0; asking = false; },
       get chosen() { return chosen; },
     };
   }

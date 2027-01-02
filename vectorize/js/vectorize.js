@@ -21,11 +21,15 @@
 'use strict';
 
 (function () {
-  const ENGINE = './vectorize/js/vectorize-trace.js?v=20261222';
+  const ENGINE = './vectorize/js/vectorize-trace.js?v=20270102';
   // Larger images are scaled down on the way in; the tracer works on at most
   // MAX_WORK pixels after the Detail enlargement (a phone gets fewer).
   const MAX_SOURCE = 16e6;
   const MAX_WORK = (navigator.deviceMemory && navigator.deviceMemory < 4) ? 4e6 : 10e6;
+  // An SVG has no pixels of its own: it is drawn with at least so many on its
+  // longer side.
+  const LEAST_SVG = 1000;
+  const QUIET = 20000;       // ms without a word from an address, or from the engine, before that is said
   const STORE = 'vectorize.settings';
   const { MAC, TOUCH, UNDO_KEY, REDO_KEY } = KVOT_VZ_EDIT;
   const PASTE_KEY = MAC ? '⌘V' : 'Ctrl+V', SAVE_KEY = MAC ? '⌘S' : 'Ctrl+S', PRINT_KEY = MAC ? '⌘P' : 'Ctrl+P';
@@ -46,19 +50,18 @@
   // The preset that goes with a way of tracing; with any other goes the one
   // everything dark was last traced with.
   const PRESET_OF = { black: 'cartoon', colour: 'colour' };
-  let darkly = 'lineart';
   // preset is 'custom' while a setting is not as the preset has it; base is
-  // the preset it was moved from, for Reset. The poster is posterN sheets
-  // across or down (posterBy), on paper (Letter where that is the usual size)
-  // laid orient.
+  // the preset it was moved from, for Reset, and darkly the one everything dark
+  // was last traced with. The poster is posterN sheets across or down
+  // (posterBy), on paper (Letter where that is the usual size) laid orient.
   const DEFAULTS = Object.assign({
-    preset: 'lineart', base: 'lineart', color: '#000000', background: 'transparent', unit: 'px', trim: false,
+    preset: 'lineart', base: 'lineart', darkly: 'lineart', color: '#000000', background: 'transparent', unit: 'px', trim: false,
     posterBy: 'across', posterN: 4, orient: 'portrait', brush: 28,
     paper: /-(US|CA|MX|PH|CL|CO|VE)$/i.test(navigator.language || '') ? 'letter' : 'a4',
   }, PRESETS.lineart);
   const ONE_OF = {
     ink: INKS, background: ['transparent', 'white'], unit: Object.keys(KVOT_VZ_OUT.UNITS),
-    base: Object.keys(PRESETS), posterBy: ['across', 'down'], paper: ['a4', 'letter'], orient: ['portrait', 'landscape'], trim: [true, false],
+    base: Object.keys(PRESETS), darkly: Object.keys(PRESETS).filter(k => PRESETS[k].ink === 'dark'), posterBy: ['across', 'down'], paper: ['a4', 'letter'], orient: ['portrait', 'landscape'], trim: [true, false],
   };
   // What of the settings a picture is kept with.
   const KEPT = ['detail', 'smooth', 'faint', 'weight', 'ink', 'specks', 'tolerance', 'corners', 'base', 'color', 'background', 'unit', 'trim'];
@@ -87,8 +90,9 @@
     The picture: name; blob, the file as it was given, and url, its address;
     sample, which sample it is, if one; svgText, and svgArt for the poster,
     where it is an SVG; full, the picture as a canvas, natW by natH where the
-    file is larger; and of what is traced, all of it or a part: canvas, w by h,
-    outW by outH in the file's own pixels. What is chosen for it alone: even,
+    file is larger, or an SVG of another size, and wide, how wide it was drawn
+    (0 in the browser's own way); and of what is traced, all of it or a part:
+    canvas, w by h, outW by outH in the file's own pixels. What is chosen for it alone: even,
     whether its light is evened out, null until chosen; colours, how many, 0
     for as many as it takes; pen, how wide the pen is, and width, of the file,
     null until given. sheet is the sheet of paper that lies askew in what is
@@ -107,7 +111,7 @@
   let preview = null, previewKey = '';   // what was read from the picture, as a canvas, and the settings it is of
   let mode = 'original';                 // the left pane: 'original', 'prepared', or 'vector' without it
   let autoWeight = null;
-  const view = { z: 1, cx: 0, cy: 0, minZ: 0.05, fitted: true };
+  const view = { z: 1, cx: 0, cy: 0, minZ: 0.05, maxZ: 64, fitted: true };
 
   // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -122,6 +126,7 @@
     if (/^#[0-9a-f]{6}$/i.test(saved.color || '')) s.color = saved.color;
     if (Number.isFinite(+saved.brush) && +saved.brush >= 6) s.brush = Math.round(Math.min(120, +saved.brush));
     if (Number.isInteger(saved.posterN) && saved.posterN >= 1 && saved.posterN <= KVOT_VZ_SAVE.POSTER_MAX) s.posterN = saved.posterN;
+    if (PRESETS[s.base].ink === 'dark') s.darkly = s.base;
     s.preset = isPreset(s) ? s.base : 'custom';
     return s;
   }
@@ -189,7 +194,7 @@
   function trace(ink) {
     if (!INKS.includes(ink) || ink === settings.ink) return;
     if (isPreset(settings, 'ink')) {
-      settings.base = PRESET_OF[ink] || darkly;
+      settings.base = PRESET_OF[ink] || settings.darkly;
       Object.assign(settings, PRESETS[settings.base]);
     }
     settings.ink = ink;
@@ -198,7 +203,7 @@
 
   /* A way of tracing has been chosen: no other is to be offered. */
   function chosen() {
-    if (PRESETS[settings.base].ink === 'dark') darkly = settings.base;
+    if (PRESETS[settings.base].ink === 'dark') settings.darkly = settings.base;
     moved();
     showSettings();
     if (src) src.settled.add('trace');
@@ -274,30 +279,50 @@
   let pending = false;       // and another is wanted when it is done
   let looking = 0;           // the number of the look at a new picture, until it is answered
   let halted = false;        // the engine stopped on this picture: not again until something is changed
+  let heard = false;         // the engine has said a word: its files are there
+  let failed = '';           // what went wrong with the last trace, in words, if it gave no drawing
   let jobId = 0, timer = 0;
   let waiting = [];
 
   function startWorker() {
     if (worker) worker.terminate();
-    busy = false; pending = false; looking = 0;
+    busy = false; pending = false; looking = 0; heard = false;
     let mine;
     try {
       mine = new Worker(ENGINE);
     } catch (e) {
       worker = null;
-      setStatus('This browser could not start the tracing engine.', true);
+      setBusy(false);
+      setStatus(failed = 'This browser could not start the tracing engine.', true);
+      tellIdle();
       return;
     }
     worker = mine;
-    mine.onmessage = (e) => { if (mine === worker) onWorker(e.data); };
+    const late = 'The tracing engine is slow to come. If nothing happens, check the connection and load the page again.';
+    const clock = setTimeout(() => { if (mine === worker && !heard) setStatus(late, true); }, QUIET);
+    mine.onmessage = (e) => {
+      if (mine !== worker) return;
+      if (!heard) { heard = true; clearTimeout(clock); if (el.status.textContent === late) setStatus(''); }
+      if (e.data.type !== 'ready') onWorker(e.data);
+    };
     mine.onerror = (e) => {
       e.preventDefault();
+      clearTimeout(clock);
       if (mine !== worker) return;
-      // Most likely out of memory on a large image at high detail.
       halted = true;
-      startWorker();
+      // Once it has said a word, it is most likely out of memory on a large
+      // image at high detail, and is started again. Without one its files have
+      // not come, and would not the next moment either.
+      if (heard) {
+        startWorker();
+        failed = 'The tracing stopped part-way, probably for lack of memory. Try a lower Detail.';
+      } else {
+        mine.terminate();
+        worker = null; busy = false; pending = false; looking = 0;
+        failed = 'The tracing engine could not be loaded. Check the connection, then load the page again.';
+      }
       setBusy(false);
-      setStatus('The tracing stopped part-way, probably for lack of memory. Try a lower Detail.', true);
+      setStatus(failed, true);
       tellIdle();
     };
     if (src) giveSource();
@@ -319,6 +344,8 @@
 
   function schedule(delay) {
     halted = false;
+    failed = '';
+    fresh = false;
     clearTimeout(timer);
     timer = setTimeout(() => { timer = 0; run(); }, delay == null ? 120 : delay);
     tellIdle();
@@ -338,7 +365,8 @@
   /* One trace at a time; a change made meanwhile runs when it is done, with
      the settings as they are then. */
   function run() {
-    if (!src || !worker) { tellIdle(); return; }
+    if (src && !worker) { startWorker(); return; }
+    if (!src) { tellIdle(); return; }
     if (busy || looking) { pending = true; return; }
     busy = true;
     job = { id: ++jobId, edits: edit.now, key: readKey(), wants: mode === 'prepared' };
@@ -358,15 +386,19 @@
       return;
     }
     busy = false;
-    if (m.type === 'result') showResult(m);
-    else if (m.type === 'error') setStatus(m.message, true);
+    if (m.type === 'result') {
+      if (failed && el.status.textContent === failed) setStatus('');   // the trace before this one's
+      failed = '';
+      showResult(m);
+    } else if (m.type === 'error') setStatus(failed = m.message, true);
     if (pending) { pending = false; run(); } else setBusy(false);
     tellIdle();
   }
 
-  const idle = () => !src || !worker || (!busy && !looking && !pending && !timer);
-  /* A promise that all asked for has been traced. */
-  const settled = () => (idle() ? Promise.resolve() : new Promise(done => waiting.push(done)));
+  const idle = () => !src || (!timer && (!worker || (!busy && !looking && !pending)));
+  /* A promise that all asked for has been traced: of '', or of what went wrong
+     where the drawing there is still the one from before. */
+  const settled = () => (idle() ? Promise.resolve('') : new Promise(done => waiting.push(done)));
   /* To those who wait, that it has; and on the drawing itself, whether more is
      to come. */
   function tellIdle() {
@@ -374,7 +406,7 @@
     el.svg.removeAttribute('aria-busy');
     const all = waiting;
     waiting = [];
-    all.forEach(done => done());
+    all.forEach(done => done(failed));
   }
 
   function showResult(m) {
@@ -397,8 +429,12 @@
     edit.drawn();
     showStats(m.ms);
     save.changed();
-    if (result.d && m.scale < settings.detail - 0.05) setStatus(`Detail held at ${m.scale.toFixed(1)}× for an image this size.`);
-    else if (result.d && (el.status.classList.contains('vz-error') || /^Detail held/.test(el.status.textContent))) setStatus('');
+    // What a trace has to say goes where nothing else is being said; an error
+    // from before this trace was asked for is over.
+    const said = el.status.textContent;
+    if (result.d && (!said || /^Detail held/.test(said) || (el.status.classList.contains('vz-error') && !fresh))) {
+      setStatus(m.scale < settings.detail - 0.05 ? `Detail held at ${m.scale.toFixed(1)}× for an image this size.` : '');
+    }
     draw();
   }
 
@@ -447,9 +483,20 @@
     el.busy.textContent = on ? `${stage}…` : '';
   }
 
+  let fresh = false;         // the error on show came after the last thing that was asked for
   function setStatus(text, isError) {
     el.status.textContent = text || '';
     el.status.classList.toggle('vz-error', !!isError && !!text);
+    fresh = !!isError;
+  }
+
+  /* had, which had the keyboard, may just have been hidden or switched off:
+     then the first of others that is there has it, and not nobody. */
+  function passOn(had, ...others) {
+    const usable = (e) => !!e && e.isConnected && !e.disabled && e.getClientRects().length > 0;
+    if (!had || had === document.body || usable(had)) return;
+    const to = others.find(usable);
+    if (to) to.focus({ preventScroll: true });
   }
 
   // ── What the page has to offer ────────────────────────────────────────────
@@ -460,9 +507,9 @@
   let offers = [];
 
   function showOffer() {
-    const o = offers[0];
+    const o = offers[0], had = el.offer.contains(document.activeElement) ? document.activeElement : null;
     el.offer.hidden = !o;
-    if (!o) return;
+    if (!o) { passOn(had, el.modeOriginal); return; }
     el.offerText.textContent = o.text;
     el.offerActs.replaceChildren(...o.acts.map(([label, act]) => {
       const b = document.createElement('button');
@@ -472,6 +519,7 @@
       b.addEventListener('click', () => { answered(o); act(); });
       return b;
     }));
+    passOn(had, el.offerActs.firstElementChild, el.modeOriginal);
   }
 
   function answered(o) {
@@ -502,13 +550,51 @@
 
   // ── Getting a picture in ──────────────────────────────────────────────────
 
-  async function decode(blob) {
-    if (typeof createImageBitmap === 'function' && !/svg/i.test(blob.type)) {
+  /* An SVG, whatever it is called and was sent as: its text, its first element
+     and how large it is, or null for a file that is none. */
+  async function asSvg(blob, name) {
+    if (blob.size > 64e6) return null;
+    const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer()), start = String.fromCharCode(...head);
+    const wide = head[0] === 0xff && head[1] === 0xfe ? 'utf-16le' : head[0] === 0xfe && head[1] === 0xff ? 'utf-16be' : '';
+    if (!wide && !/svg/i.test(blob.type) && !/\.svg$/i.test(name || '') && !/<([\w-]+:)?svg[\s>]/i.test(start)) return null;
+    const named = /^[^<]*<\?xml[^>]*\sencoding\s*=\s*["']([\w.:-]+)/.exec(start);
+    let text;
+    try { text = new TextDecoder(wide || (named ? named[1] : 'utf-8')).decode(await blob.arrayBuffer()); } catch (e) { text = await blob.text(); }
+    const xml = new DOMParser().parseFromString(text, 'image/svg+xml'), root = xml.documentElement;
+    if (!root || root.localName !== 'svg' || xml.getElementsByTagName('parsererror').length) return null;
+    const own = (k) => (root.style && root.style.getPropertyValue(k)) || root.getAttribute(k);
+    return { text, root, ...KVOT_VZ_OUT.svgSize(own('width'), own('height'), root.getAttribute('viewBox')) };
+  }
+
+  /* The same SVG, w by h pixels large. Left to themselves browsers draw one
+     that gives no size in a box of 300 by 150, each in a way of its own. */
+  function svgOf({ root, ...svg }, w, h) {
+    if (!root.hasAttribute('viewBox')) root.setAttribute('viewBox', `0 0 ${svg.w} ${svg.h}`);
+    for (const k of ['min-width', 'min-height', 'max-width', 'max-height']) root.style.removeProperty(k);
+    for (const [k, v] of [['width', w], ['height', h]]) { root.setAttribute(k, v); root.style.setProperty(k, `${v}px`, 'important'); }
+    return new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' });
+  }
+
+  /* A file's picture, { img, w, h, done }; of an SVG also svg, its text, natW
+     and natH, the size it has by itself, and file, as it is drawn here. asIs:
+     in the browser's own size, as an SVG was once traced. */
+  async function decode(blob, name, asIs) {
+    const svg = await asSvg(blob, name);
+    if (svg && !asIs) {
+      const { w, h } = svg, k = Math.min(Math.max(1, LEAST_SVG / Math.max(w, h)), Math.sqrt(MAX_SOURCE / (w * h)));
+      const size = [w, h].map(v => Math.max(1, Math.round(v * k))), file = svgOf(svg, ...size);
+      return { ...await viaImage(file, ...size), svg: svg.text, file, natW: Math.max(1, Math.round(w)), natH: Math.max(1, Math.round(h)) };
+    }
+    if (typeof createImageBitmap === 'function' && !svg) {
       try {
         const bmp = await createImageBitmap(blob);
         return { img: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close() };
       } catch (e) { /* not every format decodes this way; the <img> may manage */ }
     }
+    return { ...await viaImage(blob), svg: svg && svg.text };
+  }
+
+  async function viaImage(blob, w, h) {
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.src = url;
@@ -519,15 +605,15 @@
       if (/^text\/html/i.test(blob.type)) throw new Error('That address is a web page, not an image. Right-click the image itself and copy its address.');
       throw new Error('That is not an image this browser can open.');
     }
-    // An SVG without a size of its own reports none; give it one.
-    const w = img.naturalWidth || 1024, h = img.naturalHeight || 1024;
-    return { img, w, h, done: () => URL.revokeObjectURL(url) };
+    return { img, w: w || img.naturalWidth || 1024, h: h || img.naturalHeight || 1024, done: () => URL.revokeObjectURL(url) };
   }
 
+  /* A file's name without its end, fit to name others by. macOS writes an ä as
+     an a and its dots: one letter again, and the marks of scripts that have
+     them in no other way are left. */
   function baseName(name) {
-    const b = String(name || '').split(/[\\/]/).pop().replace(/\.[a-z0-9]{1,5}$/i, '')
-      .replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-    return b || 'image';
+    const b = String(name || '').normalize('NFC').split(/[\\/]/).pop().replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-');
+    return [...b.replace(/^-+/, '')].slice(0, 60).join('').replace(/-+$/, '') || 'image';
   }
 
   let loads = 0;
@@ -539,10 +625,13 @@
   async function loadBlob(blob, name, { turn = ++loads, kept = null, sample = '', note = '' } = {}) {
     setStatus('Opening the image…');
     let pic;
-    try { pic = await decode(blob); } catch (e) { if (turn !== loads) return; throw e; }
+    // The edits of a picture kept are in the pixels it was drawn in then.
+    const asIs = !!kept && !kept.wide;
+    try { pic = await decode(blob, name, asIs); } catch (e) { if (turn !== loads) return; throw e; }
     if (turn !== loads) { pic.done(); return; }
     let w = pic.w, h = pic.h;
-    const natW = w, natH = h;
+    // An SVG is kept as it came too, for the poster to print as it is.
+    const natW = pic.natW || w, natH = pic.natH || h, svgText = pic.svg || null;
     if (w * h > MAX_SOURCE) {
       const f = Math.sqrt(MAX_SOURCE / (w * h));
       w = Math.max(1, Math.round(w * f)); h = Math.max(1, Math.round(h * f));
@@ -554,13 +643,6 @@
     ctx.drawImage(pic.img, 0, 0, w, h);
     pic.done();
 
-    // An SVG is kept as it came too, for the poster to print as it is.
-    let svgText = null;
-    if (blob.size <= 64e6 && (/svg/i.test(blob.type) || /\.svg$/i.test(name || '') || /<svg[\s>]/i.test(await blob.slice(0, 2048).text()))) {
-      try { svgText = await blob.text(); } catch (e) { svgText = null; }
-    }
-    if (turn !== loads) return;
-
     for (const dialog of [el.pp, el.cr]) if (dialog.open) dialog.close();
     if (src) {
       URL.revokeObjectURL(src.url);
@@ -568,8 +650,8 @@
       if (src.svgArt && src.svgArt.previewUrl) URL.revokeObjectURL(src.svgArt.previewUrl);
     }
     src = {
-      name: baseName(name), blob, sample, url: URL.createObjectURL(blob), underUrl: '', svgText, svgArt: null, full, natW, natH, look: null,
-      sheet: null, settled: new Set(), even: null, colours: 0, pen: null, width: null,
+      name: (kept && kept.name) || baseName(name), blob, sample, url: URL.createObjectURL(pic.file || blob), underUrl: '', svgText, svgArt: null, full, natW, natH, look: null,
+      wide: asIs ? 0 : w, sheet: null, settled: new Set(), even: null, colours: 0, pen: null, width: null,
     };
     if (kept) {
       // All there was to offer has been answered.
@@ -580,9 +662,11 @@
     halted = false;
     palette.reset();
     edit.reset(kept && kept.edits);
+    const had = document.activeElement;
     el.empty.hidden = true;
     el.root.classList.add('vz-has');
     for (const node of [el.tools, el.views, el.sourceRow]) node.hidden = false;
+    passOn(had, el.toolBtns[0]);
     setStatus(note);
     takeFrame();
     edit.setTool('move');
@@ -620,19 +704,43 @@
     if (typeof reportFailure === 'function' && !(err && err.expected)) reportFailure('vectorize', err);
   }
 
+  /* What an address has, and that it has gone silent where it has: a fetch
+     waits for ever. */
+  async function fetchAll(url) {
+    const stop = new AbortController();
+    let clock = 0;
+    const heardOf = () => { clearTimeout(clock); clock = setTimeout(() => stop.abort(), QUIET); };
+    heardOf();
+    try {
+      const res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: stop.signal });
+      if (!res.ok) throw expected(`The address answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`);
+      const parts = [], from = res.body && res.body.getReader();
+      for (let got; from && !(got = await from.read()).done;) { heardOf(); parts.push(got.value); }
+      return from ? new Blob(parts, { type: res.headers.get('content-type') || '' }) : await res.blob();
+    } catch (e) {
+      if (stop.signal.aborted) throw expected('The address has gone silent. Try again, or save the image and drop the file here.');
+      throw e;
+    } finally { clearTimeout(clock); }
+  }
+
+  /* An address that was pasted or dropped; one that is the picture itself,
+     data: and a megabyte of letters, is nothing to read in its box. */
+  function takeAddress(url) {
+    el.url.value = /^data:/i.test(url) ? '' : url;
+    return loadUrl(url);
+  }
+
   async function loadUrl(raw) {
     let url = String(raw || '').trim();
     if (!url) return;
     const turn = ++loads;
     if (!/^(https?:|data:|blob:)/i.test(url)) url = 'https://' + url;
     setStatus('Fetching the image…');
-    let res;
     try {
-      res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!res.ok) throw expected(`The address answered ${res.status}${res.statusText ? ' ' + res.statusText : ''}.`);
-      const blob = await res.blob();
+      const blob = await fetchAll(url);
       let name = 'image';
-      try { name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop()) || name; } catch (e) { /* keep 'image' */ }
+      // (A data: address has no name in it, and a blob: one none to read.)
+      if (/^https?:/i.test(url)) try { name = decodeURIComponent(new URL(url).pathname.split('/').pop()) || name; } catch (e) { /* keep 'image' */ }
       try { await loadBlob(blob, name, { turn }); } catch (e) { throw expected(e.message); }
     } catch (e) {
       if (turn !== loads) return;   // another picture was asked for meanwhile
@@ -642,6 +750,7 @@
     }
   }
 
+  const ADDRESS = /^(https?:\/\/|data:image\/)\S+$/i;
   const isImage = (file) => /^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|tiff?|heic)$/i.test(file.name || '');
 
   /* The first image among files. */
@@ -667,7 +776,7 @@
       for (const item of items) {
         if (item.types.includes('text/plain')) {
           const text = (await (await item.getType('text/plain')).text()).trim();
-          if (/^(https?:\/\/|data:image\/)\S+$/i.test(text)) { el.url.value = text; await loadUrl(text); return; }
+          if (ADDRESS.test(text)) { await takeAddress(text); return; }
         }
       }
       setStatus('The clipboard holds no image. Copy an image (not its file) and try again.', true);
@@ -701,10 +810,9 @@
     }
     if (isTyping(e.target)) return;
     const text = (dt.getData('text/plain') || '').trim();
-    if (/^(https?:\/\/|data:image\/)\S+$/i.test(text)) {
+    if (ADDRESS.test(text)) {
       e.preventDefault();
-      el.url.value = text;
-      loadUrl(text).catch(fail);
+      takeAddress(text).catch(fail);
     }
   });
 
@@ -728,37 +836,50 @@
     const html = dt.getData('text/html') || '';
     const m = html.match(/<img[^>]+src\s*=\s*["']([^"']+)["']/i);
     const list = (dt.getData('text/uri-list') || '').split(/\r?\n/).find(l => l && l[0] !== '#');
-    const url = (m && m[1].replace(/&amp;/g, '&')) || list || dt.getData('text/plain');
-    if (url) { el.url.value = url.trim(); loadUrl(url).catch(fail); }
+    const text = (dt.getData('text/plain') || '').trim(), url = (m && m[1].replace(/&amp;/g, '&')) || list || (ADDRESS.test(text) ? text : '');
+    if (url) takeAddress(url.trim()).catch(fail); else fail(expected('There is no image in what was dropped.'));
   });
 
   // ── The last picture, kept in this browser ────────────────────────────────
 
-  let keepTimer = 0;
+  let keepTimer = 0, unkept = 0;   // unkept, the number of the last change until it is kept
+  let changes = 0;
 
   /* Something of the picture's has changed: soon it is kept as it is then. */
   function keep() {
     if (!src) return;
+    unkept = ++changes;
     clearTimeout(keepTimer);
     keepTimer = setTimeout(keepNow, 600);
+  }
+
+  /* The picture as it is kept; null where it is not to be: a large one, and a
+     sample that nothing has been done to. */
+  const untouched = () => { const { ops, paints, frame } = edit.now; return !!src.sample && !ops.length && !paints.length && !frame; };
+  function toKeep() {
+    if (!src || src.blob.size > KVOT_VZ_KEEP.MOST || untouched()) return null;
+    const { ops, paints, frame } = edit.now;
+    return {
+      at: Date.now(), name: src.name, sample: src.sample, blob: src.blob, edits: { ops, paints, frame },
+      wide: src.wide, even: src.even, colours: src.colours, pen: src.pen, width: src.width,
+      settings: Object.fromEntries(KEPT.map(k => [k, settings[k]])),
+    };
   }
 
   function keepNow() {
     clearTimeout(keepTimer);
     keepTimer = 0;
     if (!src) return;
-    const { ops, paints, frame } = edit.now;
-    // A sample is worth keeping only when something has been done to it.
-    if (src.blob.size > KVOT_VZ_KEEP.MOST || (src.sample && !ops.length && !paints.length && !frame)) return;
-    KVOT_VZ_KEEP.put({
-      at: Date.now(), name: src.name, sample: src.sample, blob: src.blob, edits: { ops, paints, frame },
-      even: src.even, colours: src.colours, pen: src.pen, width: src.width,
-      settings: Object.fromEntries(KEPT.map(k => [k, settings[k]])),
-    });
+    const work = toKeep(), mine = unkept;
+    if (!work && untouched()) KVOT_VZ_KEEP.forget(src.blob);   // what was done to it has been undone
+    if (!work) { unkept = 0; return; }
+    KVOT_VZ_KEEP.put(work).then((done) => { if (done && mine === unkept) unkept = 0; });
   }
 
   // A page that is left may not come back: a phone's most of all.
   document.addEventListener('visibilitychange', () => { if (document.hidden && keepTimer) keepNow(); });
+  window.addEventListener('pagehide', (e) => KVOT_VZ_KEEP.leave(unkept ? toKeep() : null, e.persisted));
+  window.addEventListener('pageshow', () => { KVOT_VZ_KEEP.back(); if (unkept && !keepTimer) keep(); });
 
   /* When it was kept, as one says it. */
   function whenOf(at) {
@@ -775,13 +896,14 @@
     const done = [edit.said(work.edits, work.settings.ink), work.edits.frame ? 'cropped' : ''].filter(Boolean).join(', ');
     el.keptText.textContent = `${work.name}${done ? `, ${done}` : ''}, from ${whenOf(work.at)}.`;
     el.kept.hidden = false;
+    const away = () => { const had = document.activeElement; el.kept.hidden = true; passOn(had, el.empty.querySelector('[data-act="pick"]')); };
     el.keptGo.onclick = async () => {
-      el.kept.hidden = true;
+      away();
       const turn = ++loads, blob = await KVOT_VZ_KEEP.file(work);
       if (!blob) { if (turn === loads) setStatus('That picture is not kept any more.', true); return; }
       loadBlob(blob, work.name, { turn, kept: work, sample: work.sample || '' }).catch(e => fail(expected(e.message)));
     };
-    el.keptDrop.onclick = () => { el.kept.hidden = true; KVOT_VZ_KEEP.drop(); };
+    el.keptDrop.onclick = () => { away(); KVOT_VZ_KEEP.drop(); };
   }
 
   // ── The two panes ─────────────────────────────────────────────────────────
@@ -815,8 +937,11 @@
     return g.createPattern(checks.c, 'repeat');
   }
 
+  /* The zoom at which the picture is as large as it is by itself. */
+  const actual = () => src.outW / src.w;
+
   function drawSource() {
-    el.zoomVal.textContent = src ? `${Math.round(view.z * 100)} %` : '–';
+    el.zoomVal.textContent = src ? `${Math.round(view.z / actual() * 100)} %` : '–';
     if (mode === 'vector') return;
     const { g, W, H, dpr, z } = canvasOf(el.canvas, el.paneSrc);
     if (!src) return;
@@ -880,7 +1005,8 @@
     const r = el.paneVec.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const z = Math.min(r.width / src.w, r.height / src.h) * 0.94;
-    Object.assign(view, { z, cx: src.w / 2, cy: src.h / 2, minZ: z / 4, fitted: true });
+    // A small picture fitted in is many times its size: that is within reach too.
+    Object.assign(view, { z, cx: src.w / 2, cy: src.h / 2, minZ: Math.min(z / 4, actual()), maxZ: Math.max(64, 4 * z), fitted: true });
     draw();
   }
 
@@ -888,7 +1014,7 @@
   function zoomAt(mx, my, k) {
     if (!src) return;
     const wx = view.cx + mx / view.z, wy = view.cy + my / view.z;
-    const z = Math.min(64, Math.max(view.minZ, view.z * k));
+    const z = Math.min(view.maxZ, Math.max(view.minZ, view.z * k));
     view.cx = wx - mx / z; view.cy = wy - my / z; view.z = z;
     view.fitted = false;
     draw();
@@ -1001,7 +1127,7 @@
 
   el.zoomIn.addEventListener('click', () => zoomAt(0, 0, 1.5));
   el.zoomOut.addEventListener('click', () => zoomAt(0, 0, 1 / 1.5));
-  el.zoomVal.addEventListener('click', () => zoomAt(0, 0, 1 / view.z));
+  el.zoomVal.addEventListener('click', () => { if (src) zoomAt(0, 0, actual() / view.z); });
   el.fit.addEventListener('click', fit);
 
   if (typeof ResizeObserver === 'function') {
@@ -1050,11 +1176,36 @@
   const TOOL_KEYS = { m: 'move', r: 'remove', e: 'erase', d: 'draw' };
   const WAYS = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
+  /* The space bar presses the button that has the keyboard, and held it lets a
+     drag move the picture. Which it is goes by what was used last: after Tab it
+     is the button's, and after the pointer the picture's, where that is. */
+  let byTab = false, overPicture = false, lastAt = '';
+  const pointed = (e) => {
+    const at = `${e.screenX} ${e.screenY}`, t = e.target;
+    if (e.type === 'pointermove' && at === lastAt) return;   // the page has moved, and not the pointer
+    lastAt = at;
+    byTab = false;
+    overPicture = !!(t && t.closest && t.closest('.vz-pane') && !t.closest('.vz-over'));
+  };
+  for (const type of ['pointermove', 'pointerdown']) document.addEventListener(type, pointed, true);
+  function takesSpace(t) {
+    const b = t && t.closest && t.closest('button, input, select, summary, a[href], [role="button"]');
+    return !!b && (byTab || (!overPicture && !b.dataset.tool));
+  }
+
   document.addEventListener('keydown', (e) => {
     const t = e.target;
-    if (!src || el.pp.open || el.cr.open || e.defaultPrevented) return;
-    const typing = isTyping(t), key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (e.key === 'Tab') byTab = true;
+    if (!src || !e.key || e.defaultPrevented) return;   // (a browser filling in a form sends keys without a name)
+    const typing = isTyping(t), key = e.key.length === 1 ? e.key.toLowerCase() : e.key, command = (e.metaKey || e.ctrlKey) && !e.altKey;
+    if (el.pp.open || el.cr.open) {
+      // The browser's own Save would save the page.
+      if (!command || key !== 's' || e.shiftKey) return;
+      e.preventDefault();
+      if (el.pp.open && !e.repeat) el.ppGo.click();
+      return;
+    }
+    if (command) {
       if (key === 's' && !e.shiftKey) {
         e.preventDefault();
         if (!el.download.disabled) save.saveAs('svg');
@@ -1073,8 +1224,7 @@
       return;
     }
     if (key === ' ') {
-      if (edit.tool === 'move') return;
-      // Held, the space bar lets a drag move the picture.
+      if (edit.tool === 'move' || (!edit.panning && takesSpace(t))) return;
       e.preventDefault();
       edit.pan(true);
       return;
@@ -1087,7 +1237,7 @@
     else if (key === '+' || key === '=') zoomAt(0, 0, 1.5);
     else if (key === '-') zoomAt(0, 0, 1 / 1.5);
     else if (key === '0') fit();
-    else if (key === '1') zoomAt(0, 0, 1 / view.z);
+    else if (key === '1') zoomAt(0, 0, actual() / view.z);
     else return;
     e.preventDefault();
   });
@@ -1104,7 +1254,7 @@
      menu was opened, where the button stands still, is none of its business. */
   function setupMenus() {
     const menus = [...document.querySelectorAll('.vz-menu[popover]')], open = new Map();
-    if (typeof HTMLElement.prototype.showPopover !== 'function') return;
+    if (typeof HTMLElement.prototype.showPopover !== 'function') menus.forEach(standIn);
     const items = (menu) => [...menu.querySelectorAll('button')].filter(b => !b.hidden && !b.disabled);
     for (const menu of menus) {
       const button = document.querySelector(`[popovertarget="${menu.id}"]`);
@@ -1135,10 +1285,38 @@
     document.addEventListener('scroll', () => { for (const [menu, moved] of open) if (moved()) menu.hidePopover(); }, true);
   }
 
+  /* A menu in a browser from before popovers: shown and hidden here, with a
+     popover's own events at its moments. */
+  function standIn(menu) {
+    const button = document.querySelector(`[popovertarget="${menu.id}"]`), isOpen = () => !menu.hidden;
+    const tell = (type, newState) => menu.dispatchEvent(Object.assign(new Event(type), { newState }));
+    menu.removeAttribute('popover');
+    menu.hidden = true;
+    menu.showPopover = () => {
+      if (isOpen()) return;
+      tell('beforetoggle', 'open');
+      menu.hidden = false;
+      menu.classList.add('vz-menu-open');
+      tell('toggle', 'open');
+    };
+    menu.hidePopover = () => {
+      if (!isOpen()) return;
+      const had = menu.contains(document.activeElement);
+      tell('beforetoggle', 'closed');
+      menu.hidden = true;
+      menu.classList.remove('vz-menu-open');
+      tell('toggle', 'closed');
+      if (had) button.focus({ preventScroll: true });
+    };
+    button.addEventListener('click', () => { if (isOpen()) menu.hidePopover(); else menu.showPopover(); });
+    document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target) && !button.contains(e.target)) menu.hidePopover(); }, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen()) { e.preventDefault(); menu.hidePopover(); } }, true);
+  }
+
   // ── The parts of the page ─────────────────────────────────────────────────
 
   const core = {
-    el, settings, view, setStatus, fail, saveSettings, schedule, idle, settled, size, show, toPicture, keep,
+    el, settings, view, setStatus, fail, saveSettings, schedule, idle, settled, size, show, toPicture, keep, passOn,
     get src() { return src; },
     get result() { return result; },
     /* Another part of the picture is traced from now on. */

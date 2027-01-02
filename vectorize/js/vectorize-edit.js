@@ -141,11 +141,12 @@ const KVOT_VZ_EDIT = (() => {
     }
 
     function show() {
+      const text = said(), had = document.activeElement;
       el.undo.disabled = !past.length;
       el.redo.disabled = !future.length;
-      const text = said();
       el.edits.hidden = !text;
       el.editsText.textContent = text && text + '.';
+      core.passOn(had, el.undo, el.redo, el.toolBtns[0]);
     }
 
     el.undo.title = `Undo (${UNDO_KEY})`;

@@ -7,14 +7,14 @@ known, or is the page's own sample.
 
 | File | What it is about | Checks |
 |---|---|---|
-| `test-trace.js` | `vectorize-trace.js`: tracing in one colour, the black lines of a cartoon, the edits | 71 |
-| `test-colour.js` | `vectorize-colour.js`: tracing in colours, and what a picture is like | 106 |
+| `test-trace.js` | `vectorize-trace.js`: tracing in one colour, the black lines of a cartoon, the edits | 72 |
+| `test-colour.js` | `vectorize-colour.js`: tracing in colours, and what a picture is like | 107 |
 | `test-light.js` | `vectorize-light.js`: uneven light, and light with a tint | 50 |
 | `test-frame.js` | `vectorize-frame.js`: crop, turn, straighten, and the sheet of paper in a photograph | 27 |
-| `test-out.js` | `vectorize-out.js`: SVG, DXF and a PNG's density | 33 |
-| `test-poster.js` | `vectorize-poster.js`: the PDFs | 69 |
-| `test-ui.py` | the page, in Chrome | 404 |
-| `test-webkit.py` | the same, in Safari's engine | 399 |
+| `test-out.js` | `vectorize-out.js`: SVG, DXF and a PNG's density, and how large an SVG is | 34 |
+| `test-poster.js` | `vectorize-poster.js`: the PDFs | 79 |
+| `test-ui.py` | the page, in Chrome | 448 |
+| `test-webkit.py` | the same, in Safari's engine | 443 |
 
 ```sh
 for t in trace colour light frame out poster; do node vectorize/tests/test-$t.js; done
@@ -44,11 +44,12 @@ path read back, sampled and filled again, to be laid over the truth.
   dark brown, greys) outlined in black, clean and as a JPEG: every fill is
   paper, however dark; the black lines are traced (overlap with the true ones
   over 0.8), thin ones, crossing ones and those over bands of two colours
-  unbroken; lines in blue, green and red are let go; a solid black disc keeps
-  its area within 5 % and has no hole where colour is smeared into it. A felt
-  pen's lines are solid too, though they are 22 px wide and no darker than a
-  quarter of white, clean, grainy or as a JPEG, and in a picture of 3,000 px;
-  a brown and a dark blue as dark as they are stay paper.
+  unbroken, bands no wider than a line among them; lines in blue, green and red
+  are let go; a solid black disc keeps its area within 5 % and has no hole where
+  colour is smeared into it. A felt pen's lines are solid too, though they are
+  22 px wide and no darker than a quarter of white, clean, grainy or as a JPEG,
+  and in a picture of 3,000 px; a brown and a dark blue as dark as they are stay
+  paper.
 - **Pieces:** an outline and its holes are one piece, a disc inside a hole
   another; each seed is ink of its own piece; on a checkerboard every piece has
   one outer outline, and below half, joined at the corners, it is one piece.
@@ -85,7 +86,8 @@ path read back, sampled and filled again, to be laid over the truth.
   two neighbours, each from its own side; erased is paper; a stroke in a colour
   goes under the black lines and one in black on top; colours changed, shown the
   same or left out; each made one by one gives the drawing of all at once.
-- **Large pictures** are worked on smaller and drawn in their own pixels.
+- **Large pictures** are worked on smaller and drawn in their own pixels; one
+  printed in dots, 160,000 of them, has a shape for each.
 - **What a picture is like:** coloured or not, with black lines or not, light on
   a dark ground or not, which the page's offers go by; and a sheet of paper on a
   table judged by itself, whatever the table is.
@@ -130,21 +132,25 @@ pixel; edits that go through a frame and come back as they were.
 
 ## test-out.js, test-poster.js
 
-What is written is read back. An SVG's size and layers. A DXF as pairs of a code
+What is written is read back. An SVG's size and layers, and the size of one that
+is opened, in any unit or none. A DXF as pairs of a code
 and a value, each shape a closed line on its colour's layer, in millimetres, the
 right way up and within 0.03 mm of the curve at any size. A PNG's density. The
 poster: reading path data (arcs, Q and T, flags written together, malformed data
-refused), the layout of the sheets, the PDF, whose pages are read back with
+refused, but of an SVG's own read up to the fault, as browsers do), where an
+arrowhead on a path points, the layout of the sheets, the PDF, whose pages are read back with
 their clips and marks, an SVG file printed as it is, and the PDF of one page.
 
 ## test-ui.py
 
 The page, with a real mouse, real keys and real fingers over the DevTools
-protocol (`driver.py`). Seventeen parts, each in a tab of its own with storage
+protocol (`driver.py`). Twenty parts, each in a tab of its own with storage
 of its own, a few at a time; its docstring says what each is about. The
 clipboard, the printer and the saving of files are stand-ins throughout. The
 drawing is judged by its paths, asked at a place whether they fill it, and by
-the colours on the screen there; the files saved are read back.
+the colours on the screen there; the files saved are read back. An SVG on the
+poster is laid over the browser's own drawing of it, for a dozen SVGs with what
+is easily got wrong: arrowheads, clips, symbols, opacity, broken paths.
 
 Serve the repository and start Chrome, muted, first; `test-ui.py` says how. It
 looks for them on ports 8861 and 9361.

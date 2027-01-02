@@ -61,15 +61,26 @@ const KVOT_VZ_SAVE = (() => {
       return { layers: layers(), view, unit, width: s.width || ownWidth(view, unit), background: settings.background === 'white' ? '#ffffff' : null };
     }
 
+    const expected = (message) => Object.assign(new Error(message), { expected: true });
+
+    /* When all that was asked for has been traced, and the drawing has it. Not
+       so where the tracing went wrong, or another picture came between. */
+    async function traced() {
+      const of = core.src, wrong = await core.settled();
+      if (core.src !== of) throw expected('Another picture was opened meanwhile, so nothing was made of the one before.');
+      if (wrong) throw expected(wrong);
+    }
+
     /* The drawing when all that has been done to it is in it. */
     async function ready() {
       if (!core.idle()) {
-        core.setStatus('Waiting for the drawing to be traced…');
-        await core.settled();
-        core.setStatus('');
+        const text = 'Waiting for the drawing to be traced…';
+        core.setStatus(text);
+        await traced();
+        if (el.status.textContent === text) core.setStatus('');
       }
       const D = drawing();
-      if (!D) throw Object.assign(new Error('There is no drawing to save.'), { expected: true });
+      if (!D) throw expected('There is no drawing to save.');
       return D;
     }
 
@@ -79,6 +90,8 @@ const KVOT_VZ_SAVE = (() => {
       const view = viewOf(), unit = settings.unit, w = core.src.width || ownWidth(view, unit);
       return `× ${shown(w * (view[3] - view[1]) / (view[2] - view[0]), unit).toLocaleString('en', { useGrouping: false })}`;
     };
+
+    let typingFor = null;      // the picture whose width is being typed
 
     /* The size's fields as they stand. The box being typed in is left alone. */
     function showSize(typing) {
@@ -93,13 +106,14 @@ const KVOT_VZ_SAVE = (() => {
     }
 
     el.width.addEventListener('input', () => {
+      typingFor = core.src;
       const text = el.width.value.trim(), v = readNumber(text), good = !text || (v > 0 && v <= WIDEST);
       if (good) el.width.removeAttribute('aria-invalid'); else { el.width.setAttribute('aria-invalid', 'true'); return; }
       core.src.width = text ? v : null;
       showSize(true);
       core.keep();
     });
-    el.width.addEventListener('change', () => showSize());
+    for (const type of ['change', 'blur']) el.width.addEventListener(type, () => { typingFor = null; showSize(); });
     el.unit.addEventListener('change', () => {
       const was = settings.unit, s = core.src;
       settings.unit = el.unit.value;
@@ -125,7 +139,7 @@ const KVOT_VZ_SAVE = (() => {
     /* The drawing in pixels, as a PNG that says how large it is. */
     function png(D) {
       const { w, h } = OUT.pixels(D), [x0, y0, x1, y1] = D.view;
-      const large = Object.assign(new Error(`${w.toLocaleString('en')} × ${h.toLocaleString('en')} px is more than this browser can make a picture of. Give it a smaller width under Output.`), { expected: true });
+      const large = expected(`${w.toLocaleString('en')} × ${h.toLocaleString('en')} px is more than this browser can make a picture of. Give it a smaller width under Output.`);
       if (w * h > MOST_PIXELS) return Promise.reject(large);
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
@@ -145,15 +159,19 @@ const KVOT_VZ_SAVE = (() => {
     const FILES = {
       svg: async (D) => [new Blob([OUT.svg(D)], { type: 'image/svg+xml' }), 'svg'],
       png: async (D) => [await png(D), 'png'],
-      pdf: async (D) => [await KVOT_POSTER.page({ layers: D.layers, view: D.view, width: OUT.mmOf(D), background: D.background, name: core.src.name }), 'pdf'],
+      pdf: async (D, name) => [await KVOT_POSTER.page({ layers: D.layers, view: D.view, width: OUT.mmOf(D), background: D.background, name }), 'pdf'],
       dxf: async (D) => [new Blob([OUT.dxf(D)], { type: 'image/vnd.dxf' }), 'dxf'],
     };
 
+    const under = new Set();   // the kinds of file being made: one of each at a time
     async function saveAs(kind) {
+      if (under.has(kind)) return;
+      under.add(kind);
+      const { name } = core.src;
       try {
-        const [blob, end] = await FILES[kind](await ready());
-        save(blob, `${core.src.name}.${end}`);
-      } catch (e) { core.fail(e); }
+        const [blob, end] = await FILES[kind](await ready(), name);
+        save(blob, `${name}.${end}`);
+      } catch (e) { core.fail(e); } finally { under.delete(kind); }
     }
 
     /* Into the clipboard, which must be asked for while the press is fresh:
@@ -182,7 +200,7 @@ const KVOT_VZ_SAVE = (() => {
       for (const b of [el.download, el.png, el.pdf, el.dxf, el.print, el.copy, el.copyPng]) b.disabled = !D;
       el.poster.disabled = !poster;
       el.saveAs.disabled = !D && !poster;
-      showSize(document.activeElement === el.width);
+      showSize(!!typingFor && typingFor === core.src && document.activeElement === el.width);
     }
 
     el.saveMenu.addEventListener('beforetoggle', (e) => {
@@ -244,7 +262,7 @@ const KVOT_VZ_SAVE = (() => {
        or as traced. */
     const LEFT_OUT = {
       text: 'text', pictures: 'pictures inside it', filters: 'filter effects', masks: 'masks',
-      clipping: 'some clipping', patterns: 'pattern fills', paints: 'some fills',
+      clipping: 'some clipping', patterns: 'pattern fills', paints: 'some fills', markers: 'some of the arrowheads',
     };
     let art = null;            // the traced drawing for the poster, and the result and colour it is of
     let from = 'trace';        // or 'svg': an SVG file as it is
@@ -419,20 +437,21 @@ const KVOT_VZ_SAVE = (() => {
 
     el.ppGo.addEventListener('click', async () => {
       if (making) return;
-      if (!asFile()) await core.settled();
-      const a = posterDrawing();
-      if (!a) return;
+      const { name } = core.src;
       making = true;
       el.ppGo.disabled = true;
       el.ppMsg.textContent = 'Making the PDF…';
       try {
+        if (!asFile()) await traced();
+        const a = posterDrawing();
+        if (!a) throw expected('There is no traced drawing to print.');
         const L = KVOT_POSTER.layout(a.bounds, options()), pages = L.sheets > 1 ? L.sheets + 1 : 1;
-        const blob = await KVOT_POSTER.build(Object.assign({ art: a, color: settings.color, name: core.src.name }, options()));
-        save(blob, `${core.src.name}-poster-${L.cols}x${L.rows}-${L.paper}.pdf`);
+        const blob = await KVOT_POSTER.build(Object.assign({ art: a, color: settings.color, name }, options()));
+        save(blob, `${name}-poster-${L.cols}x${L.rows}-${L.paper}.pdf`);
         el.ppMsg.textContent = `Saved: ${pages} ${pages === 1 ? 'page' : 'pages'}, ${core.size(blob.size)}.`;
       } catch (e) {
         el.ppMsg.textContent = (e && e.message) || String(e);
-        if (typeof reportFailure === 'function') reportFailure('vectorize', e);
+        if (typeof reportFailure === 'function' && !(e && e.expected)) reportFailure('vectorize', e);
       } finally {
         making = false;
         if (el.pp.open) showPoster();

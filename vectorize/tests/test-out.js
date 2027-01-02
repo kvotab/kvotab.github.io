@@ -40,6 +40,18 @@ const D = (more) => ({
   check('the size of a third of an inch is not cut short', /width="0.333in"/.test(O.svg(D({ unit: 'in', width: 1 / 3 }))));
 }
 
+// ── How large an SVG is ─────────────────────────────────────────────────────
+
+{
+  const all = [
+    ['200', '100', '', 200, 100], ['50mm', '1in', '', 50 * 96 / 25.4, 96], ['12pt', '1pc', '', 16, 16], ['2em', '40q', '', 32, 40 * 96 / 101.6],
+    [null, null, '0 0 120 240', 120, 240], ['100%', '100%', '0,0,64,64', 64, 64], ['60', null, '0 0 120 240', 60, 120], [null, '60', '-5 -5 120 240', 30, 60],
+    [null, null, null, 300, 150], ['80', null, null, 80, 150], ['0', '0', '0 0 0 0', 300, 150], ['1e2px', '.5cm', null, 100, 0.5 * 96 / 2.54], ['wide', 'high', '0 0 10 20', 10, 20],
+  ];
+  const wrong = all.filter(([w, h, box, x, y]) => { const s = O.svgSize(w, h, box); return !near(s.w, x, 1e-9) || !near(s.h, y, 1e-9); });
+  check('an SVG is as large as it says, in any unit, or as its viewBox, or 300 by 150', !wrong.length, JSON.stringify(wrong.map(r => [r, O.svgSize(...r)])));
+}
+
 // ── Straight pieces ─────────────────────────────────────────────────────────
 
 {

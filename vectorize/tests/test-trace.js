@@ -253,6 +253,18 @@ function cartoonAt(x, y) {
     return open / n;
   });
   check('cartoon, JPEG: thin black lines over bands of two colours, and of one on white, are black (over 0.95 of them)', bands.every(v => v < 0.05), bands.map(v => (1 - v).toFixed(3)).join(', '));
+  // And bands of a dark colour as narrow as a line may be.
+  const narrow = [[[20, 90, 120], 6], [[120, 30, 40], 8], [[30, 100, 50], 7], [[90, 40, 130], 8]].map(([a, wide]) => {
+    const im = colourImage(96, 72, (x, y) => (Math.abs((x + 0.2 * y) % 24 - 12) < 1 ? BLACK : y % (wide + 12) < wide ? a : [255, 255, 255]));
+    const f = V.blackOf(jpeg(im, 75, false).rgba, 96, 72);
+    let open = 0, n = 0, none = 0, all = 0;
+    for (let y = 3; y < 69; y++) for (let x = 3; x < 93; x++) {
+      const i = y * 96 + x, off = Math.abs((x + 0.5 + 0.2 * (y + 0.5)) % 24 - 12);
+      if (im.truth[i] >= 0.99) { n++; if (!(f[i] > 0.5)) open++; } else if (off > 3) { all++; if (f[i] > 0.5) none++; }
+    }
+    return [open / n, none / all];
+  });
+  check('cartoon, JPEG: black lines over bands 6 to 8 px wide are black (over 0.97 of them), and the bands are not', narrow.every(([a, b]) => a < 0.03 && b < 0.01), narrow.map(v => v.map(u => u.toFixed(3)).join(' ')).join(', '));
   const pens = colourImage(120, 60, (x, y) => Math.abs(y - 12) < 1 ? [26, 63, 174] : Math.abs(y - 30) < 1.5 ? [20, 105, 44] : Math.abs(y - 48) < 2 ? [179, 32, 42] : [255, 255, 255]);
   const pen = trace(jpeg(pens, 75, false), q).shapes;
   check('cartoon, JPEG of quality 75: lines in blue, green and red on white are not black', pen === 0, `${pen} outlines`);

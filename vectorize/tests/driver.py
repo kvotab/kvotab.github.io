@@ -177,7 +177,8 @@ class Never(Exception):
 class Page:
     """One tab, with storage of its own, and the checks made in it."""
 
-    turns = True   # the sheet of paper is laid the way the page asks for
+    turns = True    # the sheet of paper is laid the way the page asks for
+    hovers = True   # what the mouse is over is :hover
 
     def __init__(self, browser, name):
         self.browser = browser

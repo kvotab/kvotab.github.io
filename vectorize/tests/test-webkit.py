@@ -138,7 +138,7 @@ HANDS = r"""
         else if (key === 'Escape' && menu) menu.hidePopover();
         else if (key === 'Escape' && modal) { if (modal.dispatchEvent(new Event('cancel', { cancelable: true }))) modal.close(); }
         else if (key === 'Enter' && f && f.form) f.form.requestSubmit();
-        else if ((key === 'Enter' || key === ' ') && t.matches('button, a[href], summary')) t.click();
+        else if ((key === 'Enter' || key === ' ') && t.matches('button, a[href], summary') || key === ' ' && t.matches('input[type=checkbox]')) t.click();
         else if (key === 'Tab') {
           const all = [...document.querySelectorAll('input, select, textarea, button, a[href], [tabindex]')].filter(e => e.tabIndex >= 0 && !off(e) && e.checkVisibility({ visibilityProperty: true })), i = all.indexOf(t) + (mods & 8 ? -1 : 1);
           (all[(i + all.length) % all.length] || document.body).focus();
@@ -167,7 +167,8 @@ def build():
 class Page(driver.Page):
     """A page of driver.Page's kind, in Safari's engine."""
 
-    turns = False   # a sheet is upright there, whatever the page asks for
+    turns = False    # a sheet is upright there, whatever the page asks for
+    hovers = False   # the mouse is only the events of one
 
     def __init__(self, program, name):
         super().__init__(None, name)

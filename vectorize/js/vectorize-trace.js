@@ -282,6 +282,10 @@
     over the white beside it. Where lines cross no square is clear of them, so
     the fill is looked for in what is between them.
 
+    A band of a dark colour no wider than a line would be one itself, and a
+    black line across it set against the colour beyond: within such a band it
+    is set against the band (BLACK_BAND).
+
     The same smear is let pass inside a solid black area, where it would leave
     holes: a pixel that is black in grey, where black is all round it.
   */
@@ -290,6 +294,7 @@
   const BLACK_FLOOR = 0.25;       // a wide area this dark or darker is black
   const BLACK_GATE = [0.04, 0.08]; // a thin line this much more colourful than the fill near it goes
   const BLACK_FILL = [0.9, 3, 1]; // fill is this bright of what is round it, read at its least within 3 px, and near within 1 px more than BLACK_R
+  const BLACK_BAND = 0.8;         // a band that is less bright than that part of what is beyond it is measured by itself
   const BLACK_SOLID = [3, 0.15, 0.14]; // solid black: this dark on average within 3 px, and itself this dark in grey
   const BLACK_OWN = [0.66, 0.0001]; // the picture's own black is the median of what is this black, if that is this much of the picture
   const BLACK_LIKE = [1.25, 1.6]; // as dark as that is what is up to 1.25 times as bright, and less so up to 1.6
@@ -318,8 +323,10 @@
     const R = Math.max(BLACK_R[0], Math.round(BLACK_R[1] * Math.max(sw, sh)));
     erode(dilate(V, sw, sh, R, t1, t2), sw, sh, R, t1, F);
     const floor = Math.round(255 * BLACK_FLOOR);
-    // How colourful the fill near is.
+    const g0 = 255 * BLACK_GATE[0], g1 = 255 * BLACK_GATE[1];
     const [bright, off, near] = BLACK_FILL;
+    const banded = narrowBands();
+    // How colourful the fill near is.
     for (let i = 0; i < n; i++) K[i] = V[i] >= bright * F[i] ? C[i] : 255;
     erode(K, sw, sh, off, t1, t2);
     for (let i = 0; i < n; i++) if (V[i] < bright * F[i]) t2[i] = 0;
@@ -329,15 +336,34 @@
     dilate(V, sw, sh, BLACK_EDGE, t1, t2);
     erode(V, sw, sh, BLACK_EDGE + 1, t1, E);
     for (let i = 0; i < n; i++) if (E[i] < floor && t2[i] > F[i]) F[i] = t2[i];
-    const g0 = 255 * BLACK_GATE[0], g1 = 255 * BLACK_GATE[1];
     const out = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       let v = 1 - V[i] / (F[i] > floor ? F[i] : floor);
       if (v <= 0) continue;
-      const over = C[i] - K[i];
-      if (over > g0) v = over >= g0 + g1 ? 0 : v * (1 - (over - g0) / g1);
-      out[i] = v;
+      out[i] = v * passes(C[i] - K[i]);
+      if (banded && banded[i] > 255 * out[i]) out[i] = banded[i] / 255;
     }
+    /* How much of a pixel more colourful than the fill by so much stays. */
+    function passes(more) { return more <= g0 ? 1 : more >= g0 + g1 ? 0 : 1 - (more - g0) / g1; }
+
+    /* Black across bands that the closing fills in, as if they were lines: a
+       closing of half the reach leaves the band itself to measure by. In
+       bytes, or null where the picture has none. */
+    function narrowBands() {
+      const r = R >> 1, f = bytes(), within = (i) => f[i] > floor && f[i] < BLACK_BAND * F[i];
+      erode(dilate(V, sw, sh, r, t1, t2), sw, sh, r, t1, f);
+      let some = 0;
+      for (let i = 0; i < n; i++) if (within(i) && 2 * V[i] < f[i]) some++;
+      if (!some) return null;
+      const k = bytes(), got = bytes();
+      for (let i = 0; i < n; i++) k[i] = V[i] >= bright * f[i] ? C[i] : 255;
+      erode(k, sw, sh, 1, t1, t2);
+      for (let i = 0; i < n; i++) if (V[i] < bright * f[i]) t2[i] = 0;
+      dilate(t2, sw, sh, r + near, t1, k);
+      for (let i = 0; i < n; i++) if (within(i) && V[i] < f[i]) got[i] = Math.round(255 * (1 - V[i] / f[i]) * passes(C[i] - k[i]));
+      return got;
+    }
+
     // Wide areas in the black of the lines, unless that is dark enough for
     // the floor as it is.
     const dim = new Uint32Array(256), tint = new Uint32Array(256);
@@ -1213,5 +1239,7 @@
         self.postMessage({ type: 'error', id: e.data && e.data.id, message: (err && err.message) || String(err) });
       }
     };
+    // All three files are here: what goes wrong from now on is the tracing.
+    self.postMessage({ type: 'ready' });
   }
 })();

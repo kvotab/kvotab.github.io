@@ -1263,6 +1263,8 @@
         if (ck !== fitKey) { fits = new Map(); fitKey = ck; }
         const { fitOf, used } = T.fitter(fits, c), least = (+p.specks || 0) * F.sx * F.sy;
         const boxes = boxesOf(made.M), kept = new Map(), list = [], layers = [];
+        // One by one: a picture in printed dots has more of them than a call takes arguments.
+        const add = (pieces) => { for (const one of pieces) list.push(one); };
         let deep = null;
         order.forEach((k, j) => {
           const S = shareOf(made.M, k, rank, boxes);
@@ -1277,14 +1279,14 @@
           }
           kept.set(k, q);
           const from = list.length;
-          list.push(...T.gather(q, least, fitOf, null, i => [q.seeds[2 * i] / b.kx, q.seeds[2 * i + 1] / b.ky]));
+          add(T.gather(q, least, fitOf, null, i => [q.seeds[2 * i] / b.kx, q.seeds[2 * i + 1] / b.ky]));
           if (list.length > from) layers.push({ color: hex(show.colours[k]), of: r.pal[k].rgb, from, to: list.length });
         });
         shapes = kept;
         if (r.ink && show.lines) {
           const { T: L, gone } = edits.E, from = list.length;
           const seedOf = (i) => [((L.seed[i] % lines.GW) - 0.5) / F.sx, (Math.floor(L.seed[i] / lines.GW) - 0.5) / F.sy];
-          list.push(...T.gather(L, least, fitOf, gone, seedOf));
+          add(T.gather(L, least, fitOf, gone, seedOf));
           if (list.length > from) layers.push({ color: hex(show.lines), of: 'lines', from, to: list.length });
         }
         fits = used;

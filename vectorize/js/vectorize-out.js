@@ -39,6 +39,21 @@ const KVOT_VZ_OUT = (() => {
       D.layers.map(l => `<path${l.id ? ` id="${l.id}"` : ''} fill="${l.color}" d="${l.d}"/>\n`).join('') + '</svg>\n';
   }
 
+  /* How large an SVG is, in pixels, by what its first element says: its width
+     and height, each as written or null, and its viewBox. One that gives no
+     size, or a share of the page it is put on, is as large as its viewBox, and
+     one with no viewBox either as browsers have it. */
+  const LENGTHS = Object.assign({ '': 1, pt: 96 / 72, pc: 16, q: 96 / 101.6, em: 16, rem: 16 }, ...Object.entries(UNITS).map(([u, mm]) => ({ [u]: mm / UNITS.px })));
+  function svgSize(width, height, viewBox) {
+    const px = (v) => { const m = /^\s*\+?(\d+\.?\d*(?:e[-+]?\d+)?|\.\d+(?:e[-+]?\d+)?)\s*([a-z]*)\s*$/i.exec(v || ''), k = m && LENGTHS[m[2].toLowerCase()]; return k ? +m[1] * k : 0; };
+    const box = String(viewBox || '').trim().split(/[\s,]+/).map(Number), has = box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
+    let w = px(width), h = px(height);
+    if (!w && !h) [w, h] = has ? [box[2], box[3]] : [300, 150];
+    else if (!w) w = has ? h * box[2] / box[3] : 300;
+    else if (!h) h = has ? w * box[3] / box[2] : 150;
+    return { w, h };
+  }
+
   // ── DXF ───────────────────────────────────────────────────────────────────
 
   const rgbOf = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
@@ -161,7 +176,7 @@ const KVOT_VZ_OUT = (() => {
     return out;
   }
 
-  const api = { UNITS, DPI, FLAT, heightOf, mmOf, svg, dxf, straight, colourNumber, pixels, withDensity };
+  const api = { UNITS, DPI, FLAT, heightOf, mmOf, svgSize, svg, dxf, straight, colourNumber, pixels, withDensity };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   return api;
 })();
