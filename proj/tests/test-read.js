@@ -17,6 +17,9 @@
      what tells it from others of its name;
    - a list (LISTS): what splits it, whether it has a header, which columns
      are read, the line each row is on, and the grid its numbers are surely in;
+     numbers with commas or spaces of their own (SPLIT_NUMBERS); and three
+     places in every way of writing them, separator, shape and header, each
+     list read as those three places;
    - files read into the list: text in the encodings Windows and Excel write,
      workbooks, GeoJSON, and what is refused and in what words;
    - the converted list as CSV, GeoJSON, KML, GPX and a workbook, which is
@@ -93,6 +96,12 @@ const POSITIONS = [
 	['(59.329323, 18.068581)', 'S angles'], ['Lat: 59.329323 Lon: 18.068581', 'S angles'], ['lat=59.329323&lon=18.068581', 'S angles'],
 	['Latitud 59,329323 Longitud 18,068581', 'S angles'], ['Lat 59.329323\nLong 18.068581', 'S angles'], ['WGS84 59.329323, 18.068581', 'S angles'],
 	['SWEREF 99 59.329323 18.068581', 'S angles'],
+	/* ... in quotes, the two together or each, and with a comma after them. */
+	['"59.329323, 18.068581"', 'S angles'], ['"59.329323","18.068581"', 'S angles'], ["'59.329323' '18.068581'", 'S angles'], ['"59,329323";"18,068581"', 'S angles'],
+	['("59.329323", "18.068581")', 'S angles'], ['"59.329323 18.068581', 'S angles'], ['59.329323, 18.068581,', 'S angles'], ['59,329323 18,068581,', 'S angles'],
+	/* ... decimal commas and nothing but a space between, however few decimals. */
+	['59,33 18,07', '59.3300 18.0700 angles'], ['59,3 18,1', '59.3000 18.1000 angles'], ['59,33   18,07', '59.3300 18.0700 angles'], ['63 13,7 12 53,6', '63.2283 12.8933 angles'],
+	['59,33, 18,07', '59.3300 18.0700 angles'], ['59,33,18,07', '59.3300 18.0700 angles'], ['lat 59,33 lon 18,07', '59.3300 18.0700 angles'],
 	/* Longitude first: said by a letter or a word, or by where it is. */
 	['E18.068581, N59.329323', 'S angles'], ['lon 18.068581 lat 59.329323', 'S angles'], ['18.068581, 59.329323', 'S angles swapped'],
 	['[18.068581, 59.329323]', 'S angles swapped'], ['-33.8688, 151.2093', '-33.8688 151.2093 angles'], ['12, 55', '12.0000 55.0000 angles'],
@@ -108,13 +117,14 @@ const POSITIONS = [
 	['N 59° 19\' 45.56" E 18° 4\' 6.89"', 'S angles'], ['59°19′45.56″N 18°4′6.89″E', 'S angles'], ['59° 19’ 45.56” N 18° 4’ 6.89” O', 'S angles'],
 	['59 deg 19\' 45.56" N, 18 deg 4\' 6.89" E', 'S angles'], ['59:19:45.56, 18:04:06.89', 'S angles'], ['59 19 45.56 18 4 6.89', 'S angles'],
 	['59 19.7594 18 4.1149', 'S angles'], ['N 59 19 45.56 E 18 4 6.89', 'S angles'], ["N 59° 19.7594', E 18° 4.1149'", 'S angles'],
+	['"59°19\'45.56"N 18°4\'6.89"E"', 'S angles'], ['"59°19\'45.56""N","18°4\'6.89""E"', 'S angles'], ['59°19\'45.56" 18°4\'6.89"', 'S angles'],
 	['59 19, 18 4 30', '59.3167 18.0750 angles'], ['N 59 19 30 E 18 4', '59.3250 18.0667 angles'], ['59 19 30 18 4', NONE],
 	['SWEREF 99 59 20, 18 4', '59.3333 18.0667 angles'], ['SWEREF 99 59 20 18 4', '59.3333 18.0667 angles'], ['59 19 30 N 18 4 E', '59.3250 18.0667 angles'],
 	['18 4 E 59 19 30 N', '59.3250 18.0667 angles'],
 	/* A pair in a grid, in either order, with spaces between the thousands or
 	   letters beside it. */
 	['6580745, 674571', TM], ['6580745,674571', TM], ['6580745 674571', TM], ['674571 6580745', TM], ['6580745.518, 674570.668', TM], ['6580745,518 674570,668', TM],
-	['6 580 745 674 571', TM], ['N 6580745 E 674571', TM], ['N: 6 580 745 E: 674 571', TM], ['E 674571 N 6580745', TM], ['6580745N 674571E', TM],
+	['6 580 745 674 571', TM], ['6 580 745,5 674 570,7', TM], ['SWEREF 99 TM 6 580 745,5 674 570,7', TM], ['"6580745","674571"', TM], ['N 6580745 E 674571', TM], ['N: 6 580 745 E: 674 571', TM], ['E 674571 N 6580745', TM], ['6580745N 674571E', TM],
 	['X: 674571 Y: 6580745', TM], ['6580745 m, 674571 m', TM], ['6580745/674571', TM], ['6580745\t674571', TM],
 	['Northing 6580745 Easting 674571', TM], ['Nord=6580745; Öst=674571', TM], ['Ö 674571, N 6580745', TM], ['6580745 EPSG:3006 674571', TM],
 	['6580745 5000000', NONE], ['6580745 -200000', NONE], ['6580911 2300000', NONE],
@@ -390,11 +400,118 @@ const LISTS = [
 	['59.3;18;Rör', D, ['semicolons', 'none', '0,1,2', 1, 59.3, 18, 'Rör']], ['7;59.3;18;Rör\n8;59.4;18;Dubb', D, ['semicolons', 'none', '1,2,3', 2, 59.3, 18, 'Rör']],
 	['A;59.3;18\nB;abc;18.1\nC;59.4;18.2', D, ['semicolons', 'none', '1,2,0', 3, 59.3, 18, 'A']],
 	['59.3\n59.4', D, ['tabs', 'none', '0,0,', 2, 59.3, 59.3, '']],
+	/* A column that only counts the rows is no easting, wherever it starts. */
+	['1;6580746;674571\n2;6164696;374571\n3;7535820;745892', T, ['semicolons', 'none', '1,2,0', 3, 6580746, 674571, '1']],
+	['1;6580746;674571', T, ['semicolons', 'none', '1,2,0', 1, 6580746, 674571, '1']],
+	['101;6580746;674571\n102;6164696;374571', T, ['semicolons', 'none', '1,2,0', 2, 6580746, 674571, '101']],
+	['1 6580911 1628831 12.5\n2 6167518 1323456 3.1', R, ['spaces', 'none', '1,2,0', 2, 6580911, 1628831, '1']],
+	['1;674571;6580746\n2;374571;6164696', T, ['semicolons', 'none', '2,1,0', 2, 6580746, 674571, '1']],
+	['6580746;674571;1\n6164696;374571;2', T, ['semicolons', 'none', '0,1,', 2, 6580746, 674571, '']],
+	['12;59.33;18.07\n13;55.61;13.00\n14;67.86;20.23', D, ['semicolons', 'none', '1,2,0', 3, 59.33, 18.07, '12']],
+	['60;59.33;18.07\n61;55.61;13.00\n62;67.86;20.23', D, ['semicolons', 'none', '1,2,0', 3, 59.33, 18.07, '60']],
+	['1;5;7\n2;9;6', T, ['semicolons', 'none', '1,2,0', 2, 5, 7, '1']], ['1;2\n2;3', T, ['semicolons', 'none', '0,1,', 2, 1, 2, '']],
+	/* ... and of two pairs, the one in the grid the list is read in. */
+	['A;153904;6579357;674571\nB;118726;6164696;374571', T, ['semicolons', 'none', '2,3,0', 2, 6579357, 674571, 'A']],
+	['A;153904;6579357;674571\nB;118726;6164696;374571', 'sweref_99_1800', ['semicolons', 'none', '2,1,0', 2, 6579357, 153904, 'A']],
+	/* The letter that ends a name is not the angle's. */
+	["Malmö 55° 36.301' 13° 0.228'\nUmeå 63° 49.5' 20° 15.8'", D, ['spaces', 'none', '1,2,0', 2, 55.605017, 13.0038, 'Malmö']],
+	["Mo N 59° 19.76' E 18° 4.11'", D, ['spaces', 'none', '1,2,0', 1, 59.329333, 18.0685, 'Mo']],
 	/* A bad first row is a row, not a header. */
 	['abc\t18\n59.3\t18.0', D, ['tabs', 'header', '0,1,', 1, 59.3, 18, '']],
 	['# only a comment\n\n', D, null], ['', D, null],
 ];
 for (const [text, from, want] of LISTS) same('the list ' + JSON.stringify(text), list(text, from), want);
+
+/* Numbers with the delimiter in them too: each row's fields, and the columns
+   read. */
+const SPLIT_NUMBERS = [
+	/* Decimal commas with commas between the columns, a space after those or none. */
+	['59,3293, 18,0686\n55,6050, 13,0038', [['59,3293', ' 18,0686'], ['55,6050', ' 13,0038']], '0,1,'],
+	['59,3293,18,0686\n55,6050,13,0038', [['59,3293', '18,0686'], ['55,6050', '13,0038']], '0,1,'],
+	['lat,lon\n59,3293,18,0686', [['59,3293', '18,0686']], '0,1,'],
+	['Namn, Lat, Lon\nA, 59,3293, 18,0686', [['A', ' 59,3293', ' 18,0686']], '1,2,0'],
+	['Nr,lat,lon\n1,51,5074,-0,1278\n2,48,8566,2,3522', [['1', '51,5074', '-0,1278'], ['2', '48,8566', '2,3522']], '1,2,0'],
+	['51,5074,-0,1278\n48,8566,2,3522', [['51,5074', '-0,1278'], ['48,8566', '2,3522']], '0,1,'],
+	['1,6580745,5,674570,7\n2,6164696,1,374571,2', [['1', '6580745,5', '674570,7'], ['2', '6164696,1', '374571,2']], '1,2,0'],
+	['59° 19,76\',18° 4,11\'\n55° 36,30\',13° 0,23\'', [["59° 19,76'", "18° 4,11'"], ["55° 36,30'", "13° 0,23'"]], '0,1,'],
+	/* ... a row with points among them, one that lacks a field, which is an
+	   error and no other place, and one with a slip, which is the only one. */
+	['59,3293,18,0686\n59.33,18.07\n59,13,18\n55,6050,13,0038', [['59,3293', '18,0686'], ['59.33', '18.07'], ['59,13,18'], ['55,6050', '13,0038']], '0,1,'],
+	['59,3293,18,0686\n59,32x3,18,0686\n55,6050,13,0038', [['59,3293', '18,0686'], ['59,32x3', '18,0686'], ['55,6050', '13,0038']], '0,1,'],
+	['59,3293, 18,0686\n59,3293,\n55,6050, 13,0038\n55,6050, 13,0038', [['59,3293', ' 18,0686'], ['59,3293', ''], ['55,6050', ' 13,0038'], ['55,6050', ' 13,0038']], '0,1,'],
+	/* ... and what is right as it stands. */
+	['59.33,18.07,12,5\n55.60,13.00,13,4', [['59.33', '18.07', '12', '5'], ['55.60', '13.00', '13', '4']], '0,1,'],
+	['6580746,674571,12,5\n6164696,374571,14,7', [['6580746', '674571', '12', '5'], ['6164696', '374571', '14', '7']], '0,1,'],
+	['lat,lon,a,b\n59,18,12,5\n55,13,14,7', [['59', '18', '12', '5'], ['55', '13', '14', '7']], '0,1,'],
+	['59,18\n55,13', [['59', '18'], ['55', '13']], '0,1,'],
+	['"59,3293","18,0686"\n"55,6050","13,0038"', [['59,3293', '18,0686'], ['55,6050', '13,0038']], '0,1,'],
+	/* Minutes, seconds and thousands with only spaces. */
+	['59 19 46 18 4 7\n55 36 18 13 0 14', [['59 19 46', '18 4 7'], ['55 36 18', '13 0 14']], '0,1,'],
+	['A 59 19.76 18 4.11\nB 55 36.30 13 0.23', [['A', '59 19.76', '18 4.11'], ['B', '55 36.30', '13 0.23']], '1,2,0'],
+	['59 19 18 4 12\n55 36 13 0 7', [['59 19', '18 4', '12'], ['55 36', '13 0', '7']], '0,1,'],
+	['namn lat lon\nA 59 19 46 18 4 7', [['A', '59 19 46', '18 4 7']], '1,2,0'],
+	['51 30 27 -0 7 40\n48 51 24 2 21 8', [['51 30 27', '-0 7 40'], ['48 51 24', '2 21 8']], '0,1,'],
+	['6 580 911 1 628 831\n6 167 518 1 323 456', [['6 580 911', '1 628 831'], ['6 167 518', '1 323 456']], '0,1,'],
+	['1 6 580 745 674 571 12.5\n2 6 164 696 374 571 3.1', [['1', '6 580 745', '674 571', '12.5'], ['2', '6 164 696', '374 571', '3.1']], '1,2,0'],
+	['674 571 6 580 745\n374 571 6 164 696', [['674 571', '6 580 745'], ['374 571', '6 164 696']], '1,0,'],
+	/* ... with commas between the columns, or a comma that could be either. */
+	['59 19 46,18 4 7\n55 36 18,13 0 14', [['59 19 46', '18 4 7'], ['55 36 18', '13 0 14']], '0,1,'],
+	['6 580 911,1 628 831\n6 167 518,1 323 456', [['6 580 911', '1 628 831'], ['6 167 518', '1 323 456']], '0,1,'],
+	['6 580 911,2 1 628 831,4\n6 167 518,1 1 323 456,3', [['6 580 911,2', '1 628 831,4'], ['6 167 518,1', '1 323 456,3']], '0,1,'],
+	/* ... rows with fewer parts, as many in each, and one that could be parted
+	   in several ways, which is an error. */
+	['59 19 46 18 4 7\n59 19 18 4\n59 19 46 18 4\n55 36 18 13 0 14', [['59 19 46', '18 4 7'], ['59 19', '18 4'], ['59 19 46 18 4'], ['55 36 18', '13 0 14']], '0,1,'],
+	['59.33 18.07 12.5 3\n55.60 13.00 7.1 4', [['59.33', '18.07', '12.5', '3'], ['55.60', '13.00', '7.1', '4']], '0,1,'],
+];
+for (const [text, rows, columns] of SPLIT_NUMBERS) {
+	const l = P.split_list(text, null, 'auto');
+	same('the numbers kept whole in ' + JSON.stringify(text), [l.rows.map(r => r.fields), P.choose_columns(l.headers, l.rows, l.hasHeader, D).join()], [rows, columns]);
+}
+same('... but taken apart at every comma, or space, when told so', [P.split_list('59,3293, 18,0686', ',', 'auto').rows[0].fields, P.split_list('59 19 18 4', ' ', 'auto').rows[0].fields],
+	[['59', '3293', ' 18', '0686'], ['59', '19', '18', '4']]);
+same('a comma with a space after it, or last in the line, when that is what splits', P.csvParseLine('59,33, 18,07,\t"a, b",', ', '), ['59,33', ' 18,07', 'a, b', '']);
+
+/* A cell of two lines in a spreadsheet is one field, in quotes. */
+same('a line break inside quotes is a space, and the row is on its first line', P.split_list('lat;lon;not\n59.3;18.1;"vid\r\nbron"\n55.6;13.0;x', null, 'auto').rows.map(r => [r.line, ...r.fields]),
+	[[2, '59.3', '18.1', 'vid bron'], [4, '55.6', '13.0', 'x']]);
+same('... first in the row too, with a quote of its own, and over several lines', P.split_list('"A\nB ""C""\n\nD"\t59.3\t18.1\nE\t55.6\t13.0', null, 'auto').rows.map(r => [r.line, ...r.fields]),
+	[[1, 'A B "C"  D', '59.3', '18.1'], [5, 'E', '55.6', '13.0']]);
+same('... but a quote that none ends is a character', P.split_list('"A;59.3;18.1\nB;55.6;13.0\nC;57.7;11.9', null, 'no').rows.map(r => r.line), [1, 2, 3]);
+same('... and seconds are no quotes', P.split_list('59°19\'45";18°4\'6"\n55°36\'18";13°0\'14"', null, 'auto').rows.map(r => r.fields.length), [2, 2]);
+
+/* Stockholm, Malmö and Kiruna in every notation, with points and commas,
+   every separator, alone and with a name, a number or a height, with a header
+   and without: each list has to be those three places, or what the page says
+   of it is wrong without a word. */
+{
+	const PLACES = [['Stockholm', 59.329323, 18.068581], ['Malmö', 55.605012, 13.003812], ['Kiruna', 67.855841, 20.225283]];
+	const dms = v => P.format_angle(v, 'lat', 'dms', 0).slice(2), thousands = text => text.replace(/\B(?=(\d{3})+(?!\d))(?<!\.\d*)/g, ' ');
+	const WRITTEN = {
+		[D]: [v => v.toFixed(6), v => v.toFixed(4), v => v.toFixed(2), v => v.toFixed(1), v => Math.floor(v) + '° ' + (v % 1 * 60).toFixed(3) + "'", v => Math.floor(v) + ' ' + (v % 1 * 60).toFixed(3),
+			v => P.format_angle(v, 'lat', 'dms').slice(2), v => dms(v).replace(/[°'"]/g, ''), v => dms(v).replace(/["\s]/g, '').replace(/[°']/g, ':')],
+		[T]: [v => v.toFixed(0), v => v.toFixed(1), v => v.toFixed(3), v => thousands(v.toFixed(0)), v => thousands(v.toFixed(1))]
+	};
+	WRITTEN[R] = WRITTEN[T];
+	const SHAPES = [(n, a, b) => [a, b], (n, a, b) => [n, a, b], (n, a, b) => [a, b, n], (n, a, b, i) => [i + 1, a, b], (n, a, b, i, h) => [a, b, h], (n, a, b) => [b, a]];
+	const astray = [];
+	let lists = 0;
+	for (const from of [D, T, R]) for (const write of WRITTEN[from]) for (const mark of ['.', ',']) for (const between of ['\t', ';', '; ', ',', ', ', ' ', '    ']) for (const shape of SHAPES) for (const header of [false, true]) {
+		const names = P.axis_names(from), rows = PLACES.map(([name, lat, lon], i) => {
+			const pair = P.to_grid(from, lat, lon).map(v => write(v).replace('.', mark));
+			return shape(name, pair[0], pair[1], i, ['12.5', '3.1', '450.2'][i].replace('.', mark)).join(between);
+		});
+		if (header) rows.unshift(shape('Namn', names[0], names[1], 'Nr', 'H').map((name, i) => shape === SHAPES[3] && !i ? 'Nr' : name).join(between));
+		const l = P.split_list(rows.join('\n'), null, 'auto'), c = P.choose_columns(l.headers, l.rows, l.hasHeader, from);
+		const right = l.rows.length === 3 && l.rows.every((row, i) => {
+			const a = P.read_coordinate(row.fields[c[0]], from, 0), b = P.read_coordinate(row.fields[c[1]], from, 1), at = P.place_at(from, a, b);
+			return at && Math.abs(at[0] - PLACES[i][1]) < 0.051 && Math.abs(at[1] - PLACES[i][2]) < 0.051;
+		});
+		lists++;
+		if (!right) astray.push(rows[header ? 1 : 0]);
+	}
+	check('three places written in ' + lists + ' ways are those three places in every one', lists === 3192 && !astray.length, astray.length + ' astray: ' + JSON.stringify(astray.slice(0, 5)));
+}
+
 same('spaces when told so: a tab is one too', list('59.3\t18.0', D, ' '), ['spaces', 'none', '0,1,', 1, 59.3, 18, '']);
 same('a first row of names read as a point when told so', list('a;b\n59.3;18', D, null, 'no').slice(0, 4), ['semicolons', 'none', '0,1,', 2]);
 same('... and a row of numbers as a header', list('59.3;18\n59.4;18.1', D, null, 'yes').slice(0, 4), ['semicolons', 'header', '0,1,', 1]);
@@ -479,6 +596,8 @@ async function files_read() {
 	same('... in UTF-16 the other way round', await text_of('a.txt', Buffer.from('\uFEFFÄ\t1\t2', 'utf16le').swap16()), 'Ä\t1\t2');
 	same('... in UTF-8, with the first two of UTF-16\'s marks apart', [await text_of('a.txt', Buffer.from([0xFF, 0x41])), await text_of('a.txt', Buffer.from([0xFE, 0x41]))], ['ÿA', 'þA']);
 	same('a file that is no text', await opened('a.pdf', [0x25, 0x50, 0, 1]), 'This page cannot read it.' + OPENS);
+	same('a text that starts as a workbook does, and a file that is a workbook\'s first bytes', [await text_of('a.csv', 'PKT;N;E\nPK1;6580745;674571'), await text_of('a.csv', 'PK'), await opened('a.txt', [0x50, 0x4B, 5, 6, ...Array(18).fill(0)])],
+		['PKT;N;E\nPK1;6580745;674571', 'PK', 'This page cannot read it.' + OPENS]);
 	same('a KMZ file', await opened('a.KMZ', [0x50, 0x4B, 3, 4]), 'A KMZ file is a packed KML file. Unpack it, and open the KML in it.');
 
 	const book = XLSX.utils.book_new();
@@ -524,6 +643,9 @@ async function files_read() {
 		'Latitude\tLongitude\ta\tb\tc\n59\t18\tx y z\t"""q"" r"\t\n');
 	same('... a point without coordinates is none', await opened('a.json', json({ type: 'Point' })), 'There are no points in it.');
 	same('... not in a grid that is not here', await opened('a.json', collection([point(1, 2)], 'EPSG:25832')), 'Its coordinates are in EPSG:25832, which is not one of the grids here.');
+	same('... properties with the names that objects have of their own', await text_of('a.json', '{"type":"Feature","properties":{"hasOwnProperty":1,"__proto__":2,"constructor":3},"geometry":{"type":"Point","coordinates":[18,59]}}'),
+		'Latitude\tLongitude\thasOwnProperty\t__proto__\tconstructor\n59\t18\t1\t2\t3\n');
+	same('features that are no list', await opened('a.json', '{"features":{}}'), 'There are no points in it.');
 	same('broken JSON', await opened('a.json', '{"a":'), 'Its JSON is broken.');
 	same('JSON of something else', await opened('a.json', '{"a": 1}'), 'There are no points in it.');
 }
@@ -551,6 +673,7 @@ async function files_written() {
 	same('a field as a value: a number where it is one', ['12', '-1,5', ' 7 ', '0.5', '007', '1 000', '123456789012345', '1234567890123456', '', undefined].map(P.field_value),
 		[12, -1.5, 7, 0.5, '007', '1 000', 123456789012345, '1234567890123456', '', '']);
 	same('three columns of one name are told apart', P.names_apart(['N', 'N', 'N (2)', 'N']), ['N', 'N (2)', 'N (2) (2)', 'N (3)']);
+	same('... and names that objects have of their own are names as others', P.names_apart(['hasOwnProperty', '__proto__', 'constructor', '__proto__']), ['hasOwnProperty', '__proto__', 'constructor', '__proto__ (2)']);
 	same('a field in CSV: quoted where it has the separator, first in it too, a quote or a line break; text that would be a formula kept text', [';x', 'a"b', 'a\nb', 'a,b', '-x', '-1,5', '@x', null].map(v => P.csv_cell(v, ';')),
 		['";x"', '"a""b"', '"a\nb"', 'a,b', "'-x", '-1,5', "'@x", '']);
 	const short = { sourceLine: 1, id: '', status: 'valid', fields: ['A', '1'], output1: 1, output2: 2, lat: 59, lon: 18 };
@@ -568,6 +691,8 @@ async function files_written() {
 	const seconds = Buffer.from(await (await written('csv', 'wgs84_dms', { separator: ',' })).blob.arrayBuffer()).toString('utf8').split('\r\n');
 	same('... in degrees, minutes and seconds, quoted where it has to be', [seconds[0], seconds[1]],
 		['\uFEFFNamn,N,E,N,Kod,Latitude,Longitude,Status,Note', '"A ""1""",6580911,1628831,"1,5",007,"N 59° 19\' 45.56""","E 18° 4\' 6.87""",valid,']);
+	same('... with semicolons where a tab is chosen, which Excel would leave in one column', Buffer.from(await (await written('csv', T, { separator: '\t' })).blob.arrayBuffer()).toString('utf8').split('\r\n')[1],
+		'"A ""1""";6580911;1628831;1,5;007;6580745;674570;valid;');
 	same('... named for that, and for no file', (await written('csv', 'wgs84_dms', {})).name, 'points latitude longitude.csv');
 
 	const geojson = JSON.parse(await (await written('geojson', T, { grid: 1, comma: true })).blob.text());

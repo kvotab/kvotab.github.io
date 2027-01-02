@@ -315,7 +315,10 @@ function map_centre() {
 /* The whole of a grid's zone in view. */
 function map_show_zone(grid) {
 	if (!map) return;
-	var bounds = zone_layers[grid].getBounds();
+	/* Not with its central meridian, which is drawn through all of Sweden. */
+	var zone = zone_layers[grid], bounds = L.latLngBounds([]);
+	zone.eachLayer(function (layer) { if (layer !== zone.meridian) bounds.extend(layer.getBounds()); });
+	if (!bounds.isValid()) bounds = zone.getBounds();
 	map_go(function () { map.fitBounds(bounds, { padding: [12, 12] }); });
 }
 
@@ -507,7 +510,7 @@ function draw_zone(grid) {
 			if (strip) outline(strip, { weight: 3, dashArray: '6,4' });
 		}
 	}
-	L.polyline([[55.0, zone.central_meridian], [69.1, zone.central_meridian]],
+	group.meridian = L.polyline([[55.0, zone.central_meridian], [69.1, zone.central_meridian]],
 		{ className: cls + '-cm', weight: 1.5, dashArray: '4,6', opacity: 0.7 }).addTo(group);
 	zone_layers[grid] = group.addTo(map);
 }
@@ -548,7 +551,9 @@ function draw_bulk_pins() {
 		});
 		var tip = '<b>' + num + (pin.name ? ' ' + kvotEscapeHtml(pin.name) : '') + '</b>' +
 			'<br>' + kvotEscapeHtml(pin.input) + '<br>' + kvotEscapeHtml(pin.output);
-		L.marker([pin.lat, pin.lon], { icon: icon, alt: 'Line ' + num })
+		/* No stop for the Tab key: there can be a thousand of them, and the
+		   table's Show buttons do the same. */
+		L.marker([pin.lat, pin.lon], { icon: icon, alt: 'Line ' + num, keyboard: false })
 			.bindTooltip(tip, { direction: 'top', offset: [0, -sz / 2] })
 			.on('click', function () { map_on.pin(pin.index); })
 			.addTo(bulk_pins);

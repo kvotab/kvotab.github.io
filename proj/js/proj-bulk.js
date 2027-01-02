@@ -399,7 +399,9 @@ function initBulkDrop() {
 		panel.classList.remove('dropping');
 		if (!has_file(event)) return;
 		event.preventDefault();
-		bulkReadFile(event.dataTransfer.files[0]);
+		var files = event.dataTransfer.files;
+		if (files.length > 1) show_toast('The list takes one file at a time. Of these ' + files.length + ', only ' + files[0].name + ' is opened.');
+		bulkReadFile(files[0]);
 	});
 }
 
@@ -512,8 +514,14 @@ function showProgress(done, total) {
 	byId('bulk_progress_text').textContent = done.toLocaleString('en') + ' of ' + total.toLocaleString('en');
 }
 
+/* A worker stopped as it starts can still send an error, which is none: it is
+   neither told nor taken for the next worker's. */
 function stopBulkWorker() {
-	if (bulkWorker) bulkWorker.terminate();
+	if (bulkWorker) {
+		bulkWorker.onmessage = null;
+		bulkWorker.onerror = function (error) { error.preventDefault(); };
+		bulkWorker.terminate();
+	}
 	if (bulkWorkerUrl) URL.revokeObjectURL(bulkWorkerUrl);
 	bulkWorker = null;
 	bulkWorkerUrl = null;

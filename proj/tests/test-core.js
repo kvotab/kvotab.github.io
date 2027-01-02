@@ -35,6 +35,9 @@
      national zone. Their values are worked out that way by a separate
      implementation (Krüger's series to the sixth order, after Karney, J.
      Geodesy 85, 2011), which has every grid here within 0.7 mm of the page;
+   - in PARSE, decimals right after the degrees, or after the minutes, in a
+     field for minutes or seconds: 59.5 was read there as 59° 0.5', and is
+     59.5 degrees;
    - in FORMAT, south and west: those were written one unit of the last
      place too small, and are now rounded as north and east are;
    - in ZONES, the places at the coast, on an island or on a lake, which the
@@ -164,22 +167,32 @@ const PARSE = [
 	["lat", "dm", "59°30'", 59.5],
 	["lat", "dm", "59 60", null],
 	["lat", "dm", "s 33 52,5", -33.875],
-	["lat", "dm", "59.5", 59.00833333333333],
+	["lat", "dm", "59.5", 59.5],
+	["lat", "dm", "59,329323", 59.329323],
+	["lat", "dm", "59.5'", null],
 	["lat", "dm", "59", 59],
 	["long", "dm", "E 18° 4.1149'", 18.068581666666667],
 	["long", "dm", "18 04", 18.066666666666666],
 	["long", "dm", "ö 18 4,25", 18.070833333333333],
 	["long", "dm", "w 70 30", -70.5],
+	["long", "dm", "v 18.25", -18.25],
 	["lat", "dms", "N 59° 19' 45.56\"", 59.32932222222223],
 	["lat", "dms", "59 19 45", 59.32916666666667],
 	["lat", "dms", "59 19 45,5", 59.329305555555564],
 	["lat", "dms", "59°19'45\"S", -59.32916666666667],
 	["lat", "dms", "59 19", 59.31666666666667],
 	["lat", "dms", "90 0 1", null],
+	["lat", "dms", "59.329323", 59.329323],
+	["lat", "dms", "59.5 S", -59.5],
+	["lat", "dms", "59 19.5", 59.325],
+	["lat", "dms", "59 19,5", 59.325],
+	["lat", "dms", "59.5\"", null],
+	["lat", "dms", "59 19.5\"", null],
 	["long", "dms", "E 18° 4' 6.89\"", 18.068580555555553],
 	["long", "dms", "v 18 4 6.5", -18.06847222222222],
 	["long", "dms", "180 0 0", 180],
 	["long", "dms", "18 4 6.89", 18.068580555555553],
+	["long", "dms", "18 4.1149", 18.068581666666667],
 ];
 
 /* What a field shows for a value. */
@@ -373,15 +386,26 @@ for (const [name, lat, lon, want] of ZONES) {
 same('latitude and longitude have no zone', P.get_zone_bounds('wgs84_dd'), null);
 same('a national grid: Swedish territory', P.get_zone_bounds('sweref_99_tm'), { territory: true });
 const band = P.get_zone_bounds('rt90_0.0_gon_v');
-check('a local RT 90 zone: 2.25 degrees of longitude, within Swedish territory',
-	Math.abs(band.east - band.west - 2.25) < 1e-9 && band.territory === true, JSON.stringify(band));
+check('a local RT 90 zone: 2.25 degrees of longitude and a hair, within Swedish territory',
+	band.east - band.west > 2.25 && band.east - band.west < 2.2501 && band.territory === true, JSON.stringify(band));
+/* A place where two strips meet was once in neither: there was a metre
+   between them. */
+const MERIDIANS = RT90.map(p => P.rt90_zones[p].central_meridian).sort((a, b) => a - b), nowhere = [];
+for (let i = 1; i < MERIDIANS.length; i++) {
+	const lon = (MERIDIANS[i - 1] + MERIDIANS[i]) / 2;
+	for (const lat of [57, 60, 63, 66]) {
+		const zones = P.zones_at(lat, lon);
+		if (zones && !zones.rt90) nowhere.push([lat, lon]);
+	}
+}
+same('where two RT 90 strips meet, a place is in one of them', nowhere, []);
 same('RT 90 5 gon O ends at 24.35 E', P.get_zone_bounds('rt90_5.0_gon_o').east, 24.35);
 /* Each local zone 1.25 gon to both sides of where its meridian lies in SWEREF 99. */
 for (const [zone, west, east] of [['rt90_7.5_gon_v', 10.18125, 12.43125], ['rt90_5.0_gon_v', 12.43127, 14.68127], ['rt90_0.0_gon_v', 16.9313, 19.1813],
 	['rt90_2.5_gon_o', 19.18132, 21.43132], ['rt90_5.0_gon_o', 21.43133, 24.35]]) {
 	const edges = P.get_zone_bounds(zone);
-	near('the western edge of ' + zone, edges.west, west, 1e-5);
-	near('... and its eastern', edges.east, east, 1e-5);
+	near('the western edge of ' + zone, edges.west, west, 2e-5);
+	near('... and its eastern', edges.east, east, 2e-5);
 }
 same('latitude and longitude have a name too', P.grid_name('wgs84_dd'), 'WGS 84 / SWEREF 99');
 same('a local SWEREF 99 zone: its area', P.get_zone_bounds('sweref_99_1200'), { area: 'sweref_99_1200' });
@@ -434,6 +458,14 @@ for (const [axis, format, value, want] of FORMAT) {
 	same('write ' + axis + ' ' + format + ' ' + value, P.format_angle(value, axis, format), want);
 }
 same('nothing to write', P.format_angle(null, 'lat', 'dd'), '');
+{
+	const below = [];
+	for (let minutes = 0; minutes < 90 * 60; minutes++) {
+		const text = P.format_angle(minutes / 60 - 0.005 / 3600, 'lat', 'dms');
+		if (text.includes('-')) below.push(text);
+	}
+	same('no seconds below none, half of the last place under any whole minute', below, []);
+}
 
 /* Rounded at the half of the last place shown, with the carry into the
    minutes and degrees, south and west as north and east. */

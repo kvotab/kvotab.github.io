@@ -52,7 +52,7 @@ function reading_words(found) {
 /* ── The field ─────────────────────────────────────────────────────────── */
 
 function find_typed(event, input) {
-	stop_asking();
+	no_more_answers();
 	close_find_list();
 	var found = read_position(input.value, chosen_grids());
 	if (was_pasted(event)) take_text(input.value, found);
@@ -76,7 +76,7 @@ function find_key(event, input) {
 /* Enter, or Go. */
 function find_go() {
 	var text = byId('find_text').value.trim();
-	stop_asking();
+	no_more_answers();
 	close_find_list();
 	if (!text) {
 		find_say('Paste coordinates or a link to a map here, or type the name of a place or an address.');
@@ -179,18 +179,25 @@ function offer_zones(found) {
 
 /* ── Start ─────────────────────────────────────────────────────────────── */
 
-/* The / key goes to the field from anywhere but a field, and a press outside
-   the box shuts its list. */
+/* The / key goes to the field from anywhere but where text is typed, out of
+   an open menu too. A press outside the box shuts its list, and so does the
+   keyboard as it leaves the box: the list lies over what comes next. */
+var TEXT_IS_TYPED = 'input:not([type="checkbox"], [type="radio"], [type="button"], [type="file"], [type="range"]), textarea, [contenteditable]';
+
 function init_find() {
 	byId('find_text').addEventListener('paste', find_pasted);
 	document.addEventListener('keydown', function (event) {
 		if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
-		if (event.target.closest && event.target.closest('input, textarea, select, [contenteditable]')) return;
+		if (event.target.closest && event.target.closest(TEXT_IS_TYPED)) return;
 		event.preventDefault();
+		if ('popover' in HTMLElement.prototype) document.querySelectorAll('.menu:popover-open').forEach(function (menu) { menu.hidePopover(); });
 		byId('find_text').focus();
 		byId('find_text').select();
 	});
 	document.addEventListener('pointerdown', function (event) {
 		if (!event.target.closest || !event.target.closest('.find')) close_find_list();
+	});
+	document.querySelector('.find').addEventListener('focusout', function (event) {
+		if (event.relatedTarget && !event.relatedTarget.closest('.find')) close_find_list();
 	});
 }

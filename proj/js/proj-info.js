@@ -111,12 +111,13 @@ var INFO_TOPICS = {
 		sections: [
 			{ heading: 'What it reads', list: [
 				'Columns with tabs, semicolons, commas or spaces between them. With spaces, a name of several words goes in double quotes.',
+				'Numbers with commas or spaces of their own, as in `59,3293, 18,0686` and `6 580 745 674 571`. If they are taken apart in the wrong places, choose what stands between the columns.',
 				'Decimal points and decimal commas. Latitude and longitude also with minutes and seconds.',
 				'A first line with the columns\' names, or none.',
 				'Files up to 5 MB: text such as CSV, Excel, GPX, KML and GeoJSON. Drop one anywhere on the page, if you like.',
 				'Blank lines, and lines that start with `#`, are passed over.'
 			] },
-			{ heading: 'Which columns', text: 'The coordinates are taken from the columns named lat and lon, N and E, or X and Y, or else from the first two whose numbers are a place in Sweden. The line under the list says how it was split, and the table under that marks the columns that are read. Choose others there if they are wrong.' },
+			{ heading: 'Which columns', text: 'The coordinates are taken from the columns named lat and lon, N and E, or X and Y, or else from the two whose numbers are a place in Sweden. A column that only counts the rows is passed over. The line under the list says how it was split, and the table under that marks the columns that are read. Choose others there if they are wrong.' },
 			{ heading: 'Rows and pins', text: 'A row goes by its line in the list everywhere: beside the converted numbers, in the table and on the map. A pin is red where the point is outside a zone. Press a pin, or Show in the table, to make the point the page\'s position.' }
 		]
 	},
@@ -132,7 +133,7 @@ var INFO_TOPICS = {
 				['Decimals', 'What the last one is worth stands beside it. Minutes and seconds are written as finely as that many decimals of a degree.']
 			] },
 			{ heading: 'Save as', choices: [
-				['CSV and Excel', 'The list\'s own columns, then the converted pair, a status and a note. The status is `valid`, `outside` for a point outside one of the two grids\' zones, or `error`.'],
+				['CSV and Excel', 'The list\'s own columns, then the converted pair, a status and a note. The status is `valid`, `outside` for a point outside one of the two grids\' zones, or `error`. Where a tab is chosen between the columns, a CSV file has semicolons, since Excel opens a CSV file with tabs as a single column.'],
 				['GeoJSON, KML and GPX', 'For map programs, Google Earth and GPS receivers. These always have latitude and longitude, with the rest as information on each point, and only the rows that could be converted.']
 			] }
 		]

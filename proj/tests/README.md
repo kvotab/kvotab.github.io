@@ -3,7 +3,7 @@
 Five suites. Three run in Node and need nothing else:
 
     node proj/tests/test-core.js      # the conversions, about 3 s
-    node proj/tests/test-read.js      # what is read and written as text, under a second
+    node proj/tests/test-read.js      # what is read and written as text, about a second
     node proj/tests/test-proxy.mjs    # the proxy for addresses, about 5 s
 
 The first two load the page's own scripts as the page and its worker load them,
@@ -24,8 +24,10 @@ for a local SWEREF 99 zone: towns, places at the coast, on islands and on
 lakes, an exclave, the sea beyond the territorial limit, and places on both
 sides of the border where Lantmäteriet and Marine Regions draw it apart), and
 which local zones the page names there; that the twelve local SWEREF 99 zones
-fill the territory one zone to a point; latitudes and longitudes read and
-written in the three formats with their rounding; a list's row (valid,
+fill the territory one zone to a point, and that no place falls between two RT 90
+strips; latitudes and longitudes read and
+written in the three formats with their rounding, decimals as part of the
+figure they stand right after, in whichever field; a list's row (valid,
 outside and of what, or an error and its message); and the worker's progress
 and results. Its tables hold what the page computed before its scripts were
 reorganised; how that was checked, and where the page now gives other answers,
@@ -38,13 +40,17 @@ Karney, J. Geodesy 85, 2011), which has all nineteen grids within 0.7 mm of
 the page.
 
 `test-read.js` checks one number and one angle as people and programs write
-them; some 120 texts pasted into the box at the top (pairs in any notation and
+them; some 230 texts pasted into the box at the top (pairs in any notation and
 either order, in a grid with and without its name, links to maps, points as
 GIS programs write them, numbers that are a place in several local zones, and
 what is no position); which words are an address and which a place's name, and
 what the box makes of OpenStreetMap's answers, which are made up here; a list's
-delimiter, header, columns and lines, and the
-grid its numbers are surely in; files opened as a list, in the encodings that
+delimiter, header, columns and lines, a column that only counts the rows, and
+the grid its numbers are surely in; lists whose numbers have the delimiter in
+them too, decimal commas between commas or spaced thousands between spaces; and
+three places in some 3,200 ways of writing them (notation, decimal mark,
+separator, what else is in the row, a header or none), each of which has to be
+read as those three places; files opened as a list, in the encodings that
 Windows and Excel write, and what is refused and in what words; and the
 converted list written as CSV, GeoJSON, KML, GPX and a workbook, which is read
 back. GPX and KML are opened in the browser's test, whose parser they need.
@@ -93,15 +99,16 @@ pressed with the mouse where it stands, once it is what the pointer reaches.
 | Part | What it does |
 |---|---|
 | `start`, `short_window` | the page as it opens, and the site's footer over the map in a window too short for it |
-| `links` | opened from a link: `?lat=&lon=&zoom=&rt90=&sweref=` as Copy link writes it, and the old converter's `?latlong=`, `?rt90=` and `?sweref99tm=` |
+| `links` | opened from a link: `?lat=&lon=&zoom=&rt90=&sweref=` as Copy link writes it, as close as the map goes, and the old converter's `?latlong=`, `?rt90=` and `?sweref99tm=` |
 | `typed`, `pasted` | the position typed into any field, or pasted into one as a pair, a link or lines; the other fields follow, the one typed in is written as read when left (not when it is the window that is left), and tabbing through never moves the position; what cannot be read stays, marked, and why is said |
 | `zones` | another grid, the local zone named and taken, Show zone and Whole zone, the outlines, the fields flagged and what is said in words |
 | `box`, `places`, `addresses` | the box at the top: positions, links, zones to choose among, several lines as a list, its keys; places by name and addresses, each looked for in the other's source when its own has none; Wikidata and Nominatim busy, slow, or out of reach; and Nominatim's rules: asked only on Enter, once for each address, at least a second apart, told which site asks, and credited |
 | `at_home` | the page at `https://kvotab.se/proj.html`, whose files come from the test's server: addresses are asked of the proxy (`proj/proxy/`), and of nobody else when it does not answer |
-| `on_the_map`, `my_position`, `menus` | clicked and dragged on the map, its buttons, the pointer's coordinates, a place asked for as the map zooms, Previous; the device's position, given or refused; Open in, and the menus by keyboard |
+| `on_the_map`, `my_position`, `menus` | clicked and dragged on the map, beside its buttons too, its buttons, the pointer's coordinates, a place asked for as the map zooms, Previous; the device's position, given or refused, or given when something else has been chosen meanwhile; Open in, and the menus by keyboard |
+| `late_searches`, `the_keyboard` | a name's answer that comes when the page has gone elsewhere; and what the Tab key comes to, in windows 760, 680 and 600 high: nothing behind the title bar or the footer, no pin, the box's list shut as it is left, and `/` from a tick box, a list and a menu |
 | `list_read`, `list_columns`, `list_kept` | the list read and converted as it changes: what splits it, its header, its columns and its line numbers; numbers in another grid; Example, Clear, Earlier list, Add to list, and what is typed in the middle of it |
-| `files`, `saved` | files of each kind opened, dropped, and refused; the converted list saved as each kind, opened again |
-| `runs` | long lists: the worker's progress and the same results without a worker, 200 rows at a time; Cancel, Clear, another grid and another list each stopping a conversion; 2,000 pins at most, and as many rows of the table |
+| `files`, `saved` | files of each kind opened, dropped, one or several, and refused; the Excel part of the page coming empty; the converted list saved as each kind, opened again |
+| `runs` | long lists: the worker's progress and the same results without a worker, 200 rows at a time; Cancel, Clear, another grid and another list each stopping a conversion, and a worker that sends an error as it is stopped; 2,000 pins at most, and as many rows of the table |
 | `results`, `settings` | the text, the table and the pins; the filter and the search, Show, a pin pressed; how it is written; Copy; the settings remembered over a visit, and stored ones that do not read |
 | `info`, `phones` | the (i) panels, and windows of 390, 375, 360 and 320 dots: nothing cut off, a pair's fields one under the other in the last, no field that makes a phone zoom in, buttons a finger can hit; and a menu in one of 280 |
 | `without_the_map` | Leaflet from jsDelivr when unpkg does not serve it, or serves something else; with neither, the page whole without a map; and held back, the map made later on what the page shows by then |

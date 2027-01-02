@@ -64,6 +64,11 @@ WRONG = ("[...document.querySelectorAll('.proj-left input[type=text]')].filter(e
          " getComputedStyle(e).borderTopColor === getComputedStyle(document.querySelector('.find-status.error, .proj-card:has([aria-invalid]) .note-words')).color).map(e => e.id)")
 
 
+# All of a zone's outline in view, without its central meridian, and no closer fit to be had.
+WHOLE = ("(() => { const rings = zone_layers.GRID.getLayers().filter(l => l.getLatLngs().length > 2), all = L.latLngBounds([]); rings.forEach(l => all.extend(l.getBounds()));"
+         " return [map.getBounds().contains(all), map.getZoom() === map.getBoundsZoom(all, false, L.point(24, 24))]; })()")
+
+
 def still(expr='true'):
     """An expression's value once the map is at rest, or null while it is not.
     At rest is some frames in a row with nothing asked of it or on its way, as
@@ -143,9 +148,14 @@ async def links(p):
     p.check('... numbers that are no place: the default', await opened('?sweref99tm=5e7,9e7'), ['59.329323', '18.068581'])
     p.check('lat and lon win over an old position', await opened('?lat=55.6&lon=13&latlong=57.70887,11.97456'), ['55.600000', '13.000000'])
     p.check('a latitude out of range is the default\'s', await opened('?lat=999&lon=13'), ['59.329323', '13.000000'])
-    for query, zoom in (('?zoom=40', 18), ('?zoom=1', 3), ('?zoom=abc', 12)):
+    p.check('... and an empty one', await opened('?lat=&lon=&zoom='), ['59.329323', '18.068581'])
+    for query, zoom in (('?zoom=40', 22), ('?zoom=22', 22), ('?zoom=20', 20), ('?zoom=1', 3), ('?zoom=abc', 12), ('?zoom=', 12)):
         await p.go(query)
         p.check(f'{query}: zoom {zoom}', await p.js('map.getZoom()'), zoom)
+    await p.js('void map.setZoom(21, { animate: false })')
+    await p.said(p.press('#copy_link'))
+    await p.go('?' + (await p.js('window.__copied')).split('?')[1])
+    p.check('a link copied at the map\'s closest opens as close', await p.js('map.getZoom()'), 21)
 
     await p.go('?lat=65.58&lon=22.15&rt90=rt90_5.0_gon_o&sweref=sweref_99_1800')
     p.check('a link\'s projections are chosen', [await p.value('#proj_rt90'), await p.value('#proj_sweref99')], ['rt90_5.0_gon_o', 'sweref_99_1800'])
@@ -315,6 +325,11 @@ async def typed(p):
 
 async def pasted(p):
     await p.go()
+    for field, text, want in (('#lat_dm', '57.70887', ['57.708870', "N 57° 42.5322'"]), ('#lat_dms', '57,5', ['57.500000', "N 57° 30.0000'"]), ('#lat_dms', '57 42.5322', ['57.708870', "N 57° 42.5322'"])):
+        await p.type_into(field, text)
+        await p.js('document.activeElement.blur(), 1')
+        p.check(f'{text} typed in {field}: the decimals are the degrees\', or the minutes\'', await p.js(fields('lat_dd', 'lat_dm')), want)
+    await p.go()
     for selector, text, position in (
             ('#lat_dd', '59° 19\' 45.56" N, 18° 4\' 6.89" E', ['59.329322', '18.068581']),
             ('#long_dms', '57.70887, 11.97456', ['57.708870', '11.974560']),
@@ -368,10 +383,14 @@ async def zones(p):
         ".map(l => l.getLatLngs().length))"),
         await p.js("['municipalities', 'beyond'].map(part => sweref99_zone_areas.sweref_99_1800[part].map(r => r.length + 1))"))
     await p.press('#sweref99 .zone-row .btn')
-    await p.becomes('Whole zone: all of it in view', still('map.getBounds().contains(zone_layers.sweref99.getBounds())'))
+    await p.becomes('Whole zone: all of it in view', still(WHOLE.replace('GRID', 'sweref99')), [True, True])
     await p.press('#sweref99_show_zone')
     await p.press('#rt90 .zone-row .btn')
     await p.becomes('... of the other grid', still('map.getBounds().contains(zone_layers.rt90.getBounds())'))
+    await p.choose('#proj_rt90', 'rt90_7.5_gon_v')
+    await p.press('#rt90 .zone-row .btn')
+    await p.becomes('... of a strip in the south-west', still(WHOLE.replace('GRID', 'rt90')), [True, True])
+    await p.choose('#proj_rt90', 'rt90_2.5_gon_v')
     await p.press('#sweref99 .zone-row .btn')
     p.check('... ticks Show zone if it is not', await p.js("document.getElementById('sweref99_show_zone').checked && map.hasLayer(zone_layers.sweref99)"))
 
@@ -628,7 +647,7 @@ async def places(p):
     await p.type_into('#find_text', 'Falun')
     await p.key('Enter')
     await p.key('Enter')
-    await p.type_into('#lat_dd', '60')
+    await p.js("void document.getElementById('lat_dd').focus()")
     p.check('... or the same again, by one Enter more', await p.let_through(), 2)
     await p.becomes('... whose answer comes', f'[{STATUS}, {CHOICES}]', ['One place in Sweden, from Wikidata.', ['Falun tätort', ADDRESS_TOO, ABROAD_TOO]])
     p.check('... without taking the keyboard from where it is by then', await p.js(FOCUS), 'lat_dd')
@@ -865,6 +884,13 @@ async def on_the_map(p):
                     still(f'[Math.abs(latitude - {lat}) < 1e-9 && Math.abs(longitude - {lon}) < 1e-9, map.getCenter().lat, map.getCenter().lng]'), [True, *centre])
     await p.press('#position_back')
 
+    x, y = await p.js("(r => [Math.round(r.left + 6), Math.round(r.top + r.height / 2)])(document.querySelector('.map-tools').getBoundingClientRect())")
+    p.check('beside the map\'s narrow buttons is the map', await p.js(f"[!!document.elementFromPoint({x}, {y}).closest('#coord-map'), !!document.elementFromPoint({x}, {y}).closest('.map-tools')]"), [True, False])
+    lat, lon = await p.js(f'(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng({{ clientX: {x}, clientY: {y} }}))')
+    await p.click_at(x, y)
+    await p.becomes('... and a click there is the position', f'Math.abs(latitude - {lat}) < 1e-9 && Math.abs(longitude - {lon}) < 1e-9')
+    await p.press('#position_back')
+
     here = await p.js(AT)
     x, y, *there = await spot(100, -60)
     await p.click_at(x, y, 2)
@@ -1012,12 +1038,115 @@ async def my_position(p):
         await p.run(f'Geolocation.prototype.getCurrentPosition = (found, failed) => failed({{ code: {code} }});')
         await p.press('#my_position_btn')
         p.check(f'... where the device does not, for reason {code}', await p.js(f'[{STATUS}, my_position_btn.disabled]'), [words, False])
+
+    # An answer that comes when something else has been done meanwhile.
+    await p.run("Geolocation.prototype.getCurrentPosition = (found, failed) => { window.__found = () => found({ coords: { latitude: 65, longitude: 22, accuracy: 10 } }); window.__failed = () => failed({ code: 3 }); };")
+    asking = 'Asking your device where it is…'
+    for what, action, want in (
+            ('a position typed', lambda: p.type_into('#lat_dd', '57.5'), [57.5, 18]),
+            ('a click on the map', lambda: p.js('map_on.pick(58.5, 16.5), 1'), [58.5, 16.5]),
+            ('Previous', lambda: p.press('#position_back'), None),
+            ('something written in the box', lambda: p.type_into('#find_text', 'Upps'), None)):
+        for answer in ('__found', '__failed'):
+            await p.js('set_lat_long(59, 18), set_lat_long(59, 17.5), set_lat_long(59, 18), 1')
+            await p.press('#my_position_btn')
+            p.check(f'My position asks, and then comes {what}', await p.js(f'[{STATUS}, my_position_btn.disabled]'), [asking, True])
+            await action()
+            before = await p.js(AT)
+            await p.js(f'window.{answer}(), 1')
+            p.check(f'... which stands when the device {"answers" if answer == "__found" else "gives up"}, and nothing is said', await p.js(f'[{AT}, {STATUS}, my_position_btn.disabled, !!map_circle]'),
+                    [want or before, '', False, False])
+    await p.js('set_lat_long(59, 18), 1')
+    await p.press('#my_position_btn')
+    await p.js('window.__found(), 1')
+    p.check('... and with nothing between, it is the position', await p.js(f'[{AT}, {STATUS}]'), [[65, 22], 'Your position, to within about 10 m.'])
+
     for owner, name, value, words in (('Navigator.prototype', 'geolocation', 'undefined', 'This browser cannot tell where you are.'),
                                       ('window', 'isSecureContext', 'false', 'A page may ask for your position over HTTPS only.')):
         await p.run(f"Object.defineProperty({owner}, '{name}', {{ value: {value}, configurable: true }});")
         await p.press('#my_position_btn')
         p.check(f'... where it cannot be asked for: {name}', await p.js(f"[{STATUS}, document.getElementById('find_status').classList.contains('error'), my_position_btn.disabled]"),
                 [words, True, False])
+
+
+async def the_keyboard(p):
+    """What the keyboard comes to: seen, clear of the two bars, and not under the box's list."""
+    p.wikidata = lambda q: (200, places_like(('Sala', 'ort'), ('Salem', 'ort'), ('Salen', 'ort')))
+    await p.window(1280, 620)
+    await p.go()
+    await p.js('document.activeElement.blur(), window.scrollTo(0, 0), 1')
+    await p.key('Tab')
+    await p.becomes('the first stop is the link to the content, over the title bar', "(e => { const r = e.getBoundingClientRect(); return [e.className, document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e]; })(document.activeElement)", ['skip-link', True])
+
+    async def found():
+        await p.type_into('#find_text', 'Sal')
+        await p.key('Enter')
+        await p.need('!find_results.hidden')
+    await found()
+    await p.becomes('a name looked for: the keyboard is on the first of the finds', "document.activeElement.closest('#find_results') !== null")
+    for _ in range(12):
+        await p.key('Tab')
+        if await p.js("!document.activeElement.closest('.find')"):
+            break
+    p.check('Tab out of the box shuts its list, which lies over what comes next', await p.js("[!!document.activeElement.closest('.find'), document.activeElement !== document.body, find_results.hidden]"), [False, True, True])
+    await found()
+    await p.key('ArrowUp')
+    p.check('... and up to the field does not', await p.js("[document.activeElement.id, find_results.hidden]"), ['find_text', False])
+    await p.key('Escape')
+
+    for place in ('#rt90_show_zone', '#proj_rt90', '#bulk_from', '#copy_link'):
+        await p.js(f"document.querySelector('{place}').focus(), 1")
+        await p.key('/')
+        p.check(f'/ from {place} goes to the box', await p.js(FOCUS), 'find_text')
+    for place in ('#lat_dd', '#bulk_input'):
+        await p.js(f"document.querySelector('{place}').focus(), 1")
+        await p.key('/')
+        p.check(f'... and is written in {place}', await p.js(f"[document.activeElement.id, document.querySelector('{place}').value.includes('/')]"), [place[1:], True])
+    await p.go()
+    await p.press('[popovertarget=open_menu]')
+    await p.need("open_menu.matches(':popover-open')")
+    await p.key('/')
+    p.check('... out of an open menu, which shuts', await p.js("[document.activeElement.id, open_menu.matches(':popover-open')]"), ['find_text', False])
+
+    await p.choose('#bulk_from', 'wgs84_dd')
+    await p.list('A;59.33;18.07\nB;57.71;11.97\nC;55.60;13.00')
+    await p.need('bulk_pins && bulk_pins.getLayers().length === 3')
+    p.check('the pins are no stops for the Tab key', await p.js("[...document.querySelectorAll('.bulk-pin')].map(e => e.tabIndex)"), [-1, -1, -1])
+    for height in (760, 680, 600):
+        await p.window(1280, height)
+        await p.js("document.activeElement.blur(), window.scrollTo(0, 0), 1")
+        under, stops, last = [], 0, None
+        for _ in range(110):
+            await p.key('Tab')
+            # Its name, and how far of it is behind the title bar or the footer; of the
+            # list's field, which is half the window high, of its first lines.
+            at = await p.js("(e => { if (!e || e === document.body || e.closest('body > header, body > footer, nav, .nav-toggle, .skip-link')) return null; const r = e.getBoundingClientRect(), end = e.tagName === 'TEXTAREA' ? r.top + 60 : r.bottom;"
+                            " const top = document.querySelector('body > header').getBoundingClientRect().bottom, bottom = document.querySelector('body > footer').getBoundingClientRect().top;"
+                            " return [e.id || e.className || e.textContent.trim(), r.height > bottom - top ? 0 : Math.round(Math.max(0, top - r.top, end - bottom))]; })(document.activeElement)")
+            if at and at != last:
+                stops += 1
+                if at[1] > 1:
+                    under.append(at)
+            last = at
+        p.check(f'in a window {height} high, whatever Tab comes to is clear of the title bar and the footer', [stops > 40, under], [True, []])
+
+
+async def late_searches(p):
+    """A search whose answer comes when the page has gone elsewhere."""
+    p.wikidata = lambda q: (200, places_like(('Sala', 'ort'), ('Salem', 'ort')))
+    await p.go()
+    for what, action in (('a position is typed', lambda: p.type_into('#lat_dd', '57.5')), ('the map is clicked', lambda: p.js('map_on.pick(58.5, 16.5), 1'))):
+        p.held = (WIKIDATA,)
+        await p.type_into('#find_text', 'Sal' + what[-2:])
+        await p.key('Enter')
+        async for _ in p.looks(10):
+            if p.waiting:
+                break
+        p.check('a search on its way', [len(p.waiting), (await p.js(STATUS))[:11]], [1, 'Looking for'])
+        await action()
+        await p.let_through()
+        await p.js('new Promise(done => setTimeout(done, 200)).then(() => 1)')
+        p.check(f'... and {what}: its answer opens no list over that, and says nothing', await p.js(f'[find_results.hidden, {STATUS}]'), [True, ''])
 
 
 async def menus(p):
@@ -1218,6 +1347,11 @@ async def list_kept(p):
     await p.list('namn lat lon\nA 59.3 18.0')
     p.check('... into one split by spaces, an empty name as ""', await added(),
             ['namn lat lon\nA 59.3 18.0\n"" 59.329323 18.068581', ['Added to the list, on line 3.'], '2 of 2 rows converted.'])
+    for text, line in (('59,3000, 18,0000\n55,6050, 13,0038', '59.329323, 18.068581'), ('A,59,3000,18,0000\nB,55,6050,13,0038', ',59.329323,18.068581'), ('59 18 0 18 0 0\n55 36 18 13 0 14', '59.329323 18.068581')):
+        await p.list(text)
+        got = await added()
+        p.check(f'... into one whose numbers have the delimiter in them, {text.split(chr(10))[0]}', [got[0], got[2], await p.js('bulkResults.map(r => [r.lat.toFixed(1), r.lon.toFixed(1)])')],
+                [text + '\n' + line, '3 of 3 rows converted.', [['59.3', '18.0'], ['55.6', '13.0'], ['59.3', '18.1']]])
     await p.type_into('#lat_dd', 'abc')
     p.check('... with no position: said', (await added())[1], ['error: Set a position first.'])
     await p.js('set_lat_long(-33.9, 151.2)')
@@ -1267,6 +1401,8 @@ async def files(p):
         p.check('... or its track, if it has no more', (await load(put('b.gpx', '<gpx><trk><trkseg><trkpt lat="1" lon="2"/><trkpt lat="3" lon="4"/></trkseg></trk></gpx>')))[1],
                 'name\tlatitude\tlongitude\n1\t1\t2\n2\t3\t4\n')
         p.check('KML: its points, by name or number', (await load(put('a.kml', KML)))[1], 'name\tlatitude\tlongitude\nSlottet\t59.33\t18.07\n3\t57.71\t11.97\n')
+        p.check('... a point that has none, and spaces about the commas', (await load(put('c.kml', '<kml><Placemark><name>A</name><Point><coordinates/></Point></Placemark>'
+                '<Placemark><name>B</name><Point><coordinates> 18.07 , 59.33 , 0 </coordinates></Point></Placemark></kml>')))[1], 'name\tlatitude\tlongitude\nB\t59.33\t18.07\n')
         p.check('... or its lines\' corners', (await load(put('b.kml', KML.replace('<Point>', '<x>').replace('</Point>', '</x>').replace('18.07,59.33,0', ''))))[1],
                 'name\tlatitude\tlongitude\nLinje 1\t2\t1\nLinje 2\t4\t3\n3 1\t57.71\t11.97\n')
         geojson = json.dumps({'type': 'FeatureCollection', 'crs': {'type': 'name', 'properties': {'name': 'urn:ogc:def:crs:EPSG::3011'}}, 'features': [
@@ -1283,8 +1419,17 @@ async def files(p):
             said, text, *_ = await load(put(name, content))
             p.check(f'{name}: refused, and why', [len(said), said[0].startswith(f'error: {name} could not be opened. {words}') if said else said, text == kept], [1, True, True])
 
+        p.check('a text that starts as a workbook does', (await load(put('pk.csv', 'PKT;N;E\nPK1;6580911;1628831')))[1], 'PKT;N;E\nPK1;6580911;1628831')
+        p.check('a cell of two lines is one field', [(await load(put('cell.csv', 'N;E;not\n6580911;1628831;"vid\nbron"\n6404685;1271719;x')))[3], await p.js("results_table.tBodies[0].rows.length")],
+                ['cell.csv: 2 rows, split by semicolons, under a header.', 2])
+
         # Excel: written by the page's own SheetJS, fetched for it, and opened again.
         p.check('nothing of SheetJS before it is needed', await p.js('typeof XLSX'), 'undefined')
+        source = await p.js('SHEETJS_SOURCE')
+        await p.js("SHEETJS_SOURCE = 'data:text/javascript,', 1")
+        said, *_ = await load(put('b.xlsx', b'PK\3\4' + bytes(40)))
+        p.check('SheetJS comes empty: said, with what to do', [len(said), said[0].startswith('error: b.xlsx could not be opened. '), 'undefined' in said[0]] if said else said, [1, True, False])
+        await p.js(f'SHEETJS_SOURCE = {json.dumps(source)}, 1')
         workbook = await p.run(
             "return load_sheetjs().then(X => { const b = X.utils.book_new(); X.utils.book_append_sheet(b, X.utils.aoa_to_sheet([['Om filen']]), 'Om');"
             " X.utils.book_append_sheet(b, X.utils.aoa_to_sheet("
@@ -1311,6 +1456,14 @@ async def files(p):
         await p.call('Input.dispatchDragEvent', {'type': 'drop', 'x': x, 'y': y, 'data': data})
         await p.becomes('... let go: it is the list', "[import_status.textContent, list_panel.classList.contains('dropping')]",
                         ['points.csv: 2 rows, split by semicolons, under a header.', False])
+        two = dict(data, files=[put('first.csv', '6580911;1628831'), put('second.csv', '1;2'), points])
+
+        async def drop():
+            for kind in ('dragEnter', 'dragOver', 'drop'):
+                await p.call('Input.dispatchDragEvent', {'type': kind, 'x': x, 'y': y, 'data': two})
+        p.check('several files let go: the first is the list, and the others are said to be left', await p.said(drop()),
+                ['The list takes one file at a time. Of these 3, only first.csv is opened.'])
+        await p.becomes('... as it is', 'import_status.textContent', 'first.csv: 1 row, split by semicolons.')
 
 
 async def saved(p):
@@ -1334,8 +1487,8 @@ async def saved(p):
             await asyncio.sleep(0.05)
         got = open(path, encoding='utf-8').read() if os.path.exists(path) else os.listdir(folder)
         p.check('CSV saved: the list\'s columns, the pair, the status and a note', got, '\ufeff' + '\n'.join([
-            'id\tlat\tlon\tN (SWEREF 99 TM)\tE (SWEREF 99 TM)\tStatus\tNote', f'A\t59.33\t18.07\t{a[0]}\t{a[1]}\tvalid\t',
-            "B\tabc\t18\t\t\terror\t\"Latitude \"\"abc\"\" cannot be read\"", f'C\t59.12\t11.387\t{c[0]}\t{c[1]}\toutside\tOutside Sweden', '']))
+            'id;lat;lon;N (SWEREF 99 TM);E (SWEREF 99 TM);Status;Note', f'A;59.33;18.07;{a[0]};{a[1]};valid;',
+            'B;abc;18;;;error;"Latitude ""abc"" cannot be read"', f'C;59.12;11.387;{c[0]};{c[1]};outside;Outside Sweden', '']))
     p.check('... and the menu shut', await p.js("document.getElementById('save_menu').matches(':popover-open')"), False)
 
     await p.run('window.__files = []; window.__download = download_file; download_file = (blob, name) => window.__files.push([name, blob]);')
@@ -1422,6 +1575,28 @@ async def runs(p):
         await action
         await p.run('window.__last();')
         p.check(f'{label} stops it', await p.js('[bulk_progress_row.hidden, bulkWorker, window.__workers, bulk_output.textContent.length]'), [True, None, 0, left])
+
+    # A worker stopped while it starts can send an error after that, which is
+    # no failure of the next one.
+    await p.run("""
+      window.__stopped = window.Worker; window.__late = window.__unheard = 0;
+      window.Worker = class extends EventTarget {
+        constructor() { super(); window.__last_worker = this; }
+        postMessage() {}
+        terminate() {
+          const heard = this.onerror, e = new ErrorEvent('error', { message: '', cancelable: true });
+          window.__late++;
+          if (heard) heard.call(this, e);
+          if (!e.defaultPrevented) window.__unheard++;   /* which the browser then tells the page's failure banner */
+        }
+      };""")
+    await p.list(rows_text(2500))
+    for _ in range(2):
+        await p.click('#bulk_convert')
+    await p.click('#bulk_cancel')
+    p.check('Convert twice and Cancel, each stopping a worker that sends an error as it goes: no failure is told', await p.js(
+        "[window.__late, window.__unheard, bulk_progress_row.hidden, bulk_output.textContent, [...document.querySelectorAll('.failure-banner')].filter(e => e.checkVisibility()).length]"), [2, 0, True, '', 0])
+    await p.js('window.Worker = window.__stopped, 1')
 
     p.check('Cancel says so', await p.said(stopped(p.click('#bulk_cancel'), 'Cancel', 0)), ['Conversion cancelled.'])
     await stopped(p.click('#bulk_clear'), 'Clear', 0)
@@ -1680,7 +1855,7 @@ async def without_the_map(p):
 
 # ── All of them ──────────────────────────────────────────────────────────
 
-PARTS = [start, short_window, links, typed, pasted, zones, box, places, addresses, at_home, on_the_map, my_position, menus, list_read, list_columns, list_kept,
+PARTS = [start, short_window, links, typed, pasted, zones, box, places, addresses, at_home, on_the_map, my_position, late_searches, the_keyboard, menus, list_read, list_columns, list_kept,
          files, saved, runs, results, settings, info, phones, without_the_map]
 
 

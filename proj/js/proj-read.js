@@ -101,7 +101,7 @@ function read_position(text, chosen) {
 	if (shape) return shape;
 	if (t.length > 300) return null;
 	var named = take_grid_name(plain_marks(t));
-	t = named.rest.replace(/^[\s({["']+|[\s)}\]]+$/g, '');
+	t = bare_text(named.rest);
 	var ways = ways_to_split(t);
 	for (var i = 0; i < ways.length; i++) {
 		var found = read_pair(ways[i], named, chosen);
@@ -114,23 +114,40 @@ function read_position(text, chosen) {
 		: 'These numbers are no position: not a latitude and longitude, nor a pair in a Swedish grid.' };
 }
 
+/* A text without the brackets and the quotes around it, those of each half
+   too, or a comma after it all. A quote at the end with none at the start is a minute's or a second's
+   mark, and stays. */
+function bare_text(t) {
+	t = t.replace(/(["'])(\s*[,;|\s]\s*)\1/g, '$2').replace(/""/g, '"');
+	for (var before = null; before !== t;) {
+		before = t;
+		t = t.replace(/^[\s({[]+|[\s)}\],;]+$/g, '');
+		if (/^["']/.test(t)) t = t.slice(1, t.length > 1 && t[t.length - 1] === t[0] ? -1 : t.length);
+	}
+	return t;
+}
+
 /*
   The ways to cut a text into a first and a second coordinate, the likeliest
   first: at a mark that stands between two things, at a comma with a space
-  after it, at a comma, at a letter for north or east between figures
-  (N59.3E18.1), and at a space. at is the kind of cut.
+  after it, at a space with a decimal comma on either side of it (59,33 18,07),
+  at a comma, at a letter for north or east between figures (N59.3E18.1), and
+  at a space. at is the kind of cut.
 */
+var ONE_DECIMAL_COMMA = /^[^,]*\d,\d[^,]*$/;
+
 function ways_to_split(t) {
 	var ways = [];
-	function cut(at, pattern) {
+	function cut(at, pattern, each_half) {
 		var m;
 		while ((m = pattern.exec(t))) {
-			var keep = m[1] ? m[1].length : 0;
-			ways.push({ at: at, a: t.slice(0, m.index + keep), b: t.slice(m.index + m[0].length) });
+			var keep = m[1] ? m[1].length : 0, a = t.slice(0, m.index + keep), b = t.slice(m.index + m[0].length);
+			if (!each_half || (each_half.test(a) && each_half.test(b))) ways.push({ at: at, a: a, b: b });
 		}
 	}
 	cut('mark', /\s*[;|&\t\n\/]\s*/g);
 	cut('comma ', /,\s+/g);
+	cut('space', /\s+/g, ONE_DECIMAL_COMMA);
 	cut('comma', /,(?=\S)/g);
 	cut('letter', /([\d°'"]\s*[NS])\s*,?\s*(?=\d)/gi);
 	cut('letter', /([\d°'"])\s*,?\s*(?=[EWÖVO]\s*\d)/gi);
@@ -369,9 +386,10 @@ function read_shape(text, chosen) {
 
 /* ── A list ────────────────────────────────────────────────────────────── */
 
-/* ' ' stands for spaces: any run of spaces and tabs between two fields. */
+/* ' ' stands for spaces: any run of spaces and tabs between two fields. ', ' is
+   a comma with a space after it, where the other commas are decimal ones. */
 var DELIMITERS = { tab: '\t', semicolon: ';', comma: ',', space: ' ' };
-var DELIMITER_NAMES = { '\t': 'tabs', ';': 'semicolons', ',': 'commas', ' ': 'spaces' };
+var DELIMITER_NAMES = { '\t': 'tabs', ';': 'semicolons', ',': 'commas', ', ': 'commas', ' ': 'spaces' };
 
 /* One line's fields. A field that starts with a double quote runs to the
    quote that ends it, and may hold the delimiter; "" inside it is one quote.
@@ -380,6 +398,11 @@ var DELIMITER_NAMES = { '\t': 'tabs', ';': 'semicolons', ',': 'commas', ' ': 'sp
    and those at the ends of the line are none. */
 function csvParseLine(line, delimiter) {
 	var spaces = delimiter === ' ';
+	function ends_field(i) {
+		if (spaces) return line[i] === ' ' || line[i] === '\t';
+		if (delimiter === ', ') return line[i] === ',' && (i + 1 === line.length || line[i + 1] === ' ' || line[i + 1] === '\t');
+		return line[i] === delimiter;
+	}
 	if (spaces) line = line.trim();
 	var out = [], field = '', quoted = false;
 	for (var i = 0; i < line.length; i++) {
@@ -390,10 +413,10 @@ function csvParseLine(line, delimiter) {
 		} else if (!quoted && ch === '"' && field.trim() === '') {
 			field = '';
 			quoted = true;
-		} else if (!quoted && (spaces ? ch === ' ' || ch === '\t' : ch === delimiter)) {
+		} else if (!quoted && ends_field(i)) {
 			out.push(field);
 			field = '';
-			while (spaces && (line[i + 1] === ' ' || line[i + 1] === '\t')) i++;
+			while (spaces && ends_field(i + 1)) i++;
 		} else {
 			field += ch;
 		}
@@ -405,6 +428,47 @@ function csvParseLine(line, delimiter) {
 function isDataLine(line) {
 	var trimmed = line.trim();
 	return trimmed !== '' && !trimmed.startsWith('#');
+}
+
+/* Whether a field's quotes end in the line: 'open' for one that does not,
+   'odd' for one with more of the field after the quote that ends it. */
+function quotes_of(line, delimiter) {
+	var at_start = true, state = '';
+	for (var i = 0; i < line.length; i++) {
+		var ch = line[i];
+		if (ch === '"' && at_start) {
+			for (i++; i < line.length && !(line[i] === '"' && line[i + 1] !== '"'); i++) if (line[i] === '"') i++;
+			if (i >= line.length) return 'open';
+			var after = line.slice(i + 1).trimStart();
+			if (after !== '' && after[0] !== delimiter && !(delimiter === ' ' && /\s/.test(line[i + 1]))) state = 'odd';
+			at_start = false;
+		} else if (ch === delimiter) at_start = true;
+		else if (ch.trim() !== '') at_start = false;
+	}
+	return state;
+}
+
+/* A text's lines as { line, text }, line being a line's number. A line break
+   inside a field in quotes, as a cell of two lines has in a spreadsheet, is a
+   space there, and the row goes by the line that it starts on. A quote that
+   none ends within CELL_LINES lines is a character, and no such field. */
+var CELL_LINES = 20;
+
+function whole_lines(text, delimiter) {
+	var lines = text.split(/\r?\n/), out = [], quotes = text.indexOf('"') >= 0;
+	for (var i = 0; i < lines.length; i++) {
+		var whole = lines[i], first = i;
+		if (quotes && isDataLine(whole) && quotes_of(whole, delimiter) === 'open') {
+			for (var j = i + 1, more = whole; j < lines.length && j <= i + CELL_LINES; j++) {
+				more += ' ' + lines[j];
+				if (quotes_of(more, delimiter) === 'open') continue;
+				if (quotes_of(more, delimiter) === '') { whole = more; i = j; }
+				break;
+			}
+		}
+		out.push({ line: first + 1, text: whole });
+	}
+	return out;
 }
 
 /* A northing's seven digits, a number with decimals, or degrees. */
@@ -425,10 +489,11 @@ function looks_like_a_list(text) {
    spaces, the first of those on a tie. But commas that all stand between two
    digits are decimal commas, as in 59,3 18,0, where spaces split as well. */
 function detectDelimiter(text) {
-	var lines = text.split(/\r?\n/).filter(isDataLine).slice(0, 8);
+	var head = text.split(/\r?\n/, 200).join('\n'), lines = head.split('\n').filter(isDataLine).slice(0, 8);
 	var best = '\t', score = -1, scores = {};
 	['\t', ';', ',', ' '].forEach(function (d) {
-		var counts = lines.map(function (l) { return csvParseLine(l, d).length; });
+		var whole = whole_lines(head, d).map(function (row) { return row.text; }).filter(isDataLine).slice(0, 8);
+		var counts = whole.map(function (l) { return csvParseLine(l, d).length; });
 		scores[d] = counts.filter(function (n) { return n > 1 && n === counts[0]; }).length;
 		if (scores[d] > score) { score = scores[d]; best = d; }
 	});
@@ -442,26 +507,234 @@ function detectDelimiter(text) {
 var SPACED_ANGLE = /(?:[NSEWÖVO]\s*)[-+]?\d{1,3}(?:[.,]\d+)?\s*°(?:\s*\d{1,2}(?:[.,]\d+)?\s*')?(?:\s*\d{1,2}(?:[.,]\d+)?\s*")?|[-+]?\d{1,3}(?:[.,]\d+)?\s*°(?:\s*\d{1,2}(?:[.,]\d+)?\s*')?(?:\s*\d{1,2}(?:[.,]\d+)?\s*")?(?:\s*[NSEWÖVO](?![a-zåäö]))?/gi;
 
 function compact_angles(line) {
-	return plain_marks(line).replace(SPACED_ANGLE, function (angle) { return angle.replace(/\s+/g, ''); });
+	return plain_marks(line).replace(SPACED_ANGLE, function (angle, at, whole) {
+		/* The last letter of a name before it, Malmö 55°, is not the angle's. */
+		var name_end = /^[a-zåäö]/i.test(angle) && at > 0 && /[a-zåäöéü]/i.test(whole[at - 1]) ? /^.\s*/.exec(angle)[0] : '';
+		return name_end + angle.slice(name_end.length).replace(/\s+/g, '');
+	});
+}
+
+/* ── Numbers that the delimiter cuts ───────────────────────────────────── */
+
+/* A list may have its numbers' own commas or spaces between its columns'.
+   Split at each of them, a coordinate comes in two or three fields, whose
+   first looks like a coordinate by itself: 59 of 59,3293, or 59 of 59 19 46.
+   So the fields that belong together are joined, where that makes the rows
+   places in Sweden, or, in a list with a header, as many columns as it
+   names. */
+
+/* The rows that are not a header: all, or all but the first. */
+function rows_under(rows) {
+	return rows.length > 1 && !rows[0].fields.some(reads_as_coordinate) ? rows.slice(1) : rows;
+}
+
+/* The numbers of fields that the first thousand rows have, the largest
+   first. */
+function widths_of(rows) {
+	return Array.from(new Set(rows.slice(0, 1000).map(function (row) { return row.fields.length; }))).sort(function (a, b) { return b - a; }).slice(0, 8);
+}
+
+/* A field's value, a number or an angle on either axis; NaN for neither. */
+function coordinate_value(text) {
+	var number = read_number(text);
+	if (Number.isFinite(number)) return number;
+	var angle = read_angle(text, 'lat');
+	if (angle === null) angle = read_angle(text, 'long');
+	return angle === null ? NaN : angle;
+}
+
+/* Whether two columns of a list, each given as what reads it in a row's
+   fields, are places in Sweden, in either order. Half of the rows or more
+   have to read: one with a slip in it is still a row of the list. */
+function columns_fit(rows, one, other) {
+	var read = rows.map(function (row) { return [one(row.fields), other(row.fields)]; })
+		.filter(function (pair) { return Number.isFinite(pair[0]) && Number.isFinite(pair[1]); });
+	if (!read.length || read.length * 2 < rows.length) return false;
+	var means = [0, 1].map(function (i) { return read.reduce(function (sum, pair) { return sum + pair[i]; }, 0) / read.length; });
+	return in_sweden_by_size(means[0], means[1]) > 1 || in_sweden_by_size(means[1], means[0]) > 1;
+}
+
+/* The first of two fields side by side that are places in Sweden as they
+   stand, or -1. */
+function plain_pair(rows) {
+	var width = rows[0].fields.length;
+	rows = rows.filter(function (row) { return row.fields.length === width; });
+	function field(at) {
+		return function (fields) { return coordinate_value(fields[at]); };
+	}
+	for (var i = 0; i + 1 < width; i++) if (columns_fit(rows, field(i), field(i + 1))) return i;
+	return -1;
+}
+
+/* Whether most of some rows pass. */
+function most_of(rows, test) {
+	return rows.filter(test).length * 2 > rows.length;
+}
+
+/* Rows split by commas, some of them decimal ones: { delimiter, rows }. */
+function join_decimal_commas(rows) {
+	var under = rows_under(rows), sample = under.slice(0, 1000), plain = plain_pair(sample) >= 0;
+	var header = under.length < rows.length ? rows[0].fields : [], names = header.length;
+	/* 59,3293, 18,0686: a comma with a space after it stands between columns. */
+	var split = sample.map(function (row) { return csvParseLine(row.text, ', '); }), width = split[0].length, decimal = 0;
+	if (width > 1 && split.every(function (fields) {
+		return fields.length === width && fields.every(function (field) {
+			if (field.indexOf(',') < 0) return true;
+			decimal++;
+			return reads_as_coordinate(field);
+		});
+	}) && decimal && (!plain || plain_pair(split.map(function (fields) { return { fields: fields }; })) >= 0)) {
+		return { delimiter: ', ', rows: rows.map(function (row) {
+			var fields = csvParseLine(row.text, ', ');
+			return { line: row.line, text: row.text, fields: fields.length !== width && row.fields.length === width ? row.fields : fields };
+		}) };
+	}
+	/* 59,3293,18,0686: twice as many fields as numbers. Which of them belong
+	   together is told by the header, by where that makes places in Sweden, or
+	   by there being nothing else in the row. */
+	for (var w = widths_of(sample), k = 0; k < w.length && w[k] !== names; k++) {
+		var n = w[k], pairs = names ? n - names : 2, full = sample.filter(function (row) { return row.fields.length === n; }), may = [];
+		if (pairs < 2) continue;
+		for (var i = 0; i + 2 * pairs <= n; i++) {
+			if (most_of(full, function (row) { return halves_of_numbers(row.fields, i, pairs); })) may.push(i);
+		}
+		var named = header.findIndex(function (name) { return ['', 'id'].indexOf(columnRole(name) || '') < 0; });
+		var at = may.indexOf(named) >= 0 ? named : may.filter(function (i) { return columns_fit(full, joined_number(i), joined_number(i + 2)); })[0];
+		if (at === undefined && may.length === 1 && (names || (n === 4 && !plain))) at = may[0];
+		if (at !== undefined) return { delimiter: ',', rows: rows.map(function (row) { return join_halves(row, n, at, pairs); }) };
+	}
+	return { delimiter: ',', rows: rows };
+}
+
+/* Whether the fields from at on are numbers, or angles, each cut in two at
+   its decimal comma. */
+function halves_of_numbers(fields, at, pairs) {
+	for (var p = 0; p < pairs; p++) {
+		if (!/\d$/.test(fields[at + 2 * p]) || !/^\d/.test(fields[at + 2 * p + 1]) || !Number.isFinite(joined_number(at + 2 * p)(fields))) return false;
+	}
+	return true;
+}
+
+function joined_number(at) {
+	return function (fields) { return coordinate_value(fields[at] + ',' + fields[at + 1]); };
+}
+
+/* One row of such a list. A row with as many fields as the joined ones is
+   whole already, as one with decimal points is. In one that lacks a field,
+   as 59,13,18 does, nothing tells which of them belong together: they are one
+   field, which does not read, where two of them would as another place. */
+function join_halves(row, width, at, pairs) {
+	var n = row.fields.length, fields = row.fields.slice(0, at), halves = row.fields.slice(at, at + 2 * pairs);
+	if (n <= width - pairs || halves.some(function (field) { return field.indexOf('.') >= 0; })) return row;
+	if (n < width) fields.push(row.fields.slice(at).join(','));
+	else if (n > width && !halves_of_numbers(row.fields, at, pairs)) return row;
+	else for (var p = 0; p < pairs; p++) fields.push(halves[2 * p] + ',' + halves[2 * p + 1]);
+	return { line: row.line, text: row.text, fields: fields.concat(row.fields.slice(at + 2 * pairs)) };
+}
+
+/* Rows with as many spaces as anything else: { delimiter, rows }. They may be
+   inside the numbers of a list with commas between its columns, 59 19 46,18 4 7
+   or Namn, Lat, Lon over Visby, 57,64, 18,29. In 6 580 911,1 628 831 the comma
+   could be either: it is no decimal one, as the other number would have one
+   too. */
+function join_or_commas(rows) {
+	var joined = join_spaced_numbers(rows), as_spaces = { delimiter: ' ', rows: joined };
+	if (!rows.every(function (row) { return row.text.indexOf(',') >= 0; })) return as_spaces;
+	var under = rows_under(joined).slice(0, 1000), at = plain_pair(under);
+	if (joined !== rows && !(at >= 0 && coordinate_value(under[0].fields[at]) > 180)) return as_spaces;
+	if (at >= 0 && under.some(function (row) { return /,/.test(row.fields[at]) && /,/.test(row.fields[at + 1]); })) return as_spaces;
+	var commas = join_decimal_commas(rows.map(function (row) {
+		return { line: row.line, text: row.text, fields: csvParseLine(row.text, ',') };
+	}));
+	return commas.delimiter === ', ' || plain_pair(rows_under(commas.rows).slice(0, 1000)) >= 0 ? commas : as_spaces;
+}
+
+/* Rows split by spaces, with spaces in the coordinates too: minutes and seconds
+   without their marks, 59 19 46 18 4 7, or the thousands of a grid, 6 580 911
+   1 628 831. A shape is how many fields the first coordinate is in, and the
+   second; an angle has as many parts as the other. */
+var SPACED_SHAPES = [[3, 3], [3, 2], [2, 3], [2, 2]];
+
+function spaced_value(at, n, angles) {
+	return function (fields) {
+		var text = fields.slice(at, at + n).join(' ');
+		return angles ? coordinate_value(text) : read_number(text);
+	};
+}
+
+function join_spaced_numbers(rows) {
+	var under = rows_under(rows), sample = under.slice(0, 1000), names = under.length < rows.length ? rows[0].fields.length : 0;
+	for (var w = widths_of(sample), k = 0; k < w.length && w[k] !== names; k++) {
+		var n = w[k], full = sample.filter(function (row) { return row.fields.length === n; });
+		var found = first_shape(n, names, function (i, a, b) {
+			return columns_fit(full, spaced_value(i, a, a === b), spaced_value(i + a, b, a === b));
+		});
+		/* Or else, where nothing in the row is a place in Sweden, two angles
+		   that are all its numbers. */
+		if (!found && plain_pair(full) < 0) found = first_shape(n, names, function (i, a, b) {
+			return a === b && most_of(full, function (row) {
+				var numbers = row.fields.map(function (field) { return Number.isFinite(read_number(field)); });
+				return numbers.indexOf(true) === i && numbers.lastIndexOf(true) === i + a + b - 1 &&
+					Math.abs(spaced_value(i, a, true)(row.fields)) <= 180 && Math.abs(spaced_value(i + a, b, true)(row.fields)) <= 180;
+			});
+		});
+		if (found) return rows.map(function (row, i) { return i || under.length === rows.length ? join_row(row, n, found) : row; });
+	}
+	return rows;
+}
+
+/* The first shape, and where in a row of n fields it starts, that fits; with a
+   header, only one that leaves as many columns as it names. */
+function first_shape(n, names, fits) {
+	for (var s = 0; s < SPACED_SHAPES.length; s++) {
+		var a = SPACED_SHAPES[s][0], b = SPACED_SHAPES[s][1];
+		if (names && n - (a + b - 2) !== names) continue;
+		for (var i = 0; i + a + b <= n; i++) if (fits(i, a, b)) return { at: i, a: a, b: b };
+	}
+	return null;
+}
+
+/* One row of such a list. A row of another width has its numbers joined already,
+   or has its angles with fewer parts, as many in each; and of one that is
+   neither, what is left is one field, which does not read: a part of it
+   would, as another place. */
+function join_row(row, width, shape) {
+	var fields = row.fields, at = shape.at, a = shape.a, b = shape.b, rest = fields.length - at;
+	if (fields.length !== width) {
+		if (fields.length === width - (a + b - 2)) return row;
+		if (a !== b || at + a + b !== width || (rest !== 4 && rest !== 6) ||
+			![at, at + rest / 2].every(function (i) { return Number.isFinite(spaced_value(i, rest / 2, true)(fields)); })) {
+			return { line: row.line, text: row.text, fields: fields.slice(0, at).concat(fields.slice(at).join(' ')) };
+		}
+		a = b = rest / 2;
+	}
+	return { line: row.line, text: row.text, fields: fields.slice(0, at).concat(fields.slice(at, at + a).join(' '),
+		fields.slice(at + a, at + a + b).join(' '), fields.slice(at + a + b)) };
 }
 
 /*
   A list's text as rows: { delimiter, hasHeader, headers, rows }, a row being
   { line, fields }, line its number in the text. There is a header for every
   column that has something in it, on whichever row. delimiter is one of
-  DELIMITERS' values, or null to have it found; header is 'yes', 'no' or
+  DELIMITERS' values, which splits at every one of them, or null to have it
+  found, and then the numbers it cuts are joined; header is 'yes', 'no' or
   'auto'. null for a text without rows.
 */
 function split_list(text, delimiter, header) {
-	var lines = text.split(/\r?\n/);
-	var spaced = /[°º˚]/.test(text);
-	if (!delimiter) delimiter = detectDelimiter(spaced ? lines.slice(0, 200).map(compact_angles).join('\n') : text);
-	if (spaced && delimiter === ' ') lines = lines.map(compact_angles);
+	var found = !delimiter, spaced = /[°º˚]/.test(text);
+	if (found) delimiter = detectDelimiter(spaced ? text.split(/\r?\n/, 200).map(compact_angles).join('\n') : text);
 	var rows = [];
-	lines.forEach(function (line, i) {
-		if (isDataLine(line)) rows.push({ line: i + 1, fields: csvParseLine(line, delimiter) });
+	whole_lines(text, delimiter).forEach(function (row) {
+		if (!isDataLine(row.text)) return;
+		rows.push({ line: row.line, text: row.text, fields: csvParseLine(spaced && delimiter === ' ' ? compact_angles(row.text) : row.text, delimiter) });
 	});
 	if (!rows.length) return null;
+	if (found && (delimiter === ' ' || delimiter === ',')) {
+		var joined = delimiter === ' ' ? join_or_commas(rows) : join_decimal_commas(rows);
+		delimiter = joined.delimiter;
+		rows = joined.rows;
+	}
+	rows = rows.map(function (row) { return { line: row.line, fields: row.fields }; });
 	var width = rows.reduce(function (most, row) {
 		var n = row.fields.length;
 		while (n > most && row.fields[n - 1].trim() === '') n--;
@@ -507,9 +780,11 @@ function columnRole(header) {
 }
 
 /* What a column holds, over the first thousand rows: how many of its fields
-   are coordinates, how many are other text, and the coordinates' mean. */
+   are coordinates, how many are other text, the coordinates' mean, and whether
+   they only count the rows: 1, or each one more than the one before it, but
+   for a few where a row was left out. */
 function look_at_column(rows, column) {
-	var numbers = 0, words = 0, sum = 0;
+	var numbers = 0, words = 0, sum = 0, steps = 0, before = NaN;
 	rows.slice(0, 1000).forEach(function (row) {
 		var text = row.fields[column], value = read_number(text);
 		if (!Number.isFinite(value) && text != null && text.trim() !== '') {
@@ -517,15 +792,58 @@ function look_at_column(rows, column) {
 			if (value === null) value = read_angle(text, 'long');
 			if (value === null) { words++; return; }
 		}
-		if (Number.isFinite(value)) { numbers++; sum += value; }
+		if (Number.isFinite(value)) {
+			if (Number.isInteger(value) && (numbers ? value === before + 1 : value === 1)) steps++;
+			if (!numbers && value !== 1) steps = 0;
+			before = value;
+			numbers++;
+			sum += value;
+		}
 	});
-	return { numbers: numbers, words: words, mean: numbers ? sum / numbers : NaN };
+	return { numbers: numbers, words: words, mean: numbers ? sum / numbers : NaN,
+		counts: numbers > 0 && !words && steps >= Math.max(1, 0.9 * (numbers - 1)) };
+}
+
+/*
+  How well two means are those of a pair in Sweden, north before east: 3 in the
+  grid from, if it is given, 2 in degrees or in any of the grids, 1 for an
+  easting that is none in Sweden but may be one of a zone used far outside
+  its own band, and 0 for no such pair. No easting in Sweden is under 30 000:
+  the westernmost in a local SWEREF 99 zone is over 60 000.
+*/
+function in_sweden_by_size(north, east, from) {
+	if (north > 54.9 && north < 69.2 && east > 9.9 && east < 24.3) return from && is_geographic(from) ? 3 : 2;
+	if (!is_northing(north) || !(east > -1.0e5 && east < 2.2e6)) return 0;
+	if (east < 3.0e4) return 1;
+	if (!from || is_geographic(from)) return 2;
+	var own = rt90_zones[from] ? [1.1e6, 1.95e6] : sweref99_zones[from].national ? [2.5e5, 9.5e5] : [3.0e4, 3.2e5];
+	return east > own[0] && east < own[1] ? 3 : 2;
 }
 
 /* Whether two means are what a pair's are in Sweden, north before east. */
 function looks_swedish(north, east) {
-	return (north > 54.9 && north < 69.2 && east > 9.9 && east < 24.3) ||
-		(is_northing(north) && east > -1.0e5 && east < 2.2e6);
+	return in_sweden_by_size(north, east) > 0;
+}
+
+/* The two of some columns that are most surely a pair in Sweden, in the order
+   that makes them one, or null. A column that counts the rows is the last to
+   be taken for a coordinate; then it is how well the numbers fit that
+   decides, whether the two stand side by side, whether north is first, and
+   which come first. */
+function swedish_columns(columns, looks, from) {
+	var best = null, most = -1;
+	columns.forEach(function (a, i) {
+		columns.slice(i + 1).forEach(function (b) {
+			[[a, b], [b, a]].forEach(function (pair, turned) {
+				var fit = in_sweden_by_size(looks[pair[0]].mean, looks[pair[1]].mean, from);
+				var counts = looks[a].counts || looks[b].counts;
+				if (!fit || (counts && fit < 2)) return;
+				var score = (counts ? 0 : 100) + 10 * fit + (b === a + 1 ? 2 : 0) + (turned ? 0 : 1);
+				if (score > most) { most = score; best = pair; }
+			});
+		});
+	});
+	return best;
 }
 
 /*
@@ -534,12 +852,12 @@ function looks_swedish(north, east) {
   longitude, or north and east, the pair the source grid reads first. X and Y
   are the grid's north and east by their size, the northing being the larger;
   of degrees X is the longitude, as in most programs, unless the numbers are
-  a place in Sweden the other way round. Without such names they are the first
-  two columns whose numbers are a place in Sweden, in the order that makes
-  them one; or else the first two that hold numbers; or else the first two but
-  the name's. The name is the column a header calls one, or else the first
-  that holds words, or the first of all if it stands before the coordinates;
-  or none.
+  a place in Sweden the other way round. Without such names they are the two
+  columns whose numbers are most surely a place in Sweden (swedish_columns);
+  or else the first two that hold numbers and do not only count the rows; or
+  else the first two but the name's. The name is the column a header calls
+  one, or else the first that holds words, or the first of all if it stands
+  before the coordinates; or none.
 */
 function choose_columns(headers, rows, hasHeader, from) {
 	var roles = hasHeader ? headers.map(columnRole) : [];
@@ -555,15 +873,10 @@ function choose_columns(headers, rows, hasHeader, from) {
 	if (!pair) {
 		var others = headers.map(function (_, i) { return i; }).filter(function (i) { return i !== id; });
 		var numeric = others.filter(function (i) { return looks[i].numbers > looks[i].words; }).slice(0, 20);
-		for (var i = 0; i < numeric.length && !pair; i++) {
-			for (var j = i + 1; j < numeric.length && !pair; j++) {
-				var a = numeric[i], b = numeric[j];
-				if (looks_swedish(looks[a].mean, looks[b].mean)) pair = [a, b];
-				else if (looks_swedish(looks[b].mean, looks[a].mean)) pair = [b, a];
-			}
-		}
+		pair = swedish_columns(numeric, looks, from);
 		if (!pair) {
-			if (numeric.length > 1) others = numeric;
+			var measured = numeric.filter(function (i) { return !looks[i].counts; });
+			if (numeric.length > 1) others = measured.length > 1 ? measured : numeric;
 			pair = [others[0] || 0, others.length > 1 ? others[1] : others[0] || 0];
 		}
 	}

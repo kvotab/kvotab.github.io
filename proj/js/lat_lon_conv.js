@@ -35,7 +35,9 @@
 // after decimal degrees, and O for ost. What comes out is rounded at the half
 // of its last place, and south and west as north and east are: the half was
 // added to the signed angle, which wrote them one unit of the last place too
-// small.
+// small. And decimals belong to the figure they stand right after: 18.068581 in
+// a field for minutes or seconds was 18 degrees and .068581 of a minute or a
+// second, and is 18.068581 degrees.
 //
 //   parse_angle(text, axis, format)    the angle in degrees, or null
 //   format_angle(value, axis, format, decimals)
@@ -102,10 +104,19 @@ function angle_pattern(axis, format) {
 	return _angle_patterns[key];
 }
 
+/* The notation that the decimals of an angle make it, in a field of format:
+   right after the degrees, 18.068581, decimal degrees; right after the
+   minutes, 18 4.1149, degrees and decimal minutes. */
+function decimals_notation(text, format) {
+	if (format !== 'dd' && /^[^\d.,]*\d{1,3}[.,]/.test(text)) return 'dd';
+	return format === 'dms' && /^[^\d.,]*\d{1,3}(?:\s*°\s*|\s+)\d{1,2}[.,]/.test(text) ? 'dm' : format;
+}
+
 // Converts from input format.
 function parse_angle(text, axis, format) {
 	var a = ANGLE_AXES[axis];
 	var value = plain_marks(text);
+	format = decimals_notation(value, format);
 	for (var i = 0; i < a.letters.length; i++) {
 		value = value.replace(a.letters[i][0], a.letters[i][1]);
 	}
@@ -160,7 +171,8 @@ function format_angle(value, axis, format, decimals) {
 	size += 0.5 / unit / 3600; // Half of the last place.
 	degrees = Math.floor(size);
 	minutes = Math.floor((size - degrees) * 60);
-	seconds = (size - degrees - minutes / 60) * 3600;
+	/* A last bit too little, of a whole minute, is no second less than none. */
+	seconds = Math.max(0, (size - degrees - minutes / 60) * 3600);
 	return hemisphere + " " + degrees + "° " + minutes + "' " +
 			(Math.floor(seconds*unit)/unit).toFixed(decimals) + '"';
 }

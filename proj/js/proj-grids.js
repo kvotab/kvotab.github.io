@@ -82,7 +82,10 @@ var rt90_zones = {
 	'rt90_2.5_gon_o': rt90_zone('RT 90 2.5 gon O', 3023, 20.0 + 18.0/60.0 + 29.8/3600.0, 20.0 + 18.379/60.0),
 	'rt90_5.0_gon_o': rt90_zone('RT 90 5 gon O', 3024, 22.0 + 33.0/60.0 + 29.8/3600.0, 22.0 + 33.380/60.0, { east_edge: 24.35 })
 };
-var RT90_HALF_WIDTH = 1.125;
+/* Half a strip, and a hair more: in SWEREF 99 the meridians are up to 0.00002°
+   further apart than 2.25°, and between two strips of just that there was a
+   metre that no zone had. */
+var RT90_HALF_WIDTH = 1.12501;
 
 /* SWEREF 99 TM, and the twelve local zones: scale 1 and a false easting of
    150 000 m, each named by its central meridian. */

@@ -46,13 +46,17 @@ function list_text(rows) {
 	}).join('\n') + '\n';
 }
 
+/* The four bytes that a ZIP archive starts with, which a workbook is, an empty
+   archive, and a workbook from before 2007. All four: a text may well start
+   with PK, as one with the heading PKT does. */
+var WORKBOOK_STARTS = [[0x50, 0x4B, 0x03, 0x04], [0x50, 0x4B, 0x05, 0x06], [0xD0, 0xCF, 0x11, 0xE0]];
+
 /* What a file is shows in its first bytes and characters rather than in its
-   name: a workbook is a ZIP archive or, before 2007, starts with D0 CF. from
-   is the grid its coordinates are in, for a file that says so. */
+   name. from is the grid its coordinates are in, for a file that says so. */
 async function read_list_file(file) {
 	var bytes = new Uint8Array(await file.arrayBuffer());
 	if (/\.kmz$/i.test(file.name)) throw new Error('A KMZ file is a packed KML file. Unpack it, and open the KML in it.');
-	if ((bytes[0] === 0x50 && bytes[1] === 0x4B) || (bytes[0] === 0xD0 && bytes[1] === 0xCF)) {
+	if (WORKBOOK_STARTS.some(function (start) { return start.every(function (byte, i) { return bytes[i] === byte; }); })) {
 		return workbook_list(await load_sheetjs(), bytes);
 	}
 	var text = decode_text(bytes);
@@ -67,11 +71,16 @@ function load_sheetjs() {
 	return new Promise(function (resolve, reject) {
 		var script = document.createElement('script');
 		script.src = SHEETJS_SOURCE;
-		script.onload = function () { resolve(XLSX); };
-		script.onerror = function () {
+		function failed() {
 			script.remove();
 			reject(new Error('The part of the page that reads and writes Excel files could not be loaded.'));
+		}
+		/* A file that comes empty or cut off is loaded too, and gives nothing. */
+		script.onload = function () {
+			if (typeof XLSX === 'undefined') failed();
+			else resolve(XLSX);
 		};
+		script.onerror = failed;
 		document.head.appendChild(script);
 	});
 }
@@ -141,7 +150,10 @@ function xml_list(text) {
 		all(doc, 'Placemark').forEach(function (mark, i) {
 			var name = name_of(mark) || String(i + 1);
 			all(mark, 'coordinates').forEach(function (coordinates) {
-				var places = coordinates.textContent.trim().split(/\s+/).filter(Boolean).map(function (place) { return place.split(','); });
+				/* A place has no spaces in it, but some write them. One of no
+				   coordinates, as of a placemark never placed, is none. */
+				var places = coordinates.textContent.trim().replace(/\s*,\s*/g, ',').split(/\s+/).filter(Boolean).map(function (place) { return place.split(','); });
+				if (!places.length) return;
 				if (coordinates.parentNode.localName === 'Point') rows.push([name, places[0][1], places[0][0]]);
 				else places.forEach(function (place, n) { corners.push([name + ' ' + (n + 1), place[1], place[0]]); });
 			});
@@ -164,7 +176,7 @@ function geojson_list(text) {
 	} catch (err) {
 		throw new Error('Its JSON is broken.');
 	}
-	var features = data.features || (data.type === 'Feature' ? [data] : data.type ? [{ geometry: data }] : []);
+	var features = Array.isArray(data.features) ? data.features : data.type === 'Feature' ? [data] : data.type ? [{ geometry: data }] : [];
 	var named = data.crs && data.crs.properties && String(data.crs.properties.name || '');
 	var code = named && /EPSG:(?:[\d.]*:)?(\d+)$/i.exec(named), from = 'wgs84_dd';
 	if (code && ['4326', '4258', '4619'].indexOf(code[1]) < 0) {
@@ -274,11 +286,11 @@ function field_value(text) {
 
 /* Names told apart, for what has one value to a name: N, E, N (2), E (2). */
 function names_apart(names) {
-	var taken = {};
+	var taken = new Set();
 	return names.map(function (name) {
 		var own = name;
-		for (var n = 2; taken.hasOwnProperty(own); n++) own = name + ' (' + n + ')';
-		taken[own] = true;
+		for (var n = 2; taken.has(own); n++) own = name + ' (' + n + ')';
+		taken.add(own);
 		return own;
 	});
 }
@@ -297,8 +309,11 @@ function result_note(r) {
 	return r.error || (r.outside ? 'Outside ' + r.outsideOf : '');
 }
 
+/* A tab chosen for what is pasted into a spreadsheet is a semicolon in the
+   file: Excel splits a .csv at the country's own list separator, in Sweden a
+   semicolon, and leaves one with tabs in a single column. */
 function list_as_csv(results, about) {
-	var sep = about.opt.separator;
+	var sep = about.opt.separator === '\t' ? ';' : about.opt.separator;
 	var lines = [about.headers.concat(output_names(about.to), STATUS_HEADERS)];
 	results.forEach(function (r) {
 		var own = about.headers.map(function (_, i) { return r.fields[i]; });
@@ -312,9 +327,8 @@ function list_as_csv(results, about) {
 function list_as_geojson(results, about) {
 	var names = names_apart(about.headers.concat(output_names(about.to)));
 	return JSON.stringify({ type: 'FeatureCollection', features: placed(results).map(function (r) {
-		var properties = { name: point_name(r) };
-		about.headers.map(function (_, i) { return field_value(r.fields[i]); }).concat(converted_values(r, about))
-			.forEach(function (value, i) { properties[names[i]] = value; });
+		var values = about.headers.map(function (_, i) { return field_value(r.fields[i]); }).concat(converted_values(r, about));
+		var properties = Object.fromEntries([['name', point_name(r)]].concat(names.map(function (name, i) { return [name, values[i]]; })));
 		return { type: 'Feature', properties: properties,
 			geometry: { type: 'Point', coordinates: [round_degrees(r.lon), round_degrees(r.lat)] } };
 	}) }, null, '\t') + '\n';

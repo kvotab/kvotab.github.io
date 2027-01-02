@@ -35,8 +35,11 @@
 /* Several of these are flex boxes when they are shown. */
 .proj-container [hidden] { display: none; }
 
+/* What the keyboard comes to rests clear of the title bar and the footer. */
+html { scroll-padding: calc(var(--header-height) + 12px) 0 calc(var(--footer-height) + 12px); }
+
 .skip-link {
-  position: fixed; left: 12px; top: 12px; z-index: 10000;
+  position: fixed; left: 12px; top: 12px; z-index: 10001; /* over the title bar, which comes after it */
   padding: 8px 12px; border-radius: 6px;
   background: #fff; color: #111; border: 2px solid #111;
   transform: translateY(-160%);
@@ -219,7 +222,9 @@
   color: var(--text-secondary); background: var(--bg-secondary);
   text-align: center;
 }
-.map-tools { position: absolute; z-index: 2; top: 10px; right: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+/* The box is as wide as its widest button, and the map is to be had beside
+   the others. */
+.map-tools { pointer-events: none; position: absolute; z-index: 2; top: 10px; right: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .map-tools button {
   box-sizing: border-box;
   display: inline-flex;
@@ -237,6 +242,7 @@
   box-shadow: 0 1px 4px var(--shadow-color);
   cursor: pointer;
 }
+.map-tools > * { pointer-events: auto; }
 .map-tools button:hover:not(:disabled) { border-color: var(--accent-line); color: var(--text-primary); }
 .map-tools button:disabled { color: var(--text-muted); cursor: default; }
 .map-tools button > span { display: inline-flex; align-items: center; gap: 6px; }
@@ -339,7 +345,7 @@
 
 /* ── The list ──────────────────────────────────────────────────────────── */
 
-.list-panel { margin-top: 14px; scroll-margin-top: 12px; }
+.list-panel { margin-top: 14px; }
 .list-panel.dropping { outline: 3px dashed var(--accent-line); outline-offset: 3px; }
 .list-grids { display: flex; align-items: flex-end; gap: 10px; max-width: 720px; margin-bottom: 12px; }
 .list-grid { flex: 1 1 0; min-width: 0; }

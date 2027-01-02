@@ -49,6 +49,11 @@ var EARLIER_KEPT = 100;
 /* The field being typed in, from its first change until it is left. */
 var typing_in = null;
 
+/* How many times somebody has chosen a position, or begun to write one. An
+   answer that was on its way meanwhile, of the device or of a search, is to a
+   question that no longer holds, and would take away what came after it. */
+var positions_chosen = 0;
+
 /* The position before the last click on the map, for a double-click to give
    back. */
 var picked = null;
@@ -105,9 +110,15 @@ function position_valid() {
    list, the device. What was said under the box was about the one before.
    follow is show_map_marker's. */
 function set_lat_long(lat, lon, follow) {
+	no_more_answers();
 	if (lat !== latitude || lon !== longitude) keep_position();
 	show_position(lat, lon, follow);
 	find_say('');
+}
+
+function no_more_answers() {
+	positions_chosen++;
+	stop_asking();
 }
 
 /* The position in the fields and on the map. follow is show_map_marker's. */
@@ -180,7 +191,9 @@ function show_note(grid) {
 /* A field's first change since it was entered: the position there was is one
    to go back to, and what was said of it under the box no longer holds. */
 function typing(field) {
+	no_more_answers();
 	if (typing_in === field) return;
+	close_find_list();
 	typing_in = field;
 	keep_position();
 	find_say('');
@@ -428,6 +441,7 @@ function position_back() {
 	if (!earlier.length) byId('position_back').blur();
 	show_back();
 	if (!before) return;
+	no_more_answers();
 	show_position(before[0], before[1]);
 	find_say('');
 }
@@ -454,6 +468,12 @@ function legacy_position(q) {
 	return p && on_earth(p[0], p[1]) ? p : null;
 }
 
+/* A number in the link, NaN for one that is not there or is empty. */
+function link_number(q, name) {
+	var text = (q.get(name) || '').trim();
+	return text === '' ? NaN : Number(text);
+}
+
 /*
   Where a link opens the page: ?lat=&lon=&zoom=&rt90=&sweref=, as Copy link
   writes it, or an older link. What is missing or not valid is the default.
@@ -466,12 +486,12 @@ function read_link(search) {
 		place.lat = legacy[0];
 		place.lon = legacy[1];
 	} else {
-		var lat = Number(q.get('lat')), lon = Number(q.get('lon'));
-		if (q.has('lat') && Number.isFinite(lat) && Math.abs(lat) <= 90) place.lat = lat;
-		if (q.has('lon') && Number.isFinite(lon) && Math.abs(lon) <= 180) place.lon = lon;
+		var lat = link_number(q, 'lat'), lon = link_number(q, 'lon');
+		if (Math.abs(lat) <= 90) place.lat = lat;
+		if (Math.abs(lon) <= 180) place.lon = lon;
 	}
-	var zoom = q.has('zoom') ? Number(q.get('zoom')) : DEFAULT_PLACE.zoom;
-	place.zoom = Math.min(18, Math.max(3, Number.isFinite(zoom) ? zoom : DEFAULT_PLACE.zoom));
+	var zoom = link_number(q, 'zoom');
+	place.zoom = Math.min(KVOT.TILE_MAX_ZOOM, Math.max(3, Number.isFinite(zoom) ? zoom : DEFAULT_PLACE.zoom));
 	if (has_option(byId('proj_rt90'), q.get('rt90'))) place.rt90 = q.get('rt90');
 	if (has_option(byId('proj_sweref99'), q.get('sweref'))) place.sweref = q.get('sweref');
 	return place;
@@ -539,26 +559,32 @@ function show_other_maps() {
 /* ── My position ───────────────────────────────────────────────────────── */
 
 function use_my_position() {
-	var button = byId('my_position_btn');
+	var button = byId('my_position_btn'), asking = 'Asking your device where it is\u2026';
 	if (!window.isSecureContext) { find_say('A page may ask for your position over HTTPS only.', true); return; }
 	if (!navigator.geolocation) { find_say('This browser cannot tell where you are.', true); return; }
 	button.disabled = true;
 	button.setAttribute('aria-busy', 'true');
-	find_say('Asking your device where it is\u2026');
+	no_more_answers();
+	close_find_list();
+	var asked = positions_chosen;
+	find_say(asking);
+	/* Whether the answer is still wanted: it can take many seconds. */
 	function done() {
 		button.disabled = false;
 		button.removeAttribute('aria-busy');
+		if (asked === positions_chosen) return true;
+		if (byId('find_status').textContent === asking) find_say('');
+		return false;
 	}
 	navigator.geolocation.getCurrentPosition(function (position) {
+		if (!done()) return;
 		var c = position.coords;
 		go_to(c.latitude, c.longitude, 15);
 		draw_accuracy(c.accuracy);
 		find_say(Number.isFinite(c.accuracy)
 			? 'Your position, to within about ' + Math.max(1, Math.round(c.accuracy)).toLocaleString('en') + ' m.' : 'Your position.');
-		done();
 	}, function (error) {
-		find_say(GEOLOCATION_ERRORS[error.code] || 'Your position could not be found.', true);
-		done();
+		if (done()) find_say(GEOLOCATION_ERRORS[error.code] || 'Your position could not be found.', true);
 	}, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
 }
 
