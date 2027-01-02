@@ -505,5 +505,58 @@ check('all the forms of a verb that has several, as its card writes them', [seve
 check('with a letter wrong it is nearly right, and the other way about it is wrong', [verb('be', 'was/were ben'), verb('go', 'gone went'), verb('go', 'went gone')], ['almost', 'wrong', 'right']);
 check('each row of a verb in six persons says which person it is', cards.es.konj1.till.slice(0, 6).map(c => c.who), ['jag', 'du', 'han / hon', 'vi', 'ni', 'de']);
 
+// --- a Spanish word with the ending of its other form -----------------------------------------------
+const es = text => W.parseList(`x = ${text}`, 'es').words[0][1];
+const ENDINGS = {
+  'niño/a': 'niño|niña', 'niña/o': 'niña|niño', 'niños/as': 'niños|niñas', 'cansado/-a': 'cansado|cansada', 'cansado/da': 'cansado|cansada', 'niño / a': 'niño|niña', 'Niño/a': 'Niño|Niña', 'NIÑO/A': 'NIÑO|NIÑA',
+  'profesor/a': 'profesor|profesora', 'profesor/ra': 'profesor|profesora', 'profesor, -ora': 'profesor|profesora', 'inglés/a': 'inglés|inglesa', 'inglés, -esa': 'inglés|inglesa', 'alemán/a': 'alemán|alemana',
+  'campeón/ona': 'campeón|campeona', 'español/a': 'español|española', 'españoles/as': 'españoles|españolas', 'jueces/as': 'jueces|juezas', 'presidente/a': 'presidente|presidenta', 'este/a': 'este|esta', 'un/a': 'un|una', 'primer/a': 'primer|primera', 'muchacho/cha': 'muchacho|muchacha',
+};
+check('a word with the ending of its other form is the two words', Object.keys(ENDINGS).map(t => [t, es(t)]), Object.entries(ENDINGS));
+const PHRASES = {
+  'el/la niño/a': 'el niño|la niña', 'el niño/a': 'el niño|la niña', 'la niña/o': 'la niña|el niño', 'todos los niños/as': 'todos los niños|todas las niñas', 'del niño/a': 'del niño|de la niña', 'de la niña/o': 'de la niña|del niño',
+  'estoy cansado/a': 'estoy cansado|estoy cansada', '¿Estás cansado/a?': '¿Estás cansado?|¿Estás cansada?', 'soy alto/a y rubio/a': 'soy alto y rubio|soy alta y rubia', 'estaba cansado/a ayer': 'estaba cansado ayer|estaba cansada ayer', 'mi hermano/a mayor': 'mi hermano mayor|mi hermana mayor', 'con un amigo/a': 'con un amigo|con una amiga',
+  'el/la estudiante': 'el estudiante|la estudiante', 'los/las jóvenes': 'los jóvenes|las jóvenes', 'él/ella es': 'él es|ella es', 'estoy cansado/cansada': 'estoy cansado|estoy cansada', 'guapo/a / bonito/a': 'guapo|guapa|bonito|bonita',
+  'niño/a; chico/a': 'niño|niña|chico|chica', 'niño/a 🧒': 'niño 🧒|niña 🧒',
+};
+check('and a phrase with one is the whole phrase each way, with the article that goes with it', Object.keys(PHRASES).map(t => [t, es(t)]), Object.entries(PHRASES));
+const TWO = {
+  'el abuelo/la abuela': 'el abuelo|la abuela', 'el abuelo / la abuela': 'el abuelo|la abuela', 'al baño / a la playa': 'al baño|a la playa', 'al baño/a la playa': 'al baño|a la playa', 'de vez en cuando/a veces': 'de vez en cuando|a veces', 'a caballo/a pie': 'a caballo|a pie',
+  'voy al médico/a comprar': 'voy al médico|a comprar', 'mañana/no': 'mañana|no', 'el cuello/ella': 'el cuello|ella', 'todas/dos': 'todas|dos', 'ellas/los pantalones': 'ellas|los pantalones', 'hacia/a': 'hacia|a', 'por/a': 'por|a', 'en/a': 'en|a',
+  'casa/hogar': 'casa|hogar', 'plato/lata': 'plato|lata', 'el/la': 'el|la', 'coche/auto/carro': 'coche|auto|carro', 'y/o': 'y/o', '60 km/h': '60 km/h', '1/2': '1/2',
+};
+check('what is two answers, or has a slash of its own, is as it was', Object.keys(TWO).map(t => [t, es(t)]), Object.entries(TWO));
+check('back in the editor and read once more they are the same', [ENDINGS, PHRASES, TWO].flatMap(Object.values).filter(field => W.parseList(W.listText([['x', field]]), 'es').words[0][1] !== field), []);
+check('only in Spanish: not in an English list, nor in the Swedish of a Spanish one', [W.parseList('en, ett = an/a\nden = the/a', 'en').words.map(p => p[1]), W.parseList('niño/a = niño', 'es').words[0][0]], [['an|a', 'the|a'], 'niño|a']);
+const tired = 'estoy muy cansado/a porque he trabajado mucho hoy en casa';
+check('a phrase too long to be kept both ways is kept as it begins, whole', es(tired), tired.replace('/a', ''));
+check('a word with its ending after a comma is not asked about: it is no word with another beside it', ['x = niño, -a', 'x = guapo, bonito'].map(W.commaExample), ['', 'guapo, bonito']);
+
+const listCard = (field, lang = 'es') => W.cardsFor({ id: 'l1', list: true, words: [['x', field]] }, lang, 'till')[0];
+const judged = (field, typed) => typed.map(t => W.judge(listCard(field), t).verdict);
+check('each of the two is right, and both as they stand on the sheet, but not the ending alone',
+  [judged(es('niño/a'), ['niño', 'niña', 'niño/a', 'niña/o', 'niño / niña', 'a']), judged(es('estoy cansado/a'), ['estoy cansado', 'estoy cansada', 'estoy cansado/a', 'cansada'])],
+  [['right', 'right', 'right', 'right', 'right', 'wrong'], ['right', 'right', 'right', 'wrong']]);
+check('with the ending in brackets too, and the card keeps its name', [judged('niño(a)', ['niño', 'niña', 'niño(a)']), judged('el niño(a)', ['la niña', 'el niña']), listCard('niño(a)').key], [['right', 'right', 'right'], ['right', 'article'], 'es|till|nino a|x']);
+check('a list kept, or shared, with the ending for an answer gets the word, and no card another name',
+  [W.decodeShare(W.encodeShare({ name: 'x', lang: 'es', words: [['barn', 'niño|a'], ['trött', 'estoy cansado|a'], ['till', 'hacia|a']] })).words.map(p => p[1]), listCard('niño|a').key === listCard(W.wholeWords('niño|a')).key,
+    ['el|la niño|a', 'niño|niña', 'casa'].map(W.wholeWords), W.decodeShare(W.encodeShare({ name: 'x', lang: 'en', words: [['en', 'one|a']] })).words],
+  [['niño|niña', 'estoy cansado|estoy cansada', 'hacia|a'], true, ['el|la niño|a', 'niño|niña', 'casa'], [['en', 'one|a']]]);
+
+// --- a list whose first word is a week ---------------------------------------------------------------
+const WEEKS = ['vecka 5 = week 5\nvecka 6 = week 6\nhund = dog', 'vecka 5 - week 5\nhund - dog', 'vecka 5\tweek 5\nhund\tdog', 'i vecka 5 = in week five\nhund = dog', 'vecka 5: semana 5\nhund: perro'];
+check('a pair that names a week is a word of the list, and no heading', WEEKS.map(W.pastedList), WEEKS.map(text => ({ text, name: '' })));
+check('below a heading too', W.pastedList('Glosor v 42 - engelska\nvecka 5 = week 5\nhund = dog'), { text: 'vecka 5 = week 5\nhund = dog', name: 'Vecka 42' });
+check('a heading is still one, though it could be a pair', ['Glosor v 42 - engelska', 'Vecka 42: djur', 'v 42 - v 43', 'Läxa v: 42'].map(h => W.pastedList(`${h}\nhund = dog`).text), ['hund = dog', 'hund = dog', 'hund = dog', 'Läxa v: 42\nhund = dog']);
+
+// --- a text cut to its room, and the longest list there can be ------------------------------------------
+const PICTURES = ['👨‍👩‍👧‍👦', '🇸🇪', '👍🏽', '1️⃣', '🏴󠁧󠁢󠁳󠁣󠁴󠁿', '❤️', '🧒', '👩🏾‍🚒'];
+check('a text that is cut never ends in half a picture: it has the whole of it, or nothing',
+  PICTURES.map(pic => Array.from({ length: pic.length + 2 }, (_, i) => W.cut(`ab${pic}cd`, i + 1)).filter(t => !['a', 'ab', `ab${pic}`, `ab${pic}c`].includes(t))), PICTURES.map(() => []));
+check('of several beside each other those that have room stay', [W.cut('🐶🐱🐭', 5), W.cut('🇸🇪🇪🇸', 6), W.cut('  hund  ', 40)], ['🐶🐱', '🇸🇪', 'hund']);
+const longest = sign => ({ name: sign.repeat(40), lang: 'es', words: Array.from({ length: 200 }, (_, i) => [0, 1].map(side => `${i}${side}`.padEnd(80, sign))) });
+check('the longest list there can be survives the link, in any letters', ['a', 'å', '€', '語', '"', '\\'].filter(sign => JSON.stringify(W.decodeShare(W.encodeShare(longest(sign)))) !== JSON.stringify(longest(sign))), []);
+check('and what is longer than any list is not read at all', W.decodeShare('A'.repeat(200000)), null);
+
 console.log(`\n${checks - failures.length} of ${checks} checks passed.`);
 process.exit(failures.length ? 1 : 0);

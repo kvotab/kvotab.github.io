@@ -97,6 +97,8 @@ res = P.layout(['huvud head', 'axlar shoulders', 'knä knee', 'tår toes'].map((
 check('bare numbers count as numbering when most rows have one', pairsOf(res), [['huvud', 'head'], ['axlar', 'shoulders'], ['knä', 'knee'], ['tår', 'toes']]);
 check('but a number may be a word', pairsOf(P.layout([line(200, '20 = twenty'), line(260, 'hund = dog')], { lang: 'en' }))[0], ['20', 'twenty']);
 res = P.layout([line(120, 'Kroppen – vecka 7', { em: 58 }), ...columns([['huvud', 'head'], ['knä', 'knee'], ['tår', 'toes']])], { lang: 'en' });
+const weeks = [['vecka 5', 'week 5'], ['hund', 'dog'], ['vecka 6', 'week 6'], ['knä', 'knee']];
+check('a pair that names a week is a pair, in columns or with a dash between, and names no list', [columns(weeks), weeks.map(([a, b], i) => line(200 + 60 * i, `${a} – ${b}`))].map(rows => P.layout(rows, { lang: 'en' })).map(r => [pairsOf(r), r.name]), [[weeks, ''], [weeks, '']]);
 check('a heading in larger writing is no pair, and names the list', [pairsOf(res).length, res.name, res.headings], [3, 'Vecka 7', ['Kroppen vecka 7']]);
 res = P.layout([line(120, 'Glosor v. 42'), ...columns([['huvud', 'head'], ['knä', 'knee']])], { lang: 'en' });
 check('"v. 42" names the list too', res.name, 'Vecka 42');

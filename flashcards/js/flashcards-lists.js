@@ -88,6 +88,8 @@ const FC_LISTS = (() => {
     renderStatus();
   }
 
+  const STILL_THERE = ' Det du skriver på är kvar, men inte sparat än.';
+
   const newButton = () => document.querySelector('.fc-newlist');
 
   /* Back to the button it was opened with. */
@@ -104,6 +106,25 @@ const FC_LISTS = (() => {
     /* The reader holds a hundred megabytes or so; a phone wants them back. */
     FC_PHOTO.release();
     keepDraft();
+  }
+
+  /**
+   * All that is here has become what a file holds. Words that are not saved stay in the editor: in the same list, if
+   * the file has it too, or else in a new one, for a number may be that of quite another list there.
+   *
+   * @returns {boolean} whether there were any
+   */
+  function keepWriting() {
+    if (!dirty()) { close(); return false; }
+    const l = find(editing);
+    if (!l || !from || l.lang !== from.lang || l.name !== from.name) {
+      editing = 'new';
+      from = null;
+      asSaved = '';
+      $('fc-editor-title').textContent = 'Ny lista (inte sparad än)';
+    }
+    keepDraft();
+    return true;
   }
 
   /** The list that was being written when the page went away. */
@@ -148,7 +169,7 @@ const FC_LISTS = (() => {
   function renderStatus() {
     showExample();
     const text = $('fc-list-text').value;
-    const parsed = W.parseList(text);
+    const parsed = W.parseList(text, editorLang());
     const el = $('fc-list-status');
     let status = wordCount(parsed.words.length);
     if (parsed.over.length) status += ` · ${tooLong(parsed)}`;
@@ -189,7 +210,7 @@ const FC_LISTS = (() => {
   }
 
   function save() {
-    const parsed = W.parseList($('fc-list-text').value);
+    const parsed = W.parseList($('fc-list-text').value, editorLang());
     if (!parsed.words.length) return;
     /* What has no room is not thrown away: it is marked in the box, to be cut out and put in another list. */
     if (parsed.over.length) {
@@ -231,7 +252,7 @@ const FC_LISTS = (() => {
   function withAnswer(c, typed) {
     const l = find(c.topic);
     const pair = l && l.words.find(p => W.cardsFor({ id: l.id, list: true, words: [p] }, l.lang, c.dir)[0].key === c.key);
-    const word = W.fieldOf(String(typed).replace(/[|=\t\n]+/g, ' ').replace(/\s+/g, ' ').trim());
+    const word = W.fieldOf(String(typed).replace(/[|=\t\n]+/g, ' ').replace(/\s+/g, ' ').trim(), c.answerLang);
     if (!pair || !word) return null;
     const side = c.answerLang === 'sv' ? 0 : 1;
     const text = `${pair[side]}|${word}`;
@@ -372,10 +393,12 @@ const FC_LISTS = (() => {
     if (!mine) return;
     mine.words = offered.words;
     P.saveStore();
-    if (editing === mine.id) close();
+    /* What is being written in it is not lost: it is put together with the new words when it is saved. */
+    const writing = editing === mine.id && dirty();
+    if (editing === mine.id && !writing) close();
     dismiss();
     P.showList(mine);
-    notifyUser(`Listan ${mine.name} är utbytt${P.everywhere()}: ${wordCount(mine.words.length)}.`, { tone: 'success' });
+    notifyUser(`Listan ${mine.name} är utbytt${P.everywhere()}: ${wordCount(mine.words.length)}.${writing ? STILL_THERE : ''}`, { tone: 'success' });
   }
 
   function dismiss() {
@@ -738,7 +761,7 @@ const FC_LISTS = (() => {
   }
 
   return {
-    init, actions, open, close, dirty, langChanged, storeChanged, restoreDraft, readShared, rowsHtml, canAdd, addAnswer,
+    init, actions, open, close, keepWriting, STILL_THERE, dirty, langChanged, storeChanged, restoreDraft, readShared, rowsHtml, canAdd, addAnswer,
     inspect: () => ({ editing, dirty: dirty(), photo: { ...FC_PHOTO.state(), turn: photo.turn, added: photo.added } }),
   };
 })();

@@ -1085,7 +1085,8 @@ const FC = (() => {
     saveStore();
     closeCopy();
     selected.clear();
-    if (all || !FC_LISTS.dirty()) FC_LISTS.close();
+    if (all && FC_LISTS.keepWriting()) text += FC_LISTS.STILL_THERE;
+    if (!all && !FC_LISTS.dirty()) FC_LISTS.close();
     renderHome();
     syncSound();
     focusOn($('fc-copy-file'));

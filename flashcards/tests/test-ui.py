@@ -1326,6 +1326,7 @@ async def paste(p, check):
     check('without its heading, instructions and numbers, named by its week', [await p.ev(editor), await p.text('#fc-list-status')], [['svarade – replied\nnickade – nodded\nklaga – complain\n20 = twenty', 'Vecka 42'], '4 ord'])
     await p.press('#fc-editor [data-on-click="fc:closeEditor"]')
     await p.press('text=＋ Ny lista')
+    check('a list whose first words are weeks needs nothing done', await p.ev(f"{PASTE}({json.dumps('vecka 5 = week 5' + chr(10) + 'vecka 6 = week 6' + chr(10) + 'hund = dog')})"), False)
     await p.ev(f'{PASTE}({json.dumps("Läxa i engelska v 41" + chr(10) + "1 amazing - fantastisk" + chr(10) + "2 a champion - mästare" + chr(10) + "3 pleasant - trevlig")})')
     check('English first is turned, and the page says so', [await p.ev(editor), (await p.notice() or '').split(',')[0]], [['fantastisk = amazing\nmästare = a champion\ntrevlig = pleasant', 'Vecka 41'], 'Engelska stod först'])
     await p.press('text=Byt plats på orden')
@@ -1347,6 +1348,10 @@ READ_QR = """(async () => {
   canvas.getContext('2d').drawImage(img, 0, 0, 900, 900);
   try { return ((await new BarcodeDetector({ formats: ['qr_code'] }).detect(canvas))[0] || {}).rawValue || ''; } catch (e) { return null; }
 })()"""
+
+
+LISTS = "FC.inspect().store.lists.map(l => [l.name, l.words.length])"
+STILL = ' Det du skriver på är kvar, men inte sparat än.'
 
 
 @part
@@ -1398,6 +1403,40 @@ async def share(p, check):
     await p.press('text=Byt ut min lista Vecka 12')
     await p.press('text=Tryck igen för att byta ut Vecka 12')
     check('one of the same name can take its place', [await p.ev("FC.inspect().store.lists.map(l => [l.id, l.words.length])"), await p.notice(), await p.ev("location.hash")], [[['l1', 4]], 'Listan Vecka 12 är utbytt: 4 ord.', ''])
+
+    # The same, while a word is being put in and another changed in that list.
+    await p.load(storage=store(lists=[words(('hund', 'dog'), ('ko', 'cov'))]))
+    await p.choose('l1')
+    await p.press('text=Ändra')
+    await p.write('#fc-list-text', 'hund = dog\nko = cow\nis = ice')
+    await p.ev(f"location.hash = {json.dumps(link.split('#')[1])}")
+    await p.press('text=Byt ut min lista Vecka 12')
+    await p.press('text=Tryck igen för att byta ut Vecka 12')
+    box = "[!document.getElementById('fc-editor').hidden, document.getElementById('fc-list-text').value]"
+    check('what is being written in it is not lost, and that is said', [await p.ev(box), await p.ev(LISTS), await p.notice()],
+          [[True, 'hund = dog\nko = cow\nis = ice'], [['Vecka 12', 4]], f'Listan Vecka 12 är utbytt: 4 ord.{STILL}'])
+    await p.press('text=Spara listan')
+    got = await p.ev("FC.inspect().store.lists.map(l => l.words)")
+    check('saved, the list has what came and what was written', [len(got), [pair for pair in [*map(list, FOUR), ['is', 'ice']] if pair not in got[0]]], [1, []])
+    await p.load(storage=store(lists=[words(('hund', 'dog'))]), hash=link.split('.html')[1])
+    await p.choose('l1')
+    await p.press('text=Ändra')
+    await p.press('text=Byt ut min lista Vecka 12')
+    await p.press('text=Tryck igen för att byta ut Vecka 12')
+    check('an editor nobody has written in is shut, for it holds the old words', [(await p.ev(box))[0], await p.notice()], [False, 'Listan Vecka 12 är utbytt: 4 ord.'])
+
+    # The longest list there can be, in letters that take the most room in an address.
+    rows = [[f'{n}{side}'.ljust(80, '€') for side in 'ab'] for n in range(200)]
+    await p.load(storage=store(lists=[words(*rows, name='€' * 40)]))
+    await p.ev("(navigator.clipboard.writeText = async (text) => { window.__copied = text; }, 1)")
+    await p.choose('l1')
+    await p.press('text=Dela')
+    await p.need('its link', "!!document.querySelector('.fc-share input')")
+    far = await p.ev('window.__copied')
+    await p.load(hash=far.split('.html')[1])
+    await p.press('text=Lägg till i Mina glosor')
+    check('the longest list there can be comes whole through its link', [len(far) > 60000, await p.ev("FC.inspect().store.lists[0].words") == rows], [True, True])
+
     await p.load(hash=link.split('.html')[1])
     await p.press('text=Nej tack')
     check('Nej tack: nothing', [await p.ev("FC.inspect().store.lists.length"), await p.shown('#fc-import'), await p.ev("location.hash")], [0, False, ''])
@@ -1435,6 +1474,39 @@ async def by_key(p, selector, key='Enter'):
     await p.ev(f"{driver.FIND}({json.dumps(selector)}).focus()")
     await p.key(key)
     return await p.ev(FOCUS)
+
+
+@part
+async def both_forms(p, check):
+    """A Spanish list with "niño/a" in it, as a schoolbook writes it: written, practised and shared."""
+    await p.load(storage=store(settings={'lang': 'es'}))
+    await p.press('text=＋ Ny lista')
+    await p.write('#fc-list-text', 'barn = el/la niño/a\ntrött = cansado/-a\njag är trött = estoy cansado/a\nstudent = el/la estudiante')
+    check('every line is a pair', await p.text('#fc-list-status'), '4 ord')
+    await p.press('text=Spara listan')
+    kept = [['barn', 'el niño|la niña'], ['trött', 'cansado|cansada'], ['jag är trött', 'estoy cansado|estoy cansada'], ['student', 'el estudiante|la estudiante']]
+    check('kept as the words that are meant', await p.ev("FC.inspect().store.lists[0].words"), kept)
+    await p.set(mode='skriv', dir='till')
+    for typed in ({'barn': 'la niña', 'trött': 'cansada', 'jag är trött': 'estoy cansada', 'student': 'la estudiante'},
+                  {'barn': 'el/la niño/a', 'trött': 'cansado/a', 'jag är trött': 'estoy cansado/a', 'student': 'el/la estudiante'}):
+        await p.begin('l1')
+        told = {}
+        for _ in kept:
+            r = await p.state()
+            said = await p.reply(typed[r['front']])
+            told[r['front']] = [said['shown'], said['verdict']]
+            await p.on(r['i'])
+        check('either is right, and so are both as the book writes them', told, {sv: [x.split('|')[0], '✓ Rätt'] for sv, x in kept})
+        await p.view('summary')
+        await p.home()
+    await p.press('text=Ändra')
+    check('in the editor both are written out', (await p.ev("document.getElementById('fc-list-text').value")).split('\n')[0], 'barn = el niño / la niña')
+    await p.press('#fc-editor [data-on-click="fc:closeEditor"]')
+
+    # A list that was saved with the ending for an answer, and a card of it that is known.
+    await p.load(storage=store({'es|till|nino|barn': fact(3)}, [words(('barn', 'niño|a'), lang='es')], {'lang': 'es', 'mode': 'skriv'}))
+    check('a list that is here already is put right, and what is known of it is still known',
+          await p.ev("[FC.inspect().store.lists[0].words[0][1], FC.inspect().status('es|till|nino|barn')]"), ['niño|niña', 'kan'])
 
 
 @part
@@ -1721,9 +1793,35 @@ async def file(p, check):
         await p.press('text=Byt ut allt')
         check('to put all of it in its place asks for a second press', [await p.text('#fc-copy-replace'), (await p.ev(names))[0][0]], ['Tryck igen: allt som finns här försvinner', 'Kim'])
         await p.press('#fc-copy-replace')
-        check('and then what was here is gone, a list being written too', [await p.ev(names), await p.notice(), await p.ev(writing)], [[['Alva', 'en|till|dog|hund']], 'Allt är utbytt mot det som finns i filen.', [False, None]])
+        check('and then what was here is gone, but for the list that is being written', [await p.ev(names), await p.notice(), await p.ev(writing)],
+              [[['Alva', 'en|till|dog|hund']], f'Allt är utbytt mot det som finns i filen.{STILL}', [True, 'is = ice']])
         await p.reload()
-        check('for good', await p.ev(names), [['Alva', 'en|till|dog|hund']])
+        check('for good, and that list is kept too', [await p.ev(names), await p.until(writing, [True, 'is = ice'])], [[['Alva', 'en|till|dog|hund']], [True, 'is = ice']])
+        await p.press('text=Spara listan')
+        check('and can be saved, beside those of the file', await p.ev(LISTS), [['Vecka 12', 4], ['Min lista', 1]])
+
+        # Words being written in a list that is here: the file has the same list, or another with its number.
+        for name, title, after in (('Vecka 12', 'Ändra Vecka 12', [['Vecka 12', 5]]), ('Djur', 'Ny lista (inte sparad än)', [['Vecka 12', 4], ['Djur', 2]])):
+            mine = FOUR if name == 'Vecka 12' else (('ko', 'cow'),)
+            await p.load(storage=store(lists=[words(*mine, name=name)]))
+            await p.choose('l1')
+            await p.press('text=Ändra')
+            await p.write('#fc-list-text', '\n'.join(f'{sv} = {x}' for sv, x in (*mine, ('is', 'ice'))))
+            await p.ev("document.getElementById('fc-settings').open = true")  # the editor may still be scrolling into view
+            await p.files('#fc-copy-file', saved)
+            await p.press('text=Byt ut allt')
+            await p.press('#fc-copy-replace')
+            check(f'what is written in {name} is kept, and the page says in which list', [await p.text('#fc-editor-title'), (await p.ev(writing))[0], (await p.notice() or '').endswith(STILL)], [title, True, True])
+            await p.press('text=Spara listan')
+            check('and saving it takes nothing from the lists of the file', await p.ev(LISTS), after)
+        await p.load(storage=store(lists=[words(('ko', 'cow'), name='Djur')]))
+        await p.choose('l1')
+        await p.press('text=Ändra')
+        await p.ev("document.getElementById('fc-settings').open = true")  # the editor may still be scrolling into view
+        await p.files('#fc-copy-file', saved)
+        await p.press('text=Byt ut allt')
+        await p.press('#fc-copy-replace')
+        check('an editor nobody has written in is shut', [await p.ev(writing), await p.notice()], [[False, None], 'Allt är utbytt mot det som finns i filen.'])
 
 
 @part

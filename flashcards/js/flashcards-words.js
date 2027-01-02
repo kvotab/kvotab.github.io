@@ -644,9 +644,12 @@ const FC_WORDS = (() => {
   /* The ways an answer in a list may be written: what stands in brackets may
      be left out or come along - "brother(s)" is brother or brothers, "walk
      (till fots)" is walk, and "dog [dɒg]" is dog. */
-  function writings(raw) {
+  function writings(raw, lang) {
     if (!/[()[\]]/.test(raw)) return [raw];
-    return [raw, raw.replace(BRACKETS, ' '), raw.replace(/[()[\]]/g, '')].filter(form => normalize(form));
+    /* "niño(a)" is niño and niña. */
+    const ending = raw.replace(/(\p{L})\(-?([ao]s?)\)/giu, '$1/$2');
+    const forms = lang === 'es' && ending !== raw ? answersIn(ending, lang).flat() : [];
+    return [raw, raw.replace(BRACKETS, ' '), raw.replace(/[()[\]]/g, ''), ...forms].filter(form => normalize(form));
   }
 
   /* A slash as it is compared: "km / h" is "km/h". */
@@ -683,7 +686,7 @@ const FC_WORDS = (() => {
     /* Several answers that are each right, with a slash between: "mum/mom". */
     const sides = t.split('/').filter(Boolean);
     if (sides.length && t.includes('/') && !accepted.some(raw => closed(normalize(raw)) === t)) {
-      const each = String(typed).split('/').filter(side => normalize(side)).map(side => check(side, accepted, opts));
+      const each = answersIn(String(typed), lang).flat().flatMap(s => s.split('/')).filter(side => normalize(side)).map(side => check(side, accepted, opts));
       if (each.every(res => res.ok)) return { ...each[0], note: (each.find(res => res.note) || each[0]).note };
     }
     const accentsMatter = lang === 'es' && opts.accents === 'krav';
@@ -699,7 +702,7 @@ const FC_WORDS = (() => {
     let otherWay = null;
     let alike = null;
 
-    for (const raw of accepted) for (const form of writings(raw)) {
+    for (const raw of accepted) for (const form of writings(raw, lang)) {
       const a = closed(normalize(form));
       const aPlain = plain(form);
       if (t === a) return caseNote(typed, raw, lang === 'en' && opts.capitals !== false);
@@ -1201,17 +1204,121 @@ const FC_WORDS = (() => {
     'and/or|och/eller|y/o|w/o|w/e|c/o|n/a|a/c|ac/dc|i/o|a/s|hiv/aids',
   ].join('|')})[)"”“'.,!?]*$`, 'iu');
 
-  /* One side of a pair as a list keeps it: "|" between answers that are all
-     right. In the text that is a slash, "mum / mom" or "mum/mom" - but not the
-     one in "km/h" or "1/2" - and between words also a semicolon, "dog; hound". */
-  function fieldOf(side) {
-    const pieces = side.split(';').map(s => s.trim());
-    const apart = pieces.length > 1 && pieces.every(s => s && s.split(/\s+/).length <= 3) ? pieces.join('|') : side;
-    return tidy(cut(apart.replace(/\s+\/\s*|\/\s+/g, '|').split(/([\s|]+)/).map(s => (WITH_SLASH.test(s) ? s : s.replace(/\//g, '|'))).join(''), LIMITS.field));
+  /*
+    A Spanish word with the ending of its other form after it: "niño/a",
+    "cansado/-a", "profesor/ra", "inglés, -esa". The ending is no answer by
+    itself: the two are "niño" and "niña", and in a phrase the whole phrase
+    each way, "el/la niño/a" as "el niño" and "la niña".
+  */
+
+  /* What goes before a noun, and changes with it. */
+  const BEFORE = [
+    ['el', 'la'], ['los', 'las'], ['un', 'una'], ['unos', 'unas'], ['del', 'de la'], ['al', 'a la'], ['este', 'esta'], ['estos', 'estas'],
+    ['ese', 'esa'], ['esos', 'esas'], ['aquel', 'aquella'], ['aquellos', 'aquellas'], ['nuestro', 'nuestra'], ['nuestros', 'nuestras'],
+    ['vuestro', 'vuestra'], ['vuestros', 'vuestras'], ['otro', 'otra'], ['otros', 'otras'], ['algún', 'alguna'], ['ningún', 'ninguna'],
+    ['todos', 'todas'], ['muchos', 'muchas'], ['pocos', 'pocas'],
+  ];
+
+  /* "Niña" like "Niño", and "NIÑA" like "NIÑO". */
+  const writtenLike = (word, as) => (as.length > 1 && as === as.toLocaleUpperCase('es') ? word.toLocaleUpperCase('es')
+    : /^\p{Lu}/u.test(as) ? word[0].toLocaleUpperCase('es') + word.slice(1) : word);
+
+  /* The form that goes with "la" of a word that goes with "el", or '' for one that is not known to have any. */
+  function feminine(w) {
+    const own = { el: 'la', él: 'ella', lo: 'la', aquel: 'aquella' }[w];
+    if (own) return own;
+    if (/^(?:un|algún|ningún|primer|tercer|dios|juez|colegial)$|\p{L}{2}(?:or|ol|uz)$|\p{L}(?:án|ín|ón|és)$/u.test(w)) return `${w.replace(/[áéíóú](?=[ns]$)/, stripAccents)}a`;
+    if (/\p{L}{2}o$|nte$|^(?:[eé]st?e|jefe|nene|monje)$/u.test(w)) return `${w.slice(0, -1)}a`;
+    if (/\p{L}os$/u.test(w)) return `${w.slice(0, -2)}as`;
+    if (/\p{L}{2}ces$/u.test(w)) return `${w.slice(0, -3)}zas`;
+    return /\p{L}{3}es$/u.test(w) ? `${w.slice(0, -2)}as` : '';
   }
 
-  /* No longer than this, and never half an emoji at the end. */
-  const cut = (s, max) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').trim();
+  /* The word that is meant by an ending after another word - "niña" by the a of "niño/a", "niño" by the o of "niña/o" -
+     or by the word itself, "niño/niña"; or '' where the two are two answers. loose: the next word comes right after it. */
+  function otherForm(word, ending, loose) {
+    const w = word.toLocaleLowerCase('es'), e = ending.toLocaleLowerCase('es'), plain = stripAccents(e);
+    const whole = feminine(w) === e || feminine(e) === w;
+    if (whole) return ending;
+    /* "-ora" and "-esa" belong to "profesor" and "inglés"; "no" and "ella" are words, whatever they come after. */
+    const mayEnd = /[^aeiouáéíóús]$|és$/.test(w) ? /^(?:[aeio]?[^aeiou]{1,2})?as?$/ : /^[^aeiou]{0,2}[ao]s?$/;
+    if (loose || !mayEnd.test(plain) || /^(?:no|yo|ya|dos)$/.test(e)) return '';
+    const other = /\p{L}{2}a$/u.test(w) && !/ora$/.test(w) ? `${w.slice(0, -1)}o` : /\p{L}as$/u.test(w) ? `${w.slice(0, -2)}os` : feminine(w);
+    return other && stripAccents(other).endsWith(plain) ? writtenLike(other, word) : '';
+  }
+
+  const AND = '\u0001';   // between the two forms of a word, while a field is read
+
+  /* After these an "a" is the word: "a la playa", "a veces", "a comprar". */
+  const AFTER_A = /^(?:l[ao]s?|una?|mi|tu|su|casa|clase|veces|menudo|pie|mano|caballo|tiempo|mediodía|medianoche|partir|pesar|través|menos|donde|ver|eso|ti|mí|(?!ayer)\p{L}+[aei]r)$/iu;
+
+  function joinForms(text) {
+    const at = text.split(AND).join(' ').split(/(\p{L}+)/u);   // every other one a word
+    for (let i = 1; i + 2 < at.length; i += 2) {
+      if (!/^\s*(?:\/\s*[-–‐]?|,\s*[-–‐])$/.test(at[i + 1])) continue;
+      /* "el abuelo/la abuela" and "al baño / a la playa" are two answers: what stands there is a word, and goes on. */
+      const next = /^\s+$/.test(at[i + 3]) && at[i + 4];
+      const loose = !!next && (/^\s|\/\s/.test(at[i + 1]) || /^l[ao]s?$/i.test(at[i + 2]) || (/^a$/i.test(at[i + 2]) && AFTER_A.test(next)));
+      const other = otherForm(at[i], at[i + 2], loose);
+      if (other) at.splice(i, 3, at[i] + AND + other);
+    }
+    return at.join('');
+  }
+
+  const BOTH = new RegExp(`(^|[^\\p{L}])((?:(?:${BEFORE.flat().join('|')})\\s+)*)(\\p{L}+)${AND}(\\p{L}+)`, 'giu');
+
+  /* A phrase with such words in it, the one way and the other. */
+  function eachForm(phrase) {
+    if (!phrase.includes(AND)) return [phrase];
+    const other = phrase.replace(BOTH, (all, start, before, one, two) => {
+      const to = feminine(one.toLocaleLowerCase('es')) === two.toLocaleLowerCase('es') ? 1 : 0;
+      return start + before.replace(/\p{L}+/gu, (w) => {
+        const pair = BEFORE.find(both => both[1 - to] === w.toLocaleLowerCase('es'));
+        return pair ? writtenLike(pair[to], w) : w;
+      }) + two;
+    });
+    return [phrase.replace(BOTH, '$1$2$3'), other.replace(/(^|\s)(de|a) el(?=\s)/gi, '$1$2l')];
+  }
+
+  /* The answers in a text, each with the forms it has: a slash stands between two of them, but for the one in "km/h" or "1/2". */
+  function answersIn(text, lang) {
+    const answers = (lang === 'es' ? joinForms(text) : text).replace(/\s+\/\s*|\/\s+/g, '|').split(/([\s|]+)/)
+      .map(s => (WITH_SLASH.test(s) ? s : s.replace(/\//g, '|'))).join('').split('|');
+    return answers.map(a => (lang === 'es' ? eachForm(a) : [a]));
+  }
+
+  /* One side of a pair as a list keeps it: "|" between answers that are all
+     right. In the text that is a slash, "mum / mom" or "mum/mom" (answersIn),
+     and between words also a semicolon, "dog; hound". Where a Spanish phrase
+     has no room both ways, it is kept the way it begins. */
+  function fieldOf(side, lang) {
+    const pieces = side.split(';').map(s => s.trim());
+    const apart = pieces.length > 1 && pieces.every(s => s && s.split(/\s+/).length <= 3) ? pieces : [side];
+    const answers = apart.flatMap(piece => answersIn(piece, lang));
+    const all = tidy(answers.flat().join('|'));
+    return all.length <= LIMITS.field ? all : tidy(cut(answers.map(forms => forms[0]).join('|'), LIMITS.field));
+  }
+
+  /** A Spanish field of a list with an ending for an answer, "niño|a", with the word that is meant - as long as what the
+      card shows, and is known by, stays the same. */
+  function wholeWords(field) {
+    if (!/\|-?[ao]s?(?:\||$)/i.test(field)) return field;
+    const whole = fieldOf(field.replace(/\|/g, ' / '), 'es');
+    return shown(whole) === shown(field) ? whole : field;
+  }
+
+  /* One picture, all that it is made of: a family of four, a flag, a hand with its skin, a figure in a box. */
+  const ONE_PICTURE = new RegExp('\\p{Regional_Indicator}{2}|[0-9#*]\\ufe0f?\\u20e3'
+    + '|\\p{Extended_Pictographic}[\\ufe0f\\u{1F3FB}-\\u{1F3FF}\\u{E0020}-\\u{E007F}]*'
+    + '(?:\\u200d\\p{Extended_Pictographic}[\\ufe0f\\u{1F3FB}-\\u{1F3FF}]*)*', 'gu');
+
+  /** No longer than this, and never with half a picture at the end: the one that has no room goes as a whole. */
+  function cut(s, max) {
+    if (s.length <= max) return s.trim();
+    let end = max;
+    for (const { 0: { length }, index } of s.matchAll(ONE_PICTURE)) if (index < max && index + length > max) end = index;
+    return s.slice(0, end).replace(/[\uD800-\uDBFF]$/, '').trim();
+  }
 
   /* The number in front of a line of a numbered list: "1 ", "1. ", "1) ",
      "(1) ", "1: ", or a number and a tab, as from a table. */
@@ -1244,11 +1351,13 @@ const FC_WORDS = (() => {
    * right (fieldOf). The numbers of a numbered list ("1 hund – dog", "2. katt
    * = cat") are left out.
    *
+   * @param {string} text
+   * @param {'en'|'es'} [lang] - the other language, where more is asked than how many pairs there are
    * @returns {{words: string[][], errors: {line: number, text: string, half: boolean}[], over: number[]}}
    *   errors: the lines that are no pair, half where one of the two words is
    *   there; over: the lines of the pairs that a list has no room for
    */
-  function parseList(text) {
+  function parseList(text, lang) {
     const words = [], errors = [], over = [];
     const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
     const inOrder = isNumbered(lines);
@@ -1256,7 +1365,7 @@ const FC_WORDS = (() => {
       let line = raw.trim();
       if (!line || line.startsWith('#')) return;
       if (inOrder) line = unnumbered(line);
-      const sides = sidesOf(line), pair = sides && sides.map(fieldOf);
+      const sides = sidesOf(line), pair = sides && [fieldOf(sides[0], 'sv'), fieldOf(sides[1], lang)];
       if (!pair || !pair[0] || !pair[1]) errors.push({ line: i + 1, text: cut(line, 60), half: !!pair });
       else if (words.length >= LIMITS.words) over.push(i + 1);
       else words.push(pair);
@@ -1283,8 +1392,9 @@ const FC_WORDS = (() => {
 
   /* "big, large": two words or more with a comma between, none longer than
      two words. Teachers write answers that are each right that way, and also
-     what belongs together ("go, went, gone"), so the pupil is asked. */
-  const commaWords = side => side.includes(',') && side.split(',').every(s => s.trim() && s.trim().split(/\s+/).length <= 2);
+     what belongs together ("go, went, gone"), so the pupil is asked. "niño, -a"
+     is one word with its ending (fieldOf). */
+  const commaWords = side => side.includes(',') && side.split(',').every(s => s.trim() && !/^[-–‐]/.test(s.trim()) && s.trim().split(/\s+/).length <= 2);
 
   /** The first side of a list's lines that has words with commas between, or ''. */
   function commaExample(text) {
@@ -1317,6 +1427,16 @@ const FC_WORDS = (() => {
     return n >= 1 && n <= 53 ? `Vecka ${n}` : '';
   }
 
+  /* A line above a list that names the week, also one that could be a pair, "Glosor v 42 - engelska". Where the line
+     has an =, or the same week on both sides, "vecka 5 - week 5", it is a word of the list. */
+  function isWeekHeading(line) {
+    const pair = pairOf(line);
+    return !!weekName(line) && !(pair && (line.includes('=') || sameWeek(...pair)));
+  }
+
+  /** Whether two texts name the same week: "vecka 5" and "week 5". */
+  const sameWeek = (a, b) => !!weekName(a) && weekName(a) === weekName(b);
+
   /**
    * A list pasted in - from the school's app, say - as it should go into
    * the box: the numbers of a numbered list taken off, and what comes
@@ -1339,7 +1459,7 @@ const FC_WORDS = (() => {
     const start = lines.findIndex((raw) => {
       const line = raw.trim();
       if (!line || line.startsWith('#')) return false;
-      return inOrder ? unnumbered(line) !== line : isPair(line) && !weekName(line);
+      return inOrder ? unnumbered(line) !== line : isPair(line) && !isWeekHeading(line);
     });
     if (start < 0) return { text: all, name: '' };
     const before = lines.slice(0, start);
@@ -1380,7 +1500,11 @@ const FC_WORDS = (() => {
     return words.map(([sv, x]) => `${sv.replace(/\|/g, ' / ')} = ${x.replace(/\|/g, ' / ')}`).join('\n');
   }
 
-  /* A list travels in the address after #glosor=, as base64url of its JSON. */
+  /* A list travels in the address after #glosor=, as base64url of its JSON.
+     The longest there can be: three bytes for every sign, and four signs of
+     the address for every three bytes. */
+  const LONGEST_LINK = Math.ceil((4 / 3) * (LIMITS.words * (2 * 3 * LIMITS.field + 7) + 3 * LIMITS.name + 40));
+
   function encodeShare(list) {
     const json = JSON.stringify({ n: list.name, l: list.lang, w: list.words });
     const bytes = new TextEncoder().encode(json);
@@ -1395,7 +1519,7 @@ const FC_WORDS = (() => {
    */
   function decodeShare(str) {
     try {
-      if (typeof str !== 'string' || str.length > 60000 || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
+      if (typeof str !== 'string' || str.length > LONGEST_LINK || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
       const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
       const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
       const json = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
@@ -1405,7 +1529,8 @@ const FC_WORDS = (() => {
         .filter(p => Array.isArray(p) && p.length === 2 && p.every(s => typeof s === 'string'))
         .map(pair => pair.map(s => tidy(cut(s.trim(), LIMITS.field))))
         .filter(pair => pair[0] && pair[1])
-        .slice(0, LIMITS.words);
+        .slice(0, LIMITS.words)
+        .map(([sv, x]) => [sv, data.l === 'es' ? wholeWords(x) : x]);
       if (!words.length) return null;
       return { name: cut(data.n.trim(), LIMITS.name) || 'Delad lista', lang: data.l, words };
     } catch (e) {
@@ -1461,7 +1586,7 @@ const FC_WORDS = (() => {
     LANGS, GROUPS, IRREGULAR, CONJ, PERSONS, LIMITS,
     numberWord, alternatives, shown, tidy, normalize, stripAccents, levenshtein,
     check, checkForms, checkGenus, checkKonj, judge, compare, wordKey, wordbook, topicsFor, cardsFor, hint, letters, ended, build, options,
-    WEEK, weekName, cut, pairOf, fieldOf, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
+    WEEK, weekName, sameWeek, cut, pairOf, fieldOf, wholeWords, parseList, pastedList, dropNumbers, swapList, commaExample, commasToSlashes, listText,
     encodeShare, decodeShare, nextStat, dueIn, isDue, dayNumber, statusOf,
   };
 })();

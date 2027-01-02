@@ -13,7 +13,7 @@ tests them on both pages.
 
     node flashcards/tests/test-words.js
 
-No page and no browser; exits 0 when all 222 checks pass. It checks that:
+No page and no browser; exits 0 when all 239 checks pass. It checks that:
 
 - **The themes hold what they should.** There are five groups in each
   language, and the grammar belongs to its language: irregular verbs and
@@ -67,7 +67,12 @@ No page and no browser; exits 0 when all 222 checks pass. It checks that:
   colon of `12:30` or `1:a` separates nothing, nor does that of `EU:s` where
   something else can. A slash is between two answers, but not in `km/h`, `1/2`
   or `and/or`, which come back out of the editor as they went in; an answer
-  that is empty is none; `dog; hound` is two. More than 200 words are not
+  that is empty is none; `dog; hound` is two. In a Spanish list
+  `niño/a`, `cansado/-a`, `profesor/ra` and `inglés, -esa` are the two words,
+  and a phrase with one of them is the whole phrase each way (`el/la niño/a` is
+  *el niño* and *la niña*), but `el abuelo/la abuela` and `al baño/a la playa`
+  are two answers as they stand. A list kept or shared with the ending for an
+  answer gets the word, and its cards keep their names. More than 200 words are not
   taken, and it is told which lines they are on. The numbers of a numbered list
   (`1 `, `1.`, `1)`, `(1)`, `1:`, a number and a tab) are no part of the
   words, but a number that is the word stays (`20 = twenty`), and numbers
@@ -75,13 +80,15 @@ No page and no browser; exits 0 when all 222 checks pass. It checks that:
   the school's app loses its heading (a pair by its colon), the line that
   tells what to do and the numbers, and the week in the heading
   (`v 42`, `vecka 7`) names the list; above a list without numbers, a
-  short line that is no pair stays (a pair with its separator missing). A
+  short line that is no pair stays (a pair with its separator missing), and
+  `vecka 5 = week 5` is a word of the list and no heading. A
   list written the other way round is turned line by line, without the numbers
   it may have, and nothing in the new first word reads as a separator. Words with a comma between them
   are asked about. An emoji is the word's picture, and a word that is nothing
   but a picture is the question, whichever way the cards ask. A shared link carries the
-  list (åäö and ñ included) and nothing else: a hostile link is cut down to
-  text of a sane size.
+  list (åäö and ñ included), the longest there can be in any letters too, and
+  nothing else: a hostile link is cut down to text of a sane size. What is cut
+  never ends in half a picture, as one of a family or a flag.
 - **Leitner's boxes.** A word right the first time is known (box 3), a
   wrong one goes back to box 1. Box 2 is due again after two days, box 3
   after a week, and then after three weeks and two months. Asked before it is
@@ -113,7 +120,7 @@ Spelling and voices, without a page; exits 0 when all 57 checks pass:
 
     node flashcards/tests/test-store.js
 
-What is kept, without a page; exits 0 when all 67 checks pass:
+What is kept, without a page; exits 0 when all 69 checks pass:
 
 - **On its way in** everything is checked: settings, people, words, days,
   lists, a list being written, and a round or a test to go on with, which is
@@ -124,7 +131,8 @@ What is kept, without a page; exits 0 when all 67 checks pass:
   change to summer time.
 - **The copy in a file** comes back as it was. Put together with what is there,
   people go by their names, each word by whoever asked it last, and a list that
-  is there already is not doubled. Twice is as once.
+  is there already is not doubled. Twice is as once. A name that gets "(kopia)"
+  after it loses no half of a picture.
 - **What the family link needs**: the mark by which a shared store is known is
   kept, but is in no file and is taken from none; who or what is added to a
   shared store gets a number that nobody has had; and a name that is cut to
@@ -189,7 +197,7 @@ run at once: six, or `FC_AT_ONCE`. The test waits for what is to happen and
 never for a length of time; on a machine at work `FC_PATIENCE=90` lets a thing
 take 90 s instead of 30. Speech is a stand-in with the voices a part wants, so
 nothing is heard. With `FC_SHOTS=<folder>` pictures and the printed PDFs are
-saved there. It exits 0 when all 5,131 checks pass. Every part also checks that
+saved there. It exits 0 when all 5,152 checks pass. Every part also checks that
 there were no script errors, nothing on the console and no box of the
 browser's own.
 
@@ -215,11 +223,12 @@ browser's own.
 | `voices`, `no-voice` | which voice reads, choosing another; a browser that has none |
 | `lists`, `draft`, `paste` | writing, changing and removing a list; what is written kept while it is written, and thrown away by *Avbryt* alone; the example in an empty box in the language of the list; an assignment pasted in |
 | `odd-words` | a list with a slash, a sign, a picture or how a word is pronounced in it: each word answered, both ways round, and back in the editor as it was written |
+| `both-forms` | a Spanish list with `niño/a` in words and phrases: written, answered with either form and with both, and one that was saved with the ending for an answer |
 | `overfull` | a list of 213 words: what has no room is told, marked and not thrown away |
-| `share`, `hostile-link` | a list in a link and a QR code, opened by somebody else, in an open page, twice, or in place of one's own; a link made to do harm |
+| `share`, `hostile-link` | a list in a link and a QR code, opened by somebody else, in an open page, twice, or in place of one's own, also while that one is being changed; the longest list there can be; a link made to do harm |
 | `offer-waits` | a list in a link that is not answered at once is not in the way of a round, and is there again afterwards; a link that a full stop has come along with |
 | `keys-go-on` | every button that is gone once it is pressed: where the keyboard is then |
-| `people`, `file`, `storage` | several who practise, and no field that Safari would take for one with a person's name, and offer a contact for; everything saved to a file and read in elsewhere; storage that is broken or not the page's own |
+| `people`, `file`, `storage` | several who practise, and no field that Safari would take for one with a person's name, and offer a contact for; everything saved to a file and read in elsewhere, where a list that is being written is never lost; storage that is broken or not the page's own |
 | `printing` | cards (four A4 pages, the backs mirrored), a list, a test with its key; black from a dark look too; no sentence cut off, on the lower rows that an iPhone prints either; no line so thin that an iPhone leaves it out |
 | `printed-page` | the browser's own command, in each view: the page as it is, without what is only there to be pressed or the room that is kept for a phone's keyboard, and not the sheet that was made last; a double click on what is to be printed prints it once, and the sheet is there as long as a phone may be reading it |
 | `sounds`, `sounds-each` | which of Winnetkakort's sounds is played when, off is off, and each person's own. Their levels are measured in `../../winnetkakort/tests/test-ui.py` |
@@ -257,13 +266,14 @@ read-only.
 Several devices at once: browser contexts with a storage of their own, in a
 Chrome without sound that the test starts itself, with a server for the pages
 and one for the family (`family/tests/devices.py`), on free ports. It exits 0
-when all 292 checks pass. At the end of each part nobody does anything more, and
+when all 301 checks pass. At the end of each part nobody does anything more, and
 then nothing more is sent.
 
 | Part | What it does |
 |---|---|
 | `without` | no server, nobody who has asked for a family, or a file of the family link's that does not come: nothing of it is in the way, nobody else is asked anything, and what is said of where things are kept is true |
 | `together` | a parent writes a list on a computer, a child practises it on a tablet, and the parent sees how it went |
+| `endings` | a Spanish list kept on both devices with the ending of `niño/a` for an answer: the same list, put right on both, and then nothing more is sent |
 | `languages` | thirty lists at once, on a phone, told where nothing is pressed; lists in the language that is not on the screen |
 | `in_a_round`, `in_a_test` | nothing is changed in the middle of one; one that is left goes on on the other device |
 | `one_test`, `one_round` | one test, or one round, gone on with on two devices while it lies on the screen of the other: what is written on either is on both, but not over a word that is being written, and what is done on one is not to be done again |
@@ -301,7 +311,7 @@ less motion, a script that is there before the page, or an audio that runs
 (`two-tabs`, `printing`, `printed-page`, `full-window`, `viewport`, `sounds`,
 `sounds-each`).
 `FC_AT_ONCE` (three by default), `FC_PATIENCE` and `FC_SHOTS` are as for
-test-ui.py. It exits 0 when all 5,034 checks pass.
+test-ui.py. It exits 0 when all 5,055 checks pass.
 
 A picture taken there shows a card with its front up under its back, mirrored:
 that is how the engine takes pictures, and not what is seen.
@@ -313,7 +323,7 @@ that is how the engine takes pictures, and not what is seen.
 Words from a picture without a browser: how `flashcards-photo.js` puts the
 words Tesseract found back into the rows and columns of a list. The words
 are boxes made up for each case, as wide and tall as their printed letters
-would be. Exits 0 when all 57 checks pass. It checks that:
+would be. Exits 0 when all 58 checks pass. It checks that:
 
 - **Rows and columns come back.** Two columns either way round, columns
   that Tesseract read apart, a row that slopes, and a long word that leaves
@@ -323,7 +333,8 @@ would be. Exits 0 when all 57 checks pass. It checks that:
   or stuck to a word, and a hyphen inside a word does not. Numbering goes,
   bare numbers only when most rows have one, and a number may be a word
   (`20 = twenty`). A heading in larger writing is no pair, and "vecka 7" or
-  "v. 42" names the list. A heading in the list's own writing cannot be told
+  "v. 42" names the list, but a row with the same week on both sides is a pair.
+  A heading in the list's own writing cannot be told
   from a pair - the one known limit.
 - **What is not a word.** Table lines read as `|`, pronunciation in `[ ]`,
   a speck read as a letter away from the columns, and a paragraph or page

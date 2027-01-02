@@ -134,7 +134,8 @@ const FC_STORE = (() => {
       .filter(p => Array.isArray(p) && p.length === 2)
       .map(pair => pair.map(x => W.tidy(cleanText(x, W.LIMITS.field))))
       .filter(([sv, x]) => sv && x)
-      .slice(0, W.LIMITS.words);
+      .slice(0, W.LIMITS.words)
+      .map(([sv, x]) => [sv, raw.lang === 'es' ? W.wholeWords(x) : x]);
     if (!words.length) return null;
     return { name: cleanText(raw.name, W.LIMITS.name) || 'Min lista', lang: raw.lang, words, ...(isDay(raw.day) ? { day: raw.day } : {}) };
   }
@@ -310,7 +311,7 @@ const FC_STORE = (() => {
       if (store.lists.some(m => m.lang === l.lang && JSON.stringify(m.words) === JSON.stringify(l.words))) continue;
       if (store.lists.length >= W.LIMITS.lists) { out.left++; continue; }
       const taken = store.lists.some(m => m.lang === l.lang && same(m.name, l.name));
-      const name = taken ? `${l.name.slice(0, W.LIMITS.name - 8)} (kopia)` : l.name;
+      const name = taken ? `${W.cut(l.name, W.LIMITS.name - 8)} (kopia)` : l.name;
       store.lists.push({ ...l, id: nextListId(store), name });
       out.lists++;
     }

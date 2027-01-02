@@ -317,6 +317,20 @@ async def main():
             await clean(a, b)
 
         @part
+        async def endings():
+            """A Spanish list with "niño/a" in it, kept since an ending was taken for an answer: the same list on both, put right, and then there is rest."""
+            old = words('Familjen', 'barn=niño|a syskon=hermano|a', lang='es')
+            a = await device(before=has(person('Pappa', {'es|till|nino|barn': fact()}), lists=[old]))
+            link = await make(a, 'Pappa')
+            b = await device(w=820, h=1180, touch=True, before=has(ELSA, lists=[old]))
+            await join(b, link, new='Elsa')
+            await step(a, b, a)
+            whole = [['barn', 'niño|niña'], ['syskon', 'hermano|hermana']]
+            same('one list on both, with the words that are meant', [await t.js('FC.inspect().store.lists.map(l => [l.name, l.words])') for t in (a, b)], [[['Familjen', whole]]] * 2)
+            same('and the card that was known is known', await a.ev("FC.inspect().store.profiles.p1.facts['es|till|nino|barn'].box"), 3)
+            await clean(a, b)
+
+        @part
         async def languages():
             """Lists in the language that is not on the screen are said to be so, and many are told in one line."""
             a = await device(before=has(person('Pappa', {'en|till|x|y': fact()}), lists=[words(f'L{i}', f'ord{i}=word{i}', f'l{i}', lang='es' if i % 3 == 0 else 'en') for i in range(1, 31)]))

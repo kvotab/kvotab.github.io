@@ -173,6 +173,12 @@ check('a word asked as often and on the same day in both stays as it is here; a 
 check('no more than two hundred lists, and how many had no room is said', [over.store.lists.length, over.lists, over.left], [200, 0, 3]);
 check('of more than that the ones written last are kept', (l => [l.length, l[0].id, l[199].id])(many(203).lists), [200, 'l4', 'l203']);
 const longName = T.merge(clean(stored({ p1: person('x') }, { lists: [{ id: 'l1', name: 'x'.repeat(40), lang: 'en', words: [['a', 'b']] }] })), clean(stored({ p1: person('x') }, { lists: [{ id: 'l1', name: 'x'.repeat(40), lang: 'en', words: [['c', 'd']] }] })));
+const named = (name, ...pair) => clean(stored({ p1: person('x') }, { lists: [{ id: 'l1', name, lang: 'en', words: [pair] }] }));
+const PICTURED = ['👨‍👩‍👧‍👦', '🇸🇪', '👍🏽', '🐶'].map(pic => Array.from({ length: 14 }, (_, i) => `${'x'.repeat(20 + i)}${pic}`.padEnd(40, 'y')).map(name => [name, T.merge(named(name, 'a', 'b'), named(name, 'c', 'd')).store.lists[1].name, pic]));
+check('and no name loses half of a picture to it', PICTURED.flat().filter(([name, copy, pic]) => !copy.endsWith(' (kopia)') || copy.length > 40 || ![copy.slice(0, -8).includes(pic), /^x+$/.test(copy.slice(0, -8))].includes(true)), []);
+check('a Spanish list kept with an ending for an answer has the word instead, whoever had it and however often it is read',
+  (s => [s.lists.map(l => l.words[0][1]), JSON.stringify(clean(JSON.parse(JSON.stringify(s)))) === JSON.stringify(s)])(clean(stored({ p1: person('x') }, { lists: [{ id: 'l1', name: 'a', lang: 'es', words: [['barn', 'niño|a']] }, { id: 'l2', name: 'b', lang: 'en', words: [['en', 'one|a']] }] }))),
+  [['niño|niña', 'one|a'], true]);
 check('a long name still has room for (kopia)', [longName.store.lists[1].name.length, longName.store.lists[1].name.endsWith(' (kopia)')], [40, true]);
 
 // --- shared with the family's other devices --------------------------------------------------------------------

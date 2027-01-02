@@ -367,7 +367,9 @@ const FC_PHOTO = (() => {
     let seenPair = false;
     for (const cr of cellRows) {
       const listLike = cr.byGap && cr.cells.length >= 2 && cr.cells.length % 2 === 0 && !cr.prose.length;
-      cr.heading = (cr.big && !seenPair && !listLike) || cr.week;
+      /* "vecka 5 - week 5" is a pair, and no heading. */
+      const said = cr.cells.map(c => sideText(c.words)), weekWord = said.some((text, i) => i % 2 === 0 && W.sameWeek(text, said[i + 1]));
+      cr.heading = (cr.big && !seenPair && !listLike) || (cr.week && !weekWord);
       if (!cr.heading && cr.cells.length >= 2) seenPair = true;
     }
 
